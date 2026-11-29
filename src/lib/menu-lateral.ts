@@ -141,6 +141,15 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
           // Painel do dono/admin (t_f7f1b3e4, Denis 20/11): só admin e Administrador principal. O banco recusa os demais.
           show: podeVerMinhaImobiliaria(roles),
         },
+        {
+          // Volta para cá, logo abaixo de Minha imobiliária, como antes do t_90da7ff0 (Denis 29/11, t_952bc4cb).
+          to: "/minha-carreira",
+          label: "Minha carreira",
+          icon: Sprout,
+          // Corretor, gestor e TL (t_f7f1b3e4): dono e admin não veem (têm "Minha imobiliária").
+          // As RPCs só devolvem dados do próprio usuário.
+          show: carreiraVisible && podeVerMinhaCarreira(roles),
+        },
       ],
     },
     {
@@ -426,32 +435,37 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
         },
       ],
     },
-    contaDoUsuario([
-      {
-        to: "/minha-carreira",
-        label: "Minha carreira",
-        icon: Sprout,
-        // Corretor, gestor e TL (t_f7f1b3e4): dono e admin não veem (têm "Minha imobiliária").
-        // As RPCs só devolvem dados do próprio usuário.
-        show: carreiraVisible && podeVerMinhaCarreira(roles),
-      },
-    ]),
+    contaEAcesso(),
+    contaDoUsuario(),
   ];
 }
 
+/** Nome do grupo visível com "Meu acesso" (volta para a lista, como antes do t_90da7ff0). */
+export const GRUPO_CONTA_E_ACESSO = "Conta e acesso";
+
 /**
- * Rodapé "Sua conta" (abre pelo nome do usuário): Meu acesso, [extras], Meus chamados.
- * Notificações continua na lista (busca Ctrl+K e barra inferior do celular), mas fora da barra
- * lateral: o sino do topo da tela é o acesso (card t_90da7ff0).
+ * Grupo "Conta e acesso", no fim da lista (Denis 29/11, t_952bc4cb): "Meu acesso" volta a
+ * aparecer direto no menu, como antes do t_90da7ff0, e sai do rodapé para não duplicar.
  */
-function contaDoUsuario(extras: NavItem[] = []): NavGroup {
+function contaEAcesso(): NavGroup {
+  return {
+    label: GRUPO_CONTA_E_ACESSO,
+    items: [{ to: "/perfil", label: "Meu acesso", icon: ShieldCheck, show: true }],
+  };
+}
+
+/**
+ * Rodapé "Sua conta" (abre pelo nome do usuário): Meus chamados (e Sair, no AppShell).
+ * Notificações continua na lista (busca Ctrl+K e barra inferior do celular), mas fora da barra
+ * lateral: o sino do topo da tela é o acesso (card t_90da7ff0). "Meu acesso" e "Minha carreira"
+ * voltaram para a lista (t_952bc4cb).
+ */
+function contaDoUsuario(): NavGroup {
   return {
     label: GRUPO_CONTA,
     rodape: true,
     items: [
       { to: "/notificacoes", label: "Notificações", icon: Bell, show: true, foraDoMenu: true },
-      { to: "/perfil", label: "Meu acesso", icon: ShieldCheck, show: true },
-      ...extras,
       // Item 21: "Ajuda e sugestões" é só o botão do topo (abre o formulário); aqui é a lista.
       { to: "/ajuda", label: "Meus chamados", icon: LifeBuoy, show: true },
     ],
@@ -487,6 +501,7 @@ export function menuFotografo(): NavGroup[] {
         },
       ],
     },
+    contaEAcesso(),
     contaDoUsuario(),
   ];
 }
@@ -523,6 +538,7 @@ export function menuLocacao(
       label: "Ferramentas",
       items: [{ to: "/ajuda/wiki", label: "Wiki MAX", icon: BookOpen, show: true }],
     },
+    contaEAcesso(),
     contaDoUsuario(),
   ];
 }

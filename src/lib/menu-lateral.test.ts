@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import {
   GRUPO_CONTA,
+  GRUPO_CONTA_E_ACESSO,
   iniciaisDoEmail,
   itensDaBarra,
   itensVisiveis,
@@ -157,6 +158,7 @@ describe("menu lateral agrupado", () => {
       "Ferramentas",
       "Administração",
       "Plataforma",
+      "Conta e acesso",
       "Sua conta",
     ]);
     const admin = grupos.find((g) => g.label === "Administração")!;
@@ -187,6 +189,7 @@ describe("menu lateral agrupado", () => {
         .find((g) => g.label === l)!
         .items.filter((i) => i.show)
         .map((i) => i.label);
+    // Admin/dono: Minha carreira continua escondida (podeVerMinhaCarreira), mesmo tendo "corretor".
     expect(doGrupo(undefined)).toEqual(["Início", "Minha imobiliária"]);
     expect(doGrupo("Vendas")).toEqual([
       "Vendas",
@@ -236,22 +239,10 @@ describe("menu lateral agrupado", () => {
     // Rodapé: Notificações continua na lista (Ctrl+K, barra inferior), mas fora da barra lateral.
     const conta = grupos.find((g) => g.label === GRUPO_CONTA)!;
     expect(conta.rodape).toBe(true);
-    expect(itensDaBarra(conta).map((i) => i.label)).toEqual(["Meu acesso", "Meus chamados"]);
+    // t_952bc4cb (Denis 29/11): Meu acesso voltou para a lista, no grupo "Conta e acesso".
+    expect(itensDaBarra(conta).map((i) => i.label)).toEqual(["Meus chamados"]);
     expect(conta.items.find((i) => i.to === "/notificacoes")?.foraDoMenu).toBe(true);
-    // Corretor/gestor: Minha carreira entra no rodapé, entre Meu acesso e Meus chamados.
-    const corretor = montarMenuLateral({
-      roles: ["corretor"],
-      platformAdmin: false,
-      exclusiveVisible: true,
-      roomVisible: false,
-      feedbackVisible: false,
-      carreiraVisible: true,
-    });
-    expect(itensDaBarra(corretor.find((g) => g.rodape)!).map((i) => i.label)).toEqual([
-      "Meu acesso",
-      "Minha carreira",
-      "Meus chamados",
-    ]);
+    expect(doGrupo(GRUPO_CONTA_E_ACESSO)).toEqual(["Meu acesso"]);
     // Locação desligada: o bloco Locação fica vazio (não aparece na tela).
     const semLocacao = montarMenuLateral({
       roles: ["admin"],
@@ -460,6 +451,51 @@ describe("menu lateral agrupado", () => {
       expect(vê([p], true)).toBe(false);
   });
 
+  it("t_952bc4cb (Denis 29/11): Minha carreira e Meu acesso voltam para a lista, como antes do t_90da7ff0", () => {
+    const base = {
+      platformAdmin: false,
+      exclusiveVisible: true,
+      roomVisible: false,
+      feedbackVisible: false,
+      carreiraVisible: true,
+    };
+    for (const roles of [["corretor"], ["gestor"], ["team_leader"]]) {
+      const grupos = montarMenuLateral({ ...base, roles });
+      // Minha carreira: 1º grupo, logo abaixo de Início (e de Minha imobiliária, quando houver).
+      expect(
+        itensDaBarra(grupos[0]).map((i) => i.to),
+        roles[0],
+      ).toEqual(["/dashboard", "/minha-carreira"]);
+      // Meu acesso: grupo visível "Conta e acesso", o último antes do rodapé.
+      const visiveis = grupos.filter((g) => !g.rodape);
+      const ultimo = visiveis[visiveis.length - 1];
+      expect(ultimo.label).toBe(GRUPO_CONTA_E_ACESSO);
+      expect(itensDaBarra(ultimo).map((i) => i.to)).toEqual(["/perfil"]);
+      // Rodapé "Sua conta": sem os dois (não duplica); Meus chamados continua.
+      const rodape = grupos.find((g) => g.rodape)!;
+      expect(rodape.items.map((i) => i.to)).not.toContain("/perfil");
+      expect(rodape.items.map((i) => i.to)).not.toContain("/minha-carreira");
+      expect(itensDaBarra(rodape).map((i) => i.to)).toEqual(["/ajuda"]);
+      // Cada rota aparece uma vez só no menu.
+      const todas = itensVisiveis(grupos);
+      expect(todas.filter((t) => t === "/perfil")).toHaveLength(1);
+      expect(todas.filter((t) => t === "/minha-carreira")).toHaveLength(1);
+    }
+    // Mesma condição de hoje: sem o módulo, ou dono/admin, não aparece.
+    expect(
+      itensVisiveis(montarMenuLateral({ ...base, roles: ["corretor"], carreiraVisible: false })),
+    ).not.toContain("/minha-carreira");
+    for (const roles of [["admin"], ["super_admin", "corretor"]]) {
+      const grupos = montarMenuLateral({ ...base, roles });
+      expect(itensVisiveis(grupos)).not.toContain("/minha-carreira");
+      expect(itensDaBarra(grupos[0]).map((i) => i.to)).toEqual([
+        "/dashboard",
+        "/minha-imobiliaria",
+      ]);
+      expect(itensVisiveis(grupos)).toContain("/perfil");
+    }
+  });
+
   it("Minha imobiliária (t_f7f1b3e4): só dono e admin, logo abaixo do Início, sem depender de módulo", () => {
     const base = {
       platformAdmin: false,
@@ -544,15 +580,21 @@ describe("menu lateral agrupado", () => {
 
   it("só Locação vê só os itens permitidos, mesmo com todos os módulos ligados (t_1fe07126)", () => {
     const menu = montarMenuLateral(tudoLigado(["locacao"]));
-    expect(menu.map((g) => g.label)).toEqual([undefined, "Locação", "Ferramentas", "Sua conta"]);
+    expect(menu.map((g) => g.label)).toEqual([
+      undefined,
+      "Locação",
+      "Ferramentas",
+      "Conta e acesso",
+      "Sua conta",
+    ]);
     expect(itensVisiveis(menu)).toEqual([
       "/dashboard",
       "/locacoes",
       "/reservas-salas",
       "/mural-conquistas",
       "/ajuda/wiki",
-      "/notificacoes",
       "/perfil",
+      "/notificacoes",
       "/ajuda",
     ]);
     const rotulos = menu.flatMap((g) => g.items.filter((i) => i.show).map((i) => i.label));
@@ -581,7 +623,7 @@ describe("menu lateral agrupado", () => {
     expect(itens({ achievementsVisible: false })).not.toContain("/mural-conquistas");
     expect(
       itens({ locacaoVisible: false, roomVisible: false, achievementsVisible: false }),
-    ).toEqual(["/dashboard", "/ajuda/wiki", "/notificacoes", "/perfil", "/ajuda"]);
+    ).toEqual(["/dashboard", "/ajuda/wiki", "/perfil", "/notificacoes", "/ajuda"]);
   });
 
   it("Locação + Corretor (ou Gestor, Admin...) vê tudo, igual a quem não tem Locação", () => {
