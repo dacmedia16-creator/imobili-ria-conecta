@@ -39,6 +39,11 @@ export type DestinoPorta = "estudo" | "visita" | "salas";
 export function destinoSeguro(value: unknown): DestinoPorta | null {
   return value === "estudo" || value === "visita" || value === "salas" ? value : null;
 }
+/** t_4d48d7b6: destino=... só destaca o cartão em "Meus sistemas"; nunca abre o sistema sozinho. */
+export function cartaoEmDestaque(id: string, destino: unknown): boolean {
+  const seguro = destinoSeguro(destino);
+  return seguro !== null && seguro === id;
+}
 export function linkEntrada(destino?: DestinoPorta): string {
   const app = import.meta.env.VITE_HOMOLOG_ONLY === "true" ? "adm-max-homolog" : "adm-max";
   return contaMaxLoginUrl(app, destino ? `/meus-sistemas?destino=${destino}` : "/meus-sistemas");
