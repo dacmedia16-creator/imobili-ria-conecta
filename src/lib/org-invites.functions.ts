@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { LOGO_TYPES } from "@/lib/platform-organizations";
 import { inviteEmailSchema, selfSignupSchema } from "@/lib/org-invites";
+import { MAX_OFFICES } from "@/lib/remax-offices";
 import { APP_ORIGIN } from "./dominios";
 
 /**
@@ -104,10 +105,21 @@ export const acceptOrgInvite = createServerFn({ method: "POST" })
           .object({ base64: z.string().min(1).max(1_500_000), contentType: z.enum(LOGO_TYPES) })
           .nullable()
           .optional(),
+        // Código do escritório RE/MAX, opcional (t_7faf9125); mesmos limites da RPC remax_site_offices_set.
+        remaxOffices: z
+          .array(z.number().int().positive().max(999_999_999))
+          .max(MAX_OFFICES)
+          .nullable()
+          .optional(),
       })
       .parse(input),
   )
   .handler(async ({ data }) => {
     const { admin: a, server } = await admin();
-    return server.acceptInvite(a, { claim: data.claim, form: data.form, logo: data.logo ?? null });
+    return server.acceptInvite(a, {
+      claim: data.claim,
+      form: data.form,
+      logo: data.logo ?? null,
+      remaxOffices: data.remaxOffices ?? null,
+    });
   });

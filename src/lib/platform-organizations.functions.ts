@@ -8,6 +8,7 @@ import {
   ORGANIZATION_MODULES,
   organizationFormSchema,
 } from "@/lib/platform-organizations";
+import { MAX_OFFICES } from "@/lib/remax-offices";
 
 /**
  * Cadastro de imobiliárias (Fase 2b) — funções de servidor. Toda a lógica e as verificações ficam em
@@ -35,6 +36,13 @@ const logoSchema = z
 
 const redirectSchema = z.string().url().max(500);
 
+// Código do escritório RE/MAX no cadastro (t_7faf9125): mesmos limites da RPC remax_site_offices_set.
+const remaxOfficesSchema = z
+  .array(z.number().int().positive().max(999_999_999))
+  .max(MAX_OFFICES)
+  .nullable()
+  .optional();
+
 const createSchema = z.object({
   form: organizationFormSchema,
   logo: logoSchema,
@@ -47,6 +55,7 @@ const createSchema = z.object({
     .nullable()
     .optional(),
   redirectTo: redirectSchema,
+  remaxOffices: remaxOfficesSchema,
 });
 
 const updateSchema = z.object({
@@ -132,6 +141,7 @@ export const createPlatformOrganization = createServerFn({ method: "POST" })
       logo: data.logo ?? null,
       firstAdmin: data.firstAdmin ?? null,
       redirectTo: data.redirectTo,
+      remaxOffices: data.remaxOffices ?? null,
     });
   });
 
