@@ -47,7 +47,13 @@ function ContaMaxBridge() {
       returnTo: params.get("return_to"),
       invoke: (ticket) => supabase.functions.invoke("conta-max-bridge", { body: { ticket } }),
       setSession: (tokens) => supabase.auth.setSession(tokens),
-      navigate: (to) => router.navigate({ to, replace: true }),
+      navigate: (to) =>
+        to.startsWith("/meus-sistemas")
+          ? Promise.resolve(window.location.replace(to))
+          : router.navigate({
+              to: to === "/reservas-salas" ? "/reservas-salas" : "/dashboard",
+              replace: true,
+            }),
       onError: setFailure,
     });
   }, [router]);

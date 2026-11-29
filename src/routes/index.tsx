@@ -4,6 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { MaxHubLogo } from "@/components/MaxHubAuthShell";
 import { HubWheel, type WheelId, type WheelItem } from "@/components/HubWheel";
 import { contaMaxLoginUrl } from "@/lib/dominios";
+import { linkEntrada } from "@/lib/porta-sistemas";
 import { aplicarSistemasLigados, sistemasLigados, type SistemaModulo } from "@/lib/hub-sistemas";
 import { HUB_DESCRIPTION, HUB_TITLE, HUB_URL, ROBOTS_INDEX, hubJsonLd } from "@/lib/seo-publico";
 
@@ -93,7 +94,7 @@ const CARDS: ServiceCard[] = [
     icon: "/hub/app/estudo.svg",
     app: true,
     color: "blue",
-    href: contaMaxLoginUrl("estudo-mercado-max"),
+    href: linkEntrada("estudo"),
     pos: { left: "7.7%", top: "48.1%", width: "27.5%", height: "10.6%" },
     delay: "0.35s",
   },
@@ -104,7 +105,7 @@ const CARDS: ServiceCard[] = [
     icon: "/hub/app/academia.svg",
     app: true,
     color: "blue",
-    href: contaMaxLoginUrl("academia-max"),
+    href: linkEntrada(),
     pos: { left: "9.7%", top: "65.1%", width: "25.8%", height: "10.6%" },
     delay: "0.7s",
   },
@@ -146,7 +147,7 @@ const CARDS: ServiceCard[] = [
     icon: "/hub/app/visita.svg",
     app: true,
     color: "blue",
-    href: contaMaxLoginUrl("visita-max"),
+    href: linkEntrada("visita"),
     pos: { left: "39%", top: "75.1%", width: "22.3%", height: "11.6%" },
     delay: "2.1s",
   },
@@ -180,7 +181,13 @@ const CARDS: ServiceCard[] = [
 function wheelItems(cards: ServiceCard[]): WheelItem[] {
   return cards
     .filter((c) => c.id !== "obah")
-    .map((c) => ({ id: c.id as WheelId, title: c.title, href: c.href, icon: c.iconSm ?? c.icon }));
+    .map((c) => ({
+      id: c.id as WheelId,
+      title: c.title,
+      href: c.href,
+      soonHref: !c.href && c.id !== "especialistas" ? linkEntrada() : undefined,
+      icon: c.iconSm ?? c.icon,
+    }));
 }
 
 /** Passo 3, etapa 1 (t_311cc909; ajuste t_5ea3c841): Visita, Estudo, Academia e 60 Dias só têm link se o módulo
@@ -207,9 +214,9 @@ function useSistemasLigados() {
   return ligados;
 }
 
-const SESSENTA_DIAS_URL = contaMaxLoginUrl("sessenta-dias-max");
+const SESSENTA_DIAS_URL = linkEntrada();
 
-const ADM_MAX_LOGIN_URL = contaMaxLoginUrl("adm-max", "/reservas-salas");
+const ADM_MAX_LOGIN_URL = linkEntrada("salas");
 
 /** Ícones das pílulas do topo (mesmo traço do botão Reserva de Sala). */
 function ReservaIcon() {
@@ -586,7 +593,13 @@ function FrontPage() {
                   </div>
                 </a>
               ) : (
-                <div key={c.id} className="card-link">
+                <a
+                  key={c.id}
+                  className="card-link"
+                  href={linkEntrada()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
                   <div className="card soon" style={c.pos}>
                     <span className="soon-badge">Em breve</span>
                     <CardIcon card={c} />
@@ -599,7 +612,7 @@ function FrontPage() {
                       </p>
                     </span>
                   </div>
-                </div>
+                </a>
               ),
             )}
 
@@ -676,7 +689,13 @@ function FrontPage() {
                   </span>
                 </a>
               ) : (
-                <div key={c.id} className="mcard soon">
+                <a
+                  key={c.id}
+                  className="mcard soon"
+                  href={linkEntrada()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
                   <span className="soon-badge">Em breve</span>
                   <CardIcon card={c} small />
                   <span className="txt">
@@ -685,7 +704,7 @@ function FrontPage() {
                       {c.lines[0]} {c.lines[1]}
                     </p>
                   </span>
-                </div>
+                </a>
               ),
             )}
           </div>

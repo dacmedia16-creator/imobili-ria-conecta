@@ -11,7 +11,13 @@ export type WheelId =
   "adm" | "estudo" | "visita" | "especialistas" | "academia" | "60dias" | "recruta" | "locacao";
 
 /** `icon`: o mesmo SVG de app do cartão correspondente (t_5f6e3334). */
-export type WheelItem = { id: WheelId; title: string; href?: string; icon: string };
+export type WheelItem = {
+  id: WheelId;
+  title: string;
+  href?: string;
+  soonHref?: string;
+  icon: string;
+};
 
 // Ordem igual à da página MAX HUB (sentido horário a partir do topo).
 const ORDER: { id: WheelId; short: string }[] = [
@@ -183,11 +189,11 @@ export function HubWheel({ items, className = "" }: { items: WheelItem[]; classN
         const style = { left: `${n.x}%`, top: `${n.y}%` };
         if (!n.href) {
           return (
-            <span
+            <a
               key={n.id}
               className="hw-node soon"
               style={style}
-              role="img"
+              href={n.soonHref}
               aria-label={`${n.title} (em breve)`}
               data-wheel={n.id}
             >
@@ -196,7 +202,7 @@ export function HubWheel({ items, className = "" }: { items: WheelItem[]; classN
                 {n.short}
                 <small>Em breve</small>
               </span>
-            </span>
+            </a>
           );
         }
         const external = !n.href.startsWith("/");

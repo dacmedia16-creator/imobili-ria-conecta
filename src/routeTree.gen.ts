@@ -33,6 +33,7 @@ import { Route as AuthenticatedFinanceiroRouteImport } from './routes/_authentic
 import { Route as AuthenticatedFotografoRouteImport } from './routes/_authenticated/fotografo'
 import { Route as AuthenticatedMapaCaptacoesRouteImport } from './routes/_authenticated/mapa-captacoes'
 import { Route as AuthenticatedMeusLeadsRouteImport } from './routes/_authenticated/meus-leads'
+import { Route as AuthenticatedMeusSistemasRouteImport } from './routes/_authenticated/meus-sistemas'
 import { Route as AuthenticatedMinhaCarreiraRouteImport } from './routes/_authenticated/minha-carreira'
 import { Route as AuthenticatedMinhaImobiliariaRouteImport } from './routes/_authenticated/minha-imobiliaria'
 import { Route as AuthenticatedMuralConquistasRouteImport } from './routes/_authenticated/mural-conquistas'
@@ -217,6 +218,12 @@ const AuthenticatedMeusLeadsRoute = AuthenticatedMeusLeadsRouteImport.update({
   path: '/meus-leads',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedMeusSistemasRoute =
+  AuthenticatedMeusSistemasRouteImport.update({
+    id: '/meus-sistemas',
+    path: '/meus-sistemas',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedMinhaCarreiraRoute =
   AuthenticatedMinhaCarreiraRouteImport.update({
     id: '/minha-carreira',
@@ -569,6 +576,7 @@ export interface FileRoutesByFullPath {
   '/fotografo': typeof AuthenticatedFotografoRoute
   '/mapa-captacoes': typeof AuthenticatedMapaCaptacoesRoute
   '/meus-leads': typeof AuthenticatedMeusLeadsRoute
+  '/meus-sistemas': typeof AuthenticatedMeusSistemasRoute
   '/minha-carreira': typeof AuthenticatedMinhaCarreiraRoute
   '/minha-imobiliaria': typeof AuthenticatedMinhaImobiliariaRoute
   '/mural-conquistas': typeof AuthenticatedMuralConquistasRoute
@@ -652,6 +660,7 @@ export interface FileRoutesByTo {
   '/fotografo': typeof AuthenticatedFotografoRoute
   '/mapa-captacoes': typeof AuthenticatedMapaCaptacoesRoute
   '/meus-leads': typeof AuthenticatedMeusLeadsRoute
+  '/meus-sistemas': typeof AuthenticatedMeusSistemasRoute
   '/minha-carreira': typeof AuthenticatedMinhaCarreiraRoute
   '/minha-imobiliaria': typeof AuthenticatedMinhaImobiliariaRoute
   '/mural-conquistas': typeof AuthenticatedMuralConquistasRoute
@@ -737,6 +746,7 @@ export interface FileRoutesById {
   '/_authenticated/fotografo': typeof AuthenticatedFotografoRoute
   '/_authenticated/mapa-captacoes': typeof AuthenticatedMapaCaptacoesRoute
   '/_authenticated/meus-leads': typeof AuthenticatedMeusLeadsRoute
+  '/_authenticated/meus-sistemas': typeof AuthenticatedMeusSistemasRoute
   '/_authenticated/minha-carreira': typeof AuthenticatedMinhaCarreiraRoute
   '/_authenticated/minha-imobiliaria': typeof AuthenticatedMinhaImobiliariaRoute
   '/_authenticated/mural-conquistas': typeof AuthenticatedMuralConquistasRoute
@@ -822,6 +832,7 @@ export interface FileRouteTypes {
     | '/fotografo'
     | '/mapa-captacoes'
     | '/meus-leads'
+    | '/meus-sistemas'
     | '/minha-carreira'
     | '/minha-imobiliaria'
     | '/mural-conquistas'
@@ -905,6 +916,7 @@ export interface FileRouteTypes {
     | '/fotografo'
     | '/mapa-captacoes'
     | '/meus-leads'
+    | '/meus-sistemas'
     | '/minha-carreira'
     | '/minha-imobiliaria'
     | '/mural-conquistas'
@@ -989,6 +1001,7 @@ export interface FileRouteTypes {
     | '/_authenticated/fotografo'
     | '/_authenticated/mapa-captacoes'
     | '/_authenticated/meus-leads'
+    | '/_authenticated/meus-sistemas'
     | '/_authenticated/minha-carreira'
     | '/_authenticated/minha-imobiliaria'
     | '/_authenticated/mural-conquistas'
@@ -1245,6 +1258,13 @@ declare module '@tanstack/react-router' {
       path: '/meus-leads'
       fullPath: '/meus-leads'
       preLoaderRoute: typeof AuthenticatedMeusLeadsRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/meus-sistemas': {
+      id: '/_authenticated/meus-sistemas'
+      path: '/meus-sistemas'
+      fullPath: '/meus-sistemas'
+      preLoaderRoute: typeof AuthenticatedMeusSistemasRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/minha-carreira': {
@@ -1672,6 +1692,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedFotografoRoute: typeof AuthenticatedFotografoRoute
   AuthenticatedMapaCaptacoesRoute: typeof AuthenticatedMapaCaptacoesRoute
   AuthenticatedMeusLeadsRoute: typeof AuthenticatedMeusLeadsRoute
+  AuthenticatedMeusSistemasRoute: typeof AuthenticatedMeusSistemasRoute
   AuthenticatedMinhaCarreiraRoute: typeof AuthenticatedMinhaCarreiraRoute
   AuthenticatedMinhaImobiliariaRoute: typeof AuthenticatedMinhaImobiliariaRoute
   AuthenticatedMuralConquistasRoute: typeof AuthenticatedMuralConquistasRoute
@@ -1732,6 +1753,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedFotografoRoute: AuthenticatedFotografoRoute,
   AuthenticatedMapaCaptacoesRoute: AuthenticatedMapaCaptacoesRoute,
   AuthenticatedMeusLeadsRoute: AuthenticatedMeusLeadsRoute,
+  AuthenticatedMeusSistemasRoute: AuthenticatedMeusSistemasRoute,
   AuthenticatedMinhaCarreiraRoute: AuthenticatedMinhaCarreiraRoute,
   AuthenticatedMinhaImobiliariaRoute: AuthenticatedMinhaImobiliariaRoute,
   AuthenticatedMuralConquistasRoute: AuthenticatedMuralConquistasRoute,

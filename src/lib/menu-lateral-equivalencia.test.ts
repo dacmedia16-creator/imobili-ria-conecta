@@ -37,9 +37,12 @@ const FLAGS = [
   "inPlatformContext",
 ] as const;
 
+// "/meus-sistemas" (t_2dcee9f9) é tela NOVA para todos: fica fora da comparação com o menu antigo
+// e tem teste próprio abaixo. Nenhuma tela antiga entra ou sai.
+const NOVA = "/meus-sistemas";
 const telas = (groups: { items: { to: string; show: boolean; search?: object }[] }[]) =>
   groups
-    .flatMap((g) => g.items.filter((i) => i.show))
+    .flatMap((g) => g.items.filter((i) => i.show && i.to !== NOVA))
     .map((i) => `${i.to}${i.search ? JSON.stringify(i.search) : ""}`)
     .sort();
 
@@ -88,6 +91,18 @@ describe("menu reorganizado (t_90da7ff0): quem vê cada tela continua igual", ()
       );
     const antes = rotulos(montarMenuAnterior(tudo));
     const depois = rotulos(montarMenuLateral(tudo));
+    expect(depois.get(`${NOVA}{}`)).toBe("Meus sistemas");
+    depois.delete(`${NOVA}{}`);
     expect([...depois.entries()].sort()).toEqual([...antes.entries()].sort());
+  });
+
+  it("Meus sistemas aparece para todo papel, em qualquer combinação de módulos", () => {
+    for (const roles of combos)
+      for (const mask of [0, 2 ** FLAGS.length - 1]) {
+        const v = montarMenuLateral(ctxDe(roles, mask))
+          .flatMap((g) => g.items.filter((i) => i.show))
+          .map((i) => i.to);
+        expect(v, `${roles.join("+")} mask=${mask}`).toContain(NOVA);
+      }
   });
 });

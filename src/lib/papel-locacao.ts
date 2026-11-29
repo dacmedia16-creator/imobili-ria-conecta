@@ -16,6 +16,7 @@ export function ehSoLocacao(roles: readonly string[]): boolean {
 /** Telas que o só-Locação abre (com as subpáginas). Qualquer outra rota leva para o Início. */
 export const ROTAS_LOCACAO = [
   "/dashboard",
+  "/meus-sistemas",
   "/locacoes",
   "/reservas-salas",
   "/mural-conquistas",

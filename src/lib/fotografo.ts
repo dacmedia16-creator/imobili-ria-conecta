@@ -9,7 +9,13 @@ export function ehSoFotografo(roles: readonly string[]): boolean {
 }
 
 /** Telas que o só-fotógrafo abre. Qualquer outra rota leva para /fotografo. */
-export const ROTAS_FOTOGRAFO = ["/fotografo", "/notificacoes", "/perfil", "/ajuda"] as const;
+export const ROTAS_FOTOGRAFO = [
+  "/fotografo",
+  "/meus-sistemas",
+  "/notificacoes",
+  "/perfil",
+  "/ajuda",
+] as const;
 
 export const ENTRADA_FOTOGRAFO = "/fotografo";
 
