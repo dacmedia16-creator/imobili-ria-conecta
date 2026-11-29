@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Pill } from "@/components/visual/base";
 import { LeadConversaIa } from "@/components/leads/LeadConversaIa";
 import { LeadTarefas } from "@/components/leads/LeadTarefas";
+import { AjudaInfo } from "@/components/visual/AjudaInfo";
 import { errorMessage } from "@/lib/errors";
 import {
   aguardandoMeuAceite,
@@ -192,7 +193,10 @@ export function LeadDetalhe({
                 <dd>{resumoPortal(lead)}</dd>
               </>
             )}
-            <dt className="text-muted-foreground">Responsável</dt>
+            <dt className="flex items-start gap-1 text-muted-foreground">
+              Responsável
+              <AjudaInfo texto="O corretor que cuida deste lead." />
+            </dt>
             <dd>{lead.responsavel_id ? nomeDe(lead.responsavel_id) : "Sem responsável"}</dd>
             <dt className="text-muted-foreground">Imóvel</dt>
             <dd>
@@ -229,7 +233,10 @@ export function LeadDetalhe({
 
           {opcoes.length > 0 && (
             <section className="space-y-2 rounded-lg border p-3">
-              <h3 className="font-medium">Mudar etapa</h3>
+              <h3 className="flex items-center gap-1 font-medium">
+                Mudar etapa
+                <AjudaInfo texto="Em que fase do atendimento o lead está. Mude quando o atendimento avança ou para." />
+              </h3>
               <select
                 className={SELECT}
                 value={etapa}
@@ -280,7 +287,10 @@ export function LeadDetalhe({
 
           {gestor && (
             <section className="space-y-2 rounded-lg border p-3">
-              <h3 className="font-medium">Responsável</h3>
+              <h3 className="flex items-center gap-1 font-medium">
+                Responsável
+                <AjudaInfo texto="O corretor que cuida deste lead. “Atribuir” passa o lead para outra pessoa." />
+              </h3>
               <select
                 className={SELECT}
                 value={resp}
@@ -308,7 +318,10 @@ export function LeadDetalhe({
 
           {podeAtender && (
             <section className="space-y-2 rounded-lg border p-3">
-              <h3 className="font-medium">Anotação ou ligação</h3>
+              <h3 className="flex items-center gap-1 font-medium">
+                Anotação ou ligação
+                <AjudaInfo texto="Registre aqui o que foi conversado com o cliente. Fica salvo na linha do tempo do lead." />
+              </h3>
               <p className="text-xs text-muted-foreground">
                 Anotação, ligação e mudança de etapa contam como atendimento. Só abrir o lead não
                 conta.

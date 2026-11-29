@@ -6,6 +6,7 @@ import { useAuth } from "@/lib/auth";
 import { errorMessage } from "@/lib/errors";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { AjudaInfo } from "@/components/visual/AjudaInfo";
 import { EmptyState, ListSkeleton, PageHeader, Pill, TOM_PILL } from "@/components/visual/base";
 import { gruposDaFila, tituloHoje } from "@/lib/telas-lote1";
 import {
@@ -52,6 +53,22 @@ import { mapaResumo, type ResumoTarefas } from "@/lib/crm-tarefas";
 
 const SELECT =
   "h-9 w-full rounded-md border border-input bg-background px-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
+
+// Textos do ícone "i" (Denis 29/11, t_4dff2cda): o que é e para que serve, em linguagem de corretor.
+const AJUDA = {
+  etapa: "Em que fase do atendimento o lead está neste funil.",
+  proximo:
+    "Quando você vai falar de novo com esse cliente. Todo lead em andamento precisa ter um; sem ele (ou atrasado), o card fica vermelho.",
+  mover: "Muda o lead de etapa no funil quando o atendimento avança ou para.",
+  trocar:
+    "Use se o cliente quer outra coisa: comprar (Venda), vender/anunciar (Captação) ou alugar (Locação). Troca o lead para o funil certo.",
+} as const;
+const AJUDA_CONV: Record<Funil, string> = {
+  venda: "Use quando o negócio fechar: cria a venda já preenchida a partir deste lead.",
+  captacao:
+    "Use quando o proprietário fechar: cria a captação exclusiva a partir deste lead, com você como captador.",
+  locacao: "",
+};
 
 // Texto do botão "É …? Trocar de funil" para cada funil de destino.
 const TROCA_TXT: Record<Funil, string> = {
@@ -194,7 +211,10 @@ export function CrmPagina() {
     const convertido = l.sale_id || l.capture_convertida_id;
     return (
       <section className="space-y-2 rounded-lg border p-3">
-        <h3 className="font-medium">CRM · {FUNIL[f].nome}</h3>
+        <h3 className="flex items-center gap-1 font-medium">
+          CRM · {FUNIL[f].nome}
+          <AjudaInfo texto={AJUDA.etapa} />
+        </h3>
         <div className="flex flex-wrap items-center gap-2">
           <Pill tom="slate">{nomeEtapa(f, l.etapa as Etapa)}</Pill>
           {convertido && (
@@ -206,7 +226,8 @@ export function CrmPagina() {
             Próximo contato:{" "}
             {l.proximo_contato_em
               ? `${diaMes(l.proximo_contato_em)} — ${l.proximo_contato_motivo ?? ""}`
-              : "sem próximo passo"}
+              : "sem próximo passo"}{" "}
+            <AjudaInfo texto={AJUDA.proximo} />
           </p>
         )}
         {mexe && (
@@ -220,43 +241,53 @@ export function CrmPagina() {
                 {l.proximo_contato_em ? "Remarcar próximo contato" : "Definir próximo contato"}
               </Button>
             )}
-            <select
-              className={SELECT}
-              value=""
-              onChange={(e) => e.target.value && pedirMover(l, e.target.value as Etapa)}
-              aria-label="Mover para"
-            >
-              <option value="">Mover para…</option>
-              {FUNIL[f].etapas
-                .filter((e) => e !== l.etapa)
-                .map((e) => (
-                  <option key={e} value={e}>
-                    {nomeEtapa(f, e)}
-                  </option>
-                ))}
-            </select>
+            <div className="flex items-center gap-1">
+              <select
+                className={SELECT}
+                value=""
+                onChange={(e) => e.target.value && pedirMover(l, e.target.value as Etapa)}
+                aria-label="Mover para"
+              >
+                <option value="">Mover para…</option>
+                {FUNIL[f].etapas
+                  .filter((e) => e !== l.etapa)
+                  .map((e) => (
+                    <option key={e} value={e}>
+                      {nomeEtapa(f, e)}
+                    </option>
+                  ))}
+              </select>
+              <AjudaInfo texto={AJUDA.mover} />
+            </div>
             {!convertido &&
               l.etapa !== "perdido" &&
               (f === "venda" || (f === "captacao" && captacaoLigada)) && (
-                <Button
-                  size="sm"
-                  onClick={() => setPedido({ lead: l, para: "ganho", tipo: "fechar" })}
-                >
-                  {FUNIL[f].conv}
-                </Button>
+                <div className="flex items-center gap-1">
+                  <Button
+                    size="sm"
+                    onClick={() => setPedido({ lead: l, para: "ganho", tipo: "fechar" })}
+                  >
+                    {FUNIL[f].conv}
+                  </Button>
+                  <AjudaInfo texto={AJUDA_CONV[f]} />
+                </div>
               )}
-            {(l.etapa === "novo" || l.etapa === "em_atendimento") &&
-              FUNIS.filter((o) => o !== f).map((o) => (
-                <Button
-                  key={o}
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => void trocarFunil(l, o)}
-                >
-                  É {TROCA_TXT[o]}? Trocar de funil
-                </Button>
-              ))}
+            {(l.etapa === "novo" || l.etapa === "em_atendimento") && (
+              <div className="flex flex-wrap items-center gap-1">
+                {FUNIS.filter((o) => o !== f).map((o) => (
+                  <Button
+                    key={o}
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => void trocarFunil(l, o)}
+                  >
+                    É {TROCA_TXT[o]}? Trocar de funil
+                  </Button>
+                ))}
+                <AjudaInfo texto={AJUDA.trocar} />
+              </div>
+            )}
           </div>
         )}
       </section>
