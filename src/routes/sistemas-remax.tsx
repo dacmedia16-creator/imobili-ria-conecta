@@ -112,7 +112,7 @@ function SistemasRemaxPage() {
           <div>
             <p className="eyebrow">Plataforma integrada</p>
             <h1 className="htitle">
-              Sistemas Gerar / <span className="sky">REMAX</span> Brasil
+              Sistemas Geral / <span className="sky">REMAX</span> Brasil
               <span className="dot">.</span>
             </h1>
             <p className="sub">Acesso rápido aos sistemas da rede REMAX Brasil</p>
