@@ -38,19 +38,28 @@ function visitaFalso(lote: unknown[], confirmados = 1) {
         pedidos.push(p);
         if (p.acao === "visitas_lote")
           return { status: 200, json: { resultado: "ok", itens: lote } };
+        if (p.acao === "captacoes")
+          return { status: 200, json: { resultado: "ok", recebidas: p.itens.length } };
         return { status: 200, json: { resultado: "ok", confirmados } };
       },
     },
   };
 }
 
-function bancoFalso(gravar: { data?: any; error?: any } = {}) {
+function bancoFalso(
+  gravar: { data?: any; error?: any } = {},
+  lista: { data?: any; error?: any } = { data: [] },
+) {
   const rpcs: any[] = [];
   const logs: any[] = [];
   return {
     rpcs,
     logs,
     rpc: async (nome: string, args: any) => {
+      if (nome === "visita_captacoes_lista") {
+        rpcs.push([nome, args]);
+        return { data: lista.data ?? null, error: lista.error ?? null };
+      }
       rpcs.push([nome, args]);
       return { data: gravar.data ?? null, error: gravar.error ?? null };
     },
@@ -106,21 +115,24 @@ describe("visitas do Visita MAX -> ADM (sync-satelites)", () => {
       },
     });
     const r = await sincronizarVisitasOrg(db, v.amb as any, mapa(), "live");
-    expect(r).toMatchObject({ recebidas: 1, gravadas: 1, confirmadas: 1, erro: null });
-    expect(db.rpcs[0]).toEqual(["visita_visitas_gravar", { _org: ADM, _itens: [item] }]);
+    expect(r).toMatchObject({ recebidas: 1, gravadas: 1, confirmadas: 1, erro: null, captacoes: 0 });
+    expect(db.rpcs[0]).toEqual(["visita_captacoes_lista", { _org: ADM }]);
+    expect(db.rpcs[1]).toEqual(["visita_visitas_gravar", { _org: ADM, _itens: [item] }]);
     expect(v.pedidos.map((p) => [p.acao, p.org_id])).toEqual([
+      ["captacoes", VIS],
       ["visitas_lote", VIS],
       ["visitas_confirmar", VIS],
     ]);
-    expect(v.pedidos[1].itens).toEqual([{ ficha_id: F1, versao: 3 }]);
+    expect(v.pedidos[2].itens).toEqual([{ ficha_id: F1, versao: 3 }]);
   });
 
-  it("dry_run: só conta o que chegou; não grava nem confirma", async () => {
+  it("dry_run: só conta o que chegou; não grava, não confirma e não manda captações", async () => {
     const v = visitaFalso([{ ficha_id: F1, versao: 1 }]);
     const db = bancoFalso();
     const r = await sincronizarVisitasOrg(db, v.amb as any, mapa(), "dry_run");
     expect(r.recebidas).toBe(1);
-    expect(db.rpcs).toEqual([]);
+    expect(r.captacoes).toBeNull();
+    expect(db.rpcs.map((x) => x[0])).toEqual(["visita_captacoes_lista"]);
     expect(v.pedidos.map((p) => p.acao)).toEqual(["visitas_lote"]);
   });
 
@@ -129,7 +141,68 @@ describe("visitas do Visita MAX -> ADM (sync-satelites)", () => {
     const db = bancoFalso({ error: { message: "boom" } });
     const r = await sincronizarVisitasOrg(db, v.amb as any, mapa(), "live");
     expect(r.erro).toContain("gravar: boom");
-    expect(v.pedidos.map((p) => p.acao)).toEqual(["visitas_lote"]);
+    expect(v.pedidos.map((p) => p.acao)).toEqual(["captacoes", "visitas_lote"]);
+  });
+
+  it("captações: manda SÓ os campos permitidos (nunca proprietário, CPF, telefone ou valor)", async () => {
+    const C1 = "33333333-3333-4333-8333-333333333333";
+    const v = visitaFalso([]);
+    const db = bancoFalso(
+      {},
+      {
+        data: [
+          {
+            captacao_id: C1,
+            adm_captor_id: ADM,
+            codigo: "630591004-289",
+            tipo: "Casa",
+            endereco: "Rua A, 10",
+            bairro: "Centro",
+            cidade: "Sorocaba",
+            proprietario: "Fulano",
+            cpf: "123",
+            telefone: "15999990000",
+            valor_imovel: "500000",
+          },
+          { captacao_id: "x", tipo: "Casa" },
+        ],
+      },
+    );
+    const r = await sincronizarVisitasOrg(db, v.amb as any, mapa(), "live");
+    expect(r.captacoes).toBe(1);
+    const env = v.pedidos.find((p) => p.acao === "captacoes");
+    expect(env.org_id).toBe(VIS);
+    expect(env.itens).toEqual([
+      {
+        captacao_id: C1,
+        adm_captor_id: ADM,
+        codigo: "630591004-289",
+        tipo: "Casa",
+        endereco: "Rua A, 10",
+        bairro: "Centro",
+        cidade: "Sorocaba",
+      },
+    ]);
+    expect(JSON.stringify(env)).not.toMatch(/Fulano|15999990000|500000|cpf|proprietario/i);
+  });
+
+  it("captações: lista vazia também é enviada (o Visita limpa e a ficha cai no modo manual)", async () => {
+    const v = visitaFalso([]);
+    const r = await sincronizarVisitasOrg(bancoFalso(), v.amb as any, mapa(), "live");
+    expect(r.captacoes).toBe(0);
+    expect(v.pedidos[0]).toMatchObject({ acao: "captacoes", itens: [] });
+  });
+
+  it("captações: erro na lista não impede as visitas", async () => {
+    const v = visitaFalso([{ ficha_id: F1, versao: 1 }]);
+    const db = bancoFalso(
+      { data: { gravadas: 1, confirmar: [{ ficha_id: F1, versao: 1 }] } },
+      { error: { message: "sem lista" } },
+    );
+    const r = await sincronizarVisitasOrg(db, v.amb as any, mapa(), "live");
+    expect(r.erro_captacoes).toContain("lista: sem lista");
+    expect(r).toMatchObject({ gravadas: 1, confirmadas: 1, erro: null });
+    expect(v.pedidos.map((p) => p.acao)).toEqual(["visitas_lote", "visitas_confirmar"]);
   });
 
   it("Visita fora do ar ou sem segredo: erro no resumo, sem lançar", async () => {

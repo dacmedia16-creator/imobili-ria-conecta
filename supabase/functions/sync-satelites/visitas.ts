@@ -1,7 +1,8 @@
-// Visitas e pesquisas do Visita MAX -> Feedback ao Proprietário (fase 1, t_d3ea95ad).
-// Mesmo canal HMAC do cadastro: pede ao Visita (adm-sync-apply) o lote pendente de cada imobiliária ligada
-// (sync_org_map.visita_visitas), grava no ADM (visita_visitas_gravar: liga pelo código da lista ou por
-// rua + número com UM único anúncio) e confirma ao Visita as versões gravadas. Idempotente nas duas pontas:
+// Visitas e pesquisas do Visita MAX -> Feedback ao Proprietário (fase 1, t_d3ea95ad; só captação, t_a86cb8b7).
+// Mesmo canal HMAC do cadastro: a cada rodada manda ao Visita as captações ATIVAS da imobiliária (lista da
+// Nova Ficha), pede o lote pendente de cada imobiliária ligada (sync_org_map.visita_visitas), grava no ADM
+// (visita_visitas_gravar: liga pela captação escolhida na lista ou por rua + número com UMA única captação
+// ativa; anúncio não liga) e confirma ao Visita as versões gravadas. Idempotente nas duas pontas:
 // se a confirmação falhar, a próxima rodada traz o mesmo lote e o ADM só reconfirma (versão igual não muda).
 import { assinarPedido, modoEfetivo, type Ambiente, type Mapa, type Modo } from "./core.ts";
 
@@ -20,7 +21,47 @@ export type ResumoVisitas = {
   invalidas: number;
   confirmadas: number;
   erro: string | null;
+  /** Captações ativas enviadas ao Visita nesta rodada (null = não enviou). */
+  captacoes?: number | null;
+  erro_captacoes?: string | null;
 };
+
+/** Únicos campos de captação que podem sair para o Visita (nada de proprietário, CPF, telefone ou valores). */
+export const CAMPOS_CAPTACAO = [
+  "captacao_id",
+  "adm_captor_id",
+  "codigo",
+  "tipo",
+  "endereco",
+  "bairro",
+  "cidade",
+] as const;
+
+export function limparCaptacao(bruto: Record<string, unknown>): Record<string, string> | null {
+  const out: Record<string, string> = {};
+  for (const k of CAMPOS_CAPTACAO) {
+    const v = bruto?.[k];
+    if (typeof v === "string" && v.trim()) out[k] = v.trim().slice(0, 200);
+  }
+  return /^[0-9a-f-]{36}$/i.test(out.captacao_id ?? "") ? out : null;
+}
+
+/** Lê as captações ativas da imobiliária (visita_captacoes_lista) e manda ao Visita. Só no modo live. */
+export async function enviarCaptacoes(admin: Admin, amb: Ambiente, mapa: Mapa, modo: Modo) {
+  const { data, error } = await admin.rpc("visita_captacoes_lista", { _org: mapa.adm_org_id });
+  if (error) throw new Error(`lista: ${String(error.message ?? "erro").slice(0, 120)}`);
+  const itens = (Array.isArray(data) ? data : [])
+    .map((c: Record<string, unknown>) => limparCaptacao(c))
+    .filter(Boolean);
+  if (modo !== "live") return null;
+  const r = await pedir(amb, {
+    acao: "captacoes",
+    modo,
+    org_id: mapa.visita_imobiliaria_id,
+    itens,
+  });
+  return Number(r.recebidas ?? itens.length);
+}
 
 /** Imobiliárias que trazem visitas: Visita ligado, com imobiliária no Visita, chave visita_visitas e modo != off. */
 export function mapasComVisitas(mapas: Array<Mapa & { visita_visitas?: boolean }>, geral: Modo) {
@@ -66,6 +107,13 @@ export async function sincronizarVisitasOrg(
     confirmadas: 0,
     erro: null,
   };
+  // t_a86cb8b7: antes das visitas, manda ao Visita a lista de captações ativas (fonte única da Nova Ficha).
+  // Falha aqui não impede as visitas: o Visita segue com a última lista recebida.
+  try {
+    base.captacoes = await enviarCaptacoes(admin, amb, mapa, modo);
+  } catch (err) {
+    base.erro_captacoes = String((err as Error).message ?? err).slice(0, 200);
+  }
   try {
     const lote = await pedir(amb, {
       acao: "visitas_lote",
@@ -123,7 +171,7 @@ export async function processarVisitas(admin: Admin, amb: Ambiente) {
     const r = await sincronizarVisitasOrg(admin, amb, m, modoEfetivo(geral, m.mode));
     resumos.push(r);
     // Só registra quando algo aconteceu (não enche o sync_log a cada 2 minutos).
-    if (r.erro || r.recebidas) {
+    if (r.erro || r.recebidas || r.erro_captacoes) {
       await admin.from("sync_log").insert({
         adm_user_id: null,
         adm_org_id: m.adm_org_id,
