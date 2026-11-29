@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { roomReservationEnabled } from "@/lib/room-reservation-module";
 import { sistemasLigados, type SistemaModulo } from "@/lib/hub-sistemas";
-import { destinoSeguro, linkPasse, SISTEMAS_PORTA } from "@/lib/porta-sistemas";
+import { cartaoEmDestaque, destinoSeguro, linkPasse, SISTEMAS_PORTA } from "@/lib/porta-sistemas";
 
 export const Route = createFileRoute("/_authenticated/meus-sistemas")({
   ssr: false,
@@ -35,13 +35,7 @@ function MeusSistemas() {
     if ("modulo" in s) return ligados?.has(s.modulo as SistemaModulo) === true;
     return Boolean("path" in s && s.path);
   };
-  useEffect(() => {
-    if (!escolhido || !ligados || !disponivel(escolhido)) return;
-    if ("app" in escolhido && escolhido.app) window.location.replace(linkPasse(escolhido.app));
-    else if ("path" in escolhido && escolhido.path) window.location.replace(escolhido.path);
-    // A verificação de módulos é reavaliada ao carregar; o destino é sempre uma constante local.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [destino, ligados, salas]);
+  // t_4d48d7b6 (Denis 29/11): a página para aqui; destino=... só destaca o cartão, sem redirecionar.
 
   return (
     <main className="mx-auto max-w-5xl space-y-6 p-5 sm:p-8">
@@ -76,11 +70,13 @@ function MeusSistemas() {
               </p>
             </>
           );
+          const destaque = cartaoEmDestaque(s.id, destino);
           return ativo && url ? (
             <a
               key={s.id}
               href={url}
-              className="block rounded-2xl border bg-card p-5 shadow-sm transition hover:border-primary hover:shadow-md"
+              aria-current={destaque ? "true" : undefined}
+              className={`block rounded-2xl border bg-card p-5 shadow-sm transition hover:border-primary hover:shadow-md${destaque ? " border-primary ring-2 ring-primary/40" : ""}`}
             >
               {conteudo}
             </a>
