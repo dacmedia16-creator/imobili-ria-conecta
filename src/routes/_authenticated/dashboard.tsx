@@ -96,6 +96,7 @@ import { BentoCard, BentoGrid } from "@/components/magicui/bento-grid";
 import { exclusiveEnabled } from "@/lib/exclusive-captures-db";
 import { podeAcessarPainelEquipe } from "@/lib/painel-equipe-calc";
 import { BannerInicio } from "@/components/dashboard/BannerInicio";
+import { AvisoRemaxOffices } from "@/components/dashboard/AvisoRemaxOffices";
 import { InicioLocacao } from "@/components/dashboard/InicioLocacao";
 import { ehSoLocacao } from "@/lib/papel-locacao";
 import {
@@ -409,6 +410,8 @@ function DashboardCompleto() {
     <div className="space-y-6">
       {/* Banner rotativo da imobiliária (t_75786f5c): some por completo quando não há banner. */}
       <BannerInicio />
+      {/* Sem código RE/MAX: aviso discreto só para o admin (t_7faf9125). */}
+      <AvisoRemaxOffices isAdmin={isAdmin} userId={user?.id ?? null} />
       {/* "Nova venda" saiu daqui: virou o atalho grande logo abaixo (mesma regra de papel). */}
       <PageHeader
         icon={LayoutDashboard}

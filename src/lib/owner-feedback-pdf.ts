@@ -8,6 +8,7 @@ import type { ListingFeedback } from "@/lib/owner-feedback";
 import { nextActions, type ActionSummary } from "@/lib/owner-feedback-actions";
 import { proximoTexto, type OwnerPlan } from "@/lib/feedback-captacao";
 import { paidOwnerLabel, paidPeriodText, type PaidTrafficSummary } from "@/lib/paid-traffic";
+import { fmtMedia, type VisitasResumo } from "@/lib/owner-feedback-visitas";
 
 export interface OwnerPdfInput {
   listing: ListingFeedback;
@@ -35,6 +36,8 @@ export interface OwnerPdfInput {
    * valor investido, que não vai ao proprietário.
    */
   paid?: PaidTrafficSummary | null;
+  /** Visitas presenciais do Visita MAX no período (t_d3ea95ad). Sem visitas a seção não aparece. */
+  visitas?: VisitasResumo | null;
 }
 
 /** Helvetica padrão só cobre WinAnsi: troca o que não couber (emoji, aspas especiais). */
@@ -353,6 +356,43 @@ export async function buildOwnerFeedbackPdf(input: OwnerPdfInput): Promise<Uint8
     if (failed.length)
       note(`Sem atualização nesta semana: ${failed.map((l) => l.label).join(", ")}.`);
     y -= 16;
+  }
+
+  // ---------- visitas presenciais (Visita MAX, t_d3ea95ad) ----------
+  const vis = input.visitas && input.visitas.visitas > 0 ? input.visitas : null;
+  if (vis) {
+    section(
+      "Visitas presenciais",
+      `${vis.visitas} visita${vis.visitas > 1 ? "s" : ""} · ${vis.pesquisas} pesquisa${vis.pesquisas === 1 ? "" : "s"} respondida${vis.pesquisas === 1 ? "" : "s"}`,
+    );
+    if (vis.media != null) {
+      ensure(30);
+      txt(
+        `Nota média dos visitantes: ${fmtMedia(vis.media)} de 5`,
+        M + 2,
+        y - 10,
+        11,
+        bold,
+        BLUE_DARK,
+      );
+      y -= 26;
+      const comNota = vis.medias.filter((m) => m.media != null);
+      for (let k = 0; k < comNota.length; k += 2) {
+        ensure(16);
+        comNota.slice(k, k + 2).forEach((m, j) => {
+          txt(`${m.label}: ${fmtMedia(m.media)}`, M + 2 + j * (W / 2), y - 10, 9.5, font, INK);
+        });
+        y -= 16;
+      }
+      y -= 6;
+    }
+    for (const c of vis.comentarios.slice(0, 6)) {
+      const lines = wrap(`"${c}"`, 9.5, W - 16);
+      ensure(lines.length * 13 + 6);
+      lines.forEach((ln, i) => txt(ln, M + 10, y - 10 - i * 13, 9.5, font, MUTED));
+      y -= lines.length * 13 + 6;
+    }
+    y -= 12;
   }
 
   // ---------- listas de ações (só o que foi feito) ----------

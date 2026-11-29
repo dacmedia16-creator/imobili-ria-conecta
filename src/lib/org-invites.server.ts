@@ -11,8 +11,15 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { OrgScopeError } from "./org-scope";
-import { assertPlatformAdmin, createFirstAdmin, storeLogo, type LogoUpload } from "./platform-organizations.server";
+import {
+  assertPlatformAdmin,
+  createFirstAdmin,
+  storeLogo,
+  type LogoUpload,
+} from "./platform-organizations.server";
 import { slugify, onlyDigits } from "./platform-organizations";
+import { saveCadastroOffices } from "./remax-offices-cadastro";
+import type { FetchLike } from "./remax-site";
 import {
   displayStatus,
   inviteErrorMessage,
@@ -127,13 +134,13 @@ export async function listInvites(
     .limit(100);
   if (error) throw new Error("Não foi possível carregar os convites.");
   // A tabela é nova e ainda não consta do types.ts gerado; o embed organizations(nome) vem como objeto.
-  return ((data ?? []) as unknown as Array<InviteRow & { organizations: { nome: string } | null }>).map(
-    ({ organizations, ...r }) => ({
-      ...r,
-      organizacao: organizations?.nome ?? null,
-      situacao: displayStatus(r, now),
-    }),
-  );
+  return (
+    (data ?? []) as unknown as Array<InviteRow & { organizations: { nome: string } | null }>
+  ).map(({ organizations, ...r }) => ({
+    ...r,
+    organizacao: organizations?.nome ?? null,
+    situacao: displayStatus(r, now),
+  }));
 }
 
 /** Tela de cadastro: confere a reserva e devolve o e-mail convidado (sem mais nenhum dado). */
@@ -153,11 +160,19 @@ export type AcceptResult = {
   organizationName: string;
   email: string;
   logoSaved: boolean;
+  /** Resultado do código RE/MAX (null = não informado). Nunca impede o cadastro. */
+  remaxMessage: string | null;
 };
 
 export async function acceptInvite(
   admin: SupabaseClient,
-  input: { claim: string; form: SelfSignupForm; logo?: LogoUpload | null },
+  input: {
+    claim: string;
+    form: SelfSignupForm;
+    logo?: LogoUpload | null;
+    remaxOffices?: number[] | null;
+    fetchFn?: FetchLike;
+  },
 ): Promise<AcceptResult> {
   const f = input.form;
   let accepted: { invite_id: string; organization_id: string; email: string };
@@ -205,10 +220,7 @@ export async function acceptInvite(
     });
   }
   // Dados pessoais complementares e logo: falha aqui não desfaz a imobiliária (o dono ajusta depois).
-  await admin
-    .from("profiles")
-    .update({ telefone: f.donoTelefone.trim() })
-    .eq("id", userId);
+  await admin.from("profiles").update({ telefone: f.donoTelefone.trim() }).eq("id", userId);
   let logoSaved = false;
   if (input.logo) {
     try {
@@ -218,11 +230,19 @@ export async function acceptInvite(
       logoSaved = false;
     }
   }
+  // Código RE/MAX (t_7faf9125): depois da imobiliária criada; saveCadastroOffices nunca lança.
+  const remax = await saveCadastroOffices(
+    admin as never,
+    input.fetchFn ?? ((url, init) => fetch(url, init)),
+    accepted.organization_id,
+    input.remaxOffices,
+  );
   return {
     organizationId: accepted.organization_id,
     organizationName: f.nome,
     email: accepted.email,
     logoSaved,
+    remaxMessage: remax.message,
   };
 }
 

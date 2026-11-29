@@ -83,7 +83,7 @@ export const firstAdminSchema = z.object({
 });
 export type FirstAdminInput = z.infer<typeof firstAdminSchema>;
 
-export type StepKey = "organizacao" | "dados" | "logo" | "administrador" | "convite";
+export type StepKey = "organizacao" | "dados" | "logo" | "administrador" | "convite" | "remax";
 export type StepStatus = "ok" | "erro" | "pulado";
 export type Step = { key: StepKey; status: StepStatus; message: string };
 
@@ -93,6 +93,7 @@ export const STEP_LABEL: Record<StepKey, string> = {
   logo: "Logo",
   administrador: "Primeiro administrador",
   convite: "Link de convite",
+  remax: "Código do escritório RE/MAX",
 };
 
 /** Resultado de uma sequência de etapas: para na primeira falha, as seguintes ficam "pulado". */

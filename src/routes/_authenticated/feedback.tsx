@@ -46,6 +46,8 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import { VinculosXmlPanel } from "@/components/feedback/VinculosXmlPanel";
 import { TrafegoPagoCard } from "@/components/feedback/TrafegoPagoCard";
+import { VisitasPresenciaisCard } from "@/components/feedback/VisitasPresenciaisCard";
+import { resumirVisitas, type VisitaFeedbackRow } from "@/lib/owner-feedback-visitas";
 import {
   defaultReportPeriod,
   entriesForListing,
@@ -404,6 +406,24 @@ function Review({
   }, [listing.code, paidTick]);
   const acesso = paidTrafficAccess(podeLancar);
   const paid = useMemo(() => summarizePaid(paidEntries, periodo), [paidEntries, periodo]);
+  // Visitas presenciais do Visita MAX no período do relatório (t_d3ea95ad). Sem dados = card some.
+  const [visitaRows, setVisitaRows] = useState<VisitaFeedbackRow[]>([]);
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const { data, error } = await db.rpc("owner_feedback_visitas", {
+        _code: listing.code,
+        _de: periodo.de,
+        _ate: periodo.ate,
+      });
+      // Banco ainda sem a função (antes da migration) ou sem permissão: segue sem visitas, sem aviso.
+      if (alive) setVisitaRows(error ? [] : ((data ?? []) as VisitaFeedbackRow[]));
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [listing.code, periodo.de, periodo.ate]);
+  const visitas = useMemo(() => resumirVisitas(visitaRows), [visitaRows]);
   useEffect(() => {
     if (!recTocada) setRec(diagnosis(listing, paid));
   }, [listing, paid, recTocada]);
@@ -558,6 +578,7 @@ function Review({
         imovel,
         logoPng: logo,
         paid,
+        visitas,
       });
       const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/pdf" }));
       const a = document.createElement("a");
@@ -595,6 +616,7 @@ function Review({
     recommendation: rec,
     planText: ownerPlanData ? ownerPlanText(ownerPlanData) : undefined,
     paid,
+    visitas,
   });
   const portaisConfirmados = listing.lines.some((l) => l.confirmed);
   // Número que pode ir para o proprietário: portal confirmado ou tráfego pago lançado no período.
@@ -701,6 +723,8 @@ function Review({
           )}
         </CardContent>
       </Card>
+
+      {visitas && <VisitasPresenciaisCard resumo={visitas} periodo={periodo} />}
 
       {acesso.lancar && (
         <TrafegoPagoCard

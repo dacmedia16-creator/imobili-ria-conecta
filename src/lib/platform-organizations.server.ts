@@ -12,6 +12,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { OrgScopeError } from "./org-scope";
 import { CONTA_MAX_ORIGIN, isContaMaxLoginUrl } from "./dominios";
+import { saveCadastroOffices } from "./remax-offices-cadastro";
+import type { FetchLike } from "./remax-site";
 import {
   friendlyOrgError,
   LOGO_MAX_BYTES,
@@ -260,6 +262,10 @@ export type CreateOrganizationInput = {
   logo?: LogoUpload | null;
   firstAdmin?: { nome: string; email: string; role: FirstAdminRole } | null;
   redirectTo: string;
+  /** Código(s) do escritório RE/MAX, opcional (t_7faf9125). Falha aqui não desfaz a imobiliária. */
+  remaxOffices?: number[] | null;
+  /** Injetável nos testes; padrão = fetch global (consulta pública remax.com.br). */
+  fetchFn?: FetchLike;
 };
 
 export type CreateOrganizationResult = {
@@ -322,6 +328,17 @@ export async function createOrganizationFlow(
     r.skip("administrador", "Sem administrador informado; cadastre depois.");
     r.skip("convite", "Sem administrador cadastrado.");
   }
+  // Código RE/MAX: roda sempre que a imobiliária existe (independe das etapas acima) e nunca lança.
+  if (orgId && input.remaxOffices?.length) {
+    const rm = await saveCadastroOffices(
+      admin as never,
+      input.fetchFn ?? ((url, init) => fetch(url, init)),
+      orgId,
+      input.remaxOffices,
+    );
+    const tudo = !rm.failed && rm.saved.length === input.remaxOffices.length;
+    r.steps.push({ key: "remax", status: tudo ? "ok" : "pulado", message: rm.message ?? "" });
+  } else if (orgId) r.skip("remax", "Sem código informado; a imobiliária cadastra depois.");
   return { organizationId: orgId, steps: r.steps, inviteLink: link };
 }
 
