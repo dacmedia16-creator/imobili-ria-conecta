@@ -13,6 +13,8 @@ import {
 } from "@/lib/leads";
 import { mensagemErroCrm, type Etapa, type Funil } from "@/lib/crm";
 import type { LeadTarefa, ResumoTarefas } from "@/lib/crm-tarefas";
+import { mapaStatusVendas } from "@/lib/crm-venda-selo";
+import type { SaleStatus } from "@/lib/status";
 
 // Tabelas/RPCs ainda fora de types.ts.
 const db = supabase as unknown as SupabaseClient;
@@ -112,6 +114,18 @@ export async function resumoTarefas(leadIds: string[]): Promise<ResumoTarefas[]>
   const { data, error } = await db.rpc("lead_tarefas_resumo", { _ids: leadIds });
   if (error) falha(error);
   return (data ?? []) as ResumoTarefas[];
+}
+
+/**
+ * Status das vendas vinculadas aos leads do quadro, numa consulta só (t_0a1a69a3). Leitura comum de
+ * `sales`: o RLS atual decide; venda que o usuário não vê simplesmente não volta (selo genérico).
+ */
+export async function statusVendas(saleIds: string[]): Promise<Map<string, SaleStatus>> {
+  const ids = [...new Set(saleIds.filter(Boolean))];
+  if (ids.length === 0) return new Map();
+  const { data, error } = await db.from("sales").select("id,status").in("id", ids);
+  if (error) falha(error);
+  return mapaStatusVendas(data as { id: string; status: string | null }[]);
 }
 
 export async function listarTarefas(leadId: string): Promise<LeadTarefa[]> {

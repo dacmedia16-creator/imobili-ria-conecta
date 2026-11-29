@@ -25,6 +25,9 @@ import {
   type ResumoTarefas,
 } from "@/lib/crm-tarefas";
 import { cn } from "@/lib/utils";
+import { seloVenda } from "@/lib/crm-venda-selo";
+import type { SaleStatus } from "@/lib/status";
+import { SeloVendaLead } from "@/components/crm/SeloVendaLead";
 import type { Lead } from "@/lib/leads";
 import {
   diaMes,
@@ -53,6 +56,8 @@ type CartaoProps = {
   tarefas?: ResumoTarefas;
   /** Foto do responsável (lead_opcoes.avatar_url). */
   fotoDe?: (id: string | null) => string | null | undefined;
+  /** Status das vendas visíveis (sale_id → status). Vem de UMA consulta para o quadro inteiro. */
+  vendas?: Map<string, SaleStatus>;
 };
 
 function classeCartao(lead: Lead, hoje: string, tarefas?: ResumoTarefas) {
@@ -131,7 +136,7 @@ function Cartao({
   );
 }
 
-function ConteudoCartao({ lead, hoje, nomeDe, mostrarDono, tarefas, fotoDe }: CartaoProps) {
+function ConteudoCartao({ lead, hoje, nomeDe, mostrarDono, tarefas, fotoDe, vendas }: CartaoProps) {
   const est = estadoProximo(lead, hoje);
   const alerta = emAlerta(est);
   const prog = progressoCartao(lead, tarefas);
@@ -166,10 +171,15 @@ function ConteudoCartao({ lead, hoje, nomeDe, mostrarDono, tarefas, fotoDe }: Ca
             : ESTADO_TXT.sem}
         </div>
       )}
-      {(lead.sale_id || lead.capture_convertida_id) && (
-        <div className="text-xs text-green-700 dark:text-green-300">
-          {lead.sale_id ? "Venda vinculada" : "Captação vinculada"}
+      {lead.sale_id ? (
+        // Selo da esteira de venda (t_0a1a69a3): status atual; clicar abre a venda.
+        <div className="mt-1 flex min-w-0">
+          <SeloVendaLead selo={seloVenda(lead.sale_id, vendas)!} />
         </div>
+      ) : (
+        lead.capture_convertida_id && (
+          <div className="text-xs text-green-700 dark:text-green-300">Captação vinculada</div>
+        )
       )}
       {/* Barra (t_e2f9a8f3): "x de y" tarefas; sem tarefas, volta para a etapa do funil + "sem tarefas". */}
       <div className="mt-2" data-testid="crm-card-progresso" data-tipo={prog.tipo}>
@@ -282,6 +292,7 @@ export function CrmQuadro({
   onOpen,
   tarefas,
   fotoDe,
+  vendas,
 }: {
   funil: Funil;
   leads: Lead[];
@@ -294,6 +305,8 @@ export function CrmQuadro({
   /** Resumo de tarefas por lead (uma consulta para o quadro inteiro). */
   tarefas?: Map<string, ResumoTarefas>;
   fotoDe?: (id: string | null) => string | null | undefined;
+  /** Status das vendas vinculadas (uma consulta para o quadro inteiro). */
+  vendas?: Map<string, SaleStatus>;
 }) {
   const etapas = FUNIL[funil].etapas;
   const [abaCel, setAbaCel] = useState<Etapa>(etapas[0]);
@@ -383,6 +396,7 @@ export function CrmQuadro({
         mostrarDono={mostrarDono}
         tarefas={tarefas?.get(l.id)}
         fotoDe={fotoDe}
+        vendas={vendas}
         arrastavel={podeArrastar(l)}
         onOpen={() => onOpen(l)}
       />
@@ -566,6 +580,7 @@ export function CrmQuadro({
               mostrarDono={mostrarDono}
               tarefas={tarefas?.get(arrastando.id)}
               fotoDe={fotoDe}
+              vendas={vendas}
             />
           </div>
         ) : null}
