@@ -24,6 +24,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { GoogleAvaliacaoCard } from "@/components/vendas/GoogleAvaliacaoCard";
+import { RemaxOfficesField } from "@/components/agency/RemaxOfficesField";
 import { mensagemErro } from "@/lib/errors";
 
 export const Route = createFileRoute("/_authenticated/admin/dados-imobiliaria")({
@@ -181,6 +182,7 @@ function AgencySettings() {
           <div className="grid gap-4 sm:grid-cols-2">
             {field("razao_social", "Razão social")}
             {field("creci", "CRECI", "Ex.: CRECI: 29.886-J")}
+            <RemaxOfficesField canEdit={canEdit} />
             <div className="sm:col-span-2">
               {field("endereco", "Endereço", "Rua, número, bairro")}
             </div>
