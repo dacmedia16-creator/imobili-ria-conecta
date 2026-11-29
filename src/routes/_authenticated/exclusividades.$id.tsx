@@ -19,6 +19,7 @@ import {
   signedDocuments,
   transitionCapture,
   archiveCapture,
+  reabrirCaptacao,
   setCaptureSignedOn,
   addressConflicts,
   type AddressConflict,
@@ -122,6 +123,8 @@ import { CaptureDossieStep } from "@/components/CaptureDossieStep";
 import { AnuncioPortais } from "@/components/exclusividades/AnuncioPortais";
 import { PlanoChecklist } from "@/components/exclusividades/PlanoChecklist";
 import { encerradaPelaVenda } from "@/lib/captacao-vendida";
+import { podeFinalizar, podeReabrir, rotuloMotivo, seloFinalizada } from "@/lib/captacao-finalizar";
+import { FinalizarCaptacaoDialog } from "@/components/exclusividades/FinalizarCaptacaoDialog";
 import { PropostasCaptacao } from "@/components/proposta-compra/PropostasCaptacao";
 import { passoCompleto, pendenciasPorPasso, type PassoCaptacao } from "@/lib/captacao-pendencias";
 import {
@@ -220,6 +223,7 @@ import {
   FileCheck2,
   ArrowRightLeft,
   Check,
+  CircleCheckBig,
   Handshake,
   Pencil,
   Printer,
@@ -383,6 +387,14 @@ function ExclusiveDetail() {
       manager,
     });
   const corrigindoAtivo = corrigindo && podeCorrigir;
+  // Finalizar com motivo / reabrir (t_bea96dd2): dono ou quem gere a captação; o banco confere de novo.
+  const [finalizando, setFinalizando] = useState(false);
+  // Quem abre o dossiê com papel de gestão já passou por exclusive_can_view (admin ou líder do captador),
+  // então o papel basta aqui — mesma conta de exclusive_is_manager.
+  const podeFin =
+    !!capture && podeFinalizar(capture, user?.id, manager, encerradaPelaVenda(vendaInfo.venda));
+  const podeReab = !!capture && podeReabrir(capture, user?.id, manager);
+  const finalizada = !!capture?.finalizada_at;
   // Transferir para outro corretor (t_997545e5): só dono/gestor; o banco confere de novo.
   const [transferindo, setTransferindo] = useState(false);
   const [podeTransf, setPodeTransf] = useState(false);
@@ -1057,6 +1069,14 @@ function ExclusiveDetail() {
       setBusy(false);
     }
   };
+  const reabrir = () => {
+    if (!window.confirm("Reabrir esta captação? Ela volta para a lista e volta a gerar cobranças."))
+      return;
+    return run(async () => {
+      await reabrirCaptacao(id);
+      toast.success("Captação reaberta");
+    });
+  };
   const withDoc = async (doc: CaptureDocument, fn: (url: string) => void | Promise<void>) => {
     try {
       await fn(await signedDocument(doc));
@@ -1573,6 +1593,24 @@ function ExclusiveDetail() {
             captação registra; o banco repete a checagem (exclusive_reuniao_registrar). */}
         <ReuniaoProprietario capture={capture} podeRegistrar={!corrigindoAtivo} />
         {vendaInfo.venda && <VendaDaCaptacaoAviso venda={vendaInfo.venda} />}
+        {finalizada && (
+          <p
+            role="status"
+            data-testid="captacao-finalizada"
+            className="mt-2 rounded-md border border-slate-300 bg-slate-100 px-3 py-2 text-sm text-slate-900"
+          >
+            <strong>
+              {seloFinalizada(capture.finalizada_motivo, capture.finalizada_descricao)}
+            </strong>
+            <br />
+            Motivo: {rotuloMotivo(capture.finalizada_motivo)}
+            {capture.finalizada_descricao ? ` — ${capture.finalizada_descricao}` : ""}
+            {capture.finalizada_at
+              ? ` · em ${new Date(capture.finalizada_at).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}`
+              : ""}
+            . Não gera mais cobranças; reabra para voltar a cobrar.
+          </p>
+        )}
         <div className="mt-3 flex flex-wrap gap-2">
           {podeTransf && !corrigindoAtivo && (
             <Button
@@ -1612,6 +1650,17 @@ function ExclusiveDetail() {
                 <Handshake className="mr-1 h-4 w-4" /> Virou venda
               </Button>
             )}
+          {podeFin && !corrigindoAtivo && (
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid="finalizar-captacao"
+              disabled={busy}
+              onClick={() => setFinalizando(true)}
+            >
+              <CircleCheckBig className="mr-1 h-4 w-4" /> Finalizar captação
+            </Button>
+          )}
           {canBuildCompletePdf(capture, docs, !!currentSigned) && (
             <Button size="sm" disabled={busy} onClick={downloadComplete}>
               <Download className="mr-1 h-4 w-4" /> Baixar PDF completo (contrato assinado +
@@ -1628,6 +1677,18 @@ function ExclusiveDetail() {
             >
               <Trash2 className="mr-1 h-4 w-4" /> Excluir rascunho
             </Button>
+          ) : finalizada ? (
+            podeReab && (
+              <Button
+                variant="outline"
+                size="sm"
+                data-testid="reabrir-captacao"
+                disabled={busy}
+                onClick={reabrir}
+              >
+                <ArchiveRestore className="mr-1 h-4 w-4" /> Reabrir captação
+              </Button>
+            )
           ) : archived ? (
             <Button
               variant="outline"
@@ -1725,7 +1786,7 @@ function ExclusiveDetail() {
               Motivo: {devolucao.motivo}
             </div>
           )}
-          {archived && (
+          {archived && !finalizada && (
             <p className="text-sm">
               Captação arquivada: fora da lista principal e sem edição. Desarquive para voltar a
               usar.
@@ -2794,6 +2855,16 @@ function ExclusiveDetail() {
           Próximo <ArrowRight className="ml-1 h-4 w-4" />
         </Button>
       </div>
+      {podeFin && (
+        <FinalizarCaptacaoDialog
+          captureId={capture.id}
+          open={finalizando}
+          onOpenChange={setFinalizando}
+          onDone={() => {
+            void reload().catch(() => undefined);
+          }}
+        />
+      )}
       {podeTransf && (
         <TransferirCaptacaoDialog
           open={transferindo}

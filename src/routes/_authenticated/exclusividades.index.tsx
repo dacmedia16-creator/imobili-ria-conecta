@@ -57,6 +57,7 @@ import {
   type PainelCardKey,
 } from "@/lib/captacoes-painel";
 import { fetchLedMemberIds } from "@/lib/team";
+import { abaDaCaptacao, seloFinalizada, type AbaCaptacoes } from "@/lib/captacao-finalizar";
 import { CaptacaoStepper } from "@/components/exclusividades/CaptacaoStepper";
 import { useRecarregarAoFocar } from "@/lib/use-recarregar-ao-focar";
 import { Button } from "@/components/ui/button";
@@ -67,6 +68,7 @@ import {
   ArrowRight,
   CalendarClock,
   Camera,
+  CircleCheckBig,
   FileSignature,
   House,
   MapPinned,
@@ -98,7 +100,10 @@ function ExclusiveList() {
   const [loading, setLoading] = useState(true);
   const [units, setUnits] = useState<ExclusiveUnit[]>([]);
   const [creating, setCreating] = useState<string | null>(null);
-  const [showArchived, setShowArchived] = useState(false);
+  // Ativas, arquivadas ou finalizadas (t_bea96dd2): a finalizada também tem archived_at, mas fica na aba dela.
+  const [aba, setAba] = useState<AbaCaptacoes>("ativas");
+  const showArchived = aba !== "ativas";
+  const setShowArchived = (v: boolean) => setAba(v ? "arquivadas" : "ativas");
   const [onlyExpiring, setOnlyExpiring] = useState(false);
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   // Cartão do painel de contadores selecionado (filtra a lista; clicar de novo limpa).
@@ -130,7 +135,8 @@ function ExclusiveList() {
   const today = hojeSaoPaulo();
   const contagem = contarPainel(captures, today);
   const contagemEtapas = contarEtapas(captures, ctxVez);
-  const archivedCount = captures.filter((c) => c.archived_at).length;
+  const archivedCount = captures.filter((c) => abaDaCaptacao(c) === "arquivadas").length;
+  const finalizadasCount = captures.filter((c) => abaDaCaptacao(c) === "finalizadas").length;
   // "Vencendo": exclusividade assinada que vence em até 30 dias ou já venceu (renovar).
   const expiring = (c: Capture) => {
     const v = captureValidity(c, today);
@@ -138,7 +144,7 @@ function ExclusiveList() {
   };
   const expiringCount = captures.filter((c) => !c.archived_at && expiring(c)).length;
   const visible = captures
-    .filter((c) => !!c.archived_at === showArchived)
+    .filter((c) => abaDaCaptacao(c) === aba)
     .filter((c) => showArchived || !onlyExpiring || expiring(c))
     .filter((c) => matchFilters(c, filters, today, units))
     .filter((c) => showArchived || !card || noCard(c, card, today))
@@ -150,7 +156,7 @@ function ExclusiveList() {
     );
   // Paginação (t_7bd432c2): só a lista é fatiada; KPIs, chips e "Vencendo (N)" seguem contando o total.
   const [pagina, setPagina] = useState(1);
-  const chaveFiltro = JSON.stringify([showArchived, onlyExpiring, filters, card, etapa]);
+  const chaveFiltro = JSON.stringify([aba, onlyExpiring, filters, card, etapa]);
   useEffect(() => setPagina(1), [chaveFiltro]);
   const pag = paginar(visible, pagina, POR_PAGINA_CAPTACAO);
   const topoLista = useRef<HTMLDivElement>(null);
@@ -316,7 +322,13 @@ function ExclusiveList() {
       )}
       <Card ref={topoLista} className="scroll-mt-4">
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0">
-          <CardTitle>{showArchived ? "Captações arquivadas" : "Captações acessíveis"}</CardTitle>
+          <CardTitle>
+            {aba === "finalizadas"
+              ? "Captações finalizadas"
+              : aba === "arquivadas"
+                ? "Captações arquivadas"
+                : "Captações acessíveis"}
+          </CardTitle>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" asChild>
               <Link to="/exclusividades/painel">
@@ -338,9 +350,22 @@ function ExclusiveList() {
                 <UserRoundCog className="mr-1 h-4 w-4" /> Transferir captações
               </Button>
             )}
-            <Button variant="outline" size="sm" onClick={() => setShowArchived((v) => !v)}>
+            <Button
+              variant={aba === "finalizadas" ? "default" : "outline"}
+              size="sm"
+              data-testid="aba-finalizadas"
+              onClick={() => setAba(aba === "finalizadas" ? "ativas" : "finalizadas")}
+            >
+              <CircleCheckBig className="mr-1 h-4 w-4" />
+              {aba === "finalizadas" ? "Voltar para ativas" : `Finalizadas (${finalizadasCount})`}
+            </Button>
+            <Button
+              variant={aba === "arquivadas" ? "default" : "outline"}
+              size="sm"
+              onClick={() => setShowArchived(aba !== "arquivadas")}
+            >
               <Archive className="mr-1 h-4 w-4" />
-              {showArchived ? "Voltar para ativas" : `Arquivadas (${archivedCount})`}
+              {aba === "arquivadas" ? "Voltar para ativas" : `Arquivadas (${archivedCount})`}
             </Button>
           </div>
         </CardHeader>
@@ -395,7 +420,7 @@ function ExclusiveList() {
             </div>
           )}
           <CapturesFilters
-            captures={captures.filter((c) => !!c.archived_at === showArchived)}
+            captures={captures.filter((c) => abaDaCaptacao(c) === aba)}
             value={filters}
             onChange={setFilters}
             showSearch
@@ -416,15 +441,17 @@ function ExclusiveList() {
             </div>
           ) : visible.length === 0 ? (
             <EmptyState icon={House} className="md:col-span-2">
-              {showArchived
-                ? "Nenhuma captação arquivada."
-                : onlyExpiring
-                  ? "Nenhuma exclusividade vencendo nos próximos 30 dias."
-                  : etapa === "minha_vez"
-                    ? "Nada aguardando sua ação agora."
-                    : filtersActive(filters) || etapa !== "todas"
-                      ? "Nenhuma captação com esses filtros."
-                      : "Nenhuma captação disponível."}
+              {aba === "finalizadas"
+                ? "Nenhuma captação finalizada."
+                : showArchived
+                  ? "Nenhuma captação arquivada."
+                  : onlyExpiring
+                    ? "Nenhuma exclusividade vencendo nos próximos 30 dias."
+                    : etapa === "minha_vez"
+                      ? "Nada aguardando sua ação agora."
+                      : filtersActive(filters) || etapa !== "todas"
+                        ? "Nenhuma captação com esses filtros."
+                        : "Nenhuma captação disponível."}
             </EmptyState>
           ) : (
             pag.itens.map((c) => {
@@ -520,6 +547,14 @@ function ExclusiveList() {
                           className={`rounded-full px-2 py-0.5 font-medium ${VALIDITY_STYLE[validity.level]}`}
                         >
                           {validityText(validity)}
+                        </span>
+                      )}
+                      {c.finalizada_at && (
+                        <span
+                          className="rounded-full bg-slate-200 px-2 py-0.5 font-medium text-slate-800"
+                          data-testid="selo-finalizada"
+                        >
+                          {seloFinalizada(c.finalizada_motivo, c.finalizada_descricao)}
                         </span>
                       )}
                       {(() => {
