@@ -32,6 +32,16 @@ describe("visitas só pela captação (migration 20270113120000)", () => {
     expect(migration).toContain("v_hist := v_cap IS NULL AND v_old_code IS NOT NULL;");
   });
 
+  it("antiga removida/cancelada no Visita sai do Feedback (capture_id zerado) e fica só no histórico", () => {
+    const gravar = migration.slice(migration.indexOf("FUNCTION public.visita_visitas_gravar"));
+    const ini = gravar.indexOf("IF v_old_code IS NOT NULL AND (v_remover OR v_data IS NULL) THEN");
+    expect(ini).toBeGreaterThan(-1);
+    const ramo = gravar.slice(ini, gravar.indexOf("CONTINUE;", ini));
+    expect(ramo).toMatch(/SET versao = v_ver, capture_id = NULL\b/);
+    // nada é apagado e o código antigo fica
+    expect(ramo).not.toMatch(/DELETE|code\s*=\s*NULL/);
+  });
+
   it("visita já ligada não some quando a captação é finalizada depois; endereço editado religa", () => {
     expect(migration).toContain("AND (public.visita_captacao_ativa(c) OR c.id = v_old_cap)");
     expect(migration).toContain(

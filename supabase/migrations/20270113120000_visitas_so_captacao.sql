@@ -147,7 +147,8 @@ BEGIN
     -- Visita antiga (com código de anúncio): NUNCA é apagada aqui (exclusão só com aprovação de Denis).
     -- Removida/desfeita no Visita: só avança a versão e fica como histórico.
     IF v_old_code IS NOT NULL AND (v_remover OR v_data IS NULL) THEN
-      UPDATE public.visita_visitas t SET versao = v_ver WHERE t.organization_id = _org AND t.visita_ficha_id = v_ficha
+      -- Removida/cancelada no Visita: não apaga (histórico), mas tira do Feedback do proprietário.
+      UPDATE public.visita_visitas t SET versao = v_ver, capture_id = NULL WHERE t.organization_id = _org AND t.visita_ficha_id = v_ficha
          AND t.versao < v_ver;
       hist := hist + 1; conf := conf || jsonb_build_object('ficha_id', v_ficha, 'versao', v_ver); CONTINUE;
     END IF;
