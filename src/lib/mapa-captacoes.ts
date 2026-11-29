@@ -19,7 +19,7 @@ import {
 } from "@/lib/exclusive-captures";
 import { nomeExibicao } from "@/lib/vendas-por-regiao";
 import type { MapPin, PinLink } from "@/components/mapa/PinsMap";
-import { precoTexto, whatsappLink } from "@/lib/mapa-captacoes-filtros";
+import { codigoExibicao, precoTexto, whatsappLink } from "@/lib/mapa-captacoes-filtros";
 import { diasEntre, haQuantosDias } from "@/lib/captacao-venda";
 
 export type CaptacaoMapaRow = {
@@ -53,6 +53,8 @@ export type CaptacaoMapaRow = {
   negociacao?: boolean | null;
   negociacao_desde?: string | null;
   pode_virar_venda?: boolean | null;
+  /** Código do anúncio RE/MAX (20270110120000). Ausente/vazio: usa o nº interno (codigoExibicao). */
+  codigo_remax?: string | null;
 };
 
 /** Pino laranja da captação em negociação (maquete t_44bf526e). Vendida já sai do mapa no banco. */
@@ -119,7 +121,7 @@ export function linhasCaptacao(r: CaptacaoMapaRow, hoje: string): MapPin["lines"
     .filter(Boolean)
     .join(" · ");
   const linhas: MapPin["lines"] = [
-    { text: `Captação ${r.codigo} · ${r.tipo_imovel || "Imóvel"}`, bold: true },
+    { text: `Captação ${codigoExibicao(r)} · ${r.tipo_imovel || "Imóvel"}`, bold: true },
   ];
   if (r.negociacao) linhas.push({ text: textoNegociacao(r, hoje), bold: true });
   if (r.valor_imovel !== undefined) linhas.push({ text: precoTexto(r.valor_imovel), bold: true });
@@ -148,7 +150,7 @@ export function botaoWhatsappCaptador(tel: string | null | undefined, codigo?: s
 
 /** Botões de contato do corretor captador: WhatsApp (sempre; desabilitado sem telefone) e e-mail. */
 export function linksCaptador(r: CaptacaoMapaRow): PinLink[] {
-  const out: PinLink[] = [botaoWhatsappCaptador(r.captador_telefone, r.codigo)];
+  const out: PinLink[] = [botaoWhatsappCaptador(r.captador_telefone, codigoExibicao(r))];
   if (r.captador_email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(r.captador_email))
     out.push({ text: "E-mail", href: `mailto:${r.captador_email}` });
   return out;
