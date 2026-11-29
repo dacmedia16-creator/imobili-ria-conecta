@@ -10,6 +10,7 @@ import {
   paidPeriodText,
   type PaidTrafficSummary,
 } from "@/lib/paid-traffic";
+import { visitasTexto, type VisitasResumo } from "@/lib/owner-feedback-visitas";
 
 export type PortalKey = "zap" | "imovelweb" | "cliqueimudei" | "chavesnamao";
 export type WindowKind = "cumulative" | "last30" | "unknown";
@@ -282,6 +283,8 @@ export function ownerMessage(opts: {
   planText?: string;
   /** Tráfego pago lançado no período do relatório (sem valor investido, por construção). */
   paid?: PaidTrafficSummary | null;
+  /** Visitas presenciais do Visita MAX no período (t_d3ea95ad). Sem visitas = mensagem igual à de antes. */
+  visitas?: VisitasResumo | null;
 }): string {
   const { listing, paid } = opts;
   const ok = listing.lines.filter((x) => x.confirmed);
@@ -311,6 +314,7 @@ export function ownerMessage(opts: {
       : `Segue o acompanhamento do seu imóvel (código ${listing.code}) nos portais:`,
     linhas.join("\n"),
     outros.length ? `Ele também está anunciado em: ${outros.join(", ")}.` : "",
+    visitasTexto(opts.visitas ?? null),
     (opts.planText ?? "").trim(),
     opts.recommendation.trim(),
     `Qualquer dúvida, estou à disposição.${assinatura}`,
