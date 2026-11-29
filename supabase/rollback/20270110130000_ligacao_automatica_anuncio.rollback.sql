@@ -1,4 +1,4 @@
--- Reversão da 20270110120000_ligacao_automatica_anuncio (t_e697af31).
+-- Reversão da 20270110130000_ligacao_automatica_anuncio (t_e697af31).
 --
 -- Emergência (só parar de ligar, sem mexer em nada mais) — basta isto:
 --   ALTER TABLE public.remax_site_runs DISABLE TRIGGER zz_remax_site_runs_auto_ligar;

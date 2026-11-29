@@ -1,4 +1,4 @@
--- Suíte da ligação automática captação <-> anúncio (migration 20270110120000, t_e697af31). Roda DENTRO de
+-- Suíte da ligação automática captação <-> anúncio (migration 20270110130000, t_e697af31). Roda DENTRO de
 -- transação revertida (run-ligacao-automatica-anuncio.sh). Homologação: A = Única (00000000-…-0001).
 -- Perfis: captador (UE Corretor), corretor de outra equipe (QA A Corretor Dois). Dados fictícios (IDs 630699xxx,
 -- endereços inventados).

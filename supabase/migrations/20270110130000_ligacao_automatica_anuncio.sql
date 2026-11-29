@@ -23,7 +23,7 @@
 -- remax_valor: valor ilegível (ex.: '9.999,999,99' / '1499.000.00') passa a dar NULL em vez de erro. Texto como
 --   '450 mil' continua virando 450 (como antes) e cai fora do ±10%. Os dados das captações NÃO são alterados.
 -- Sem DML em dados existentes (só colunas novas com padrão 'manual').
--- Rollback: supabase/rollback/20270110120000_ligacao_automatica_anuncio.rollback.sql
+-- Rollback: supabase/rollback/20270110130000_ligacao_automatica_anuncio.rollback.sql
 BEGIN;
 
 -- 1) remax_valor tolerante (mesmos formatos aceitos de antes; o que não der para ler vira NULL) ---------------

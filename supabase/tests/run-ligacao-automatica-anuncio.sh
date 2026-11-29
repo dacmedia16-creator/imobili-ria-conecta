@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Ligação automática captação <-> anúncio (migration 20270110120000) numa ÚNICA transação revertida
+# Ligação automática captação <-> anúncio (migration 20270110130000) numa ÚNICA transação revertida
 # (homologação ou clone, nunca produção): fingerprint A -> up -> suíte -> rollback -> fingerprint == A -> ROLLBACK.
 # Uso: PGCONN="<conninfo da homologação>" bash supabase/tests/run-ligacao-automatica-anuncio.sh
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 PGCONN="${PGCONN:?defina PGCONN (homologação ou clone, nunca produção)}"
-V=20270110120000_ligacao_automatica_anuncio
+V=20270110130000_ligacao_automatica_anuncio
 strip() { grep -v -E '^(BEGIN|COMMIT|ROLLBACK);\s*$' "$1"; }
 FP="SELECT 'FP=' || md5(coalesce((SELECT string_agg(x, ',' ORDER BY x) FROM (
   SELECT 'fn:'||p.oid::regprocedure::text||':'||p.prosecdef::text||':'||coalesce(p.proacl::text,'')||':'||md5(p.prosrc) x

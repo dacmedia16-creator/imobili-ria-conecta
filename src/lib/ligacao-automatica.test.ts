@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { mostraAvisoLigacaoAutomatica, type ListingContext } from "./feedback-captacao";
 
-// Ligação automática captação <-> anúncio (t_e697af31, migration 20270110120000).
+// Ligação automática captação <-> anúncio (t_e697af31, migration 20270110130000).
 type Link = NonNullable<ListingContext["link"]>;
 const link = (o: Partial<Link>): Link => ({
   id: "l1",
@@ -41,7 +41,7 @@ describe("aviso da ligação automática ao captador", () => {
 describe("migration da ligação automática", () => {
   const sql = readFileSync(
     new URL(
-      "../../supabase/migrations/20270110120000_ligacao_automatica_anuncio.sql",
+      "../../supabase/migrations/20270110130000_ligacao_automatica_anuncio.sql",
       import.meta.url,
     ),
     "utf8",

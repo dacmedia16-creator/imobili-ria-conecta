@@ -1,7 +1,7 @@
 -- Escritórios RE/MAX das imobiliárias que estavam sem configuração (Denis 29/11: "todas imobiliarias tem q
 -- estar igual", tópico 6238, t_e697af31). Só DADOS em remax_site_offices: a coleta diária do site (sem custo)
 -- passa a buscar os anúncios públicos desses escritórios, e com isso a sugestão "É este" e a ligação automática
--- (migration 20270110120000) passam a valer para elas como já valem para a Única Escolha.
+-- (migration 20270110130000) passam a valer para elas como já valem para a Única Escolha.
 --
 -- Como o código foi confirmado (29/11, site público remax.com.br, índice agent-search, filtro AgentId):
 --   REMAX CAPACITÁ  -> 63055: 11 dos 12 IDs RE/MAX dos corretores cadastrados estão nesse escritório (1 não aparece).
@@ -11,7 +11,7 @@
 -- Pendentes (sem corretor com ID RE/MAX cadastrado, não dá para confirmar): Rede Mais, Eleita, Pro Work, Volute.
 --
 -- Idempotente; se o escritório já estiver em outra imobiliária, não faz nada (ON CONFLICT DO NOTHING).
--- Rollback: supabase/rollback/20270110120100_remax_escritorios_capacita_village_meet.rollback.sql
+-- Rollback: supabase/rollback/20270110130100_remax_escritorios_capacita_village_meet.rollback.sql
 BEGIN;
 
 INSERT INTO public.remax_site_offices (organization_id, office_id)

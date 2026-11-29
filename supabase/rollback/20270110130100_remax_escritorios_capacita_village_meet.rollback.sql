@@ -1,5 +1,5 @@
--- Reversão da 20270110120100: tira os 3 escritórios e o que a coleta guardou deles nessas imobiliárias.
--- Se a 20270110120000 já estiver no ar, reverta-a antes (apaga os vínculos com origem automática).
+-- Reversão da 20270110130100: tira os 3 escritórios e o que a coleta guardou deles nessas imobiliárias.
+-- Se a 20270110130000 já estiver no ar, reverta-a antes (apaga os vínculos com origem automática).
 BEGIN;
 
 CREATE TEMP TABLE _cfg ON COMMIT DROP AS

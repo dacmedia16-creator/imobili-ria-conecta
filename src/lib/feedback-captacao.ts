@@ -73,7 +73,7 @@ export interface ListingContext {
     decided_at: string | null;
     linked_by_nome: string | null;
     decided_by_nome: string | null;
-    /** "automatica" = ligado sozinho pela regra quase certa (migration 20270110120000); ausente = manual. */
+    /** "automatica" = ligado sozinho pela regra quase certa (migration 20270110130000); ausente = manual. */
     origem?: "manual" | "automatica";
     seen: ListingSeen | null;
   } | null;
