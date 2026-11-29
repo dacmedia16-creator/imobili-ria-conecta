@@ -7,6 +7,7 @@ import {
   clubeDe,
   faltaParaProximo,
   intervaloPeriodo,
+  minhaLinha,
   normalizarRankingClubes,
   pertoDeSubir,
   porteDoTime,
@@ -127,6 +128,43 @@ describe("Ranking e Clubes — períodos, porte e filtro", () => {
       ["a", 1, 1],
       ["c", 2, 3],
     ]);
+  });
+});
+
+describe("Ranking e Clubes — minha linha (t_365fb557)", () => {
+  const lista = [
+    corretor({ user_id: "a", tamanho_time: 12 }),
+    corretor({ user_id: "b", tamanho_time: 4, eu: true }),
+    corretor({ user_id: "c", tamanho_time: 15 }),
+  ];
+
+  it("acha a linha do usuário com a posição geral", () => {
+    const { linhas } = aplicarFiltro(lista, null);
+    const r = minhaLinha(lista, linhas);
+    expect(r.status).toBe("achou");
+    expect(r.linha?.user_id).toBe("b");
+    expect(r.linha?.posicao).toBe(2);
+  });
+
+  it("acha a linha no filtro de porte com a posição do filtro", () => {
+    const { linhas } = aplicarFiltro(lista, (x) => porteDoTime(x.tamanho_time) === "pequeno");
+    const r = minhaLinha(lista, linhas);
+    expect(r.status).toBe("achou");
+    expect([r.linha?.posicaoFiltro, r.linha?.posicao]).toEqual([1, 2]);
+  });
+
+  it("não acha: usuário fora do porte escolhido", () => {
+    const { linhas } = aplicarFiltro(lista, (x) => porteDoTime(x.tamanho_time) === "grande");
+    expect(minhaLinha(lista, linhas)).toEqual({ status: "fora_do_filtro", linha: null });
+  });
+
+  it("não acha: usuário não está no ranking (admin ou sem venda)", () => {
+    const outros = lista.map((c) => ({ ...c, eu: false }));
+    expect(minhaLinha(outros, aplicarFiltro(outros, null).linhas)).toEqual({
+      status: "sem_ranking",
+      linha: null,
+    });
+    expect(minhaLinha([], [])).toEqual({ status: "sem_ranking", linha: null });
   });
 });
 

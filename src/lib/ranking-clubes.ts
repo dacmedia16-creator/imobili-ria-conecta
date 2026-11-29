@@ -215,6 +215,22 @@ export function aplicarFiltro<T>(
   return { linhas: f.map((x, i) => ({ ...x, posicaoFiltro: i + 1 })), total: lista.length };
 }
 
+/**
+ * Linha do próprio usuário no ranking já filtrado (t_365fb557). Em Minha carreira a lista vem recolhida
+ * e só esta linha fica aberta. "fora_do_filtro" = está no ranking, mas não no porte escolhido;
+ * "sem_ranking" = não aparece (admin, sem venda no período etc.).
+ */
+export function minhaLinha<T extends { eu: boolean }>(
+  todos: T[],
+  filtradas: ComPosicao<T>[],
+):
+  | { status: "achou"; linha: ComPosicao<T> }
+  | { status: "fora_do_filtro" | "sem_ranking"; linha: null } {
+  const linha = filtradas.find((c) => c.eu);
+  if (linha) return { status: "achou", linha };
+  return { status: todos.some((c) => c.eu) ? "fora_do_filtro" : "sem_ranking", linha: null };
+}
+
 export function resumoEmpresa(corretores: CorretorRanking[], faixas: FaixaClube[]) {
   const total = corretores.reduce((s, c) => s + (c.comissao_ano ?? 0), 0);
   const comClube = corretores.filter((c) => clubeDe(c.comissao_ano, faixas)).length;

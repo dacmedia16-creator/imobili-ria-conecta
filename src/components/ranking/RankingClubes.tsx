@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { Medal, Target, TrendingUp, Users } from "lucide-react";
+import { ChevronDown, ChevronUp, Medal, Target, TrendingUp, Users } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { errorMessage } from "@/lib/errors";
 import { brl } from "@/lib/exclusive-captures-dashboard";
@@ -13,6 +13,7 @@ import {
   faltaParaProximo,
   fmtTransacoes,
   intervaloPeriodo,
+  minhaLinha,
   normalizarRankingClubes,
   porteDoTime,
   previsaoAno,
@@ -21,6 +22,8 @@ import {
   resumoEmpresa,
   rotuloIntervalo,
   rotuloPorte,
+  type ComPosicao,
+  type CorretorRanking,
   type FaixaClube,
   type PeriodoRanking,
   type Porte,
@@ -200,7 +203,13 @@ export function RankingClubesPainel({
               <ListSkeleton />
             )
           ) : aba === "corretores" ? (
-            <TabelaCorretores dados={per.data} faixas={faixas} anoMap={anoMap} porte={porte} />
+            <TabelaCorretores
+              dados={per.data}
+              faixas={faixas}
+              anoMap={anoMap}
+              porte={porte}
+              recolhivel={modo === "corretor"}
+            />
           ) : (
             <TabelaTimes dados={per.data} faixas={faixas} anoMap={anoTimes} porte={porte} />
           )}
@@ -353,20 +362,26 @@ function TabelaCorretores({
   faixas,
   anoMap,
   porte,
+  recolhivel = false,
 }: {
   dados: RankingClubes;
   faixas: FaixaClube[];
   anoMap: Map<string, number | null>;
   porte: Porte | "todos";
+  /** Minha carreira (t_365fb557): lista começa recolhida e só a linha do usuário fica aberta. */
+  recolhivel?: boolean;
 }) {
+  const [aberto, setAberto] = useState(false);
   const { linhas, total } = aplicarFiltro(
     dados.corretores,
     porte === "todos" ? null : (c) => porteDoTime(c.tamanho_time) === porte,
   );
   if (dados.corretores.length === 0)
     return <EmptyState icon={Medal}>Ninguém tem venda assinada neste período.</EmptyState>;
-  if (linhas.length === 0)
+  if (linhas.length === 0 && !recolhivel)
     return <EmptyState icon={Users}>Nenhum corretor nesse porte de time.</EmptyState>;
+  const minha = recolhivel ? minhaLinha(dados.corretores, linhas) : null;
+  const mostrarLista = !recolhivel || aberto;
   return (
     <div data-testid="tabela-corretores">
       <p className="mb-2 text-xs text-muted-foreground">
@@ -375,6 +390,65 @@ function TabelaCorretores({
           : `${linhas.length} no filtro · ${total} no geral`}
         {!dados.valores_visiveis ? " · nesta imobiliária você vê só a sua comissão" : ""}
       </p>
+      {minha ? (
+        <div className="mb-3" data-testid="minha-linha">
+          {minha.linha ? (
+            <CartaoCorretor c={minha.linha} anoMap={anoMap} faixas={faixas} destaque />
+          ) : (
+            <p
+              className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground"
+              data-testid="minha-linha-aviso"
+            >
+              {minha.status === "fora_do_filtro"
+                ? "Você não está nesse porte de time. Escolha “Todos” para ver sua posição."
+                : "Você ainda não aparece no ranking deste período (sem venda assinada como corretor)."}
+            </p>
+          )}
+        </div>
+      ) : null}
+      {recolhivel ? (
+        <button
+          type="button"
+          aria-expanded={aberto}
+          aria-controls="ranking-lista-completa"
+          onClick={() => setAberto((x) => !x)}
+          data-testid="alternar-ranking"
+          className="mb-2 flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg border bg-background px-3 text-sm font-medium text-primary hover:bg-muted/50"
+        >
+          {aberto ? (
+            <>
+              <ChevronUp className="h-4 w-4" aria-hidden /> Recolher ranking
+            </>
+          ) : (
+            <>
+              <ChevronDown className="h-4 w-4" aria-hidden /> Ver ranking completo ({linhas.length}{" "}
+              {linhas.length === 1 ? "corretor" : "corretores"})
+            </>
+          )}
+        </button>
+      ) : null}
+      {!mostrarLista ? null : linhas.length === 0 ? (
+        <EmptyState icon={Users}>Nenhum corretor nesse porte de time.</EmptyState>
+      ) : (
+        <ListaCorretores linhas={linhas} faixas={faixas} anoMap={anoMap} />
+      )}
+    </div>
+  );
+}
+
+type LinhaCorretor = ComPosicao<CorretorRanking>;
+
+function ListaCorretores({
+  linhas,
+  faixas,
+  anoMap,
+}: {
+  linhas: LinhaCorretor[];
+  faixas: FaixaClube[];
+  anoMap: Map<string, number | null>;
+}) {
+  return (
+    <div id="ranking-lista-completa">
       <div className="hidden md:block">
         <table className="w-full text-sm">
           <thead>
@@ -431,44 +505,70 @@ function TabelaCorretores({
         </table>
       </div>
       <ul className="space-y-2 md:hidden">
-        {linhas.map((c) => {
-          const ano = anoMap.get(c.user_id) ?? c.comissao_ano;
-          const clube = ano == null ? undefined : (clubeDe(ano, faixas)?.nome ?? null);
-          return (
-            <li
-              key={c.user_id}
-              data-testid="cartao-corretor"
-              className={cn("space-y-2 rounded-lg border p-3", c.eu && "bg-primary/5")}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <Posicao geral={c.posicao} filtro={c.posicaoFiltro} />
-                  <p className="truncate font-medium">
-                    {c.nome}
-                    {c.eu ? <span className="text-muted-foreground"> (você)</span> : null}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {c.team_nome ?? "Sem time"} · {rotuloPorte(porteDoTime(c.tamanho_time))}
-                  </p>
-                </div>
-                {clube === undefined ? null : <SeloClube nome={clube} />}
-              </div>
-              <div className="flex justify-between text-sm">
-                <span>
-                  Comissão: <b>{c.comissao == null ? "—" : brl(c.comissao)}</b>
-                </span>
-                <span className="text-right">
-                  <b>{fmtTransacoes(c.capt + c.venda)}</b> transações
-                  <span className="block text-[11px] text-muted-foreground">
-                    Capt. {fmtTransacoes(c.capt)} · Venda {fmtTransacoes(c.venda)}
-                  </span>
-                </span>
-              </div>
-              <ProximoMini valor={ano} faixas={faixas} />
-            </li>
-          );
-        })}
+        {linhas.map((c) => (
+          <li key={c.user_id} data-testid="cartao-corretor">
+            <CartaoCorretor c={c} anoMap={anoMap} faixas={faixas} />
+          </li>
+        ))}
       </ul>
+    </div>
+  );
+}
+
+function CartaoCorretor({
+  c,
+  anoMap,
+  faixas,
+  destaque = false,
+}: {
+  c: LinhaCorretor;
+  anoMap: Map<string, number | null>;
+  faixas: FaixaClube[];
+  /** Linha do próprio usuário, aberta acima da lista recolhida (t_365fb557). */
+  destaque?: boolean;
+}) {
+  const ano = anoMap.get(c.user_id) ?? c.comissao_ano;
+  const clube = ano == null ? undefined : (clubeDe(ano, faixas)?.nome ?? null);
+  return (
+    <div
+      className={cn(
+        "space-y-2 rounded-lg border p-3",
+        destaque
+          ? "border-primary bg-primary/10 shadow-sm ring-1 ring-primary/40 sm:p-4"
+          : c.eu && "bg-primary/5",
+      )}
+    >
+      {destaque ? (
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-primary">
+          Sua posição no ranking
+        </p>
+      ) : null}
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <Posicao geral={c.posicao} filtro={c.posicaoFiltro} />
+          <p className="truncate font-medium">
+            {c.nome}
+            {c.eu ? <span className="text-muted-foreground"> (você)</span> : null}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {c.team_nome ?? "Sem time"} · {rotuloPorte(porteDoTime(c.tamanho_time))}
+          </p>
+        </div>
+        {clube === undefined ? null : <SeloClube nome={clube} />}
+      </div>
+      <div className="flex justify-between gap-2 text-sm">
+        <span>
+          {destaque ? "Comissão do período" : "Comissão"}:{" "}
+          <b>{c.comissao == null ? "—" : brl(c.comissao)}</b>
+        </span>
+        <span className="text-right">
+          <b>{fmtTransacoes(c.capt + c.venda)}</b> transações
+          <span className="block text-[11px] text-muted-foreground">
+            Capt. {fmtTransacoes(c.capt)} · Venda {fmtTransacoes(c.venda)}
+          </span>
+        </span>
+      </div>
+      <ProximoMini valor={ano} faixas={faixas} />
     </div>
   );
 }
