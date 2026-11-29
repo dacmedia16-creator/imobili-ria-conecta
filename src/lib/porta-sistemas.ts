@@ -45,5 +45,6 @@ export function linkEntrada(destino?: DestinoPorta): string {
 }
 export function linkPasse(app: string): string {
   // O cookie HttpOnly da Conta MAX emite um passe novo (45 s) ao clicar; não fica em storage.
-  return `${contaMaxOriginPara()}/bridge/${app}`;
+  // via=adm: a Conta MAX assina no passe que a entrada veio da porta; só assim a trava do ADM vale.
+  return `${contaMaxOriginPara()}/bridge/${app}?via=adm`;
 }
