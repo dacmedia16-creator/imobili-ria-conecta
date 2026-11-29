@@ -39,6 +39,11 @@ export async function listingUnlink(capture: string, reason: string): Promise<vo
   });
   check(error);
 }
+/** Desfaz a ligação automática; o mesmo par nunca é religado automaticamente (migration 20270110130000). */
+export async function listingAutoDesfazer(capture: string): Promise<void> {
+  const { error } = await db.rpc("exclusive_listing_auto_desfazer", { _capture: capture });
+  check(error);
+}
 export async function listingDecide(
   link: string,
   approve: boolean,

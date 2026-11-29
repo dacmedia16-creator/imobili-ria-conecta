@@ -73,6 +73,8 @@ export interface ListingContext {
     decided_at: string | null;
     linked_by_nome: string | null;
     decided_by_nome: string | null;
+    /** "automatica" = ligado sozinho pela regra quase certa (migration 20270110130000); ausente = manual. */
+    origem?: "manual" | "automatica";
     seen: ListingSeen | null;
   } | null;
   suggestions: { code: string; portals: string[]; views: number | null }[];
@@ -80,6 +82,20 @@ export interface ListingContext {
   next_monday: string;
   can_link: boolean;
   is_manager: boolean;
+}
+
+/**
+ * Mostra ao captador o aviso "Ligamos sua captação ao anúncio X — não é este? Desfazer" (t_e697af31):
+ * só quando o vínculo VIGENTE foi feito pela ligação automática. Manual, encerrado ou recusado: não mostra.
+ */
+export function mostraAvisoLigacaoAutomatica(
+  link: ListingContext["link"] | null | undefined,
+): boolean {
+  return (
+    !!link &&
+    link.origem === "automatica" &&
+    (link.status === "ativo" || link.status === "aguardando_gestor")
+  );
 }
 
 export type CheckState = "invalido" | "conflito" | "encontrado" | "nao_coletado";
