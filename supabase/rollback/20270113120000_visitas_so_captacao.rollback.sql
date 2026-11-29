@@ -149,6 +149,7 @@ DROP FUNCTION IF EXISTS public.visita_captacoes_lista(uuid);
 DROP FUNCTION IF EXISTS public.visita_captacao_por_endereco(uuid, text, text);
 DROP FUNCTION IF EXISTS public.visita_captacao_ativa(public.exclusive_captures);
 DROP FUNCTION IF EXISTS public.visita_endereco_chave(text);
+DROP FUNCTION IF EXISTS public.visita_endereco_curto(text);
 DROP INDEX IF EXISTS public.visita_visitas_capture_idx;
 ALTER TABLE public.visita_visitas DROP COLUMN IF EXISTS capture_id;
 ALTER TABLE public.visita_visitas ALTER COLUMN code SET NOT NULL;

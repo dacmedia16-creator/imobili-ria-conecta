@@ -21,6 +21,8 @@ export type ResumoVisitas = {
   invalidas: number;
   confirmadas: number;
   erro: string | null;
+  /** Visitas antigas (ligadas a anúncio) só atualizadas, sem apagar (t_a86cb8b7). */
+  historico?: number;
   /** Captações ativas enviadas ao Visita nesta rodada (null = não enviou). */
   captacoes?: number | null;
   erro_captacoes?: string | null;
@@ -137,6 +139,7 @@ export async function sincronizarVisitasOrg(
     base.sem_ligacao = Number(g.sem_ligacao ?? 0);
     base.repetidas = Number(g.repetidas ?? 0);
     base.invalidas = Number(g.invalidas ?? 0);
+    base.historico = Number(g.historico ?? 0);
     const confirmar = Array.isArray(g.confirmar) ? g.confirmar : [];
     if (confirmar.length) {
       const c = await pedir(amb, {

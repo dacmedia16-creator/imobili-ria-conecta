@@ -25,8 +25,24 @@ describe("visitas só pela captação (migration 20270113120000)", () => {
     expect(migration).toMatch(/DROP FUNCTION IF EXISTS public\.visita_visitas_anuncio_por_endereco/);
   });
 
+  it("antiga (com código) nunca é apagada pelo sync, nem quando a ficha é removida no Visita", () => {
+    expect(migration).toContain("IF v_old_code IS NOT NULL AND (v_remover OR v_data IS NULL) THEN");
+    expect(migration).toContain("v_hist := v_cap IS NULL AND v_old_code IS NOT NULL;");
+  });
+
+  it("visita já ligada não some quando a captação é finalizada depois; endereço editado religa", () => {
+    expect(migration).toContain("AND (public.visita_captacao_ativa(c) OR c.id = v_old_cap)");
+    expect(migration).toContain("v_cap := v_old_cap; v_lig := coalesce(v_old_lig, 'captacao_endereco');");
+  });
+
+  it("endereço que vai ao Visita é só rua + número (sem complemento)", () => {
+    expect(migration).toContain(
+      "'endereco', public.visita_endereco_curto(c.form_data->'imovel'->>'endereco')",
+    );
+  });
+
   it("captação da lista precisa ser da MESMA imobiliária; endereço só liga com UMA captação ativa", () => {
-    expect(migration).toContain("c.organization_id = _org AND c.discarded_at IS NULL");
+    expect(migration).toContain("c.organization_id = _org");
     expect(migration).toContain("CASE WHEN count(*) = 1 THEN");
     expect(migration).toMatch(
       /_c\.status = 'aprovada' AND _c\.finalizada_at IS NULL AND _c\.archived_at IS NULL AND _c\.discarded_at IS NULL/,

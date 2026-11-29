@@ -4,8 +4,10 @@
 -- único anúncio do XML). Agora os anúncios deixam de ser fonte e NÃO ficam como reserva:
 --  1) visita_captacoes_lista(org): captações ATIVAS da imobiliária (aprovadas, não finalizadas, não arquivadas,
 --     não descartadas). O sync-satelites manda essa lista ao Visita (mesmo canal HMAC), e a Nova Ficha mostra
---     só ela. Sai: id, captador, código do anúncio ligado (só para busca), tipo, endereço, bairro e cidade.
---     Nunca proprietário, CPF, telefone ou valores.
+--     só ela. Sai: id, captador, código do anúncio ligado (só para busca), tipo, "rua, número" (sem
+--     complemento), bairro e cidade. Nunca proprietário, CPF, telefone ou valores.
+--     Captação finalizada/arquivada/descartada some da lista e não pode mais ser escolhida.
+--     Visita já ligada não é apagada quando a captação é finalizada depois (pesquisa respondida mais tarde).
 --  2) visita_visitas_gravar liga pela captação escolhida na lista (adm_captacao_id, da MESMA imobiliária) ou,
 --     no modo manual, por rua + número que batam com UMA ÚNICA captação ativa. Ambíguo = não liga.
 --     O código de anúncio (remax_codigo) que ainda chegar é IGNORADO.
@@ -50,6 +52,21 @@ RETURNS text LANGUAGE sql IMMUTABLE SET search_path TO '' AS $$
   SELECT CASE WHEN num IS NOT NULL AND char_length(coalesce(rua, '')) >= 3 THEN rua || '|' || num END FROM q
 $$;
 
+-- Endereço que vai para o Visita: SÓ "rua, número" (sem complemento: o texto livre pode ter nome do
+-- proprietário, como já visto no ensaio da 20261129 do Visita). Sem número reconhecível = só a rua.
+CREATE OR REPLACE FUNCTION public.visita_endereco_curto(_endereco text)
+RETURNS text LANGUAGE sql IMMUTABLE SET search_path TO '' AS $$
+  WITH p AS (SELECT btrim(split_part(coalesce(_endereco, ''), ',', 1)) AS s1,
+                    btrim(split_part(coalesce(_endereco, ''), ',', 2)) AS s2),
+  q AS (SELECT nullif(ltrim(coalesce(substring(s2 FROM '^(?:[Nn][º°oO.]?\s*)?([0-9]{1,6})(?:\D|$)'),
+                                     substring(s1 FROM '\s[Nn]?[º°oO.]?\s*([0-9]{1,6})\s*$')), '0'), '') AS num,
+               left(btrim(split_part(split_part(
+                 btrim(regexp_replace(s1, '\s[Nn]?[º°oO.]?\s*[0-9]{1,6}\s*$', '')), '(', 1), ' - ', 1)), 120) AS rua
+          FROM p)
+  SELECT CASE WHEN char_length(coalesce(rua, '')) < 3 THEN NULL
+              WHEN num IS NULL THEN rua ELSE rua || ', ' || num END FROM q
+$$;
+
 -- Captação ativa = aprovada, não finalizada, não arquivada e não descartada.
 CREATE OR REPLACE FUNCTION public.visita_captacao_ativa(_c public.exclusive_captures)
 RETURNS boolean LANGUAGE sql STABLE SET search_path TO '' AS $$
@@ -82,7 +99,7 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
                   WHERE l.capture_id = c.id AND l.organization_id = c.organization_id AND l.status = 'ativo'
                   ORDER BY l.linked_at DESC LIMIT 1),
       'tipo', nullif(left(btrim(coalesce(c.form_data->'imovel'->>'tipo_imovel', '')), 60), ''),
-      'endereco', nullif(left(btrim(coalesce(c.form_data->'imovel'->>'endereco', '')), 200), ''),
+      'endereco', public.visita_endereco_curto(c.form_data->'imovel'->>'endereco'),
       'bairro', nullif(left(btrim(coalesce(c.form_data->'imovel'->>'bairro', '')), 80), ''),
       'cidade', nullif(left(btrim(coalesce(c.form_data->'imovel'->>'cidade', c.form_data->'imovel'->>'municipio', '')), 80), '')
     )) AS item
@@ -101,6 +118,7 @@ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
 DECLARE
   i jsonb; v_ficha uuid; v_ver bigint; v_cap uuid; v_lig text; v_broker uuid; v_n jsonb;
   v_data timestamptz; v_resp timestamptz; v_remover boolean; v_hist boolean;
+  v_old_cap uuid; v_old_lig text; v_old_code text;
   g int := 0; rm int := 0; sem int := 0; rep int := 0; inv int := 0; hist int := 0; conf jsonb := '[]'::jsonb;
   ts constant text := '^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}';
   uu constant text := '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
@@ -122,24 +140,44 @@ BEGIN
       rep := rep + 1; conf := conf || jsonb_build_object('ficha_id', v_ficha, 'versao', v_ver); CONTINUE;
     END IF;
     v_remover := coalesce(i->>'remover', '') = 'true';
-    v_cap := NULL; v_lig := NULL;
+    v_cap := NULL; v_lig := NULL; v_old_cap := NULL; v_old_lig := NULL; v_old_code := NULL;
+    SELECT t.capture_id, t.ligacao, t.code INTO v_old_cap, v_old_lig, v_old_code FROM public.visita_visitas t
+     WHERE t.organization_id = _org AND t.visita_ficha_id = v_ficha;
     v_data := CASE WHEN coalesce(i->>'data_visita', '') ~ ts THEN (i->>'data_visita')::timestamptz END;
+    -- Visita antiga (com código de anúncio): NUNCA é apagada aqui (exclusão só com aprovação de Denis).
+    -- Removida/desfeita no Visita: só avança a versão e fica como histórico.
+    IF v_old_code IS NOT NULL AND (v_remover OR v_data IS NULL) THEN
+      UPDATE public.visita_visitas t SET versao = v_ver WHERE t.organization_id = _org AND t.visita_ficha_id = v_ficha
+         AND t.versao < v_ver;
+      hist := hist + 1; conf := conf || jsonb_build_object('ficha_id', v_ficha, 'versao', v_ver); CONTINUE;
+    END IF;
     IF NOT v_remover AND v_data IS NOT NULL THEN
-      -- a) captação escolhida na lista: precisa ser da MESMA imobiliária e não descartada.
+      -- a) captação escolhida na lista: da MESMA imobiliária e ativa (ou a mesma já guardada nesta visita, para
+      --    a pesquisa respondida depois não apagar a visita quando a captação já foi finalizada).
       IF coalesce(i->>'adm_captacao_id', '') ~* uu THEN
         SELECT c.id INTO v_cap FROM public.exclusive_captures c
-         WHERE c.id = (i->>'adm_captacao_id')::uuid AND c.organization_id = _org AND c.discarded_at IS NULL;
+         WHERE c.id = (i->>'adm_captacao_id')::uuid AND c.organization_id = _org
+           AND (public.visita_captacao_ativa(c) OR c.id = v_old_cap);
         IF v_cap IS NOT NULL THEN v_lig := 'captacao'; END IF;
       END IF;
       -- b) modo manual: rua + número com UMA única captação ativa. (remax_codigo é ignorado.)
+      --    Endereço igual ao da captação já guardada = mantém (mesmo se ela foi finalizada ou ficou ambígua);
+      --    endereço editado = liga de novo pela regra (outra captação única, ou nenhuma).
       IF v_cap IS NULL AND jsonb_typeof(i->'endereco_chave') = 'object' THEN
-        v_cap := public.visita_captacao_por_endereco(_org, i->'endereco_chave'->>'rua', i->'endereco_chave'->>'numero');
-        IF v_cap IS NOT NULL THEN v_lig := 'captacao_endereco'; END IF;
+        IF v_old_cap IS NOT NULL AND public.visita_endereco_chave(
+             (SELECT c.form_data->'imovel'->>'endereco' FROM public.exclusive_captures c
+               WHERE c.id = v_old_cap AND c.organization_id = _org))
+           = public.remax_norm_rua(i->'endereco_chave'->>'rua') || '|'
+             || nullif(ltrim(substring(coalesce(i->'endereco_chave'->>'numero', '') FROM '^\s*([0-9]{1,6})'), '0'), '') THEN
+          v_cap := v_old_cap; v_lig := coalesce(v_old_lig, 'captacao_endereco');
+        ELSE
+          v_cap := public.visita_captacao_por_endereco(_org, i->'endereco_chave'->>'rua', i->'endereco_chave'->>'numero');
+          IF v_cap IS NOT NULL THEN v_lig := 'captacao_endereco'; END IF;
+        END IF;
       END IF;
     END IF;
     -- Histórico: ficha antiga ligada a anúncio que voltou sem captação (ex.: pesquisa respondida depois).
-    v_hist := v_cap IS NULL AND NOT v_remover AND v_data IS NOT NULL AND EXISTS (
-      SELECT 1 FROM public.visita_visitas WHERE organization_id = _org AND visita_ficha_id = v_ficha AND code IS NOT NULL);
+    v_hist := v_cap IS NULL AND v_old_code IS NOT NULL;
     IF v_cap IS NULL AND NOT v_hist THEN
       -- Removida no Visita, ou deixou de ligar (ex.: endereço editado): sai daqui também.
       DELETE FROM public.visita_visitas WHERE organization_id = _org AND visita_ficha_id = v_ficha AND versao < v_ver;
@@ -151,8 +189,10 @@ BEGIN
     v_n := CASE WHEN jsonb_typeof(i->'notas') = 'object' THEN i->'notas' ELSE '{}'::jsonb END;
     v_resp := CASE WHEN coalesce(i->>'respondida_em', '') ~ ts THEN (i->>'respondida_em')::timestamptz END;
     IF v_hist THEN
-      -- Só atualiza notas/data/situação; mantém código, captação e ligação antigos.
+      -- Só atualiza notas/data/situação; mantém código e ligação. Se o código ganhou captação depois da
+      -- migration, religa agora (idempotente).
       UPDATE public.visita_visitas t SET versao = v_ver, broker_id = v_broker, data_visita = v_data,
+        capture_id = coalesce(t.capture_id, public.owner_feedback_captura(_org, t.code)),
         situacao = left(coalesce(i->>'situacao', ''), 40),
         nota_localizacao = CASE WHEN v_n->>'localizacao' ~ '^[1-5]$' THEN (v_n->>'localizacao')::smallint END,
         nota_tamanho = CASE WHEN v_n->>'tamanho' ~ '^[1-5]$' THEN (v_n->>'tamanho')::smallint END,
@@ -182,12 +222,10 @@ BEGIN
       CASE WHEN v_n->>'corretor' ~ '^[1-5]$' THEN (v_n->>'corretor')::smallint END,
       v_resp, nullif(left(btrim(coalesce(i->>'comentario', '')), 500), ''), now())
     ON CONFLICT (organization_id, visita_ficha_id) DO UPDATE SET
-      -- Escolha na lista manda; pelo endereço não troca uma captação já guardada. O código antigo (histórico) fica.
-      versao = EXCLUDED.versao,
-      capture_id = CASE WHEN EXCLUDED.ligacao = 'captacao' THEN EXCLUDED.capture_id
-                        ELSE coalesce(t.capture_id, EXCLUDED.capture_id) END,
-      ligacao = CASE WHEN EXCLUDED.ligacao = 'captacao' OR t.capture_id IS NULL THEN EXCLUDED.ligacao
-                     ELSE t.ligacao END,
+      -- A captação já foi decidida acima (lista, endereço igual ou endereço editado). O código antigo fica.
+      -- Linha antiga (com código) mantém a ligação original ('lista'/'endereco'), para o rollback voltar igual.
+      versao = EXCLUDED.versao, capture_id = EXCLUDED.capture_id,
+      ligacao = CASE WHEN t.code IS NOT NULL THEN t.ligacao ELSE EXCLUDED.ligacao END,
       broker_id = EXCLUDED.broker_id, data_visita = EXCLUDED.data_visita, situacao = EXCLUDED.situacao,
       nota_localizacao = EXCLUDED.nota_localizacao, nota_tamanho = EXCLUDED.nota_tamanho,
       nota_planta = EXCLUDED.nota_planta, nota_acabamento = EXCLUDED.nota_acabamento,
