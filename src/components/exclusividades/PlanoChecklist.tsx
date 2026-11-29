@@ -9,18 +9,21 @@ import { errorMessage } from "@/lib/errors";
 import { formatDateBR } from "@/lib/exclusive-captures";
 import { hojeSaoPaulo } from "@/lib/hoje-sao-paulo";
 import { WEIGHT_LABEL } from "@/lib/owner-feedback-actions";
-import {
-  diasEntre,
-  planItemKey,
-  planItemState,
-  planSummary,
-  semanaRotulo,
-  type PlanItem,
-} from "@/lib/feedback-captacao";
+import { diasEntre, planItemKey, semanaRotulo, type PlanItem } from "@/lib/feedback-captacao";
 import { PROOF_ACCEPT, planMark, planUnmark, planView, proofUrl } from "@/lib/feedback-captacao-db";
+import { estadoItemPlano, resumoPlano } from "@/lib/captacao-vendida";
 
 /** Plano de Marketing como checklist (captação aprovada): feito + data + prova opcional; atrasadas em destaque. */
-export function PlanoChecklist({ captureId, editable }: { captureId: string; editable: boolean }) {
+export function PlanoChecklist({
+  captureId,
+  editable,
+  encerrada = false,
+}: {
+  captureId: string;
+  editable: boolean;
+  /** t_b7ee343b: captação vendida — o que faltava fica "encerrada pela venda" (só consulta). */
+  encerrada?: boolean;
+}) {
   const [items, setItems] = useState<PlanItem[] | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [date, setDate] = useState(hojeSaoPaulo());
@@ -38,7 +41,7 @@ export function PlanoChecklist({ captureId, editable }: { captureId: string; edi
   useEffect(() => {
     void load();
   }, [load]);
-  const resumo = useMemo(() => planSummary(items ?? [], hoje), [items, hoje]);
+  const resumo = useMemo(() => resumoPlano(items ?? [], hoje, encerrada), [items, hoje, encerrada]);
   const groups = useMemo(() => {
     const g: { category: string; items: PlanItem[] }[] = [];
     for (const it of items ?? []) {
@@ -110,8 +113,18 @@ export function PlanoChecklist({ captureId, editable }: { captureId: string; edi
           {items.some((i) => i.semana)
             ? "Ações prometidas no contrato, por semana. A Semana 1 começa na data de assinatura do contrato; o prazo é o último dia da semana escolhida."
             : "Ações prometidas no contrato. Prazo contado da data de assinatura: essencial 7 dias, importante 14, complementar 30."}{" "}
-          O gestor vê as atrasadas no painel dele.
+          {encerrada ? null : "O gestor vê as atrasadas no painel dele."}
         </p>
+        {encerrada && (
+          <p
+            data-testid="plano-encerrado-venda"
+            className="rounded-md border border-violet-300 bg-violet-50 px-3 py-2 text-xs text-violet-900"
+          >
+            <strong>Plano encerrado pela venda.</strong> O que faltava não é mais cobrado (nem aqui,
+            nem em Minha carreira, nem no painel do gestor). O que foi feito continua registrado. Se
+            a venda for cancelada ou distratada, o plano volta a valer sozinho.
+          </p>
+        )}
         {groups.map((g) => (
           <div key={g.category}>
             <div className="mb-1 text-xs font-semibold uppercase text-muted-foreground">
@@ -119,7 +132,7 @@ export function PlanoChecklist({ captureId, editable }: { captureId: string; edi
             </div>
             <div className="divide-y rounded-md border">
               {g.items.map((it) => {
-                const st = planItemState(it, hoje);
+                const st = estadoItemPlano(it, hoje, encerrada);
                 return (
                   <div
                     key={planItemKey(it)}
@@ -168,6 +181,8 @@ export function PlanoChecklist({ captureId, editable }: { captureId: string; edi
                           <span className="font-medium text-red-700">
                             Atrasada {diasEntre(it.prazo!, hoje)} dia(s)
                           </span>
+                        ) : st === "encerrada_venda" ? (
+                          <span className="text-violet-700">encerrada pela venda</span>
                         ) : st === "no_prazo" ? (
                           <span className="text-muted-foreground">no prazo</span>
                         ) : null}

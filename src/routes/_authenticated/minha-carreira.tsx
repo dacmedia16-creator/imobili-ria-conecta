@@ -363,7 +363,10 @@ function MinhaCarreiraPage() {
                         : ""}
                     </p>
                   </div>
-                  {c.status !== "aprovada" ? (
+                  {c.status === "vendida" ? (
+                    // t_b7ee343b: vendida pela venda ligada — encerrada, sem cobrança.
+                    <Pill tom="violet">Vendida</Pill>
+                  ) : c.status !== "aprovada" ? (
                     <Pill tom={c.status === "devolvida" ? "amber" : "slate"}>
                       {c.status === "devolvida"
                         ? "Devolvida"

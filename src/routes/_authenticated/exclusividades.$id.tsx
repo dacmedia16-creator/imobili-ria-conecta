@@ -121,6 +121,7 @@ import { marcarPrevia, PREVIA_MARCA } from "@/lib/pdf-paginas";
 import { CaptureDossieStep } from "@/components/CaptureDossieStep";
 import { AnuncioPortais } from "@/components/exclusividades/AnuncioPortais";
 import { PlanoChecklist } from "@/components/exclusividades/PlanoChecklist";
+import { encerradaPelaVenda } from "@/lib/captacao-vendida";
 import { PropostasCaptacao } from "@/components/proposta-compra/PropostasCaptacao";
 import { passoCompleto, pendenciasPorPasso, type PassoCaptacao } from "@/lib/captacao-pendencias";
 import {
@@ -1679,7 +1680,11 @@ function ExclusiveDetail() {
       {capture.status === "aprovada" && (
         <>
           <AnuncioPortais captureId={capture.id} />
-          <PlanoChecklist captureId={capture.id} editable={!archived} />
+          <PlanoChecklist
+            captureId={capture.id}
+            editable={!archived}
+            encerrada={encerradaPelaVenda(vendaInfo.venda)}
+          />
           {/* Proposta de compra (t_da0dac53): só com o módulo proposta_compra ligado. */}
           <PropostasCaptacao
             captureId={capture.id}
@@ -2887,8 +2892,16 @@ function VendaDaCaptacaoAviso({ venda }: { venda: VendaDaCaptacao }) {
   );
   if (venda.situacao === "vendida")
     return (
-      <p className="mt-2 rounded-md border border-violet-300 bg-violet-50 px-3 py-2 text-sm text-violet-900">
-        <strong>Vendida</strong> pela {link}. A captação saiu do mapa.
+      <p
+        data-testid="selo-vendida"
+        className="mt-2 rounded-md border border-violet-300 bg-violet-50 px-3 py-2 text-sm text-violet-900"
+      >
+        <span className="mr-2 rounded-full bg-violet-600 px-2 py-0.5 text-xs font-semibold text-white">
+          Vendida
+        </span>
+        Finalizada pela {link}. A captação saiu do mapa e não cobra mais ações do plano, anúncio nem
+        vencimento. O dossiê fica para consulta. Se a venda for cancelada ou distratada, ela volta a
+        ficar ativa sozinha.
       </p>
     );
   if (venda.situacao === "em_negociacao")

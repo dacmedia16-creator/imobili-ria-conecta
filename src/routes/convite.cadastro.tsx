@@ -17,6 +17,8 @@ import {
 import { acceptOrgInvite, readOrgInviteClaim } from "@/lib/org-invites.functions";
 import { LOGO_MAX_BYTES, LOGO_TYPES } from "@/lib/platform-organizations";
 import { contaMaxLoginUrl } from "@/lib/dominios";
+import { officeCodesError, parseOfficeCodes } from "@/lib/remax-offices";
+import { RemaxOfficesHelp } from "@/components/agency/RemaxOfficesField";
 import { errorMessage } from "@/lib/errors";
 
 // Cadastro do dono pelo convite (t_6e4dab96). Só abre com a reserva de 1 h que a ponte Conta MAX
@@ -132,7 +134,8 @@ function CadastroPage() {
   const [logo, setLogo] = useState<Logo | null>(null);
   const [campoErro, setCampoErro] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
-  const [pronto, setPronto] = useState<{ nome: string } | null>(null);
+  const [pronto, setPronto] = useState<{ nome: string; remax: string | null } | null>(null);
+  const [remax, setRemax] = useState("");
 
   useEffect(() => {
     if (erro) return;
@@ -157,6 +160,12 @@ function CadastroPage() {
       setCampoErro(parsed.error.issues[0]?.message ?? "Confira os dados.");
       return;
     }
+    const offices = parseOfficeCodes(remax);
+    const officesErro = officeCodesError(offices);
+    if (officesErro) {
+      setCampoErro(officesErro);
+      return;
+    }
     if (!claim) return;
     setCampoErro(null);
     setSalvando(true);
@@ -166,10 +175,11 @@ function CadastroPage() {
           claim,
           form: parsed.data,
           logo: logo ? { base64: logo.base64, contentType: logo.contentType } : null,
+          remaxOffices: offices.codes.length ? offices.codes : null,
         },
       });
       window.sessionStorage.removeItem(INVITE_CLAIM_STORAGE);
-      setPronto({ nome: r.organizationName });
+      setPronto({ nome: r.organizationName, remax: r.remaxMessage });
     } catch (err) {
       setCampoErro(errorMessage(err, "Não foi possível concluir o cadastro."));
     } finally {
@@ -189,6 +199,11 @@ function CadastroPage() {
             {pronto.nome} já está ativa no ADM MAX e você é o administrador. Entre com a mesma conta
             Google para começar.
           </p>
+          {pronto.remax && (
+            <p className="mt-3 text-xs text-[#a9b8cf]" data-testid="cadastro-remax-resultado">
+              {pronto.remax}
+            </p>
+          )}
           <a href={entrar} className={`${maxHubPrimaryButton} mt-7 w-full`}>
             Entrar no ADM MAX <ArrowRight size={18} aria-hidden="true" />
           </a>
@@ -314,6 +329,22 @@ function CadastroPage() {
               valor={form.corSecundaria ?? ""}
               onChange={(v) => set("corSecundaria", v)}
             />
+            <div className={`${label} sm:col-span-2`} data-testid="cadastro-remax-offices">
+              <label htmlFor="cad-remax">Código do escritório RE/MAX (opcional)</label>
+              <input
+                id="cad-remax"
+                className={input}
+                value={remax}
+                onChange={(e) => setRemax(e.target.value)}
+                inputMode="numeric"
+                placeholder="Ex.: 63059, 63060"
+                autoComplete="off"
+              />
+              <RemaxOfficesHelp className="mt-1.5 text-xs font-normal text-[#a9b8cf]" />
+              <p className="mt-1 text-xs font-normal text-[#a9b8cf]">
+                Conferido no site RE/MAX ao concluir. Pode deixar em branco e cadastrar depois.
+              </p>
+            </div>
             <label className={`${label} sm:col-span-2`}>
               Logo (PNG, JPG ou WEBP, até 1 MB)
               <input
