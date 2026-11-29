@@ -82,7 +82,7 @@ export const GUIAS: WikiGuia[] = [
     titulo: "Meus dados estão errados",
     resumo: "Telefone, foto, CPF, CRECI, nome ou e-mail.",
     papeis: ["c", "tl", "g", "a", "f"],
-    onde: "ADM MAX → Menu → Conta e acesso → <b>Meu acesso</b>",
+    onde: "ADM MAX → Menu → clique no seu nome (embaixo do menu) → <b>Meu acesso</b>",
     passos: [
       "No ADM MAX, abra <b>Meu acesso</b>.",
       "Estes dados você mesmo corrige: <b>Telefone (WhatsApp)</b> → botão <b>Salvar</b>; foto → <b>Escolher foto</b>; CPF e CRECI → <b>Salvar CPF e CRECI</b>; ID de corretor → botão <b>Salvar</b> ao lado.",
@@ -124,7 +124,7 @@ export const GUIAS: WikiGuia[] = [
       "Escreva o que aconteceu e o que você esperava que acontecesse.",
       "Se quiser, clique em <b>Anexar imagem</b> e mande um print. Antes de enviar, dá para passar uma tarja sobre nomes, CPF, telefone e valores.",
       "Clique em <b>Enviar chamado</b>. A resposta chega no sino 🔔.",
-      "Para acompanhar: ADM MAX → Conta e acesso → <b>Meus chamados</b>. No Visita e no Estudo, use o menu <b>Meus chamados</b>.",
+      "Para acompanhar: ADM MAX → clique no seu nome (embaixo do menu) → <b>Meus chamados</b>. No Visita e no Estudo, use o menu <b>Meus chamados</b>.",
       "Problema resolvido? Abra o chamado em <b>Meus chamados</b> e clique em <b>Resolveu, pode fechar</b>. Ele passa para <b>Resolvido</b>; se precisar de novo, abra outro chamado.",
     ],
     dica: "O administrador vê também a aba <b>Chamados da imobiliária</b>.",
@@ -175,7 +175,7 @@ export const GUIAS: WikiGuia[] = [
     titulo: "Minha carreira: meta, comissões e conquistas",
     resumo: "Seu painel pessoal. Só você vê os seus valores.",
     papeis: ["c", "tl", "g", "a"],
-    onde: "ADM MAX → Menu → <b>Minha carreira</b> (logo abaixo de Início)",
+    onde: "ADM MAX → Menu → clique no seu nome (embaixo do menu) → <b>Minha carreira</b>",
     passos: [
       "<b>O que fazer hoje:</b> as suas pendências do dia.",
       "<b>Meu painel de metas 2027:</b> a meta vem do seu Meu Plano 2027 assinado. Veja a barra do ano e a do mês, quanto falta no mês e por semana e as vendas e captações que já entraram sozinhas.",
@@ -206,7 +206,7 @@ export const GUIAS: WikiGuia[] = [
     titulo: "Como registrar uma venda",
     resumo: "Do rascunho até a venda concluída.",
     papeis: ["c", "tl", "g"],
-    onde: "ADM MAX → Menu → Vendas e captações → <b>Vendas</b> → <b>Registrar venda</b> (ou o atalho <b>Nova venda</b> no Início)",
+    onde: "ADM MAX → Menu → Vendas → <b>Vendas</b> → <b>Registrar venda</b> (ou o atalho <b>Nova venda</b> no Início)",
     passos: [
       "Clique em <b>Registrar venda</b>. Abre a tela <b>Nova venda</b>.",
       "No quadro <b>Identificação do imóvel</b>, preencha o <b>ID do imóvel</b> e escolha o <b>Tipo de pessoa</b> do vendedor/proprietário e do comprador (física ou jurídica).",
@@ -248,7 +248,7 @@ export const GUIAS: WikiGuia[] = [
     titulo: "Captação exclusiva",
     resumo: "Cadastrar e acompanhar a exclusividade.",
     papeis: ["c", "tl", "g", "a"],
-    onde: "ADM MAX → Menu → Vendas e captações → <b>Captações exclusivas</b>",
+    onde: "ADM MAX → Menu → Captações → <b>Captações exclusivas</b>",
     passos: [
       "No quadro <b>Nova captação</b>, clique no botão com o <b>nome da sua unidade</b>. A captação é criada na hora, como rascunho.",
       "Abra a captação, confira os documentos e complete os dados.",
@@ -275,7 +275,7 @@ export const GUIAS: WikiGuia[] = [
     titulo: "Feedback ao proprietário",
     resumo: "Relatório em PDF enviado pelo seu WhatsApp.",
     papeis: ["c", "tl", "g", "a"],
-    onde: "ADM MAX → Menu → Vendas e captações → <b>Feedback ao proprietário</b>",
+    onde: "ADM MAX → Menu → Captações → <b>Feedback ao proprietário</b>",
     passos: [
       "Antes de tudo, preencha o seu <b>ID RE/MAX</b> em <b>Meu acesso</b>. Sem ele aparece “Ainda não encontramos anúncios com o seu ID RE/MAX”.",
       "Escolha o <b>imóvel</b>.",
@@ -300,7 +300,7 @@ export const GUIAS: WikiGuia[] = [
     titulo: "Oportunidades entre corretores",
     resumo: "Os pedidos e ofertas do grupo de WhatsApp, organizados.",
     papeis: ["c", "tl", "g", "a"],
-    onde: "ADM MAX → Menu → Vendas e captações → <b>Oportunidades</b>",
+    onde: "ADM MAX → Menu → Vendas → <b>Oportunidades</b>",
     passos: [
       "Poste o pedido do seu cliente ou o imóvel que você tem no <b>grupo de WhatsApp</b> da imobiliária, como sempre. A tela não tem botão de publicar.",
       "O sistema organiza os posts em <b>Procurando</b>, <b>Oferecendo</b> e <b>Outros</b>. Cada cartão some depois de 7 dias.",
@@ -331,7 +331,7 @@ export const GUIAS: WikiGuia[] = [
     titulo: "Mural de Conquistas",
     resumo: "Vendas assinadas, ranking e aniversariantes.",
     papeis: ["c", "tl", "g", "a"],
-    onde: "ADM MAX → Menu → Vendas e captações → <b>Mural de Conquistas</b>",
+    onde: "ADM MAX → Menu → Equipe → <b>Mural de Conquistas</b>",
     passos: [
       "<b>Conquistas recentes:</b> só entram vendas com contrato assinado. Cada cartão mostra quem captou e quem vendeu, o tipo de imóvel e o bairro, com o selo <b>Contrato assinado</b>. Não aparece valor, comissão nem nome do cliente.",
       "Para aplaudir um colega, clique em <b>👏 Parabenizar</b> no cartão da conquista. O botão vira <b>👏 Você parabenizou</b> e, ao lado, aparece “N parabéns” com os nomes de quem parabenizou. Cada pessoa parabeniza uma vez.",
@@ -368,7 +368,7 @@ export const GUIAS: WikiGuia[] = [
     titulo: "Reservar sala de reunião",
     resumo: "Ver horário livre e reservar.",
     papeis: ["c", "tl", "g", "a"],
-    onde: "ADM MAX → Menu → Equipe → <b>Reserva de salas</b>",
+    onde: "ADM MAX → Menu → Ferramentas → <b>Reserva de salas</b>",
     passos: [
       "Escolha a data no calendário. Se quiser, use <b>Filtrar sala</b>.",
       "Clique num horário <b>Livre</b> ou no botão <b>Reservar sala</b>.",
@@ -451,7 +451,7 @@ export const GUIAS: WikiGuia[] = [
     titulo: "Central financeira",
     resumo: "5 abas de visão financeira, mais baixa de recebimentos e relatórios.",
     papeis: ["a", "f"],
-    onde: "ADM MAX → Menu → Relatórios detalhados → <b>Financeiro</b> (só para administrador e financeiro)",
+    onde: "ADM MAX → Menu → Financeiro → <b>Financeiro</b> (só para administrador e financeiro)",
     passos: [
       "Use os filtros: período (<b>Mês atual</b>, <b>Mês anterior</b>, <b>Ano atual</b> ou datas), Modalidade, Situação, Papel, Corretor, Gestor e Equipe.",
       "Navegue pelas 5 abas: <b>Visão Geral</b> (produção gerada, caixa do período e próximos recebimentos), <b>Recebimentos</b>, <b>Comissões Calculadas</b>, <b>Previsão e Aging</b> (o que está atrasado e o que vai vencer) e <b>Divergências</b>.",

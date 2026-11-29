@@ -55,10 +55,10 @@ import { ehSoFotografo } from "@/lib/fotografo";
 import { ehSoLocacao } from "@/lib/papel-locacao";
 import { ehBroker, ehLider } from "@/lib/meu-plano-2027/modulo";
 
-// Menu lateral agrupado (maquete aprovada por Denis em 12/10/2026, card t_7f4f77c8).
-// Só organiza e muda ícones: cada condição `show` é a MESMA que existia no AppShell antes
-// (menu-lateral.test.ts compara item a item com a versão anterior). Rotas, RLS e as
-// verificações de servidor continuam sendo a proteção real.
+// Menu lateral agrupado (maquete aprovada por Denis em 12/10/2026, card t_7f4f77c8; reorganizado
+// pela maquete t_e42c08ff, card t_90da7ff0, 29/11/2026). Só organiza: cada condição `show` é a
+// MESMA de antes (menu-lateral.test.ts compara com a cópia congelada em __fixtures__). Rotas, RLS
+// e as verificações de servidor continuam sendo a proteção real.
 
 export type NavItem = {
   to: string;
@@ -67,8 +67,19 @@ export type NavItem = {
   show: boolean;
   /** Query da rota (ex.: aba da tela /fotografo). Ausente = sem query. */
   search?: Record<string, string>;
+  /** Continua na lista (Ctrl+K, barra inferior), mas a barra lateral não desenha (ex.: Notificações = sino do topo). */
+  foraDoMenu?: boolean;
 };
-export type NavGroup = { label?: string; items: NavItem[]; restricted?: boolean };
+export type NavGroup = {
+  label?: string;
+  items: NavItem[];
+  restricted?: boolean;
+  /** Grupo da conta: fica no rodapé, aberto pelo nome do usuário (não entra na lista de grupos). */
+  rodape?: boolean;
+};
+
+/** Nome do grupo do rodapé (conta do usuário). */
+export const GRUPO_CONTA = "Sua conta";
 
 export type MenuContexto = {
   roles: readonly string[];
@@ -116,6 +127,9 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
   // Cada item segue a chave do módulo; a rota (route.tsx) e o banco (RLS/is_active_user) repetem o bloqueio.
   if (ehSoLocacao(roles)) return menuLocacao(ctx);
 
+  // Menu reorganizado (maquete t_e42c08ff, aprovada por Denis em 29/11/2026, card t_90da7ff0).
+  // Só mudam a ordem, o grupo e a apresentação: cada `show` é a MESMA expressão de antes
+  // (menu-lateral.test.ts compara o conjunto de telas com a cópia congelada em __fixtures__).
   return [
     {
       items: [
@@ -127,50 +141,12 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
           // Painel do dono/admin (t_f7f1b3e4, Denis 20/11): só admin e Administrador principal. O banco recusa os demais.
           show: podeVerMinhaImobiliaria(roles),
         },
-        {
-          to: "/minha-carreira",
-          label: "Minha carreira",
-          icon: Sprout,
-          // Corretor, gestor e TL (t_f7f1b3e4): dono e admin deixam de ver (têm "Minha imobiliária").
-          // As RPCs só devolvem dados do próprio usuário.
-          show: carreiraVisible && podeVerMinhaCarreira(roles),
-        },
       ],
     },
     {
-      label: "Vendas e captações",
+      label: "Vendas",
       items: [
         { to: "/vendas", label: "Vendas", icon: Handshake, show: true },
-        {
-          to: "/locacoes",
-          label: "Locação",
-          icon: KeyRound,
-          // Módulo Locação (t_74426f94): só com o módulo ligado; o banco decide o que cada papel vê e faz.
-          show: locacaoVisible,
-        },
-        {
-          to: "/exclusividades",
-          label: "Captações exclusivas",
-          icon: FileSignature,
-          show:
-            exclusiveVisible &&
-            hasAny(["corretor", "gestor", "team_leader", "admin", "super_admin"]),
-        },
-        {
-          to: "/mapa-captacoes",
-          label: "Mapa de captações",
-          icon: MapIcon,
-          // Mesmos 9 perfis que viam o mapa em Vendas por região (Denis, 08/10/2026).
-          show: podeAcessarVendasPorRegiao(roles),
-        },
-        {
-          to: "/feedback",
-          label: "Feedback ao proprietário",
-          icon: MessageSquareText,
-          show:
-            feedbackVisible &&
-            hasAny(["corretor", "gestor", "team_leader", "admin", "super_admin"]),
-        },
         {
           to: "/oportunidades",
           label: "Oportunidades",
@@ -179,13 +155,6 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
           show:
             opportunitiesVisible &&
             hasAny(["corretor", "gestor", "team_leader", "admin", "super_admin"]),
-        },
-        {
-          to: "/mural-conquistas",
-          label: "Mural de Conquistas",
-          icon: Trophy,
-          // Toda a equipe da imobiliária vê; o banco (policy do módulo + RPCs) é a proteção real.
-          show: achievementsVisible,
         },
         {
           to: "/meus-leads",
@@ -210,6 +179,37 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
       ],
     },
     {
+      label: "Captações",
+      items: [
+        {
+          to: "/exclusividades",
+          label: "Captações exclusivas",
+          icon: FileSignature,
+          show:
+            exclusiveVisible &&
+            hasAny(["corretor", "gestor", "team_leader", "admin", "super_admin"]),
+        },
+        {
+          to: "/mapa-captacoes",
+          label: "Mapa de captações",
+          icon: MapIcon,
+          // Mesmos 9 perfis que viam o mapa em Vendas por região (Denis, 08/10/2026).
+          show: podeAcessarVendasPorRegiao(roles),
+        },
+        {
+          to: "/feedback",
+          label: "Feedback ao proprietário",
+          icon: MessageSquareText,
+          show:
+            feedbackVisible &&
+            hasAny(["corretor", "gestor", "team_leader", "admin", "super_admin"]),
+        },
+        // Agendar fotos (t_d86ab990): o banco recusa tudo com o módulo desligado. A agenda do
+        // fotógrafo abre a partir desta tela.
+        { to: "/agendar-fotos", label: "Agendar fotos", icon: Camera, show: fotosVisible },
+      ],
+    },
+    {
       label: "Equipe",
       items: [
         {
@@ -219,6 +219,20 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
           // Gestor, Team Leader, líder auxiliar e admin (Denis, 08/10/2026). A RPC restringe à própria equipe.
           show: podeAcessarPainelEquipe(roles),
         },
+        {
+          to: "/equipe",
+          label: "Equipes",
+          icon: UsersRound,
+          show: hasAny(["gestor", "team_leader", "admin", "super_admin"]),
+        },
+        {
+          to: "/visao-executiva",
+          label: "Desempenho",
+          icon: Gauge,
+          show: hasAny(["gestor", "team_leader", "admin", "super_admin", "financeiro"]),
+        },
+        // Metas e Planos mantêm o ano no nome: as telas usam o ano fixo (ANO_PLANO), sem seletor
+        // de ano (regra do card t_90da7ff0: só tirar o ano quando a tela já tiver seletor).
         {
           to: "/painel-metas",
           label: "Metas 2027 · Equipes",
@@ -238,22 +252,16 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
           search: { v: "equipe" },
           label: "Planos 2027 · Preenchimento",
           icon: ClipboardList,
-          // Lista dos planos 2027 com % de preenchimento (t_889fb3c1): o admin/dono perdeu o acesso quando
-          // "Minha carreira" saiu do menu dele. Mesma regra do botão do cartão: módulo ligado e broker ou TL.
+          // Lista dos planos 2027 com % de preenchimento (t_889fb3c1): módulo ligado e broker ou TL.
           // A RPC carreira_plano_equipe repete a regra (TL vê só a própria equipe).
           show: ctx.meuPlanoVisible === true && (ehBroker(roles) || ehLider(roles)),
         },
         {
-          to: "/visao-executiva",
-          label: "Desempenho",
-          icon: Gauge,
-          show: hasAny(["gestor", "team_leader", "admin", "super_admin", "financeiro"]),
-        },
-        {
-          to: "/equipe",
-          label: "Equipes",
-          icon: UsersRound,
-          show: hasAny(["gestor", "team_leader", "admin", "super_admin"]),
+          to: "/mural-conquistas",
+          label: "Mural de Conquistas",
+          icon: Trophy,
+          // Toda a equipe da imobiliária vê; o banco (policy do módulo + RPCs) é a proteção real.
+          show: achievementsVisible,
         },
         {
           to: "/ficha-colaboradores",
@@ -264,15 +272,47 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
           show:
             hasAny(["staff", "admin", "super_admin"]) && !(platformAdmin && ctx.inPlatformContext),
         },
-        // Item 21 (t_0fa570c7): o grupo "Agenda" tinha só este item; mesma condição de antes.
-        { to: "/reservas-salas", label: "Reserva de salas", icon: CalendarDays, show: roomVisible },
-        // Agendar fotos (t_d86ab990): mesmo padrão da Reserva de salas; o banco recusa tudo com o
-        // módulo desligado. A agenda do fotógrafo abre a partir desta tela.
-        { to: "/agendar-fotos", label: "Agendar fotos", icon: Camera, show: fotosVisible },
       ],
     },
     {
-      label: "Relatórios detalhados",
+      // Módulo Locação (t_74426f94): bloco próprio, só com o módulo ligado; o banco decide o que
+      // cada papel vê e faz.
+      label: "Locação",
+      items: [{ to: "/locacoes", label: "Locação", icon: KeyRound, show: locacaoVisible }],
+    },
+    {
+      label: "Financeiro",
+      items: [
+        {
+          to: "/financeiro",
+          label: "Financeiro",
+          icon: Landmark,
+          show: podeAcessarCentralFinanceira([...roles]),
+        },
+        {
+          to: "/comissoes-a-receber",
+          label: "Baixa de recebimentos",
+          icon: Wallet,
+          show: hasAny(["financeiro", "admin", "super_admin"]),
+        },
+        {
+          to: "/relatorios",
+          label: "Relatórios financeiros",
+          icon: BarChart3,
+          show: hasAny(["financeiro", "admin", "super_admin"]),
+        },
+        {
+          to: "/comparativo-comissao",
+          label: "Comparativo 6%",
+          icon: Percent,
+          show: hasAny(["admin", "super_admin", "financeiro"]),
+        },
+        // "Comissão por Coordenador" saiu do menu em 04/10/2026 (repetia o Desempenho → Por equipe).
+        // A rota /comissao-coordenador continua existindo; apagar se ninguém sentir falta em ~30 dias.
+      ],
+    },
+    {
+      label: "Relatórios",
       items: [
         {
           to: "/producao-por-pessoa",
@@ -293,41 +333,12 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
           icon: CheckCircle2,
           show: podeVerOcorrenciasConcluidas(roles),
         },
-        {
-          to: "/financeiro",
-          label: "Financeiro",
-          icon: Landmark,
-          show: podeAcessarCentralFinanceira([...roles]),
-        },
-        {
-          to: "/comparativo-comissao",
-          label: "Comparativo 6%",
-          icon: Percent,
-          show: hasAny(["admin", "super_admin", "financeiro"]),
-        },
-        // "Comissão por Coordenador" saiu do menu em 04/10/2026 (repetia o Desempenho → Por equipe).
-        // A rota /comissao-coordenador continua existindo; apagar se ninguém sentir falta em ~30 dias.
-        {
-          to: "/relatorios",
-          label: "Relatórios financeiros",
-          icon: BarChart3,
-          show: hasAny(["financeiro", "admin", "super_admin"]),
-        },
-        {
-          to: "/comissoes-a-receber",
-          label: "Baixa de recebimentos",
-          icon: Wallet,
-          show: hasAny(["financeiro", "admin", "super_admin"]),
-        },
       ],
     },
     {
-      label: "Conta e acesso",
+      label: "Ferramentas",
       items: [
-        { to: "/notificacoes", label: "Notificações", icon: Bell, show: true },
-        { to: "/perfil", label: "Meu acesso", icon: ShieldCheck, show: true },
-        // Item 21: "Ajuda e sugestões" é só o botão do topo (abre o formulário); aqui é a lista.
-        { to: "/ajuda", label: "Meus chamados", icon: LifeBuoy, show: true },
+        { to: "/reservas-salas", label: "Reserva de salas", icon: CalendarDays, show: roomVisible },
         // Wiki MAX v4 (t_5e94d050): para todos os logados; o conteúdo filtra pelo papel.
         { to: "/ajuda/wiki", label: "Wiki MAX", icon: BookOpen, show: true },
       ],
@@ -337,22 +348,28 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
       restricted: true,
       items: [
         {
-          // Continua visível para gestor e team_leader, como antes (só mudou de grupo).
+          to: "/admin/dados-imobiliaria",
+          label: "Dados da imobiliária",
+          icon: Building2,
+          show: hasAny(["admin", "super_admin"]),
+        },
+        {
+          // Continua visível para gestor e team_leader, como antes.
           to: "/admin/usuarios",
           label: "Usuários",
           icon: UserCog,
           show: hasAny(["admin", "super_admin", "gestor", "team_leader"]),
         },
         {
+          to: "/admin/unidades-captacao",
+          label: "Unidades da captação",
+          icon: Store,
+          show: exclusiveVisible && hasAny(["admin", "super_admin"]),
+        },
+        {
           to: "/admin/posicionamento",
           label: "Regiões e sugestões",
           icon: Compass,
-          show: hasAny(["admin", "super_admin"]),
-        },
-        {
-          to: "/admin/dados-imobiliaria",
-          label: "Dados da imobiliária",
-          icon: Building2,
           show: hasAny(["admin", "super_admin"]),
         },
         {
@@ -363,21 +380,15 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
           show: hasAny(["admin", "super_admin", "staff"]),
         },
         {
-          to: "/admin/unidades-captacao",
-          label: "Unidades da captação",
-          icon: Store,
-          show: exclusiveVisible && hasAny(["admin", "super_admin"]),
+          to: "/admin/assinatura-digital",
+          label: "Assinatura digital",
+          icon: Signature,
+          show: hasAny(["super_admin"]),
         },
         {
           to: "/admin/configuracoes",
           label: "Configurações",
           icon: Settings2,
-          show: hasAny(["super_admin"]),
-        },
-        {
-          to: "/admin/assinatura-digital",
-          label: "Assinatura digital",
-          icon: Signature,
           show: hasAny(["super_admin"]),
         },
       ],
@@ -415,7 +426,36 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
         },
       ],
     },
+    contaDoUsuario([
+      {
+        to: "/minha-carreira",
+        label: "Minha carreira",
+        icon: Sprout,
+        // Corretor, gestor e TL (t_f7f1b3e4): dono e admin não veem (têm "Minha imobiliária").
+        // As RPCs só devolvem dados do próprio usuário.
+        show: carreiraVisible && podeVerMinhaCarreira(roles),
+      },
+    ]),
   ];
+}
+
+/**
+ * Rodapé "Sua conta" (abre pelo nome do usuário): Meu acesso, [extras], Meus chamados.
+ * Notificações continua na lista (busca Ctrl+K e barra inferior do celular), mas fora da barra
+ * lateral: o sino do topo da tela é o acesso (card t_90da7ff0).
+ */
+function contaDoUsuario(extras: NavItem[] = []): NavGroup {
+  return {
+    label: GRUPO_CONTA,
+    rodape: true,
+    items: [
+      { to: "/notificacoes", label: "Notificações", icon: Bell, show: true, foraDoMenu: true },
+      { to: "/perfil", label: "Meu acesso", icon: ShieldCheck, show: true },
+      ...extras,
+      // Item 21: "Ajuda e sugestões" é só o botão do topo (abre o formulário); aqui é a lista.
+      { to: "/ajuda", label: "Meus chamados", icon: LifeBuoy, show: true },
+    ],
+  };
 }
 
 /** Menu reduzido do só-fotógrafo: agenda, sessões e histórico, mais a conta. */
@@ -447,14 +487,7 @@ export function menuFotografo(): NavGroup[] {
         },
       ],
     },
-    {
-      label: "Conta e acesso",
-      items: [
-        { to: "/notificacoes", label: "Notificações", icon: Bell, show: true },
-        { to: "/perfil", label: "Meu acesso", icon: ShieldCheck, show: true },
-        { to: "/ajuda", label: "Meus chamados", icon: LifeBuoy, show: true },
-      ],
-    },
+    contaDoUsuario(),
   ];
 }
 
@@ -487,20 +520,21 @@ export function menuLocacao(
       ],
     },
     {
-      label: "Conta e acesso",
-      items: [
-        { to: "/notificacoes", label: "Notificações", icon: Bell, show: true },
-        { to: "/perfil", label: "Meu acesso", icon: ShieldCheck, show: true },
-        { to: "/ajuda", label: "Meus chamados", icon: LifeBuoy, show: true },
-        { to: "/ajuda/wiki", label: "Wiki MAX", icon: BookOpen, show: true },
-      ],
+      label: "Ferramentas",
+      items: [{ to: "/ajuda/wiki", label: "Wiki MAX", icon: BookOpen, show: true }],
     },
+    contaDoUsuario(),
   ];
 }
 
-/** Rótulos visíveis, na ordem do menu (usado em testes e na conferência por papel). */
+/** Rotas visíveis (show), na ordem do menu, inclusive as que ficam fora da barra (usado em testes). */
 export function itensVisiveis(groups: NavGroup[]): string[] {
   return groups.flatMap((g) => g.items.filter((i) => i.show).map((i) => i.to));
+}
+
+/** Itens que a barra lateral desenha num grupo: visíveis e não marcados como fora do menu. */
+export function itensDaBarra(group: NavGroup): NavItem[] {
+  return group.items.filter((i) => i.show && !i.foraDoMenu);
 }
 
 /** Iniciais para o avatar do rodapé (a partir do e-mail). */

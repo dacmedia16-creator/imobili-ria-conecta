@@ -89,7 +89,7 @@ describe("abaFotografo (search ?aba=)", () => {
 describe("menu reduzido do só-fotógrafo", () => {
   it("mostra só Fotos (Agenda/Sessões/Histórico) e a conta, mesmo com todos os módulos ligados", () => {
     const menu = montarMenuLateral(ctx(["fotografo"]));
-    expect(menu.map((g) => g.label)).toEqual(["Fotos", "Conta e acesso"]);
+    expect(menu.map((g) => g.label)).toEqual(["Fotos", "Sua conta"]);
     const fotos = menu[0].items.map((i) => [i.label, i.to, i.search]);
     expect(fotos).toEqual([
       ["Agenda", "/fotografo", { aba: "faixas" }],

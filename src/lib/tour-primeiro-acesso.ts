@@ -2,7 +2,7 @@
 // Lógica pura: monta os passos a partir do MESMO menu que a barra lateral mostra (montarMenuLateral
 // já filtrado por papel e módulos ligados). Assim o tour nunca aponta para um item que a pessoa não vê.
 // Textos genéricos para qualquer imobiliária: sem nome de imobiliária ou de rede, só "ADM MAX".
-import type { NavGroup } from "@/lib/menu-lateral";
+import { itensDaBarra, type NavGroup } from "@/lib/menu-lateral";
 
 /** Nome do tour gravado no banco (tabela user_tour_estado). */
 export const TOUR_ADM_INICIO = "adm_inicio";
@@ -74,21 +74,25 @@ export function idDaArea(label: string | undefined): string {
 /** Frase curta de cada área. Área sem frase aqui ainda entra no tour, só com a lista dos itens. */
 const FRASE_DA_AREA: Record<string, { titulo: string; frase: string }> = {
   inicio: { titulo: "Início", frase: "Seu ponto de partida, com o resumo do dia a dia." },
-  "vendas-e-captacoes": {
-    titulo: "Vendas e captações",
-    frase: "Registre e acompanhe suas vendas e captações.",
-  },
+  vendas: { titulo: "Vendas", frase: "Registre e acompanhe suas vendas e oportunidades." },
+  captacoes: { titulo: "Captações", frase: "Suas captações, o mapa e o retorno ao proprietário." },
   equipe: {
     titulo: "Equipe",
-    frase: "Acompanhe o desempenho e a organização das equipes e reserve salas.",
+    frase: "Acompanhe o desempenho, as metas e a organização das equipes.",
   },
-  "relatorios-detalhados": {
+  locacao: { titulo: "Locação", frase: "Contratos e imóveis de locação." },
+  financeiro: { titulo: "Financeiro", frase: "Comissões, recebimentos e relatórios financeiros." },
+  relatorios: {
     titulo: "Relatórios",
     frase: "Números e relatórios para consultar os resultados.",
   },
-  "conta-e-acesso": {
-    titulo: "Conta e acesso",
-    frase: "Seus avisos, seus dados de acesso e o canal de ajuda.",
+  ferramentas: {
+    titulo: "Ferramentas",
+    frase: "Ferramentas do dia a dia e os Guias de Ajuda.",
+  },
+  "sua-conta": {
+    titulo: "Sua conta",
+    frase: "Clique no seu nome, embaixo do menu: seus dados de acesso, seus chamados e sair.",
   },
   administracao: {
     titulo: "Administração",
@@ -113,7 +117,7 @@ const PASSO_GUIAS_TEXTO =
   "Sempre que tiver dúvida, comece por eles.";
 const PASSO_GUIAS_TEXTO_CELULAR =
   "Bem-vindo ao ADM MAX! Os guias com passo a passo e vídeos curtos ficam neste menu, " +
-  "em Conta e acesso. Sempre que tiver dúvida, comece por eles.";
+  "em Ferramentas. Sempre que tiver dúvida, comece por eles.";
 const PASSO_AJUDA_TITULO = "Precisa de ajuda?";
 const PASSO_AJUDA_TEXTO =
   "Por este botão você relata um erro, tira uma dúvida ou dá uma ideia. " +
@@ -146,7 +150,7 @@ export function montarPassosTour(groups: NavGroup[], opts: { celular: boolean })
   }
 
   for (const g of groups) {
-    const visiveis = g.items.filter((i) => i.show);
+    const visiveis = itensDaBarra(g);
     if (visiveis.length === 0) continue;
     const id = idDaArea(g.label);
     const info = FRASE_DA_AREA[id];
