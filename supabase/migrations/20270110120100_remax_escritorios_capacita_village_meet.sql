@@ -20,4 +20,18 @@ SELECT o.id, x.office FROM public.organizations o
     ON x.slug = o.slug
 ON CONFLICT DO NOTHING;
 
+-- Avisa (sem travar a migration) se alguma das 3 não ficou configurada: slug inexistente ou escritório já em
+-- outra imobiliária.
+DO $$
+DECLARE _faltando text;
+BEGIN
+  SELECT string_agg(x.slug || ':' || x.office, ', ') INTO _faltando
+    FROM (VALUES ('remax-capacita', 63055), ('remax-village', 63019), ('remax-meet', 63025)) AS x(slug, office)
+   WHERE NOT EXISTS (SELECT 1 FROM public.remax_site_offices s JOIN public.organizations o ON o.id = s.organization_id
+                      WHERE o.slug = x.slug AND s.office_id = x.office AND s.ativo);
+  IF _faltando IS NOT NULL THEN
+    RAISE WARNING 'escritórios RE/MAX não configurados: %', _faltando;
+  END IF;
+END $$;
+
 COMMIT;

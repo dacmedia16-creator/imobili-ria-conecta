@@ -46,14 +46,23 @@ describe("migration da ligação automática", () => {
     ),
     "utf8",
   );
-  it("exige candidato único dos dois lados (sem empate)", () => {
-    expect(sql).toMatch(/count\(\*\) FROM par p2 WHERE p2\.capture_id = p\.capture_id\) = 1/);
-    expect(sql).toMatch(/count\(\*\) FROM par p3 WHERE p3\.code_key = p\.code_key\) = 1/);
+  it("exige candidato único dos dois lados (sem empate), contando também os pares já desfeitos", () => {
+    expect(sql).toContain("count(*) OVER (PARTITION BY par.capture_id) AS n_cap");
+    expect(sql).toContain("count(*) OVER (PARTITION BY par.code_key) AS n_anuncio");
+    expect(sql).toContain("WHERE c.n_cap = 1 AND c.n_anuncio = 1 AND NOT c.bloqueado");
   });
   it("preço até ±10%, mesma rua, número e tipo", () => {
     expect(sql).toContain("abs(a.preco - cap.valor) <= cap.valor * 0.10");
-    expect(sql).toContain("public.remax_norm_rua(a.rua) = cap.rua");
-    expect(sql).toContain("public.remax_tipo_grupo(a.tipo) = cap.tipo");
+    expect(sql).toContain("public.remax_norm_rua(a.rua) AS rua");
+    expect(sql).toContain(
+      "a.agent_id = cap.prefix AND a.rua = cap.rua AND a.num = cap.num AND a.tipo = cap.tipo",
+    );
+  });
+  it("ao aprovar só dispara quando o status MUDA para aprovada", () => {
+    expect(sql).toContain("NEW.status = 'aprovada' AND OLD.status IS DISTINCT FROM NEW.status");
+  });
+  it("confere a regra de novo com a captação travada", () => {
+    expect(sql).toMatch(/FOR UPDATE;[\s\S]{0,300}remax_auto_candidatos\(_org, _r\.capture_id\)/);
   });
   it("par desfeito/recusado nunca volta sozinho e nada é sobrescrito", () => {
     expect(sql).toMatch(/k\.status IN \('encerrado', 'recusado'\)/);
@@ -62,8 +71,8 @@ describe("migration da ligação automática", () => {
     );
     expect(sql).toContain("EXCEPTION WHEN unique_violation");
   });
-  it("falha da ligação não quebra coleta nem aprovação", () => {
-    expect(sql).toMatch(/EXCEPTION WHEN others THEN\s+RAISE WARNING/);
+  it("falha da ligação (inclusive tempo esgotado) não quebra coleta nem aprovação", () => {
+    expect(sql).toMatch(/EXCEPTION WHEN query_canceled OR others THEN\s+RAISE WARNING/);
   });
   it("não grava dados das captações (remax_valor só lê)", () => {
     expect(sql).not.toMatch(/UPDATE public\.exclusive_captures/);

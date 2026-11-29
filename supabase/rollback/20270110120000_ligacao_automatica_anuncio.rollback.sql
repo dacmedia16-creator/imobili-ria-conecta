@@ -4,16 +4,21 @@
 --   ALTER TABLE public.remax_site_runs DISABLE TRIGGER zz_remax_site_runs_auto_ligar;
 --   ALTER TABLE public.remax_xml_runs DISABLE TRIGGER zz_remax_xml_runs_auto_ligar;
 --   ALTER TABLE public.exclusive_captures DISABLE TRIGGER zz_exclusive_captures_auto_ligar;
+--   ALTER TABLE public.exclusive_captures DISABLE TRIGGER zz_exclusive_captures_auto_ligar_ins;
 --
--- Reversão completa (abaixo): desliga os gatilhos, APAGA os vínculos com origem automática (ativos e desfeitos)
--- e os avisos 'anuncio_ligado_auto', e volta as funções/colunas ao estado anterior. O histórico da captação
+-- Reversão completa (abaixo): desliga os gatilhos, APAGA os vínculos com origem automática (ativos e desfeitos,
+-- inclusive os que o captador manteve sem desfazer — conferir antes com
+-- "SELECT count(*) FROM exclusive_listing_links WHERE origem='automatica' AND status='ativo'") e os avisos
+-- 'anuncio_ligado_auto', e volta as funções/colunas ao estado anterior. O histórico da captação
 -- (exclusive_history 'anuncio_ligado_auto'/'anuncio_auto_desfeito') fica como registro do que aconteceu.
--- Vínculos manuais não são tocados.
+-- Vínculos manuais não são tocados. Atenção: reaplicar a migration depois desta reversão pode religar pares que
+-- tinham sido desfeitos (o registro do Desfazer é apagado aqui).
 BEGIN;
 
 DROP TRIGGER IF EXISTS zz_remax_site_runs_auto_ligar ON public.remax_site_runs;
 DROP TRIGGER IF EXISTS zz_remax_xml_runs_auto_ligar ON public.remax_xml_runs;
 DROP TRIGGER IF EXISTS zz_exclusive_captures_auto_ligar ON public.exclusive_captures;
+DROP TRIGGER IF EXISTS zz_exclusive_captures_auto_ligar_ins ON public.exclusive_captures;
 
 DELETE FROM public.exclusive_listing_links WHERE origem = 'automatica';
 DELETE FROM public.notifications WHERE tipo = 'anuncio_ligado_auto';

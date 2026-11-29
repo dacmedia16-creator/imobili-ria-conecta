@@ -41,7 +41,7 @@ SET LOCAL ROLE authenticated;
 SELECT pg_temp.as_user(pg_temp.id('captador')::text);
 INSERT INTO ids SELECT k, public.exclusive_create_unit(pg_temp.id('unit_a'))
   FROM unnest(ARRAY['unico','empate','preco','numero','ligado','outra_cap','malformado','desfazer','aprova',
-                    'manual','dup1','dup2']) k;
+                    'manual','dup1','dup2','oculto','inativo']) k;
 RESET ROLE;
 CREATE FUNCTION pg_temp.ficha(_end text, _tipo text, _valor text) RETURNS jsonb LANGUAGE sql AS $$
   SELECT jsonb_build_object('imovel', jsonb_build_object('tipo_imovel', _tipo, 'bairro', 'Jardim Teste',
@@ -59,7 +59,8 @@ UPDATE public.exclusive_captures c SET status = 'aprovada', signed_on = current_
     ('desfazer',   pg_temp.ficha('Rua Desfazer Ficticia, 15', 'Casa', 'R$ 700.000,00')),
     ('manual',     pg_temp.ficha('Rua Manual Ficticia, 44', 'Casa', 'R$ 350.000,00')),
     ('dup1',       pg_temp.ficha('Rua Dupla Ficticia, 8', 'Casa', 'R$ 520.000,00')),
-    ('dup2',       pg_temp.ficha('Rua Dupla Ficticia, 8', 'Casa', 'R$ 525.000,00'))) AS x(k, f)
+    ('dup2',       pg_temp.ficha('Rua Dupla Ficticia, 8', 'Casa', 'R$ 525.000,00')),
+    ('oculto',     pg_temp.ficha('Rua Oculta Ficticia, 3', 'Casa', 'R$ 800.000,00'))) AS x(k, f)
  WHERE c.id = pg_temp.id(x.k);
 -- 'aprova' fica em rascunho até depois da coleta
 UPDATE public.exclusive_captures c SET form_data = c.form_data || pg_temp.ficha('Rua Aprova Ficticia, 33', 'Casa', 'R$ 610.000,00')
@@ -72,7 +73,16 @@ SET LOCAL ROLE authenticated;
 SELECT pg_temp.as_user(pg_temp.id('captador')::text);
 SELECT public.exclusive_listing_link(pg_temp.id('outra_cap'), '630699001-51');
 SELECT public.exclusive_listing_link(pg_temp.id('manual'), '630699001-91');
+-- 'oculto' batia com -111 e -112 (empate); o corretor ligou -111 à mão e desligou: -112 NÃO pode virar "único"
+SELECT public.exclusive_listing_link(pg_temp.id('oculto'), '630699001-111');
+SELECT public.exclusive_listing_unlink(pg_temp.id('oculto'), 'não era este');
 RESET ROLE;
+-- 'inativo': captação de outro corretor (mesmo ID fictício próprio), aprovada, mas o corretor está inativo
+SELECT pg_temp.as_user('7dd997f7-2021-43ea-af9c-e758b826fcfd'); -- admin fictício da A (trava de profiles.ativo)
+UPDATE public.profiles SET remax_id = '630699003', ativo = false WHERE id = pg_temp.id('outra');
+UPDATE public.exclusive_captures SET captor_id = pg_temp.id('outra'), status = 'aprovada', signed_on = current_date - 5,
+  form_data = form_data || pg_temp.ficha('Rua Inativa Ficticia, 4', 'Casa', 'R$ 300.000,00')
+ WHERE id = pg_temp.id('inativo');
 CREATE TEMP TABLE antes AS SELECT id, capture_id, listing_code, status, origem FROM public.exclusive_listing_links
  WHERE capture_id IN (SELECT v FROM ids);
 
@@ -102,7 +112,10 @@ SELECT public.remax_site_ingest(:'org_a', jsonb_build_array(
   pg_temp.an('630699001-71', 'casa', 'Rua Desfazer Fictícia', '15', 690000),
   pg_temp.an('630699001-81', 'casa', 'Rua Aprova Fictícia', '33', 600000),
   pg_temp.an('630699001-92', 'casa', 'Rua Manual Fictícia', '44', 350000),
-  pg_temp.an('630699001-101', 'casa', 'Rua Dupla Fictícia', '8', 520000)), '[]'::jsonb, now());
+  pg_temp.an('630699001-101', 'casa', 'Rua Dupla Fictícia', '8', 520000),
+  pg_temp.an('630699001-111', 'casa', 'Rua Oculta Fictícia', '3', 800000),
+  pg_temp.an('630699001-112', 'casa', 'Rua Oculta Fictícia', '3', 790000),
+  jsonb_set(pg_temp.an('630699003-1', 'casa', 'Rua Inativa Fictícia', '4', 300000), '{agent_id}', '"630699003"')), '[]'::jsonb, now());
 
 SELECT pg_temp.ok(pg_temp.cod('unico') = '630699001-11' AND pg_temp.origem('unico') = 'automatica', 'único candidato: ligado automaticamente');
 SELECT pg_temp.ok(pg_temp.cod('empate') IS NULL, 'empate (2 anúncios quase certos): nada é ligado');
@@ -112,6 +125,8 @@ SELECT pg_temp.ok(pg_temp.cod('ligado') IS NULL, 'anúncio já ligado a outra ca
 SELECT pg_temp.ok(pg_temp.cod('malformado') IS NULL, 'valor malformado: ignorado, nada é ligado');
 SELECT pg_temp.ok(pg_temp.cod('aprova') IS NULL, 'captação ainda não aprovada: nada é ligado');
 SELECT pg_temp.ok(pg_temp.cod('dup1') IS NULL AND pg_temp.cod('dup2') IS NULL, 'duas captações batem com o mesmo anúncio: nada é ligado');
+SELECT pg_temp.ok(pg_temp.cod('oculto') IS NULL, 'empate escondido: desligar um dos dois não faz o outro virar "único"');
+SELECT pg_temp.ok(pg_temp.cod('inativo') IS NULL, 'captador inativo: nada é ligado');
 SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM antes a JOIN public.exclusive_listing_links l ON l.id = a.id
    WHERE (l.status, l.listing_code, l.origem) IS DISTINCT FROM (a.status, a.listing_code, a.origem))
   AND pg_temp.cod('manual') = '630699001-91' AND pg_temp.cod('outra_cap') = '630699001-51',

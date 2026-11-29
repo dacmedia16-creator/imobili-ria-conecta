@@ -13,15 +13,15 @@
 --   Par captação+anúncio que já foi encerrado ou recusado (Desfazer, "Desligar/trocar", recusa do gestor)
 --   NUNCA é religado automaticamente.
 -- Quando roda: depois de cada coleta boa do site e do XML (gatilhos em remax_site_runs/remax_xml_runs) e
---   quando a captação passa a 'aprovada' (gatilho em exclusive_captures). Falha da ligação NUNCA quebra
+--   quando a captação PASSA a 'aprovada' (gatilhos em exclusive_captures; aprovada->aprovada não dispara). Falha da ligação NUNCA quebra
 --   a coleta nem a aprovação (vira WARNING).
 -- O vínculo: status 'ativo' (o mesmo de quando o próprio captador liga um anúncio do seu ID), origem
 --   'automatica', regra 'quase_certa_v1', fonte (site/xml/site+xml), data = linked_at, linked_by = captador.
 --   Não sobrescreve nada: só entra onde não há vínculo; índice único continua garantindo 1:1.
 -- Aviso: notificação ao captador + histórico da captação; na captação aparece "Desfazer"
 --   (exclusive_listing_auto_desfazer).
--- remax_valor: valor ilegível (ex.: '9.999,999,99' / '1499.000.00') passa a dar NULL em vez de erro.
---   Os dados das captações NÃO são alterados.
+-- remax_valor: valor ilegível (ex.: '9.999,999,99' / '1499.000.00') passa a dar NULL em vez de erro. Texto como
+--   '450 mil' continua virando 450 (como antes) e cai fora do ±10%. Os dados das captações NÃO são alterados.
 -- Sem DML em dados existentes (só colunas novas com padrão 'manual').
 -- Rollback: supabase/rollback/20270110120000_ligacao_automatica_anuncio.rollback.sql
 BEGIN;
@@ -37,25 +37,32 @@ LANGUAGE sql IMMUTABLE SET search_path = '' AS $$
           FROM (SELECT nullif(regexp_replace(coalesce(_t, ''), '[^0-9,.]', '', 'g'), '') v) x) y
 $$;
 
--- 2) Origem do vínculo (auditoria e desfazer) -----------------------------------------------------------------
+-- 2) Origem do vínculo (auditoria e desfazer). CHECK junto da coluna: reaplicar a migration não falha. ----------
 ALTER TABLE public.exclusive_listing_links
-  ADD COLUMN IF NOT EXISTS origem text NOT NULL DEFAULT 'manual',
-  ADD COLUMN IF NOT EXISTS regra text,
-  ADD COLUMN IF NOT EXISTS fonte text;
-ALTER TABLE public.exclusive_listing_links
-  ADD CONSTRAINT exclusive_listing_links_origem_check CHECK (origem IN ('manual', 'automatica')),
-  ADD CONSTRAINT exclusive_listing_links_regra_check CHECK (regra IS NULL OR length(regra) <= 60),
-  ADD CONSTRAINT exclusive_listing_links_fonte_check CHECK (fonte IS NULL OR fonte IN ('site', 'xml', 'site+xml'));
+  ADD COLUMN IF NOT EXISTS origem text NOT NULL DEFAULT 'manual'
+    CONSTRAINT exclusive_listing_links_origem_check CHECK (origem IN ('manual', 'automatica')),
+  ADD COLUMN IF NOT EXISTS regra text
+    CONSTRAINT exclusive_listing_links_regra_check CHECK (regra IS NULL OR length(regra) <= 60),
+  ADD COLUMN IF NOT EXISTS fonte text
+    CONSTRAINT exclusive_listing_links_fonte_check CHECK (fonte IS NULL OR fonte IN ('site', 'xml', 'site+xml'));
 CREATE INDEX IF NOT EXISTS exclusive_listing_links_auto_idx ON public.exclusive_listing_links (organization_id)
   WHERE origem = 'automatica';
 
 -- 3) Regra (só leitura): pares "quase certos" com candidato único -------------------------------------------
+-- _capture informado (aprovação): só olha os corretores com o MESMO ID RE/MAX do captador dela — só eles podem
+-- disputar os mesmos anúncios, então o empate do lado do anúncio continua sendo conferido sem varrer a imobiliária.
+-- Empate conta TODOS os pares que batem, inclusive os já desfeitos: se a captação batia com X e Y e o captador
+-- desfez X, Y NÃO vira "único" (o Desfazer mostrou que a captação é ambígua).
 CREATE OR REPLACE FUNCTION public.remax_auto_candidatos(_org uuid, _capture uuid DEFAULT NULL)
 RETURNS TABLE(capture_id uuid, code text, code_key text, fonte text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
   WITH site AS (SELECT (public.remax_site_last_ok(_org)).id AS id),
   xml AS (SELECT (public.remax_xml_last_ok(_org)).id AS id),
-  cap AS (
+  alvo AS (
+    SELECT p.remax_id FROM public.exclusive_captures c
+      JOIN public.profiles p ON p.id = c.captor_id AND p.organization_id = c.organization_id
+     WHERE _capture IS NOT NULL AND c.id = _capture AND c.organization_id = _org),
+  cap AS MATERIALIZED (
     SELECT c.id, p.remax_id AS prefix,
            public.remax_norm_rua(public.remax_endereco_rua(c.form_data->'imovel'->>'endereco')) AS rua,
            public.remax_endereco_numero(c.form_data->'imovel'->>'endereco') AS num,
@@ -64,45 +71,52 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
              c.form_data->'imovel'->>'tipo_imovel')) AS tipo,
            public.remax_valor(c.form_data->'imovel'->>'valor_imovel') AS valor
       FROM public.exclusive_captures c
-      JOIN public.profiles p ON p.id = c.captor_id AND p.organization_id = c.organization_id
+      JOIN public.profiles p ON p.id = c.captor_id AND p.organization_id = c.organization_id AND p.ativo
      WHERE c.organization_id = _org AND c.status = 'aprovada'
        AND c.archived_at IS NULL AND c.discarded_at IS NULL
        AND p.remax_id ~ '^[0-9]{9}$'
+       AND (_capture IS NULL OR p.remax_id = (SELECT remax_id FROM alvo))
        AND NOT EXISTS (SELECT 1 FROM public.exclusive_listing_links k
                         WHERE k.capture_id = c.id AND k.status IN ('ativo', 'aguardando_gestor'))
        AND NOT EXISTS (SELECT 1 FROM public.sales v
                         WHERE v.exclusive_capture_id = c.id AND v.status NOT IN ('arquivada', 'cancelada'))),
-  anuncio AS (
-    SELECT l.code, l.code_key, l.agent_id, l.rua, l.numero, l.tipo, l.preco, 'site'::text AS fonte
-      FROM public.remax_site_listings l, site
-     WHERE l.organization_id = _org AND l.last_run = site.id AND coalesce(l.transacao, 'venda') = 'venda'
-    UNION ALL
-    SELECT x.code, x.code_key, x.agent_id, x.rua, x.numero, x.tipo, x.preco, 'xml'::text
-      FROM public.remax_xml_listings x, xml
-     WHERE x.organization_id = _org AND x.last_run = xml.id AND x.agent_id IS NOT NULL
-       AND coalesce(x.negocio, 'venda') = 'venda'),
-  par AS (
-    SELECT cap.id AS capture_id, min(a.code) AS code, a.code_key,
-           string_agg(DISTINCT a.fonte, '+' ORDER BY a.fonte) AS fonte
-      FROM cap JOIN anuncio a ON a.agent_id = cap.prefix
-     WHERE cap.rua IS NOT NULL AND cap.num IS NOT NULL AND cap.tipo IS NOT NULL AND cap.valor > 0
-       AND public.remax_norm_rua(a.rua) = cap.rua
-       AND nullif(ltrim(substring(coalesce(a.numero, '') from '[0-9]+'), '0'), '') = cap.num
-       AND public.remax_tipo_grupo(a.tipo) = cap.tipo
-       AND a.preco > 0 AND abs(a.preco - cap.valor) <= cap.valor * 0.10
+  anuncio AS MATERIALIZED (
+    -- normaliza cada anúncio UMA vez (depois o cruzamento é por igualdade)
+    SELECT a.code, a.code_key, a.agent_id, a.preco, a.fonte, public.remax_norm_rua(a.rua) AS rua,
+           nullif(ltrim(substring(coalesce(a.numero, '') from '[0-9]+'), '0'), '') AS num,
+           public.remax_tipo_grupo(a.tipo) AS tipo
+      FROM (SELECT l.code, l.code_key, l.agent_id, l.rua, l.numero, l.tipo, l.preco, 'site'::text AS fonte
+              FROM public.remax_site_listings l, site
+             WHERE l.organization_id = _org AND l.last_run = site.id AND coalesce(l.transacao, 'venda') = 'venda'
+               AND l.agent_id IN (SELECT prefix FROM cap)
+            UNION ALL
+            SELECT x.code, x.code_key, x.agent_id, x.rua, x.numero, x.tipo, x.preco, 'xml'::text
+              FROM public.remax_xml_listings x, xml
+             WHERE x.organization_id = _org AND x.last_run = xml.id AND coalesce(x.negocio, 'venda') = 'venda'
+               AND x.agent_id IN (SELECT prefix FROM cap)) a
+     WHERE a.preco > 0
        AND NOT EXISTS (SELECT 1 FROM public.exclusive_listing_links k
                         WHERE k.organization_id = _org AND k.code_key = a.code_key
-                          AND k.status IN ('ativo', 'aguardando_gestor'))
-       -- desfeito/desligado/recusado antes: esse par nunca volta sozinho
-       AND NOT EXISTS (SELECT 1 FROM public.exclusive_listing_links k
-                        WHERE k.capture_id = cap.id AND k.code_key = a.code_key
-                          AND k.status IN ('encerrado', 'recusado'))
-     GROUP BY cap.id, a.code_key)
-  SELECT p.capture_id, p.code, p.code_key, p.fonte
-    FROM par p
-   WHERE (_capture IS NULL OR p.capture_id = _capture)
-     AND (SELECT count(*) FROM par p2 WHERE p2.capture_id = p.capture_id) = 1
-     AND (SELECT count(*) FROM par p3 WHERE p3.code_key = p.code_key) = 1
+                          AND k.status IN ('ativo', 'aguardando_gestor'))),
+  par AS (
+    SELECT cap.id AS capture_id, min(a.code) AS code, a.code_key,
+           string_agg(DISTINCT a.fonte, '+' ORDER BY a.fonte) AS fonte,
+           -- desfeito/desligado/recusado antes: esse par nunca volta sozinho
+           EXISTS (SELECT 1 FROM public.exclusive_listing_links k
+                    WHERE k.capture_id = cap.id AND k.code_key = a.code_key
+                      AND k.status IN ('encerrado', 'recusado')) AS bloqueado
+      FROM cap
+      JOIN anuncio a ON a.agent_id = cap.prefix AND a.rua = cap.rua AND a.num = cap.num AND a.tipo = cap.tipo
+     WHERE cap.valor > 0 AND abs(a.preco - cap.valor) <= cap.valor * 0.10
+     GROUP BY cap.id, a.code_key),
+  contado AS (
+    SELECT par.*, count(*) OVER (PARTITION BY par.capture_id) AS n_cap,
+           count(*) OVER (PARTITION BY par.code_key) AS n_anuncio
+      FROM par)
+  SELECT c.capture_id, c.code, c.code_key, c.fonte
+    FROM contado c
+   WHERE c.n_cap = 1 AND c.n_anuncio = 1 AND NOT c.bloqueado
+     AND (_capture IS NULL OR c.capture_id = _capture)
 $$;
 
 -- 4) Aplica a regra: grava o vínculo automático + histórico + aviso ao captador ------------------------------
@@ -114,10 +128,10 @@ BEGIN
   FOR _r IN SELECT * FROM public.remax_auto_candidatos(_org, _capture) LOOP
     BEGIN
       SELECT c.captor_id INTO _captor FROM public.exclusive_captures c WHERE c.id = _r.capture_id FOR UPDATE;
-      -- nada é sobrescrito: confere de novo com a captação travada
-      IF EXISTS (SELECT 1 FROM public.exclusive_listing_links k
-                  WHERE k.status IN ('ativo', 'aguardando_gestor')
-                    AND (k.capture_id = _r.capture_id OR (k.organization_id = _org AND k.code_key = _r.code_key))) THEN
+      -- Captação travada: confere a regra INTEIRA de novo só para ela (status, arquivada, descartada, venda,
+      -- captador e o anúncio). Mudou algo entre a lista e a trava? Não liga.
+      IF NOT EXISTS (SELECT 1 FROM public.remax_auto_candidatos(_org, _r.capture_id) x
+                      WHERE x.code_key = _r.code_key) THEN
         CONTINUE;
       END IF;
       INSERT INTO public.exclusive_listing_links (organization_id, capture_id, listing_code, status, outro_id,
@@ -133,15 +147,13 @@ BEGIN
       _n := _n + 1;
     EXCEPTION WHEN unique_violation THEN
       NULL; -- outro processo ligou no mesmo instante: não mexe
-    WHEN others THEN
-      -- um caso com problema não impede os outros (e nada dele fica gravado pela metade)
-      RAISE WARNING 'ligação automática: captação % pulada: %', _r.capture_id, SQLERRM;
     END;
   END LOOP;
   RETURN _n;
 END $$;
 
--- 5) Gatilhos: depois de coleta boa (site/XML) e ao aprovar. Nunca quebram a coleta nem a aprovação. -----------
+-- 5) Gatilhos: depois de coleta boa (site/XML) e quando a captação PASSA a aprovada. Nunca quebram a coleta nem a
+--    aprovação: qualquer erro, inclusive tempo esgotado (query_canceled), vira WARNING e nada da ligação fica gravado.
 CREATE OR REPLACE FUNCTION public.remax_auto_ligar_trg() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 BEGIN
@@ -152,7 +164,7 @@ BEGIN
       PERFORM public.remax_auto_ligar(NEW.organization_id, NULL,
         CASE TG_TABLE_NAME WHEN 'remax_site_runs' THEN 'coleta_site' ELSE 'coleta_xml' END);
     END IF;
-  EXCEPTION WHEN others THEN
+  EXCEPTION WHEN query_canceled OR others THEN
     RAISE WARNING 'ligação automática do anúncio falhou (%): %', TG_TABLE_NAME, SQLERRM;
   END;
   RETURN NULL;
@@ -165,7 +177,11 @@ DROP TRIGGER IF EXISTS zz_remax_xml_runs_auto_ligar ON public.remax_xml_runs;
 CREATE TRIGGER zz_remax_xml_runs_auto_ligar AFTER INSERT ON public.remax_xml_runs
   FOR EACH ROW WHEN (NEW.status = 'ok') EXECUTE FUNCTION public.remax_auto_ligar_trg();
 DROP TRIGGER IF EXISTS zz_exclusive_captures_auto_ligar ON public.exclusive_captures;
-CREATE TRIGGER zz_exclusive_captures_auto_ligar AFTER INSERT OR UPDATE OF status ON public.exclusive_captures
+CREATE TRIGGER zz_exclusive_captures_auto_ligar AFTER UPDATE OF status ON public.exclusive_captures
+  FOR EACH ROW WHEN (NEW.status = 'aprovada' AND OLD.status IS DISTINCT FROM NEW.status)
+  EXECUTE FUNCTION public.remax_auto_ligar_trg();
+DROP TRIGGER IF EXISTS zz_exclusive_captures_auto_ligar_ins ON public.exclusive_captures;
+CREATE TRIGGER zz_exclusive_captures_auto_ligar_ins AFTER INSERT ON public.exclusive_captures
   FOR EACH ROW WHEN (NEW.status = 'aprovada') EXECUTE FUNCTION public.remax_auto_ligar_trg();
 
 -- 6) Desfazer (quem vê a captação): encerra o vínculo automático; o par fica bloqueado para sempre -----------
