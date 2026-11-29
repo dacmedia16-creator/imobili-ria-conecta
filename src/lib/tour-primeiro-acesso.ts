@@ -92,7 +92,7 @@ const FRASE_DA_AREA: Record<string, { titulo: string; frase: string }> = {
   },
   "sua-conta": {
     titulo: "Sua conta",
-    frase: "Clique no seu nome, embaixo do menu: seus dados de acesso, seus chamados e sair.",
+    frase: "Clique no seu nome, embaixo do menu: seus chamados e sair.",
   },
   administracao: {
     titulo: "Administração",

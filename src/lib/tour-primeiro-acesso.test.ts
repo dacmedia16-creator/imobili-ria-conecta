@@ -42,6 +42,7 @@ describe("tour de primeiro acesso — passos", () => {
       "Captações",
       "Relatórios",
       "Ferramentas",
+      "Conta e acesso",
       "Sua conta",
       "Precisa de ajuda?",
     ]);
