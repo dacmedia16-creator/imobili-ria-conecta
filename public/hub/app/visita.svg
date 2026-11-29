@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="512" height="512">
+<defs>
+<linearGradient id="rvisita" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f8abab"/><stop offset=".45" stop-color="#ef4444"/><stop offset="1" stop-color="#832525"/></linearGradient>
+<linearGradient id="dvisita" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b1a1a"/><stop offset="1" stop-color="#210a0a"/></linearGradient>
+<linearGradient id="gvisita" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#fbcbcb"/></linearGradient>
+<linearGradient id="hvisita" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".34"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<clipPath id="cvisita"><circle cx="60" cy="60" r="41"/></clipPath>
+<filter id="svisita" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="3.5" stdDeviation="3" flood-color="#000" flood-opacity=".55"/></filter>
+</defs>
+<circle cx="60" cy="58" r="54" fill="url(#rvisita)" filter="url(#svisita)"/>
+<circle cx="60" cy="58" r="53" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="1.6"/>
+<circle cx="60" cy="58" r="46" fill="#832525" fill-opacity=".9"/>
+<circle cx="60" cy="58" r="44.5" fill="none" stroke="#f8abab" stroke-opacity=".7" stroke-width="1.2"/>
+<circle cx="60" cy="58" r="43" fill="url(#dvisita)"/>
+<g clip-path="url(#cvisita)" transform="translate(0,-2)"><ellipse cx="60" cy="30" rx="44" ry="26" fill="url(#hvisita)"/></g>
+<g transform="translate(0,-2)" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="12">
+<g stroke="#000" stroke-opacity=".5" transform="translate(0,3)"><path d="M36 36 L60 84 L84 36"/></g>
+<g stroke="url(#gvisita)"><path d="M36 36 L60 84 L84 36"/></g>
+</g>
+</svg>

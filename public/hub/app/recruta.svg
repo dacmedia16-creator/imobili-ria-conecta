@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="512" height="512">
+<defs>
+<linearGradient id="rrecruta" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6add1"/><stop offset=".45" stop-color="#ec4899"/><stop offset="1" stop-color="#822854"/></linearGradient>
+<linearGradient id="drecruta" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a1b3a"/><stop offset="1" stop-color="#210a15"/></linearGradient>
+<linearGradient id="grecruta" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#facce2"/></linearGradient>
+<linearGradient id="hrecruta" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".34"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<clipPath id="crecruta"><circle cx="60" cy="60" r="41"/></clipPath>
+<filter id="srecruta" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="3.5" stdDeviation="3" flood-color="#000" flood-opacity=".55"/></filter>
+</defs>
+<circle cx="60" cy="58" r="54" fill="url(#rrecruta)" filter="url(#srecruta)"/>
+<circle cx="60" cy="58" r="53" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="1.6"/>
+<circle cx="60" cy="58" r="46" fill="#822854" fill-opacity=".9"/>
+<circle cx="60" cy="58" r="44.5" fill="none" stroke="#f6add1" stroke-opacity=".7" stroke-width="1.2"/>
+<circle cx="60" cy="58" r="43" fill="url(#drecruta)"/>
+<g clip-path="url(#crecruta)" transform="translate(0,-2)"><ellipse cx="60" cy="30" rx="44" ry="26" fill="url(#hrecruta)"/></g>
+<g transform="translate(0,-2)" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="11">
+<g stroke="#000" stroke-opacity=".5" transform="translate(0,3)"><path d="M42 84 V36 H65 A14 14 0 0 1 65 64 H42 M64 64 L80 84"/></g>
+<g stroke="url(#grecruta)"><path d="M42 84 V36 H65 A14 14 0 0 1 65 64 H42 M64 64 L80 84"/></g>
+</g>
+</svg>

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="512" height="512">
+<defs>
+<linearGradient id="respecialista" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e2e7ed"/><stop offset=".45" stop-color="#b4bfd0"/><stop offset="1" stop-color="#636972"/></linearGradient>
+<linearGradient id="despecialista" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#292b2d"/><stop offset="1" stop-color="#0e0f10"/></linearGradient>
+<linearGradient id="gespecialista" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#dfe6f0"/></linearGradient>
+<linearGradient id="hespecialista" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".34"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<clipPath id="cespecialista"><circle cx="60" cy="60" r="41"/></clipPath>
+<filter id="sespecialista" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="3.5" stdDeviation="3" flood-color="#000" flood-opacity=".55"/></filter>
+</defs>
+<circle cx="60" cy="58" r="54" fill="url(#respecialista)" filter="url(#sespecialista)"/>
+<circle cx="60" cy="58" r="54.8" fill="none" stroke="#05101f" stroke-opacity=".85" stroke-width="1.6"/><circle cx="60" cy="58" r="53" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="1.6"/>
+<circle cx="60" cy="58" r="46" fill="#636972" fill-opacity=".9"/>
+<circle cx="60" cy="58" r="43" fill="url(#despecialista)"/>
+<g clip-path="url(#cespecialista)" transform="translate(0,-2)"><ellipse cx="60" cy="30" rx="44" ry="26" fill="url(#hespecialista)"/></g>
+<g transform="translate(0,-2)" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="12">
+<g stroke="#000" stroke-opacity=".5" transform="translate(0,3)"><path d="M80 36 H44 V84 H80 M44 60 H72"/></g><g stroke="url(#gespecialista)"><path d="M80 36 H44 V84 H80 M44 60 H72"/></g>
+</g>
+</svg>
