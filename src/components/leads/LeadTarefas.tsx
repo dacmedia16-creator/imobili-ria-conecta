@@ -4,6 +4,7 @@ import { CalendarClock, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
+import { AjudaInfo } from "@/components/visual/AjudaInfo";
 import { cn } from "@/lib/utils";
 import { errorMessage } from "@/lib/errors";
 import { hojeSP } from "@/lib/crm";
@@ -76,7 +77,10 @@ export function LeadTarefas({
   return (
     <section className="space-y-2 rounded-lg border p-3" data-testid="lead-tarefas">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="font-medium">Tarefas</h3>
+        <h3 className="flex items-center gap-1 font-medium">
+          Tarefas
+          <AjudaInfo texto="Checklist do que falta fazer neste lead (ex.: mandar fotos, agendar visita). Cada tarefa pode ter prazo; vencida deixa o card vermelho, e o “x de y” mostra o progresso." />
+        </h3>
         {tarefas && tarefas.length > 0 && (
           <span
             className="text-xs tabular-nums text-muted-foreground"
