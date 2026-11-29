@@ -38,9 +38,11 @@ describe("tour de primeiro acesso — passos", () => {
     expect(titulos).toEqual([
       PASSO_GUIAS_TITULO,
       "Início",
-      "Vendas e captações",
+      "Vendas",
+      "Captações",
       "Relatórios",
-      "Conta e acesso",
+      "Ferramentas",
+      "Sua conta",
       "Precisa de ajuda?",
     ]);
     const tudo = textos(ps);
@@ -68,8 +70,8 @@ describe("tour de primeiro acesso — passos", () => {
       menu({ roles: ["corretor"], roomVisible: true, exclusiveVisible: true }),
       { celular: false },
     );
-    // Item 21 (t_0fa570c7): a reserva de salas fica no grupo Equipe (o grupo Agenda saiu).
-    expect(lig.map((p) => p.titulo)).toContain("Equipe");
+    // t_90da7ff0: a reserva de salas fica em Ferramentas (o grupo Agenda saiu no item 21).
+    expect(lig.map((p) => p.titulo)).toContain("Ferramentas");
     expect(lig.map((p) => p.titulo)).not.toContain("Agenda");
     expect(textos(lig)).toContain("Reserva de salas");
     expect(textos(lig)).toContain("Captações exclusivas");
@@ -92,15 +94,13 @@ describe("tour de primeiro acesso — passos", () => {
 
   it("áreas apontam para o grupo real da barra lateral (data-tour) no computador", () => {
     const ps = montarPassosTour(menu({ roles: ["corretor"] }), { celular: false });
-    expect(ps.find((p) => p.titulo === "Vendas e captações")?.seletor).toBe(
-      'aside [data-tour="area-vendas-e-captacoes"]',
-    );
+    expect(ps.find((p) => p.titulo === "Vendas")?.seletor).toBe('aside [data-tour="area-vendas"]');
   });
 
   it("celular: passo 1 aponta para o botão do menu; áreas viram balão centralizado", () => {
     const ps = montarPassosTour(menu({ roles: ["corretor"] }), { celular: true });
     expect(ps[0].seletor).toBe('[data-tour="menu-celular"]');
-    expect(ps[0].texto).toContain("Conta e acesso");
+    expect(ps[0].texto).toContain("Ferramentas");
     const areas = ps.slice(1, -1);
     expect(areas.length).toBeGreaterThan(0);
     for (const a of areas) expect(a.seletor).toBeUndefined();

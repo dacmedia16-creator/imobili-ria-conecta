@@ -10,7 +10,9 @@ import {
   UsersRound,
 } from "lucide-react";
 import {
+  GRUPO_CONTA,
   iniciaisDoEmail,
+  itensDaBarra,
   itensVisiveis,
   montarMenuLateral,
   type MenuContexto,
@@ -143,14 +145,19 @@ describe("menu lateral agrupado", () => {
       roomVisible: true,
       feedbackVisible: true,
     });
+    // Ordem da maquete t_e42c08ff (card t_90da7ff0, Denis 29/11/2026).
     expect(grupos.map((g) => g.label ?? "")).toEqual([
       "",
-      "Vendas e captações",
+      "Vendas",
+      "Captações",
       "Equipe",
-      "Relatórios detalhados",
-      "Conta e acesso",
+      "Locação",
+      "Financeiro",
+      "Relatórios",
+      "Ferramentas",
       "Administração",
       "Plataforma",
+      "Sua conta",
     ]);
     const admin = grupos.find((g) => g.label === "Administração")!;
     expect(admin.items.filter((i) => i.show).map((i) => i.to)).toEqual(["/admin/usuarios"]);
@@ -159,7 +166,118 @@ describe("menu lateral agrupado", () => {
     expect(plat.items.some((i) => i.show)).toBe(false);
   });
 
-  it("item 21 (t_0fa570c7): Plataforma separada da Administração e Reserva de salas em Equipe", () => {
+  it("t_90da7ff0: cada grupo tem os itens e a ordem da maquete (admin + dono, tudo ligado)", () => {
+    const grupos = montarMenuLateral({
+      roles: ["admin", "super_admin", "financeiro", "gestor", "corretor"],
+      platformAdmin: false,
+      exclusiveVisible: true,
+      roomVisible: true,
+      feedbackVisible: true,
+      opportunitiesVisible: true,
+      achievementsVisible: true,
+      leadsVisible: true,
+      crmVisible: true,
+      fotosVisible: true,
+      carreiraVisible: true,
+      locacaoVisible: true,
+      meuPlanoVisible: true,
+    });
+    const doGrupo = (l: string | undefined) =>
+      grupos
+        .find((g) => g.label === l)!
+        .items.filter((i) => i.show)
+        .map((i) => i.label);
+    expect(doGrupo(undefined)).toEqual(["Início", "Minha imobiliária"]);
+    expect(doGrupo("Vendas")).toEqual([
+      "Vendas",
+      "Oportunidades",
+      "Meus leads",
+      "Painel de leads",
+      "CRM",
+    ]);
+    expect(doGrupo("Captações")).toEqual([
+      "Captações exclusivas",
+      "Mapa de captações",
+      "Feedback ao proprietário",
+      "Agendar fotos",
+    ]);
+    expect(doGrupo("Equipe")).toEqual([
+      "Painel da Equipe",
+      "Equipes",
+      "Desempenho",
+      "Metas 2027 · Equipes",
+      "Metas 2027 · Imobiliária",
+      "Planos 2027 · Preenchimento",
+      "Mural de Conquistas",
+      "Ficha dos colaboradores",
+    ]);
+    expect(doGrupo("Locação")).toEqual(["Locação"]);
+    expect(doGrupo("Financeiro")).toEqual([
+      "Financeiro",
+      "Baixa de recebimentos",
+      "Relatórios financeiros",
+      "Comparativo 6%",
+    ]);
+    expect(doGrupo("Relatórios")).toEqual([
+      "Produção por pessoa",
+      "Vendas por região",
+      "Ocorrências concluídas",
+    ]);
+    expect(doGrupo("Ferramentas")).toEqual(["Reserva de salas", "Wiki MAX"]);
+    expect(doGrupo("Administração")).toEqual([
+      "Dados da imobiliária",
+      "Usuários",
+      "Unidades da captação",
+      "Regiões e sugestões",
+      "Banners do Início",
+      "Assinatura digital",
+      "Configurações",
+    ]);
+    // Rodapé: Notificações continua na lista (Ctrl+K, barra inferior), mas fora da barra lateral.
+    const conta = grupos.find((g) => g.label === GRUPO_CONTA)!;
+    expect(conta.rodape).toBe(true);
+    expect(itensDaBarra(conta).map((i) => i.label)).toEqual(["Meu acesso", "Meus chamados"]);
+    expect(conta.items.find((i) => i.to === "/notificacoes")?.foraDoMenu).toBe(true);
+    // Corretor/gestor: Minha carreira entra no rodapé, entre Meu acesso e Meus chamados.
+    const corretor = montarMenuLateral({
+      roles: ["corretor"],
+      platformAdmin: false,
+      exclusiveVisible: true,
+      roomVisible: false,
+      feedbackVisible: false,
+      carreiraVisible: true,
+    });
+    expect(itensDaBarra(corretor.find((g) => g.rodape)!).map((i) => i.label)).toEqual([
+      "Meu acesso",
+      "Minha carreira",
+      "Meus chamados",
+    ]);
+    // Locação desligada: o bloco Locação fica vazio (não aparece na tela).
+    const semLocacao = montarMenuLateral({
+      roles: ["admin"],
+      platformAdmin: false,
+      exclusiveVisible: true,
+      roomVisible: true,
+      feedbackVisible: true,
+    });
+    expect(itensDaBarra(semLocacao.find((g) => g.label === "Locação")!)).toEqual([]);
+  });
+
+  it("t_90da7ff0: só a barra lateral esconde Notificações; ela continua visível para todos os papéis", () => {
+    for (const roles of [["corretor"], ["admin"], ["fotografo"], ["locacao"], []]) {
+      const grupos = montarMenuLateral({
+        roles,
+        platformAdmin: false,
+        exclusiveVisible: false,
+        roomVisible: false,
+        feedbackVisible: false,
+      });
+      expect(itensVisiveis(grupos), roles.join("+")).toContain("/notificacoes");
+      expect(grupos.flatMap(itensDaBarra).map((i) => i.to)).not.toContain("/notificacoes");
+    }
+  });
+
+  it("item 21 (t_0fa570c7): Plataforma separada da Administração e Reserva de salas em Ferramentas", () => {
     const grupos = montarMenuLateral({
       roles: ["super_admin"],
       platformAdmin: true,
@@ -179,7 +297,7 @@ describe("menu lateral agrupado", () => {
       "/plataforma/depoimentos",
     ]);
     expect(doGrupo("Administração").some((to) => to.startsWith("/plataforma"))).toBe(false);
-    expect(doGrupo("Equipe")).toContain("/reservas-salas");
+    expect(doGrupo("Ferramentas")).toContain("/reservas-salas");
     expect(grupos.some((g) => g.label === "Agenda")).toBe(false);
   });
 
@@ -246,7 +364,7 @@ describe("menu lateral agrupado", () => {
     expect(rotulo.get("/ajuda")).toBe("Meus chamados");
   });
 
-  it("Agendar fotos (t_d86ab990): só com o módulo ligado, no grupo Equipe, para todos os perfis", () => {
+  it("Agendar fotos (t_d86ab990): só com o módulo ligado, no grupo Captações, para todos os perfis", () => {
     const base = {
       platformAdmin: false,
       exclusiveVisible: true,
@@ -257,7 +375,7 @@ describe("menu lateral agrupado", () => {
       expect(itensVisiveis(montarMenuLateral({ ...base, roles }))).not.toContain("/agendar-fotos");
       const grupos = montarMenuLateral({ ...base, roles, fotosVisible: true });
       expect(itensVisiveis(grupos)).toContain("/agendar-fotos");
-      const equipe = grupos.find((g) => g.label === "Equipe");
+      const equipe = grupos.find((g) => g.label === "Captações");
       expect(equipe?.items.find((i) => i.to === "/agendar-fotos")?.label).toBe("Agendar fotos");
     }
     const fonte = readFileSync(
@@ -426,16 +544,16 @@ describe("menu lateral agrupado", () => {
 
   it("só Locação vê só os itens permitidos, mesmo com todos os módulos ligados (t_1fe07126)", () => {
     const menu = montarMenuLateral(tudoLigado(["locacao"]));
-    expect(menu.map((g) => g.label)).toEqual([undefined, "Locação", "Conta e acesso"]);
+    expect(menu.map((g) => g.label)).toEqual([undefined, "Locação", "Ferramentas", "Sua conta"]);
     expect(itensVisiveis(menu)).toEqual([
       "/dashboard",
       "/locacoes",
       "/reservas-salas",
       "/mural-conquistas",
+      "/ajuda/wiki",
       "/notificacoes",
       "/perfil",
       "/ajuda",
-      "/ajuda/wiki",
     ]);
     const rotulos = menu.flatMap((g) => g.items.filter((i) => i.show).map((i) => i.label));
     for (const proibido of [
@@ -463,7 +581,7 @@ describe("menu lateral agrupado", () => {
     expect(itens({ achievementsVisible: false })).not.toContain("/mural-conquistas");
     expect(
       itens({ locacaoVisible: false, roomVisible: false, achievementsVisible: false }),
-    ).toEqual(["/dashboard", "/notificacoes", "/perfil", "/ajuda", "/ajuda/wiki"]);
+    ).toEqual(["/dashboard", "/ajuda/wiki", "/notificacoes", "/perfil", "/ajuda"]);
   });
 
   it("Locação + Corretor (ou Gestor, Admin...) vê tudo, igual a quem não tem Locação", () => {

@@ -15,8 +15,25 @@ import {
   Eye,
   Undo2,
   ChevronDown,
+  ChevronUp,
   Search,
+  Star,
 } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  FAVORITOS_KEY,
+  MAX_FAVORITOS,
+  alternarFavorito,
+  chaveDoItem,
+  itensFavoritos,
+  lerFavoritos,
+} from "@/lib/menu-favoritos";
 import { BarraInferior } from "@/components/BarraInferior";
 import { BuscaRapida } from "@/components/BuscaRapida";
 import {
@@ -30,7 +47,14 @@ import { supabase } from "@/integrations/supabase/client";
 import { NotificationBell } from "@/components/NotificationBell";
 import { useUnreadNotifications } from "@/hooks/use-unread-notifications";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { montarMenuLateral, iniciaisDoEmail, type NavGroup } from "@/lib/menu-lateral";
+import {
+  GRUPO_CONTA,
+  montarMenuLateral,
+  iniciaisDoEmail,
+  itensDaBarra,
+  type NavGroup,
+  type NavItem,
+} from "@/lib/menu-lateral";
 import { TourPrimeiroAcesso } from "@/components/TourPrimeiroAcesso";
 import { idDaArea, podeGravarTour } from "@/lib/tour-primeiro-acesso";
 import { AjudaSugestoesBotao } from "@/components/AjudaSugestoes";
@@ -78,12 +102,13 @@ function SidebarNav({
   agencyBrand,
   collapsed = false,
   onToggleCollapsed,
-  unread,
   impersonationBanner,
   onBuscar,
   gruposFechados = [],
   onAlternarGrupo,
   pathname = "",
+  favoritos = [],
+  onAlternarFavorito,
 }: {
   groups: NavGroup[];
   onNavigate?: () => void;
@@ -91,7 +116,6 @@ function SidebarNav({
   agencyBrand: AgencyBrand | null;
   collapsed?: boolean;
   onToggleCollapsed?: () => void;
-  unread: number;
   impersonationBanner?: ReactNode;
   /** Abre a busca rápida (Ctrl+K). */
   onBuscar?: () => void;
@@ -99,6 +123,9 @@ function SidebarNav({
   gruposFechados?: string[];
   onAlternarGrupo?: (label: string) => void;
   pathname?: string;
+  /** Chaves das telas favoritas (até 4, guardadas neste navegador). */
+  favoritos?: string[];
+  onAlternarFavorito?: (chave: string) => void;
 }) {
   const { user, roles, signOut, impersonation, restoreSuperAdmin, platformContext } = useAuth();
   const endImpersonationFn = useServerFn(endOperationalImpersonation);
@@ -128,7 +155,6 @@ function SidebarNav({
     : IS_HOMOLOG
       ? "Sair da homologação"
       : "Sair da Conta MAX";
-  const unreadLabel = unread > 99 ? "99+" : String(unread);
   const papeis = [
     IS_HOMOLOG && platformAdmin ? "Super-admin da plataforma" : null,
     roles.length > 0 ? roles.map((r) => ROLE_LABEL[r]).join(", ") : null,
@@ -147,6 +173,53 @@ function SidebarNav({
     ) : (
       node
     );
+
+  const favoritosVisiveis = itensFavoritos(groups, favoritos);
+  // Rodapé "Sua conta": itens visíveis do grupo do rodapé (Notificações fica no sino do topo).
+  const itensConta = groups.filter((g) => g.rodape).flatMap(itensDaBarra);
+
+  // Nomes longos quebram em 2 linhas em vez de cortar com "…" (t_90da7ff0).
+  const renderItem = (n: NavItem, onde: "fav" | "grupo") => {
+    const chave = chaveDoItem(n);
+    const favorito = favoritos.includes(chave);
+    const link = (
+      <Link
+        key={`${onde}-${chave}`}
+        to={n.to}
+        search={n.search}
+        data-tour={onde === "grupo" && n.to === "/ajuda/wiki" ? "item-guias" : undefined}
+        activeOptions={{ exact: n.to === "/" }}
+        onClick={onNavigate}
+        aria-label={collapsed ? n.label : undefined}
+        className={`relative flex min-w-0 flex-1 touch-manipulation items-center max-md:min-h-11 rounded-md border-l-2 border-transparent py-2 text-sm leading-snug text-white/95 [text-shadow:0_1px_2px_rgba(0,0,0,0.45)] hover:bg-white/15 hover:text-white ${collapsed ? "justify-center px-0" : "gap-3 pl-3 pr-8"}`}
+        activeProps={{
+          className: "bg-[#3453a4]/55 border-white text-white font-medium",
+        }}
+      >
+        <n.icon className="h-4 w-4 shrink-0" aria-hidden />
+        {!collapsed && <span className="min-w-0 flex-1 break-words">{n.label}</span>}
+      </Link>
+    );
+    if (collapsed || !onAlternarFavorito) return withTip(n.label, link);
+    return (
+      <div key={`${onde}-${chave}`} className="group/item relative flex items-center">
+        {link}
+        <button
+          type="button"
+          onClick={() => onAlternarFavorito(chave)}
+          aria-pressed={favorito}
+          aria-label={
+            favorito ? `Tirar ${n.label} dos favoritos` : `Fixar ${n.label} nos favoritos`
+          }
+          title={favorito ? "Tirar dos favoritos" : "Fixar nos favoritos"}
+          data-testid={`menu-estrela-${chave}`}
+          className={`absolute right-1 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md hover:bg-white/15 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${favorito ? "text-amber-300 opacity-100" : "text-white/45 opacity-0 group-hover/item:opacity-100 [@media(hover:none)]:opacity-100"}`}
+        >
+          <Star className={`h-3.5 w-3.5 ${favorito ? "fill-current" : ""}`} aria-hidden />
+        </button>
+      </div>
+    );
+  };
 
   return (
     <TooltipProvider delayDuration={150}>
@@ -223,8 +296,39 @@ function SidebarNav({
           aria-label="Menu principal"
           className={`min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain py-3 ${collapsed ? "px-2" : "px-3"}`}
         >
+          {/* Favoritos (t_90da7ff0): até 4 telas fixadas pela estrela, só entre as que a pessoa já vê. */}
+          {onAlternarFavorito && (!collapsed || favoritosVisiveis.length > 0) && (
+            <div
+              data-testid="menu-favoritos"
+              className={
+                collapsed
+                  ? "space-y-0.5"
+                  : "space-y-0.5 rounded-lg border border-dashed border-amber-300/45 bg-amber-300/[0.06] pb-1 pt-1.5"
+              }
+            >
+              {collapsed ? (
+                <div className="mx-2 mb-1 border-t border-amber-300/40" aria-hidden />
+              ) : (
+                <p className="flex items-center gap-1.5 px-3 pb-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-amber-300">
+                  <Star className="h-2.5 w-2.5 fill-current" aria-hidden />
+                  <span className="flex-1">Favoritos</span>
+                  <span className="rounded-full bg-white/10 px-1.5 normal-case tracking-normal text-white/70">
+                    {favoritosVisiveis.length}/{MAX_FAVORITOS}
+                  </span>
+                </p>
+              )}
+              {favoritosVisiveis.length > 0
+                ? favoritosVisiveis.map((n) => renderItem(n, "fav"))
+                : !collapsed && (
+                    <p className="px-3 pb-1 text-[11px] leading-snug text-white/60">
+                      Toque na estrela de uma tela para fixá-la aqui (até {MAX_FAVORITOS}).
+                    </p>
+                  )}
+            </div>
+          )}
           {groups.map((group) => {
-            const visible = group.items.filter((n) => n.show);
+            if (group.rodape) return null;
+            const visible = itensDaBarra(group);
             if (visible.length === 0) return null;
             // Grupo recolhível (t_29b7cd5e): lembra a escolha; o grupo da página aberta fica sempre aberto.
             const podeFechar = Boolean(group.label && onAlternarGrupo && !collapsed);
@@ -278,89 +382,73 @@ function SidebarNav({
                     </p>
                   ))}
                 <div id={idLista} hidden={fechado} className="space-y-0.5">
-                  {visible.map((n) => {
-                    const badge = n.to === "/notificacoes" && unread > 0;
-                    return withTip(
-                      badge ? `${n.label} (${unreadLabel} não lidas)` : n.label,
-                      <Link
-                        key={`${n.to}?${n.search?.aba ?? ""}`}
-                        to={n.to}
-                        search={n.search}
-                        data-tour={n.to === "/ajuda/wiki" ? "item-guias" : undefined}
-                        activeOptions={{ exact: n.to === "/" }}
-                        onClick={onNavigate}
-                        aria-label={
-                          collapsed || badge
-                            ? badge
-                              ? `${n.label}, ${unreadLabel} não lidas`
-                              : n.label
-                            : undefined
-                        }
-                        className={`relative flex touch-manipulation items-center max-md:min-h-11 rounded-md border-l-2 border-transparent py-2 text-sm text-white/95 [text-shadow:0_1px_2px_rgba(0,0,0,0.45)] hover:bg-white/15 hover:text-white ${collapsed ? "justify-center px-0" : "gap-3 px-3"}`}
-                        activeProps={{
-                          className: "bg-[#3453a4]/55 border-white text-white font-medium",
-                        }}
-                      >
-                        <n.icon className="h-4 w-4 shrink-0" aria-hidden />
-                        {!collapsed && (
-                          <span className="min-w-0 flex-1 truncate" title={n.label}>
-                            {n.label}
-                          </span>
-                        )}
-                        {badge &&
-                          (collapsed ? (
-                            <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-[#ff3b3b]" />
-                          ) : (
-                            <span className="ml-auto inline-flex min-w-[20px] items-center justify-center rounded-full bg-[#e11d2a] px-1.5 text-[11px] font-semibold leading-5 text-white">
-                              {unreadLabel}
-                            </span>
-                          ))}
-                      </Link>,
-                    );
-                  })}
+                  {visible.map((n) => renderItem(n, "grupo"))}
                 </div>
               </div>
             );
           })}
         </nav>
         <div className={`border-t border-white/10 text-xs ${collapsed ? "p-2" : "p-3"}`}>
-          {collapsed ? (
-            withTip(
+          {/* Rodapé "Sua conta" (t_90da7ff0): abre pelo nome do usuário. */}
+          <DropdownMenu>
+            {withTip(
               `${user?.email ?? ""}${papeis ? ` — ${papeis}` : ""}`,
-              <div className="mx-auto mb-2 flex h-8 w-8 items-center justify-center rounded-full bg-[#3453a4] text-[11px] font-semibold">
-                {iniciaisDoEmail(user?.email)}
-              </div>,
-            )
-          ) : (
-            <div className="mb-2 flex items-center gap-2">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#3453a4] text-[11px] font-semibold">
-                {iniciaisDoEmail(user?.email)}
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="truncate font-medium text-white" title={user?.email ?? undefined}>
-                  {user?.email}
-                </div>
-                {papeis && (
-                  <div className="truncate text-white/70" title={papeis}>
-                    {papeis}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-          {withTip(
-            signOutLabel,
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label={collapsed ? signOutLabel : undefined}
-              className={`w-full gap-2 text-white hover:bg-white/10 hover:text-white ${collapsed ? "justify-center px-0" : "justify-start"} ${impersonation ? "bg-[#7f1d1d]/70" : ""}`}
-              onClick={handleSignOut}
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  data-testid="menu-conta"
+                  data-tour={`area-${idDaArea(GRUPO_CONTA)}`}
+                  aria-label={collapsed ? `Sua conta: ${user?.email ?? ""}` : undefined}
+                  className={`flex w-full items-center gap-2 rounded-md text-left text-white hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${collapsed ? "justify-center p-0" : "p-1.5"} ${impersonation ? "bg-[#7f1d1d]/70" : ""}`}
+                >
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#3453a4] text-[11px] font-semibold">
+                    {iniciaisDoEmail(user?.email)}
+                  </span>
+                  {!collapsed && (
+                    <>
+                      <span className="min-w-0 flex-1">
+                        <span
+                          className="block truncate font-medium text-white"
+                          title={user?.email ?? undefined}
+                        >
+                          {user?.email}
+                        </span>
+                        {papeis && (
+                          <span className="block truncate text-white/70" title={papeis}>
+                            {papeis}
+                          </span>
+                        )}
+                      </span>
+                      <ChevronUp className="h-4 w-4 shrink-0 text-white/70" aria-hidden />
+                    </>
+                  )}
+                </button>
+              </DropdownMenuTrigger>,
+            )}
+            <DropdownMenuContent
+              side={collapsed ? "right" : "top"}
+              align={collapsed ? "end" : "start"}
+              className="w-[var(--radix-dropdown-menu-trigger-width)] min-w-56"
+              data-testid="menu-conta-opcoes"
             >
-              <LogOut className="h-4 w-4 shrink-0" />
-              {!collapsed && signOutLabel}
-            </Button>,
-          )}
+              {itensConta.map((n) => (
+                <DropdownMenuItem key={chaveDoItem(n)} asChild>
+                  <Link to={n.to} search={n.search} onClick={onNavigate} className="cursor-pointer">
+                    <n.icon aria-hidden />
+                    {n.label}
+                  </Link>
+                </DropdownMenuItem>
+              ))}
+              {itensConta.length > 0 && <DropdownMenuSeparator />}
+              <DropdownMenuItem
+                onSelect={() => void handleSignOut()}
+                className={`cursor-pointer ${impersonation ? "text-red-700" : ""}`}
+              >
+                <LogOut aria-hidden />
+                {signOutLabel}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
     </TooltipProvider>
@@ -401,6 +489,28 @@ export function AppShell({ children }: { children: ReactNode }) {
       }
       return novo;
     });
+  };
+  // Favoritos do menu (t_90da7ff0): até 4 telas no topo; guardado neste navegador.
+  const [favoritos, setFavoritos] = useState<string[]>([]);
+  useEffect(() => {
+    try {
+      setFavoritos(lerFavoritos(window.localStorage.getItem(FAVORITOS_KEY)));
+    } catch {
+      /* navegador sem localStorage: sem favoritos */
+    }
+  }, []);
+  const alternarFavoritoMenu = (chave: string) => {
+    const { lista, cheio } = alternarFavorito(favoritos, chave);
+    if (cheio) {
+      toast.info(`Máximo de ${MAX_FAVORITOS} favoritos. Tire uma estrela antes.`);
+      return;
+    }
+    setFavoritos(lista);
+    try {
+      window.localStorage.setItem(FAVORITOS_KEY, JSON.stringify(lista));
+    } catch {
+      /* ignora */
+    }
   };
   // Menu recolhido (só ícones) no desktop; preferência guardada neste navegador.
   const [collapsed, setCollapsed] = useState(false);
@@ -672,7 +782,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       )}
       <aside
-        className={`fixed inset-y-0 left-0 hidden flex-col overflow-hidden border-r border-white/10 text-white transition-[width] duration-200 md:flex print:hidden ${collapsed ? "w-16" : "w-60"} ${topBar ? "pt-[calc(3rem+env(safe-area-inset-top))]" : ""}`}
+        className={`fixed inset-y-0 left-0 hidden flex-col overflow-hidden border-r border-white/10 text-white transition-[width] duration-200 md:flex print:hidden ${collapsed ? "w-16" : "w-64"} ${topBar ? "pt-[calc(3rem+env(safe-area-inset-top))]" : ""}`}
       >
         <BrandHeroBackground />
         <div className="pointer-events-none absolute inset-0 z-[1] bg-[#030a23]/85" />
@@ -682,11 +792,12 @@ export function AppShell({ children }: { children: ReactNode }) {
           agencyBrand={agencyBrand}
           collapsed={collapsed}
           onToggleCollapsed={toggleCollapsed}
-          unread={unread}
           onBuscar={() => setBuscaAberta(true)}
           gruposFechados={gruposFechados}
           onAlternarGrupo={alternarGrupoMenu}
           pathname={pathname}
+          favoritos={favoritos}
+          onAlternarFavorito={alternarFavoritoMenu}
         />
       </aside>
 
@@ -733,7 +844,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </Button>
             <SheetContent
               side="left"
-              className={`w-72 overflow-hidden border-0 p-0 text-white [&>button]:z-20 [&>button]:text-white ${topBar ? "pt-[calc(3rem+env(safe-area-inset-top))] [&>button]:top-[calc(4rem+env(safe-area-inset-top))]" : "pt-[env(safe-area-inset-top)]"} pb-[env(safe-area-inset-bottom)]`}
+              className={`w-80 max-w-[88vw] overflow-hidden border-0 p-0 text-white [&>button]:z-20 [&>button]:text-white ${topBar ? "pt-[calc(3rem+env(safe-area-inset-top))] [&>button]:top-[calc(4rem+env(safe-area-inset-top))]" : "pt-[env(safe-area-inset-top)]"} pb-[env(safe-area-inset-bottom)]`}
             >
               <BrandHeroBackground />
               <div className="pointer-events-none absolute inset-0 z-[1] bg-[#030a23]/85" />
@@ -743,7 +854,6 @@ export function AppShell({ children }: { children: ReactNode }) {
                 groups={navGroups}
                 platformAdmin={platformAdmin}
                 agencyBrand={agencyBrand}
-                unread={unread}
                 impersonationBanner={drawerImpersonationBanner}
                 onNavigate={() => setMobileNavOpen(false)}
                 onBuscar={() => {
@@ -753,6 +863,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                 gruposFechados={gruposFechados}
                 onAlternarGrupo={alternarGrupoMenu}
                 pathname={pathname}
+                favoritos={favoritos}
+                onAlternarFavorito={alternarFavoritoMenu}
               />
             </SheetContent>
           </Sheet>
@@ -762,7 +874,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <main
         id="conteudo-principal"
         tabIndex={-1}
-        className={`transition-[padding] duration-200 print:pl-0 ${collapsed ? "md:pl-16" : "md:pl-60"} ${topBar ? "pt-[calc(3rem+env(safe-area-inset-top))]" : ""} ${barraInferior ? "max-md:pb-[calc(3.5rem+env(safe-area-inset-bottom))] md:pb-[env(safe-area-inset-bottom)]" : "pb-[env(safe-area-inset-bottom)]"}`}
+        className={`transition-[padding] duration-200 print:pl-0 ${collapsed ? "md:pl-16" : "md:pl-64"} ${topBar ? "pt-[calc(3rem+env(safe-area-inset-top))]" : ""} ${barraInferior ? "max-md:pb-[calc(3.5rem+env(safe-area-inset-bottom))] md:pb-[env(safe-area-inset-bottom)]" : "pb-[env(safe-area-inset-bottom)]"}`}
       >
         <div className="mx-auto max-w-6xl p-4 md:p-8 print:max-w-none print:p-0">
           <div className="mb-4 hidden items-center justify-end gap-2 md:flex print:hidden">
