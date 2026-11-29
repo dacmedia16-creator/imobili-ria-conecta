@@ -198,6 +198,59 @@ BEGIN
   INSERT INTO _t (nome, ok, info) SELECT 'admin cria e exclui a propria tarefa', count(*) = 0, count(*)::text
     FROM public.lead_tarefas WHERE id = TX;
 
+  -- 9b. Tarefa órfã (sem criador nem responsável, gravada pelo servidor): o responsável do lead conclui; outro não.
+  SELECT id INTO TX FROM public.lead_tarefas WHERE lead_id = L3 AND titulo = 'Tarefa L3';
+  PERFORM pg_temp.como(TL);
+  BEGIN
+    SET LOCAL ROLE authenticated;
+    PERFORM public.lead_tarefa_concluir(TX, true);
+    _err := 'concluiu';
+  EXCEPTION WHEN OTHERS THEN _err := SQLSTATE;
+  END;
+  RESET ROLE;
+  INSERT INTO _t (nome, ok, info) VALUES ('tarefa orfa: lider nao conclui', _err = '42501', _err);
+  PERFORM pg_temp.como(C3);
+  SET LOCAL ROLE authenticated;
+  PERFORM public.lead_tarefa_concluir(TX, true);
+  PERFORM public.lead_tarefa_concluir(TX, false);
+  RESET ROLE;
+  INSERT INTO _t (nome, ok, info) SELECT 'tarefa orfa: responsavel do lead conclui/reabre', NOT concluida, concluida::text
+    FROM public.lead_tarefas WHERE id = TX;
+  -- 9c. Sem aceite: o responsável não conclui tarefa que o líder criou para ele (aceite antes de atender).
+  PERFORM pg_temp.como(GES);
+  SET LOCAL ROLE authenticated;
+  TX := public.lead_tarefa_criar(LN, 'Pedido do gestor', NULL, C2);
+  RESET ROLE;
+  PERFORM pg_temp.como(C2);
+  BEGIN
+    SET LOCAL ROLE authenticated;
+    PERFORM public.lead_tarefa_concluir(TX, true);
+    _err := 'concluiu';
+  EXCEPTION WHEN OTHERS THEN _err := SQLSTATE;
+  END;
+  RESET ROLE;
+  INSERT INTO _t (nome, ok, info) VALUES ('sem aceite nao conclui tarefa', _err = '42501', _err);
+  -- 9d. Id inexistente e lead fora da visão dão a mesma resposta (não revela se existe).
+  BEGIN
+    SET LOCAL ROLE authenticated;
+    PERFORM public.lead_tarefa_excluir(gen_random_uuid());
+    _err := 'excluiu';
+  EXCEPTION WHEN OTHERS THEN _err := SQLSTATE || ':' || SQLERRM;
+  END;
+  RESET ROLE;
+  INSERT INTO _t (nome, ok, info) VALUES ('id inexistente = mesma resposta de fora da visao',
+    _err = 'P0002:Lead nao encontrado', _err);
+  SELECT id INTO TX FROM public.lead_tarefas WHERE lead_id = L3 AND titulo = 'Tarefa L3';
+  BEGIN
+    SET LOCAL ROLE authenticated;
+    PERFORM public.lead_tarefa_excluir(TX);
+    _err := 'excluiu';
+  EXCEPTION WHEN OTHERS THEN _err := SQLSTATE || ':' || SQLERRM;
+  END;
+  RESET ROLE;
+  INSERT INTO _t (nome, ok, info) VALUES ('tarefa de lead fora da visao: P0002 Lead nao encontrado',
+    _err = 'P0002:Lead nao encontrado', _err);
+
   -- 10. Resumo do quadro numa consulta: total/concluídas/próximo prazo pendente; só o que vê.
   PERFORM pg_temp.como(C2);
   SET LOCAL ROLE authenticated;
@@ -207,9 +260,10 @@ BEGIN
   SELECT jsonb_object_agg(l.k, jsonb_build_array(r.total, r.concluidas, r.proximo_prazo - current_date)) INTO _j
     FROM public.lead_tarefas_resumo(ARRAY[L2, L3, LU, L0, LN, LB]) r JOIN _l l ON l.id = r.lead_id;
   RESET ROLE;
-  -- L2: 'Tarefa L2' + Ligar (-2) + Segunda (+5) + Terceira (concluída) = 4 / 1 / prazo -2.  LN: 1/0/sem prazo.
+  -- L2: 'Tarefa L2' + Ligar (-2) + Segunda (+5) + Terceira (concluída) = 4 / 1 / prazo -2.
+  -- LN: 'Tarefa LN' + 'Pedido do gestor' (9c) = 2 / 0 / sem prazo.
   INSERT INTO _t (nome, ok, info) VALUES ('resumo do quadro (corretor)',
-    _j = '{"L2": [4, 1, -2], "LN": [1, 0, null]}'::jsonb, _j::text);
+    _j = '{"L2": [4, 1, -2], "LN": [2, 0, null]}'::jsonb, _j::text);
   BEGIN
     SET LOCAL ROLE authenticated;
     PERFORM count(*) FROM public.lead_tarefas_resumo(array_fill(L2, ARRAY[1001]));

@@ -83,16 +83,26 @@ END $$;
 -- Tarefa visível e "própria" (quem criou ou o responsável), travada para atualização.
 CREATE OR REPLACE FUNCTION public.lead_tarefa_pega(_id uuid, _org uuid) RETURNS public.lead_tarefas
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
-DECLARE _t public.lead_tarefas; _me uuid := auth.uid();
+DECLARE _t public.lead_tarefas; _me uuid := auth.uid(); _lead uuid; _l public.leads;
 BEGIN
+  -- Mesma resposta para tarefa inexistente e lead fora da visão (não revela se o id existe).
+  SELECT lead_id INTO _lead FROM public.lead_tarefas WHERE id = _id AND organization_id = _org;
+  IF _lead IS NULL THEN
+    RAISE EXCEPTION 'Lead nao encontrado' USING ERRCODE = 'P0002';
+  END IF;
+  -- Trava o lead ANTES da tarefa (mesma ordem do ON DELETE CASCADE do lead: evita deadlock).
+  _l := public.lead_pega(_lead, _org); -- lead fora da visão: 'Lead nao encontrado'
   SELECT * INTO _t FROM public.lead_tarefas WHERE id = _id AND organization_id = _org FOR UPDATE;
   IF _t.id IS NULL THEN
-    RAISE EXCEPTION 'Tarefa nao encontrada' USING ERRCODE = 'P0002';
+    RAISE EXCEPTION 'Lead nao encontrado' USING ERRCODE = 'P0002';
   END IF;
-  PERFORM public.lead_pega(_t.lead_id, _org); -- lead fora da visão: 'Lead nao encontrado'
-  IF NOT (_t.criado_por IS NOT DISTINCT FROM _me OR _t.responsavel_id IS NOT DISTINCT FROM _me) THEN
+  -- Tarefa órfã (perfil de quem criou e do responsável removidos, ou gravada pelo servidor): fica com o
+  -- responsável atual do lead, para não ficar presa para sempre.
+  IF NOT (_t.criado_por IS NOT DISTINCT FROM _me OR _t.responsavel_id IS NOT DISTINCT FROM _me
+          OR (_t.criado_por IS NULL AND _t.responsavel_id IS NULL AND _l.responsavel_id IS NOT DISTINCT FROM _me)) THEN
     RAISE EXCEPTION 'Apenas quem criou ou o responsavel mexe nesta tarefa' USING ERRCODE = '42501';
   END IF;
+  PERFORM public.lead_checar_atendimento(_l, _me); -- responsável sem aceite: recusa (como criar)
   RETURN _t;
 END $$;
 
