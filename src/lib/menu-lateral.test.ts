@@ -113,7 +113,10 @@ describe("menu lateral agrupado", () => {
         };
         const depois = itensVisiveis(montarMenuLateral(ctx));
         expect(new Set(depois).size).toBe(depois.length);
-        expect([...depois].sort()).toEqual([...menuAnterior(ctx)].sort());
+        expect(depois).toContain("/meus-sistemas");
+        expect([...depois.filter((to) => to !== "/meus-sistemas")].sort()).toEqual(
+          [...menuAnterior(ctx)].sort(),
+        );
         casos++;
       }
     expect(casos).toBeGreaterThan(700);
@@ -190,7 +193,7 @@ describe("menu lateral agrupado", () => {
         .items.filter((i) => i.show)
         .map((i) => i.label);
     // Admin/dono: Minha carreira continua escondida (podeVerMinhaCarreira), mesmo tendo "corretor".
-    expect(doGrupo(undefined)).toEqual(["Início", "Minha imobiliária"]);
+    expect(doGrupo(undefined)).toEqual(["Início", "Minha imobiliária", "Meus sistemas"]);
     expect(doGrupo("Vendas")).toEqual([
       "Vendas",
       "Oportunidades",
@@ -307,6 +310,7 @@ describe("menu lateral agrupado", () => {
     });
     const rotulo = new Map(grupos.flatMap((g) => g.items).map((i) => [i.to, i.label]));
     const arquivo: Record<string, string> = {
+      "/meus-sistemas": "meus-sistemas.tsx",
       "/minha-imobiliaria": "minha-imobiliaria.tsx",
       "/vendas": "vendas.index.tsx",
       "/exclusividades": "exclusividades.index.tsx",
@@ -423,6 +427,7 @@ describe("menu lateral agrupado", () => {
     expect(topo.map((i) => [i.to, i.label])).toEqual([
       ["/dashboard", "Início"],
       ["/minha-imobiliaria", "Minha imobiliária"],
+      ["/meus-sistemas", "Meus sistemas"],
     ]);
   });
 
@@ -465,7 +470,7 @@ describe("menu lateral agrupado", () => {
       expect(
         itensDaBarra(grupos[0]).map((i) => i.to),
         roles[0],
-      ).toEqual(["/dashboard", "/minha-carreira"]);
+      ).toEqual(["/dashboard", "/meus-sistemas", "/minha-carreira"]);
       // Meu acesso: grupo visível "Conta e acesso", o último antes do rodapé.
       const visiveis = grupos.filter((g) => !g.rodape);
       const ultimo = visiveis[visiveis.length - 1];
@@ -491,6 +496,7 @@ describe("menu lateral agrupado", () => {
       expect(itensDaBarra(grupos[0]).map((i) => i.to)).toEqual([
         "/dashboard",
         "/minha-imobiliaria",
+        "/meus-sistemas",
       ]);
       expect(itensVisiveis(grupos)).toContain("/perfil");
     }
@@ -523,6 +529,7 @@ describe("menu lateral agrupado", () => {
     expect(topo.map((i) => [i.to, i.label])).toEqual([
       ["/dashboard", "Início"],
       ["/minha-imobiliaria", "Minha imobiliária"],
+      ["/meus-sistemas", "Meus sistemas"],
     ]);
   });
 
@@ -589,6 +596,7 @@ describe("menu lateral agrupado", () => {
     ]);
     expect(itensVisiveis(menu)).toEqual([
       "/dashboard",
+      "/meus-sistemas",
       "/locacoes",
       "/reservas-salas",
       "/mural-conquistas",
@@ -623,7 +631,14 @@ describe("menu lateral agrupado", () => {
     expect(itens({ achievementsVisible: false })).not.toContain("/mural-conquistas");
     expect(
       itens({ locacaoVisible: false, roomVisible: false, achievementsVisible: false }),
-    ).toEqual(["/dashboard", "/ajuda/wiki", "/perfil", "/notificacoes", "/ajuda"]);
+    ).toEqual([
+      "/dashboard",
+      "/meus-sistemas",
+      "/ajuda/wiki",
+      "/perfil",
+      "/notificacoes",
+      "/ajuda",
+    ]);
   });
 
   it("Locação + Corretor (ou Gestor, Admin...) vê tudo, igual a quem não tem Locação", () => {

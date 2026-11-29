@@ -38,6 +38,7 @@ import {
   HeartPulse,
   Camera,
   KeyRound,
+  AppWindow,
   GalleryHorizontal,
   Target,
   Goal,
@@ -141,8 +142,9 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
           // Painel do dono/admin (t_f7f1b3e4, Denis 20/11): só admin e Administrador principal. O banco recusa os demais.
           show: podeVerMinhaImobiliaria(roles),
         },
+        { to: "/meus-sistemas", label: "Meus sistemas", icon: AppWindow, show: true },
         {
-          // Volta para cá, logo abaixo de Minha imobiliária, como antes do t_90da7ff0 (Denis 29/11, t_952bc4cb).
+          // "Minha carreira" segue após "Meus sistemas"; nenhum acesso antigo foi removido.
           to: "/minha-carreira",
           label: "Minha carreira",
           icon: Sprout,
@@ -501,6 +503,10 @@ export function menuFotografo(): NavGroup[] {
         },
       ],
     },
+    {
+      label: "Meus sistemas",
+      items: [{ to: "/meus-sistemas", label: "Meus sistemas", icon: AppWindow, show: true }],
+    },
     contaEAcesso(),
     contaDoUsuario(),
   ];
@@ -515,7 +521,12 @@ export function menuLocacao(
   ctx: Pick<MenuContexto, "roomVisible"> & Partial<MenuContexto>,
 ): NavGroup[] {
   return [
-    { items: [{ to: "/dashboard", label: "Início", icon: Home, show: true }] },
+    {
+      items: [
+        { to: "/dashboard", label: "Início", icon: Home, show: true },
+        { to: "/meus-sistemas", label: "Meus sistemas", icon: AppWindow, show: true },
+      ],
+    },
     {
       label: "Locação",
       items: [

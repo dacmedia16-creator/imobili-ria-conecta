@@ -15,7 +15,8 @@ const messages: Record<ContaMaxErrorCode, string> = {
   TIMEOUT_PONTE: "A validação do acesso demorou demais. Tente de novo.",
   TIMEOUT_SESSAO: "A criação da sessão demorou demais. Tente de novo.",
   PONTE_401: "O passe de acesso não foi aceito. Tente entrar novamente.",
-  PONTE_ERRO: "Não foi possível concluir o acesso pela Conta MAX.",
+  PONTE_ERRO:
+    "Não foi possível concluir o acesso. Se você não tem conta ativa no ADM MAX, fale com o gestor da sua imobiliária. Nenhum pedido foi enviado.",
   SEM_TOKEN: "Não foi possível concluir o acesso pela Conta MAX.",
   SESSAO_ERRO: "Não foi possível concluir a sessão pela Conta MAX.",
 };
@@ -31,7 +32,15 @@ export function startContaMaxBridge(options: {
     access_token: string;
     refresh_token: string;
   }) => Promise<{ error: unknown }>;
-  navigate: (to: "/reservas-salas" | "/dashboard") => Promise<unknown>;
+  navigate: (
+    to:
+      | "/reservas-salas"
+      | "/dashboard"
+      | "/meus-sistemas"
+      | "/meus-sistemas?destino=estudo"
+      | "/meus-sistemas?destino=visita"
+      | "/meus-sistemas?destino=salas",
+  ) => Promise<unknown>;
   onError: (failure: ContaMaxFailure) => void;
   timeoutMs?: number;
 }): () => void {
@@ -82,8 +91,15 @@ export function startContaMaxBridge(options: {
       }
       active = false;
       clearTimeout(timer);
+      const destino = options.returnTo;
       await options.navigate(
-        options.returnTo === "/reservas-salas" ? "/reservas-salas" : "/dashboard",
+        destino === "/reservas-salas" ||
+          destino === "/meus-sistemas" ||
+          destino === "/meus-sistemas?destino=estudo" ||
+          destino === "/meus-sistemas?destino=visita" ||
+          destino === "/meus-sistemas?destino=salas"
+          ? destino
+          : "/dashboard",
       );
     } catch {
       fail(phase === "ponte" ? "PONTE_ERRO" : "SESSAO_ERRO");
@@ -153,10 +169,17 @@ export function retryContaMaxLogin(options: {
   } catch {
     /* armazenamento indisponível: o redirecionamento continua */
   }
+  const retorno = options.returnTo;
+  const permitido =
+    retorno === "/reservas-salas" ||
+    retorno === "/meus-sistemas" ||
+    retorno === "/meus-sistemas?destino=estudo" ||
+    retorno === "/meus-sistemas?destino=visita" ||
+    retorno === "/meus-sistemas?destino=salas";
   options.replace(
     contaMaxLoginUrl(
       options.homolog ? "adm-max-homolog" : "adm-max",
-      options.returnTo === "/reservas-salas" ? options.returnTo : undefined,
+      permitido ? retorno : undefined,
     ),
   );
 }

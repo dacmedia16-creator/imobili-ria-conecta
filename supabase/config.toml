@@ -6,6 +6,9 @@ verify_jwt = false
 [functions.estudo-vendas-reais]
 verify_jwt = false
 
+[functions.porta-sistemas]
+verify_jwt = false
+
 [functions.sync-satelites]
 verify_jwt = false
 

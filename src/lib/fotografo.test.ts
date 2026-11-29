@@ -89,10 +89,16 @@ describe("abaFotografo (search ?aba=)", () => {
 describe("menu reduzido do só-fotógrafo", () => {
   it("mostra só Fotos (Agenda/Sessões/Histórico) e a conta, mesmo com todos os módulos ligados", () => {
     const menu = montarMenuLateral(ctx(["fotografo"]));
-    expect(menu.map((g) => g.label)).toEqual(["Fotos", "Conta e acesso", "Sua conta"]);
+    // t_2dcee9f9: "Meus sistemas" (porta de entrada) entra para todos, inclusive o só-fotógrafo.
+    expect(menu.map((g) => g.label)).toEqual([
+      "Fotos",
+      "Meus sistemas",
+      "Conta e acesso",
+      "Sua conta",
+    ]);
     // t_952bc4cb: Meu acesso na lista ("Conta e acesso"), não no rodapé.
-    expect(menu[1].items.map((i) => i.to)).toEqual(["/perfil"]);
-    expect(menu[2].items.map((i) => i.to)).not.toContain("/perfil");
+    expect(menu[2].items.map((i) => i.to)).toEqual(["/perfil"]);
+    expect(menu[3].items.map((i) => i.to)).not.toContain("/perfil");
     const fotos = menu[0].items.map((i) => [i.label, i.to, i.search]);
     expect(fotos).toEqual([
       ["Agenda", "/fotografo", { aba: "faixas" }],
@@ -100,7 +106,9 @@ describe("menu reduzido do só-fotógrafo", () => {
       ["Histórico", "/fotografo", { aba: "historico" }],
     ]);
     const itens = itensVisiveis(menu);
-    expect(new Set(itens)).toEqual(new Set(["/fotografo", "/notificacoes", "/perfil", "/ajuda"]));
+    expect(new Set(itens)).toEqual(
+      new Set(["/fotografo", "/meus-sistemas", "/notificacoes", "/perfil", "/ajuda"]),
+    );
     for (const proibido of [
       "/dashboard",
       "/vendas",
