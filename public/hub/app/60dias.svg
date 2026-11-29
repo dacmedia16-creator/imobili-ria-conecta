@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="512" height="512">
+<defs>
+<linearGradient id="r60dias" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fcc096"/><stop offset=".45" stop-color="#f97316"/><stop offset="1" stop-color="#893f0c"/></linearGradient>
+<linearGradient id="d60dias" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5f2c08"/><stop offset="1" stop-color="#231003"/></linearGradient>
+<linearGradient id="g60dias" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#fdd8be"/></linearGradient>
+<linearGradient id="h60dias" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".34"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<clipPath id="c60dias"><circle cx="60" cy="60" r="41"/></clipPath>
+<filter id="s60dias" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="3.5" stdDeviation="3" flood-color="#000" flood-opacity=".55"/></filter>
+</defs>
+<circle cx="60" cy="58" r="54" fill="url(#r60dias)" filter="url(#s60dias)"/>
+<circle cx="60" cy="58" r="53" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="1.6"/>
+<circle cx="60" cy="58" r="46" fill="#893f0c" fill-opacity=".9"/>
+<circle cx="60" cy="58" r="44.5" fill="none" stroke="#fcc096" stroke-opacity=".7" stroke-width="1.2"/>
+<circle cx="60" cy="58" r="43" fill="url(#d60dias)"/>
+<g clip-path="url(#c60dias)" transform="translate(0,-2)"><ellipse cx="60" cy="30" rx="44" ry="26" fill="url(#h60dias)"/></g>
+<g transform="translate(0,-2)" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="8.5">
+<g stroke="#000" stroke-opacity=".5" transform="translate(0,3)"><circle cx="43" cy="68" r="14"/><path d="M54 40 C42 44 29 54 29 68"/><ellipse cx="78" cy="60" rx="12.5" ry="21"/></g>
+<g stroke="url(#g60dias)"><circle cx="43" cy="68" r="14"/><path d="M54 40 C42 44 29 54 29 68"/><ellipse cx="78" cy="60" rx="12.5" ry="21"/></g>
+</g>
+</svg>

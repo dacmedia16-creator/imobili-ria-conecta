@@ -64,6 +64,10 @@ type ServiceCard = {
   title: string;
   lines: [string, string];
   icon: string;
+  /** Ícone no estilo de app (SVG com fundo próprio; estilo B, t_89a6d507): sem o círculo branco. A Obah não usa. */
+  app?: boolean;
+  /** Versão para tamanho pequeno (lista do celular e roda), quando existe. Hoje só o 60 Dias. */
+  iconSm?: string;
   color: CardColor;
   href?: string;
   pos: { left: string; top: string; width: string; height: string };
@@ -75,7 +79,8 @@ const CARDS: ServiceCard[] = [
     id: "adm",
     title: "Sistema ADM MAX",
     lines: ["Gestão administrativa", "Subir Contratos"],
-    icon: "/hub/adm.png",
+    icon: "/hub/app/adm.svg",
+    app: true,
     color: "navy",
     href: contaMaxLoginUrl("adm-max"),
     pos: { left: "11%", top: "30.7%", width: "23.8%", height: "10.6%" },
@@ -85,7 +90,8 @@ const CARDS: ServiceCard[] = [
     id: "estudo",
     title: "Estudo de Mercado MAX",
     lines: ["Análise estratégica", "de mercado"],
-    icon: "/hub/estudo.png",
+    icon: "/hub/app/estudo.svg",
+    app: true,
     color: "blue",
     href: contaMaxLoginUrl("estudo-mercado-max"),
     pos: { left: "7.7%", top: "48.1%", width: "27.5%", height: "10.6%" },
@@ -95,7 +101,8 @@ const CARDS: ServiceCard[] = [
     id: "academia",
     title: "Academia MAX",
     lines: ["Treinamento e", "desenvolvimento"],
-    icon: "/hub/academia.png",
+    icon: "/hub/app/academia.svg",
+    app: true,
     color: "blue",
     href: contaMaxLoginUrl("academia-max"),
     pos: { left: "9.7%", top: "65.1%", width: "25.8%", height: "10.6%" },
@@ -105,7 +112,9 @@ const CARDS: ServiceCard[] = [
     id: "60dias",
     title: "60 Dias MAX",
     lines: ["Acompanhamento e", "performance inicial"],
-    icon: "/hub/60dias.png",
+    icon: "/hub/app/60dias.svg",
+    iconSm: "/hub/app/60dias-sm.svg",
+    app: true,
     color: "red",
     pos: { left: "65.2%", top: "30.7%", width: "23.2%", height: "10.6%" },
     delay: "1.05s",
@@ -114,7 +123,8 @@ const CARDS: ServiceCard[] = [
     id: "recruta",
     title: "Recruta MAX",
     lines: ["Captação e seleção", "de talentos"],
-    icon: "/hub/recruta.png",
+    icon: "/hub/app/recruta.svg",
+    app: true,
     color: "blue",
     pos: { left: "67%", top: "48.1%", width: "21.7%", height: "10.6%" },
     delay: "1.4s",
@@ -123,7 +133,8 @@ const CARDS: ServiceCard[] = [
     id: "locacao",
     title: "Locação MAX",
     lines: ["Gestão do setor", "de locação"],
-    icon: "/hub/locacao.png",
+    icon: "/hub/app/locacao.svg",
+    app: true,
     color: "blue",
     pos: { left: "65.2%", top: "65.1%", width: "23.2%", height: "10.6%" },
     delay: "1.75s",
@@ -132,7 +143,8 @@ const CARDS: ServiceCard[] = [
     id: "visita",
     title: "Visita MAX",
     lines: ["Registro e proteção", "de visitas"],
-    icon: "/hub/visita.png",
+    icon: "/hub/app/visita.svg",
+    app: true,
     color: "blue",
     href: contaMaxLoginUrl("visita-max"),
     pos: { left: "39%", top: "75.1%", width: "22.3%", height: "11.6%" },
@@ -142,7 +154,8 @@ const CARDS: ServiceCard[] = [
     id: "especialistas",
     title: "Ache um especialista",
     lines: ["Encontre corretores", "por região"],
-    icon: "/hub/especialistas.svg",
+    icon: "/hub/app/especialistas.svg",
+    app: true,
     color: "red",
     href: "/especialistas",
     pos: { left: "67%", top: "78.2%", width: "23.2%", height: "10.6%" },
@@ -167,7 +180,7 @@ const CARDS: ServiceCard[] = [
 function wheelItems(cards: ServiceCard[]): WheelItem[] {
   return cards
     .filter((c) => c.id !== "obah")
-    .map((c) => ({ id: c.id as WheelId, title: c.title, href: c.href }));
+    .map((c) => ({ id: c.id as WheelId, title: c.title, href: c.href, icon: c.iconSm ?? c.icon }));
 }
 
 /** Passo 3, etapa 1 (t_311cc909; ajuste t_5ea3c841): Visita, Estudo, Academia e 60 Dias só têm link se o módulo
@@ -223,12 +236,16 @@ function SistemasRemaxIcon() {
   );
 }
 
-function CardIcon({ card }: { card: ServiceCard }) {
+function CardIcon({ card, small = false }: { card: ServiceCard; small?: boolean }) {
   return (
-    <span className={`icon-wrap ${card.color}`}>
+    <span className={`icon-wrap ${card.color}${card.app ? " app" : ""}`}>
       <span className="icon-ping" style={{ animationDelay: card.delay }} />
-      <span className="icon">
-        <img src={card.icon} alt={card.title} style={{ animationDelay: card.delay }} />
+      <span className={card.app ? "icon app" : "icon"}>
+        <img
+          src={small && card.iconSm ? card.iconSm : card.icon}
+          alt={card.title}
+          style={{ animationDelay: card.delay }}
+        />
       </span>
     </span>
   );
@@ -311,6 +328,9 @@ function FrontPage() {
           display: flex; align-items: center; justify-content: center;
           overflow: hidden; padding: 12%;
         }
+        /* Ícones de app estilo B (t_89a6d507): o SVG redondo já traz disco, anel e sombra. */
+        .hubpage .icon-wrap.app .icon-ping { inset: 6%; }
+        .hubpage .icon.app { background: none; padding: 0; box-shadow: none; overflow: visible; }
         .hubpage .icon img {
           width: 100%; height: 100%; object-fit: contain;
           animation: hubIconSway 3.6s ease-in-out infinite;
@@ -505,181 +525,181 @@ function FrontPage() {
         </Link>
       </header>
       <main>
-      <section className="stage" aria-label="Sistemas MAX">
-        <div className="canvas">
-          <div className="dotgrid" />
-          <div className="corner-navy" />
-          <div className="corner-seam" />
-          <div className="corner-red" />
+        <section className="stage" aria-label="Sistemas MAX">
+          <div className="canvas">
+            <div className="dotgrid" />
+            <div className="corner-navy" />
+            <div className="corner-seam" />
+            <div className="corner-red" />
 
-          <div className="titleblock">
+            <div className="titleblock">
+              <p className="eyebrow">Plataforma integrada</p>
+              <h1 className="htitle">
+                <Link to="/auth" aria-label="UniHub — entrar no portal">
+                  Uni<span className="sky">Hub</span>
+                  <span className="dot">.</span>
+                </Link>
+              </h1>
+              <p>Todos os sistemas MAX em um só lugar</p>
+            </div>
+
+            <div className="top-actions">
+              <Link to="/sistemas-remax" className="reservation-link">
+                <SistemasRemaxIcon />
+                <span>Sistemas Gerais / REMAX Brasil</span>
+              </Link>
+              <a
+                href={ADM_MAX_LOGIN_URL}
+                className="reservation-link"
+                aria-label="Abrir reserva de sala"
+              >
+                <ReservaIcon />
+                <span>Reserva de Sala</span>
+              </a>
+            </div>
+
+            <div className="hub">
+              <HubWheel items={rodaItens} />
+            </div>
+
+            {cards.map((c) =>
+              c.href ? (
+                <a
+                  key={c.id}
+                  className="card-link"
+                  href={c.href}
+                  {...(c.href.startsWith("/")
+                    ? {}
+                    : { target: "_blank", rel: "noopener noreferrer" })}
+                >
+                  <div className="card" style={c.pos}>
+                    <span className="access-badge">Acessar →</span>
+                    <CardIcon card={c} />
+                    <span className="txt">
+                      <h3>{c.title}</h3>
+                      <p>
+                        {c.lines[0]}
+                        <br />
+                        {c.lines[1]}
+                      </p>
+                    </span>
+                  </div>
+                </a>
+              ) : (
+                <div key={c.id} className="card-link">
+                  <div className="card soon" style={c.pos}>
+                    <span className="soon-badge">Em breve</span>
+                    <CardIcon card={c} />
+                    <span className="txt">
+                      <h3>{c.title}</h3>
+                      <p>
+                        {c.lines[0]}
+                        <br />
+                        {c.lines[1]}
+                      </p>
+                    </span>
+                  </div>
+                </div>
+              ),
+            )}
+
+            <div className="footbar">
+              <span className="fico">
+                <svg viewBox="0 0 24 24">
+                  <path d="M3 18 9 11l4 3 8-9" />
+                  <path d="M15 4h6v6" />
+                </svg>
+              </span>
+              <span className="fdiv" />
+              <p>Soluções integradas para gestão, recrutamento, capacitação e crescimento.</p>
+            </div>
+          </div>
+        </section>
+
+        {/* ---------- lista mobile ---------- */}
+        {/* Um só h1 na página (SEO, t_e014564f): no celular o título visual é um <p> com o mesmo estilo. */}
+        <section className="mobile-stage" aria-label="Sistemas MAX no celular">
+          <div className="mheader">
+            <Link to="/auth" className="brand" aria-label="UniHub — entrar no portal">
+              <MaxHubLogo nome={["Uni", "Hub"]} />
+            </Link>
+          </div>
+
+          <div className="mhero">
             <p className="eyebrow">Plataforma integrada</p>
-            <h1 className="htitle">
+            <p className="htitle mtitle">
               <Link to="/auth" aria-label="UniHub — entrar no portal">
                 Uni<span className="sky">Hub</span>
                 <span className="dot">.</span>
               </Link>
-            </h1>
+            </p>
             <p>Todos os sistemas MAX em um só lugar</p>
+            <div className="mactions">
+              <Link to="/sistemas-remax" className="mobile-reservation-link">
+                <SistemasRemaxIcon />
+                <span>Sistemas Gerais / REMAX Brasil</span>
+              </Link>
+              <a
+                href={ADM_MAX_LOGIN_URL}
+                className="mobile-reservation-link"
+                aria-label="Abrir reserva de sala"
+              >
+                <ReservaIcon />
+                <span>Reserva de Sala</span>
+              </a>
+            </div>
           </div>
 
-          <div className="top-actions">
-            <Link to="/sistemas-remax" className="reservation-link">
-              <SistemasRemaxIcon />
-              <span>Sistemas Gerais / REMAX Brasil</span>
-            </Link>
-            <a
-              href={ADM_MAX_LOGIN_URL}
-              className="reservation-link"
-              aria-label="Abrir reserva de sala"
-            >
-              <ReservaIcon />
-              <span>Reserva de Sala</span>
-            </a>
-          </div>
-
-          <div className="hub">
+          <div className="mhub">
             <HubWheel items={rodaItens} />
           </div>
+          <p className="mhub-hint">Toque num sistema da roda ou escolha na lista abaixo.</p>
 
-          {cards.map((c) =>
-            c.href ? (
-              <a
-                key={c.id}
-                className="card-link"
-                href={c.href}
-                {...(c.href.startsWith("/")
-                  ? {}
-                  : { target: "_blank", rel: "noopener noreferrer" })}
-              >
-                <div className="card" style={c.pos}>
+          <div className="mlist">
+            {cards.map((c) =>
+              c.href ? (
+                <a
+                  key={c.id}
+                  className="mcard"
+                  href={c.href}
+                  {...(c.href.startsWith("/")
+                    ? {}
+                    : { target: "_blank", rel: "noopener noreferrer" })}
+                >
                   <span className="access-badge">Acessar →</span>
-                  <CardIcon card={c} />
+                  <CardIcon card={c} small />
                   <span className="txt">
                     <h3>{c.title}</h3>
                     <p>
-                      {c.lines[0]}
-                      <br />
-                      {c.lines[1]}
+                      {c.lines[0]} {c.lines[1]}
                     </p>
                   </span>
-                </div>
-              </a>
-            ) : (
-              <div key={c.id} className="card-link">
-                <div className="card soon" style={c.pos}>
+                </a>
+              ) : (
+                <div key={c.id} className="mcard soon">
                   <span className="soon-badge">Em breve</span>
-                  <CardIcon card={c} />
+                  <CardIcon card={c} small />
                   <span className="txt">
                     <h3>{c.title}</h3>
                     <p>
-                      {c.lines[0]}
-                      <br />
-                      {c.lines[1]}
+                      {c.lines[0]} {c.lines[1]}
                     </p>
                   </span>
                 </div>
-              </div>
-            ),
-          )}
+              ),
+            )}
+          </div>
 
-          <div className="footbar">
+          <div className="mfoot">
             <span className="fico">
               <svg viewBox="0 0 24 24">
                 <path d="M3 18 9 11l4 3 8-9" />
                 <path d="M15 4h6v6" />
               </svg>
             </span>
-            <span className="fdiv" />
             <p>Soluções integradas para gestão, recrutamento, capacitação e crescimento.</p>
           </div>
-        </div>
-      </section>
-
-      {/* ---------- lista mobile ---------- */}
-      {/* Um só h1 na página (SEO, t_e014564f): no celular o título visual é um <p> com o mesmo estilo. */}
-      <section className="mobile-stage" aria-label="Sistemas MAX no celular">
-        <div className="mheader">
-          <Link to="/auth" className="brand" aria-label="UniHub — entrar no portal">
-            <MaxHubLogo nome={["Uni", "Hub"]} />
-          </Link>
-        </div>
-
-        <div className="mhero">
-          <p className="eyebrow">Plataforma integrada</p>
-          <p className="htitle mtitle">
-            <Link to="/auth" aria-label="UniHub — entrar no portal">
-              Uni<span className="sky">Hub</span>
-              <span className="dot">.</span>
-            </Link>
-          </p>
-          <p>Todos os sistemas MAX em um só lugar</p>
-          <div className="mactions">
-            <Link to="/sistemas-remax" className="mobile-reservation-link">
-              <SistemasRemaxIcon />
-              <span>Sistemas Gerais / REMAX Brasil</span>
-            </Link>
-            <a
-              href={ADM_MAX_LOGIN_URL}
-              className="mobile-reservation-link"
-              aria-label="Abrir reserva de sala"
-            >
-              <ReservaIcon />
-              <span>Reserva de Sala</span>
-            </a>
-          </div>
-        </div>
-
-        <div className="mhub">
-          <HubWheel items={rodaItens} />
-        </div>
-        <p className="mhub-hint">Toque num sistema da roda ou escolha na lista abaixo.</p>
-
-        <div className="mlist">
-          {cards.map((c) =>
-            c.href ? (
-              <a
-                key={c.id}
-                className="mcard"
-                href={c.href}
-                {...(c.href.startsWith("/")
-                  ? {}
-                  : { target: "_blank", rel: "noopener noreferrer" })}
-              >
-                <span className="access-badge">Acessar →</span>
-                <CardIcon card={c} />
-                <span className="txt">
-                  <h3>{c.title}</h3>
-                  <p>
-                    {c.lines[0]} {c.lines[1]}
-                  </p>
-                </span>
-              </a>
-            ) : (
-              <div key={c.id} className="mcard soon">
-                <span className="soon-badge">Em breve</span>
-                <CardIcon card={c} />
-                <span className="txt">
-                  <h3>{c.title}</h3>
-                  <p>
-                    {c.lines[0]} {c.lines[1]}
-                  </p>
-                </span>
-              </div>
-            ),
-          )}
-        </div>
-
-        <div className="mfoot">
-          <span className="fico">
-            <svg viewBox="0 0 24 24">
-              <path d="M3 18 9 11l4 3 8-9" />
-              <path d="M15 4h6v6" />
-            </svg>
-          </span>
-          <p>Soluções integradas para gestão, recrutamento, capacitação e crescimento.</p>
-        </div>
-      </section>
+        </section>
       </main>
 
       <footer className="mx-auto max-w-6xl px-4 py-6 text-center text-xs text-white/60">

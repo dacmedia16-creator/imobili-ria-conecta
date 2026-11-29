@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="512" height="512">
+<defs>
+<linearGradient id="racademia" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#cbb6fb"/><stop offset=".45" stop-color="#8b5cf6"/><stop offset="1" stop-color="#4c3387"/></linearGradient>
+<linearGradient id="dacademia" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#35235d"/><stop offset="1" stop-color="#130d22"/></linearGradient>
+<linearGradient id="gacademia" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#dfd1fc"/></linearGradient>
+<linearGradient id="hacademia" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".34"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<clipPath id="cacademia"><circle cx="60" cy="60" r="41"/></clipPath>
+<filter id="sacademia" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="3.5" stdDeviation="3" flood-color="#000" flood-opacity=".55"/></filter>
+</defs>
+<circle cx="60" cy="58" r="54" fill="url(#racademia)" filter="url(#sacademia)"/>
+<circle cx="60" cy="58" r="53" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="1.6"/>
+<circle cx="60" cy="58" r="46" fill="#4c3387" fill-opacity=".9"/>
+<circle cx="60" cy="58" r="44.5" fill="none" stroke="#cbb6fb" stroke-opacity=".7" stroke-width="1.2"/>
+<circle cx="60" cy="58" r="43" fill="url(#dacademia)"/>
+<g clip-path="url(#cacademia)" transform="translate(0,-2)"><ellipse cx="60" cy="30" rx="44" ry="26" fill="url(#hacademia)"/></g>
+<g transform="translate(0,-2)" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="12">
+<g stroke="#000" stroke-opacity=".5" transform="translate(0,3)"><path d="M82 46 A26 26 0 1 0 82 74"/></g>
+<g stroke="url(#gacademia)"><path d="M82 46 A26 26 0 1 0 82 74"/></g>
+</g>
+</svg>
