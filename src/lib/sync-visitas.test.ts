@@ -115,7 +115,13 @@ describe("visitas do Visita MAX -> ADM (sync-satelites)", () => {
       },
     });
     const r = await sincronizarVisitasOrg(db, v.amb as any, mapa(), "live");
-    expect(r).toMatchObject({ recebidas: 1, gravadas: 1, confirmadas: 1, erro: null, captacoes: 0 });
+    expect(r).toMatchObject({
+      recebidas: 1,
+      gravadas: 1,
+      confirmadas: 1,
+      erro: null,
+      captacoes: 0,
+    });
     expect(db.rpcs[0]).toEqual(["visita_captacoes_lista", { _org: ADM }]);
     expect(db.rpcs[1]).toEqual(["visita_visitas_gravar", { _org: ADM, _itens: [item] }]);
     expect(v.pedidos.map((p) => [p.acao, p.org_id])).toEqual([

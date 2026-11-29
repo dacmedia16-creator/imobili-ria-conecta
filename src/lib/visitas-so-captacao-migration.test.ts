@@ -22,7 +22,9 @@ describe("visitas só pela captação (migration 20270113120000)", () => {
     const gravar = migration.slice(migration.indexOf("FUNCTION public.visita_visitas_gravar"));
     expect(gravar).not.toMatch(/i->>'remax_codigo'/);
     expect(gravar).toContain("visita_captacao_por_endereco(_org");
-    expect(migration).toMatch(/DROP FUNCTION IF EXISTS public\.visita_visitas_anuncio_por_endereco/);
+    expect(migration).toMatch(
+      /DROP FUNCTION IF EXISTS public\.visita_visitas_anuncio_por_endereco/,
+    );
   });
 
   it("antiga (com código) nunca é apagada pelo sync, nem quando a ficha é removida no Visita", () => {
@@ -32,7 +34,9 @@ describe("visitas só pela captação (migration 20270113120000)", () => {
 
   it("visita já ligada não some quando a captação é finalizada depois; endereço editado religa", () => {
     expect(migration).toContain("AND (public.visita_captacao_ativa(c) OR c.id = v_old_cap)");
-    expect(migration).toContain("v_cap := v_old_cap; v_lig := coalesce(v_old_lig, 'captacao_endereco');");
+    expect(migration).toContain(
+      "v_cap := v_old_cap; v_lig := coalesce(v_old_lig, 'captacao_endereco');",
+    );
   });
 
   it("endereço que vai ao Visita é só rua + número (sem complemento)", () => {
@@ -71,7 +75,15 @@ describe("visitas só pela captação (migration 20270113120000)", () => {
     );
     // chaves do jsonb_build_object: uma por linha, no começo da linha
     const chaves = [...lista.matchAll(/^\s+'([a-z_]+)', /gm)].map((m) => m[1]);
-    expect(chaves).toEqual(["captacao_id", "adm_captor_id", "codigo", "tipo", "endereco", "bairro", "cidade"]);
+    expect(chaves).toEqual([
+      "captacao_id",
+      "adm_captor_id",
+      "codigo",
+      "tipo",
+      "endereco",
+      "bairro",
+      "cidade",
+    ]);
     expect(lista).not.toMatch(/proprietario|cpf|telefone|valor/i);
     expect(migration).toContain(
       "REVOKE ALL ON FUNCTION public.visita_captacoes_lista(uuid) FROM PUBLIC, anon, authenticated",
