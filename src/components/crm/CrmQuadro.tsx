@@ -12,9 +12,18 @@ import {
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
-import { AlertTriangle, ChevronLeft, ChevronRight } from "lucide-react";
+import { AlertTriangle, CalendarClock, ChevronLeft, ChevronRight } from "lucide-react";
 import { etapaVizinha, posicaoEtapa, textoEtapasVisiveis } from "@/lib/telas-lote2";
 import { Button } from "@/components/ui/button";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import {
+  estadoPrazoTarefa,
+  iniciais,
+  progressoCartao,
+  temTarefaVencida,
+  textoPrazoTarefa,
+  type ResumoTarefas,
+} from "@/lib/crm-tarefas";
 import { cn } from "@/lib/utils";
 import type { Lead } from "@/lib/leads";
 import {
@@ -40,12 +49,44 @@ type CartaoProps = {
   hoje: string;
   nomeDe: (id: string | null) => string;
   mostrarDono: boolean;
+  /** Resumo de tarefas do lead (undefined = sem tarefas). Vem de UMA consulta para o quadro inteiro. */
+  tarefas?: ResumoTarefas;
+  /** Foto do responsável (lead_opcoes.avatar_url). */
+  fotoDe?: (id: string | null) => string | null | undefined;
 };
 
-function classeCartao(lead: Lead, hoje: string) {
+function classeCartao(lead: Lead, hoje: string, tarefas?: ResumoTarefas) {
+  const vermelho = emAlerta(estadoProximo(lead, hoje)) || temTarefaVencida(tarefas, hoje);
   return cn(
-    "cursor-pointer touch-manipulation rounded-md border bg-background p-2 text-sm shadow-sm transition hover:border-primary/50",
-    emAlerta(estadoProximo(lead, hoje)) && "border-red-500 bg-red-50 dark:bg-red-950/30",
+    // Sem faixa colorida lateral (regra item 17, telas-fase2-cores.test): vermelho = borda + fundo.
+    "cursor-pointer touch-manipulation rounded-xl border bg-background p-2.5 text-sm shadow-sm transition hover:shadow-md",
+    vermelho && "border-red-500 bg-red-50 dark:bg-red-950/30",
+  );
+}
+
+/** Foto do responsável; sem foto, as iniciais; no banco, "BD" (maquete t_2928808c). */
+function AvatarResp({ lead, nomeDe, fotoDe }: Pick<CartaoProps, "lead" | "nomeDe" | "fotoDe">) {
+  const banco = !!lead.no_banco_desde;
+  const nome = banco ? "No banco" : nomeDe(lead.responsavel_id);
+  const foto = banco ? null : fotoDe?.(lead.responsavel_id);
+  return (
+    <Avatar
+      className="h-7 w-7 ring-2 ring-background ring-offset-1 ring-offset-border"
+      title={`Responsável: ${nome}`}
+      data-testid="crm-card-avatar"
+    >
+      {foto && <AvatarImage src={foto} alt={nome} className="object-cover" />}
+      <AvatarFallback
+        className={cn(
+          "text-[11px] font-semibold",
+          banco || !lead.responsavel_id
+            ? "bg-muted-foreground/60 text-white"
+            : "bg-primary text-primary-foreground",
+        )}
+      >
+        {banco ? "BD" : lead.responsavel_id ? iniciais(nome) : "?"}
+      </AvatarFallback>
+    </Avatar>
   );
 }
 
@@ -80,7 +121,7 @@ function Cartao({
       aria-label={`Lead ${p.lead.nome}. Enter abre; Espaço pega para mover com as setas.`}
       data-testid="crm-cartao"
       className={cn(
-        classeCartao(p.lead, p.hoje),
+        classeCartao(p.lead, p.hoje, p.tarefas),
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
         isDragging && "opacity-40",
       )}
@@ -90,12 +131,20 @@ function Cartao({
   );
 }
 
-function ConteudoCartao({ lead, hoje, nomeDe, mostrarDono }: CartaoProps) {
+function ConteudoCartao({ lead, hoje, nomeDe, mostrarDono, tarefas, fotoDe }: CartaoProps) {
   const est = estadoProximo(lead, hoje);
   const alerta = emAlerta(est);
+  const prog = progressoCartao(lead, tarefas);
+  const prazo = tarefas?.proximo_prazo ?? null;
+  const estPrazo = prazo ? estadoPrazoTarefa(prazo, hoje) : null;
   return (
     <>
-      <div className="break-words font-medium">{lead.nome}</div>
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 break-words font-semibold [overflow-wrap:anywhere]">
+          {lead.nome}
+        </div>
+        <AvatarResp lead={lead} nomeDe={nomeDe} fotoDe={fotoDe} />
+      </div>
       {mostrarDono && (
         <div className="text-xs text-muted-foreground">
           {lead.no_banco_desde ? "No banco" : nomeDe(lead.responsavel_id)}
@@ -120,6 +169,54 @@ function ConteudoCartao({ lead, hoje, nomeDe, mostrarDono }: CartaoProps) {
       {(lead.sale_id || lead.capture_convertida_id) && (
         <div className="text-xs text-green-700 dark:text-green-300">
           {lead.sale_id ? "Venda vinculada" : "Captação vinculada"}
+        </div>
+      )}
+      {/* Barra (t_e2f9a8f3): "x de y" tarefas; sem tarefas, volta para a etapa do funil + "sem tarefas". */}
+      <div className="mt-2" data-testid="crm-card-progresso" data-tipo={prog.tipo}>
+        <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+          <span className="truncate font-medium text-foreground/80">{prog.texto}</span>
+          {prog.aviso ? (
+            <span className="shrink-0 italic" data-testid="crm-card-sem-tarefas">
+              {prog.aviso}
+            </span>
+          ) : (
+            <span className="shrink-0 tabular-nums">{prog.pct}%</span>
+          )}
+        </div>
+        <div
+          className="h-1.5 overflow-hidden rounded-full bg-muted"
+          role="progressbar"
+          aria-valuenow={prog.pct}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label={prog.texto}
+        >
+          <div
+            className={cn("h-full rounded-full transition-all", prog.cor)}
+            style={{ width: `${prog.pct}%` }}
+          />
+        </div>
+      </div>
+      {prazo && estPrazo && (
+        <div
+          className={cn(
+            "mt-2 inline-flex max-w-full items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold",
+            estPrazo === "vencida" && "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300",
+            estPrazo === "hoje" &&
+              "bg-orange-100 text-orange-700 dark:bg-orange-950 dark:text-orange-300",
+            estPrazo === "amanha" &&
+              "bg-yellow-100 text-yellow-800 dark:bg-yellow-950 dark:text-yellow-200",
+            estPrazo === "ok" && "bg-muted text-muted-foreground",
+          )}
+          data-testid="crm-card-prazo-tarefa"
+          data-estado={estPrazo}
+        >
+          {estPrazo === "vencida" ? (
+            <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden />
+          ) : (
+            <CalendarClock className="h-3 w-3 shrink-0" aria-hidden />
+          )}
+          <span className="truncate">{textoPrazoTarefa(prazo, hoje)}</span>
         </div>
       )}
     </>
@@ -183,6 +280,8 @@ export function CrmQuadro({
   podeArrastar,
   onSoltar,
   onOpen,
+  tarefas,
+  fotoDe,
 }: {
   funil: Funil;
   leads: Lead[];
@@ -192,6 +291,9 @@ export function CrmQuadro({
   podeArrastar: (l: Lead) => boolean;
   onSoltar: (l: Lead, para: Etapa) => void;
   onOpen: (l: Lead) => void;
+  /** Resumo de tarefas por lead (uma consulta para o quadro inteiro). */
+  tarefas?: Map<string, ResumoTarefas>;
+  fotoDe?: (id: string | null) => string | null | undefined;
 }) {
   const etapas = FUNIL[funil].etapas;
   const [abaCel, setAbaCel] = useState<Etapa>(etapas[0]);
@@ -279,6 +381,8 @@ export function CrmQuadro({
         hoje={hoje}
         nomeDe={nomeDe}
         mostrarDono={mostrarDono}
+        tarefas={tarefas?.get(l.id)}
+        fotoDe={fotoDe}
         arrastavel={podeArrastar(l)}
         onOpen={() => onOpen(l)}
       />
@@ -449,12 +553,19 @@ export function CrmQuadro({
       </div>
       <DragOverlay dropAnimation={null}>
         {arrastando ? (
-          <div className={cn(classeCartao(arrastando, hoje), "w-60 cursor-grabbing shadow-lg")}>
+          <div
+            className={cn(
+              classeCartao(arrastando, hoje, tarefas?.get(arrastando.id)),
+              "w-60 cursor-grabbing shadow-lg",
+            )}
+          >
             <ConteudoCartao
               lead={arrastando}
               hoje={hoje}
               nomeDe={nomeDe}
               mostrarDono={mostrarDono}
+              tarefas={tarefas?.get(arrastando.id)}
+              fotoDe={fotoDe}
             />
           </div>
         ) : null}

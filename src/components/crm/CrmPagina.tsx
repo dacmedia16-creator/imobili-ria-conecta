@@ -47,7 +47,8 @@ import {
   type Etapa,
   type Funil,
 } from "@/lib/crm";
-import { definirFunil, listarLeadsCrm } from "@/lib/crm-db";
+import { definirFunil, listarLeadsCrm, resumoTarefas } from "@/lib/crm-db";
+import { mapaResumo, type ResumoTarefas } from "@/lib/crm-tarefas";
 
 const SELECT =
   "h-9 w-full rounded-md border border-input bg-background px-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
@@ -70,6 +71,7 @@ export function CrmPagina() {
   const gestor = hasAny(["admin", "super_admin", "gestor"]);
   const meuId = user?.id;
   const [leads, setLeads] = useState<Lead[] | null>(null);
+  const [tarefas, setTarefas] = useState<Map<string, ResumoTarefas>>(() => new Map());
   const [pessoas, setPessoas] = useState<Pessoa[]>([]);
   const [capturas, setCapturas] = useState<CapturaOpcao[]>([]);
   const [motivos, setMotivos] = useState<MotivoPerda[]>([]);
@@ -93,11 +95,21 @@ export function CrmPagina() {
 
   const carregar = useCallback(async () => {
     if (!meuId) return; // login ainda carregando: mantém o esqueleto
+    let lista: Lead[] = [];
     try {
-      setLeads(await listarLeadsCrm(meuId));
+      lista = await listarLeadsCrm(meuId);
+      setLeads(lista);
     } catch (e) {
       setLeads([]);
       toast.error(errorMessage(e, "Não foi possível carregar os leads."));
+      return;
+    }
+    // Tarefas do quadro inteiro numa consulta só (t_e2f9a8f3). Falha aqui não derruba o quadro:
+    // os cartões só voltam a mostrar a etapa do funil.
+    try {
+      setTarefas(mapaResumo(await resumoTarefas(lista.map((l) => l.id))));
+    } catch {
+      setTarefas(new Map());
     }
   }, [meuId]);
 
@@ -129,6 +141,10 @@ export function CrmPagina() {
   const nomeDe = useCallback(
     (id: string | null) =>
       id ? (pessoas.find((p) => p.id === id)?.nome ?? "Pessoa") : "Sem responsável",
+    [pessoas],
+  );
+  const fotoDe = useCallback(
+    (id: string | null) => (id ? (pessoas.find((p) => p.id === id)?.avatar_url ?? null) : null),
     [pessoas],
   );
   const doFunil = (f: Funil) => (leads ?? []).filter((l) => funilDe(l) === f);
@@ -345,6 +361,8 @@ export function CrmPagina() {
             podeArrastar={podeMexer}
             onSoltar={pedirMover}
             onOpen={(l) => setAbertoId(l.id)}
+            tarefas={tarefas}
+            fotoDe={fotoDe}
           />
         )}
       </TabsContent>

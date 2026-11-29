@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Pill } from "@/components/visual/base";
 import { LeadConversaIa } from "@/components/leads/LeadConversaIa";
+import { LeadTarefas } from "@/components/leads/LeadTarefas";
 import { errorMessage } from "@/lib/errors";
 import {
   aguardandoMeuAceite,
@@ -214,6 +215,17 @@ export function LeadDetalhe({
           )}
 
           {!precisaAceitar && crm}
+
+          {/* Tarefas do lead (t_e2f9a8f3): quem vê o lead vê as tarefas; cria quem pode atender. */}
+          {!precisaAceitar && (
+            <LeadTarefas
+              leadId={lead.id}
+              userId={userId}
+              podeCriar={!!userId}
+              nomeDe={nomeDe}
+              onChanged={onChanged}
+            />
+          )}
 
           {opcoes.length > 0 && (
             <section className="space-y-2 rounded-lg border p-3">
