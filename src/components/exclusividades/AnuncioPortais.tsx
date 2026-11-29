@@ -13,11 +13,13 @@ import {
   codigoValido,
   finalDigitado,
   montarCodigo,
+  mostraAvisoLigacaoAutomatica,
   portaisTexto,
   type ListingCheck,
   type ListingContext,
 } from "@/lib/feedback-captacao";
 import {
+  listingAutoDesfazer,
   listingCheck,
   listingContext,
   listingDecide,
@@ -68,6 +70,7 @@ export function AnuncioPortais({ captureId }: { captureId: string }) {
   const link =
     ctx.link && ["ativo", "aguardando_gestor"].includes(ctx.link.status) ? ctx.link : null;
   const state = checkState(res);
+  const avisoAuto = mostraAvisoLigacaoAutomatica(link);
   const run = async (fn: () => Promise<unknown>, ok: string) => {
     setBusy(true);
     try {
@@ -101,6 +104,31 @@ export function AnuncioPortais({ captureId }: { captureId: string }) {
       <CardContent className="space-y-3 text-sm">
         {link ? (
           <div className="space-y-2">
+            {avisoAuto && (
+              <div
+                data-testid="aviso-ligacao-automatica"
+                className="flex flex-wrap items-center gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-amber-900"
+              >
+                <span className="flex-1">
+                  Ligamos sua captação ao anúncio <strong>{link.listing_code}</strong> — não é este?
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        `Desfazer a ligação com o anúncio ${link.listing_code}? Ele não será ligado de novo automaticamente a esta captação.`,
+                      )
+                    )
+                      void run(() => listingAutoDesfazer(captureId), "Ligação desfeita.");
+                  }}
+                >
+                  Desfazer
+                </Button>
+              </div>
+            )}
             <div
               className={`rounded-md border p-3 ${link.status === "ativo" ? "border-emerald-300 bg-emerald-50 text-emerald-900" : "border-blue-300 bg-blue-50 text-blue-900"}`}
             >
@@ -109,8 +137,10 @@ export function AnuncioPortais({ captureId }: { captureId: string }) {
                 {link.status === "aguardando_gestor" && " — aguardando confirmação do gestor"}
               </div>
               <div className="text-xs">
-                Ligado por {link.linked_by_nome ?? "—"} em{" "}
-                {new Date(link.linked_at).toLocaleDateString("pt-BR")}
+                {link.origem === "automatica"
+                  ? "Ligado automaticamente"
+                  : `Ligado por ${link.linked_by_nome ?? "—"}`}{" "}
+                em {new Date(link.linked_at).toLocaleDateString("pt-BR")}
                 {link.decided_by_nome && link.outro_id && link.status === "ativo"
                   ? ` · confirmado por ${link.decided_by_nome}`
                   : ""}
