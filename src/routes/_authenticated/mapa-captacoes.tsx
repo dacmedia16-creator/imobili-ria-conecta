@@ -31,6 +31,7 @@ import {
   opcoesFiltro,
   precoTexto,
   whatsappLink,
+  codigoExibicao,
   type FiltrosMapa,
 } from "@/lib/mapa-captacoes-filtros";
 import { loadAgencyProfile, type AgencyProfile } from "@/lib/agency-profile";
@@ -415,7 +416,7 @@ function ItemLista({
   noMapa: boolean;
   onVer: () => void;
 }) {
-  const wa = whatsappLink(r.captador_telefone, r.codigo);
+  const wa = whatsappLink(r.captador_telefone, codigoExibicao(r));
   const local = [
     r.bairro ? nomeExibicao(r.bairro) : "Sem bairro",
     r.cidade ? nomeExibicao(r.cidade) : "",
@@ -443,7 +444,7 @@ function ItemLista({
           </span>
         </div>
         <div className="break-words text-xs text-muted-foreground">
-          {local} · {r.codigo}
+          {local} · {codigoExibicao(r)}
         </div>
         {!noMapa && (
           <div className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">

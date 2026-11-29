@@ -61,6 +61,12 @@ export function whatsappNumero(tel: string | null | undefined): string | null {
   return d.length >= 12 && d.length <= 13 && d.startsWith("55") ? d : null;
 }
 
+/** Código mostrado ao corretor: o do anúncio RE/MAX ("Anúncio nos portais", vínculo ativo ou
+ * aguardando o gestor) quando houver; senão o nº interno da captação (t_5b3078d4, Denis 29/11). */
+export function codigoExibicao(r: Pick<CaptacaoMapaRow, "codigo" | "codigo_remax">): string {
+  return r.codigo_remax?.trim() || r.codigo;
+}
+
 export function whatsappLink(tel: string | null | undefined, codigo?: string): string | null {
   const n = whatsappNumero(tel);
   if (!n) return null;
@@ -85,7 +91,9 @@ export function filtrarCaptacoes(rows: CaptacaoMapaRow[], f: FiltrosMapa): Capta
   const max = precoNumero(f.precoMax);
   return rows.filter((r) => {
     if (palavras.length) {
-      const hay = fold([r.bairro, r.cidade, r.endereco, r.codigo].filter(Boolean).join(" "));
+      const hay = fold(
+        [r.bairro, r.cidade, r.endereco, codigoExibicao(r), r.codigo].filter(Boolean).join(" "),
+      );
       if (!palavras.every((w) => hay.includes(w))) return false;
     }
     if (f.tipo && tipoLabel(r.tipo_imovel) !== f.tipo) return false;
