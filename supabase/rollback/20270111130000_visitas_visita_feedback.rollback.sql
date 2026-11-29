@@ -1,4 +1,4 @@
--- Reversão da 20270110140000_visitas_visita_feedback (t_d3ea95ad).
+-- Reversão da 20270111130000_visitas_visita_feedback (t_d3ea95ad).
 --
 -- Emergência (parar de trazer, sem apagar nada): UPDATE public.sync_org_map SET visita_visitas = false;
 --   (o Feedback continua mostrando o que já chegou; para esconder, rode a reversão completa)
@@ -43,5 +43,5 @@ begin
   );
   return 'disparado';
 end $function$;
-DELETE FROM supabase_migrations.schema_migrations WHERE version = '20270110140000';
+DELETE FROM supabase_migrations.schema_migrations WHERE version = '20270111130000';
 COMMIT;

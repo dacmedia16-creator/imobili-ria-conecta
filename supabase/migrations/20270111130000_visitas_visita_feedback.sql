@@ -15,7 +15,7 @@
 -- Liga/desliga por imobiliária: sync_org_map.visita_visitas (padrão false). Com false nada é buscado.
 -- Leitura: owner_feedback_visitas(code, de, ate) com a mesma permissão do Feedback (admin, responsável,
 --   gestor/TL dele). Sem identificar quem visitou.
--- Rollback: supabase/rollback/20270110140000_visitas_visita_feedback.rollback.sql
+-- Rollback: supabase/rollback/20270111130000_visitas_visita_feedback.rollback.sql
 BEGIN;
 
 -- 1) chave por imobiliária ------------------------------------------------------------------------------
