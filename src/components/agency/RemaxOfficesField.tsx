@@ -22,6 +22,21 @@ import { checkRemaxOffices } from "@/lib/remax-offices.functions";
 
 const db = supabase as unknown as SupabaseClient;
 
+/** Texto de ajuda do campo (o mesmo em Dados da imobiliária e nos cadastros de imobiliária nova). */
+export function RemaxOfficesHelp({
+  className = "text-xs text-muted-foreground",
+}: {
+  className?: string;
+}) {
+  return (
+    <p className={className}>
+      Mais de um escritório? Separe por vírgula. Onde achar: em remax.com.br, abra a página do seu
+      escritório; o código é o número no fim do endereço (ex.: …/remax-unica-escolha-i/
+      <strong>63059</strong>).
+    </p>
+  );
+}
+
 /** Campo "Código do escritório RE/MAX" (aceita mais de um). Só renderizado para quem pode editar. */
 export function RemaxOfficesField({ canEdit }: { canEdit: boolean }) {
   const check = useServerFn(checkRemaxOffices);
@@ -112,11 +127,7 @@ export function RemaxOfficesField({ canEdit }: { canEdit: boolean }) {
           ))
         )}
       </div>
-      <p className="text-xs text-muted-foreground">
-        Mais de um escritório? Separe por vírgula. Onde achar: em remax.com.br, abra a página do seu
-        escritório; o código é o número no fim do endereço (ex.: …/remax-unica-escolha-i/
-        <strong>63059</strong>).
-      </p>
+      <RemaxOfficesHelp />
       {checks.length > 0 && (
         <ul className="space-y-0.5 text-xs" aria-live="polite">
           {checks.map((c) => (

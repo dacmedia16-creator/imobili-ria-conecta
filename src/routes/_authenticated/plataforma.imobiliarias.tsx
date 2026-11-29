@@ -47,6 +47,8 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { OrgInvitesPanel } from "@/components/platform/OrgInvitesPanel";
 import { XmlFeedField } from "@/components/platform/XmlFeedField";
+import { RemaxOfficesHelp } from "@/components/agency/RemaxOfficesField";
+import { officeCodesError, parseOfficeCodes } from "@/lib/remax-offices";
 import {
   formatCnpj,
   ORGANIZATION_MODULE_LABELS,
@@ -109,6 +111,7 @@ type FormState = {
   adminNome: string;
   adminEmail: string;
   adminRole: "super_admin" | "admin";
+  remax: string;
 };
 
 const EMPTY: FormState = {
@@ -122,6 +125,7 @@ const EMPTY: FormState = {
   adminNome: "",
   adminEmail: "",
   adminRole: "super_admin",
+  remax: "",
 };
 
 function fromOrg(o: OrganizationSummary): FormState {
@@ -446,6 +450,12 @@ function PlatformOrganizations() {
       setFieldError(parsed.error.issues[0]?.message ?? "Dados inválidos.");
       return;
     }
+    const remax = parseOfficeCodes(editing === "new" ? form.remax : "");
+    const remaxErro = officeCodesError(remax);
+    if (remaxErro) {
+      setFieldError(remaxErro);
+      return;
+    }
     const wantsAdmin = editing === "new" && (form.adminNome.trim() || form.adminEmail.trim());
     if (wantsAdmin && !(form.adminNome.trim() && form.adminEmail.trim())) {
       setFieldError("Para convidar o administrador, informe nome completo e e-mail.");
@@ -468,6 +478,7 @@ function PlatformOrganizations() {
               ? { nome: form.adminNome, email: form.adminEmail, role: form.adminRole }
               : null,
             redirectTo: redirectTo(),
+            remaxOffices: remax.codes.length ? remax.codes : null,
           },
         });
         setSteps(r.steps);
@@ -1072,6 +1083,23 @@ function PlatformOrganizations() {
               )}
             </div>
             {editing !== null && editing !== "new" && <XmlFeedField organizationId={editing.id} />}
+            {editing === "new" && (
+              <div className="space-y-1" data-testid="cadastro-remax-offices">
+                <Label htmlFor="org-remax">Código do escritório RE/MAX (opcional)</Label>
+                <Input
+                  id="org-remax"
+                  inputMode="numeric"
+                  placeholder="Ex.: 63059, 63060"
+                  value={form.remax}
+                  onChange={(e) => set("remax", e.target.value)}
+                />
+                <RemaxOfficesHelp />
+                <p className="text-xs text-muted-foreground">
+                  Conferido no site RE/MAX ao cadastrar. Se der problema, a imobiliária é criada
+                  mesmo assim e o código pode ser cadastrado depois em Dados da imobiliária.
+                </p>
+              </div>
+            )}
             {editing === "new" && (
               <fieldset className="space-y-3 rounded-md border p-3">
                 <legend className="px-1 text-sm font-medium">
