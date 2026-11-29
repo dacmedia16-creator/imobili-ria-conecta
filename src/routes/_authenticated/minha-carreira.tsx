@@ -25,10 +25,12 @@ import {
   periodoAtual,
   textoDias,
   textoNumerosPortal,
+  type FiltroCaptacoes,
   type MinhaCaptacao,
   type Pendencia,
   type PendenciaKind,
 } from "@/lib/minha-carreira";
+import { seloFinalizada } from "@/lib/captacao-finalizar";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ListSkeleton, PageHeader, Pill, type Tom } from "@/components/visual/base";
@@ -98,7 +100,7 @@ function MinhaCarreiraPage() {
   const [opps, setOpps] = useState<
     Estado<{ post: OpportunityPost; capture: CaptureCandidate }[]> & { off?: boolean }
   >(CARREGANDO);
-  const [soParadas, setSoParadas] = useState(false);
+  const [filtroCaps, setFiltroCaps] = useState<FiltroCaptacoes>("todas");
   const gestao = useMinhaGestao(userId);
   // Proposta de compra (t_da0dac53): só com o módulo proposta_compra ligado (o banco devolve vazio se não).
   const propostas = usePendenciasPropostas(userId);
@@ -177,10 +179,11 @@ function MinhaCarreiraPage() {
 
   const pendencias = useMemo(() => (pend.data ? ordenarPendencias(pend.data) : null), [pend.data]);
   const captacoes = useMemo(
-    () => (caps.data ? filtrarCaptacoes(caps.data, soParadas) : null),
-    [caps.data, soParadas],
+    () => (caps.data ? filtrarCaptacoes(caps.data, filtroCaps) : null),
+    [caps.data, filtroCaps],
   );
-  const paradas = caps.data?.filter((c) => c.parado === true).length ?? 0;
+  const paradas = caps.data ? filtrarCaptacoes(caps.data, "paradas").length : 0;
+  const finalizadas = caps.data ? filtrarCaptacoes(caps.data, "finalizadas").length : 0;
 
   return (
     <div className="space-y-6">
@@ -307,17 +310,25 @@ function MinhaCarreiraPage() {
           <div className="flex gap-2 pt-1" role="group" aria-label="Filtro de captações">
             <Button
               size="sm"
-              variant={soParadas ? "outline" : "default"}
-              onClick={() => setSoParadas(false)}
+              variant={filtroCaps === "todas" ? "default" : "outline"}
+              onClick={() => setFiltroCaps("todas")}
             >
               Todas
             </Button>
             <Button
               size="sm"
-              variant={soParadas ? "default" : "outline"}
-              onClick={() => setSoParadas(true)}
+              variant={filtroCaps === "paradas" ? "default" : "outline"}
+              onClick={() => setFiltroCaps("paradas")}
             >
               Só paradas ({paradas})
+            </Button>
+            <Button
+              size="sm"
+              variant={filtroCaps === "finalizadas" ? "default" : "outline"}
+              onClick={() => setFiltroCaps("finalizadas")}
+              data-testid="filtro-finalizadas"
+            >
+              Finalizadas ({finalizadas})
             </Button>
           </div>
         </CardHeader>
@@ -327,8 +338,10 @@ function MinhaCarreiraPage() {
           ) : !captacoes ? (
             <ListSkeleton />
           ) : captacoes.length === 0 ? (
-            soParadas ? (
+            filtroCaps === "paradas" ? (
               <EmptyState>Nenhum imóvel parado.</EmptyState>
+            ) : filtroCaps === "finalizadas" ? (
+              <EmptyState>Nenhuma captação finalizada.</EmptyState>
             ) : (
               // A rota só abre com o módulo de captação ligado (beforeLoad), então o botão
               // aparece apenas quando o módulo está ativo.
@@ -363,7 +376,12 @@ function MinhaCarreiraPage() {
                         : ""}
                     </p>
                   </div>
-                  {c.status === "vendida" ? (
+                  {c.status === "finalizada" ? (
+                    // t_bea96dd2: finalizada com motivo — encerrada, sem cobrança (reabre no dossiê).
+                    <Pill tom="slate">
+                      {seloFinalizada(c.finalizada_motivo, c.finalizada_descricao)}
+                    </Pill>
+                  ) : c.status === "vendida" ? (
                     // t_b7ee343b: vendida pela venda ligada — encerrada, sem cobrança.
                     <Pill tom="violet">Vendida</Pill>
                   ) : c.status !== "aprovada" ? (

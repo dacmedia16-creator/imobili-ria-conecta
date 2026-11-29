@@ -142,6 +142,19 @@ export async function archiveCapture(id: string, action: "excluir" | "arquivar" 
   const { error } = await db.rpc("exclusive_archive", { _id: id, _action: action });
   check(error);
 }
+// Finalizar com motivo / reabrir (t_bea96dd2): o banco confere dono, gestão, organização e o motivo.
+export async function finalizarCaptacao(id: string, motivo: string, descricao: string | null) {
+  const { error } = await db.rpc("exclusive_finalizar", {
+    _id: id,
+    _motivo: motivo,
+    _descricao: descricao,
+  });
+  check(error);
+}
+export async function reabrirCaptacao(id: string) {
+  const { error } = await db.rpc("exclusive_reabrir", { _id: id });
+  check(error);
+}
 export type AddressConflict = { broker_name: string; status: string; created_on_sp: string };
 /** Outras captações ativas no mesmo endereço (sem dados de proprietário). */
 export async function addressConflicts(id: string): Promise<AddressConflict[]> {

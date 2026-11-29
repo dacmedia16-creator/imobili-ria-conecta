@@ -207,6 +207,10 @@ export type Capture = {
   created_at: string;
   updated_at?: string | null;
   archived_at?: string | null;
+  /** Finalizada com motivo (t_bea96dd2): também fica com archived_at. Reabrir limpa os dois. */
+  finalizada_at?: string | null;
+  finalizada_motivo?: string | null;
+  finalizada_descricao?: string | null;
   signed_on?: string | null;
   /** Cadastro manual de contrato já assinado no papel (sem PDF gerado pelo sistema). */
   manual?: boolean;

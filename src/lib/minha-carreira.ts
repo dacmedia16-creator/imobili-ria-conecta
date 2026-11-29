@@ -26,6 +26,9 @@ export type MinhaCaptacao = {
   parado: boolean | null;
   vence_em: string | null;
   dias_restantes: number | null;
+  /** status 'finalizada' (t_bea96dd2): motivo e descrição da finalização. */
+  finalizada_motivo?: string | null;
+  finalizada_descricao?: string | null;
 };
 
 /** Regra de "imóvel parado" (sugestão aprovada na maquete; número ajustável depois). */
@@ -80,8 +83,16 @@ export function textoNumerosPortal(
   return `${c.views} visualizaç${c.views === 1 ? "ão" : "ões"} · ${c.contacts} contato${c.contacts === 1 ? "" : "s"}`;
 }
 
-export function filtrarCaptacoes(lista: MinhaCaptacao[], soParadas: boolean): MinhaCaptacao[] {
-  return soParadas ? lista.filter((c) => c.parado === true) : lista;
+/** Filtro de "Minhas captações": todas (sem as finalizadas), só paradas ou só finalizadas (t_bea96dd2). */
+export type FiltroCaptacoes = "todas" | "paradas" | "finalizadas";
+export function filtrarCaptacoes(
+  lista: MinhaCaptacao[],
+  filtro: FiltroCaptacoes | boolean,
+): MinhaCaptacao[] {
+  const f: FiltroCaptacoes = filtro === true ? "paradas" : filtro === false ? "todas" : filtro;
+  if (f === "finalizadas") return lista.filter((c) => c.status === "finalizada");
+  const ativas = lista.filter((c) => c.status !== "finalizada");
+  return f === "paradas" ? ativas.filter((c) => c.parado === true) : ativas;
 }
 
 /** Pedidos do grupo que encaixam nas captações do próprio corretor (reaproveita o encaixe do mural). */
