@@ -203,7 +203,8 @@ export type LeadEvento = {
 };
 
 export type MotivoPerda = { id: string; nome: string; ordem: number; ativo: boolean };
-export type Pessoa = { id: string; nome: string };
+// avatar_url: foto do perfil, vinda de lead_opcoes desde a migration 20270109120000 (t_e2f9a8f3).
+export type Pessoa = { id: string; nome: string; avatar_url?: string | null };
 export type CapturaOpcao = {
   id: string;
   captador_id: string;

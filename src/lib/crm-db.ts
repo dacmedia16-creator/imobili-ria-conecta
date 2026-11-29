@@ -4,8 +4,15 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { redirect } from "@tanstack/react-router";
 import { supabase } from "@/integrations/supabase/client";
-import { juntarContatos, mensagemErroLead, type Lead, type LeadContato, type LeadSemContato } from "@/lib/leads";
+import {
+  juntarContatos,
+  mensagemErroLead,
+  type Lead,
+  type LeadContato,
+  type LeadSemContato,
+} from "@/lib/leads";
 import { mensagemErroCrm, type Etapa, type Funil } from "@/lib/crm";
+import type { LeadTarefa, ResumoTarefas } from "@/lib/crm-tarefas";
 
 // Tabelas/RPCs ainda fora de types.ts.
 const db = supabase as unknown as SupabaseClient;
@@ -91,9 +98,58 @@ export async function converterVenda(leadId: string): Promise<string> {
   return data as string;
 }
 
+// --- Tarefas do lead (t_e2f9a8f3, migration 20270109120000) -------------------------------------
+
+const TAREFA_COLS =
+  "id,lead_id,titulo,prazo,responsavel_id,concluida,concluida_em,criado_por,created_at";
+
+/**
+ * Resumo de tarefas do quadro INTEIRO numa consulta só (nunca uma por cartão). A RLS do banco filtra:
+ * só volta linha de lead que o usuário já vê. Lead sem tarefa não vem (a tela cai na etapa do funil).
+ */
+export async function resumoTarefas(leadIds: string[]): Promise<ResumoTarefas[]> {
+  if (leadIds.length === 0) return [];
+  const { data, error } = await db.rpc("lead_tarefas_resumo", { _ids: leadIds });
+  if (error) falha(error);
+  return (data ?? []) as ResumoTarefas[];
+}
+
+export async function listarTarefas(leadId: string): Promise<LeadTarefa[]> {
+  const { data, error } = await db
+    .from("lead_tarefas")
+    .select(TAREFA_COLS)
+    .eq("lead_id", leadId)
+    .order("created_at", { ascending: true });
+  if (error) falha(error);
+  return (data ?? []) as LeadTarefa[];
+}
+
+export async function criarTarefa(leadId: string, titulo: string, prazo?: string | null) {
+  const { data, error } = await db.rpc("lead_tarefa_criar", {
+    _lead: leadId,
+    _titulo: titulo.trim(),
+    _prazo: prazo || null,
+  });
+  if (error) falha(error);
+  return data as string;
+}
+
+export async function concluirTarefa(id: string, concluida: boolean) {
+  const { error } = await db.rpc("lead_tarefa_concluir", { _id: id, _concluida: concluida });
+  if (error) falha(error);
+}
+
+export async function excluirTarefa(id: string) {
+  const { error } = await db.rpc("lead_tarefa_excluir", { _id: id });
+  if (error) falha(error);
+}
+
 /** Cria a captação exclusiva (o responsável vira captador) e põe o lead em Captado. */
 export async function converterCaptacao(leadId: string, unitId: string): Promise<string> {
-  const { data, error } = await db.rpc("crm_converter_captacao", { _lead: leadId, _unit_id: unitId });
+  const { data, error } = await db.rpc("crm_converter_captacao", {
+    _lead: leadId,
+    _unit_id: unitId,
+  });
   if (error) falha(error);
   return data as string;
 }
