@@ -546,7 +546,7 @@ function CartaoCorretor({
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <Posicao geral={c.posicao} filtro={c.posicaoFiltro} />
-          <p className="truncate font-medium">
+          <p className={cn("font-medium", destaque ? "break-words" : "truncate")}>
             {c.nome}
             {c.eu ? <span className="text-muted-foreground"> (você)</span> : null}
           </p>
