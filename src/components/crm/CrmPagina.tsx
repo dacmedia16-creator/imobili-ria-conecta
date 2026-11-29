@@ -48,7 +48,10 @@ import {
   type Etapa,
   type Funil,
 } from "@/lib/crm";
-import { definirFunil, listarLeadsCrm, resumoTarefas } from "@/lib/crm-db";
+import { definirFunil, listarLeadsCrm, resumoTarefas, statusVendas } from "@/lib/crm-db";
+import { seloVenda } from "@/lib/crm-venda-selo";
+import type { SaleStatus } from "@/lib/status";
+import { SeloVendaLead } from "@/components/crm/SeloVendaLead";
 import { mapaResumo, type ResumoTarefas } from "@/lib/crm-tarefas";
 
 const SELECT =
@@ -89,6 +92,7 @@ export function CrmPagina() {
   const meuId = user?.id;
   const [leads, setLeads] = useState<Lead[] | null>(null);
   const [tarefas, setTarefas] = useState<Map<string, ResumoTarefas>>(() => new Map());
+  const [vendas, setVendas] = useState<Map<string, SaleStatus>>(() => new Map());
   const [pessoas, setPessoas] = useState<Pessoa[]>([]);
   const [capturas, setCapturas] = useState<CapturaOpcao[]>([]);
   const [motivos, setMotivos] = useState<MotivoPerda[]>([]);
@@ -127,6 +131,12 @@ export function CrmPagina() {
       setTarefas(mapaResumo(await resumoTarefas(lista.map((l) => l.id))));
     } catch {
       setTarefas(new Map());
+    }
+    // Status das vendas vinculadas, também numa consulta só (t_0a1a69a3). Falha = selo genérico.
+    try {
+      setVendas(await statusVendas(lista.map((l) => l.sale_id ?? "")));
+    } catch {
+      setVendas(new Map());
     }
   }, [meuId]);
 
@@ -217,9 +227,12 @@ export function CrmPagina() {
         </h3>
         <div className="flex flex-wrap items-center gap-2">
           <Pill tom="slate">{nomeEtapa(f, l.etapa as Etapa)}</Pill>
-          {convertido && (
-            <Pill tom="green">{l.sale_id ? "Venda vinculada" : "Captação vinculada"}</Pill>
-          )}
+          {convertido &&
+            (l.sale_id ? (
+              <SeloVendaLead selo={seloVenda(l.sale_id, vendas)!} />
+            ) : (
+              <Pill tom="green">Captação vinculada</Pill>
+            ))}
         </div>
         {aberta && (
           <p className={l.proximo_contato_em ? "" : "font-medium text-red-700 dark:text-red-300"}>
@@ -393,6 +406,7 @@ export function CrmPagina() {
             onSoltar={pedirMover}
             onOpen={(l) => setAbertoId(l.id)}
             tarefas={tarefas}
+            vendas={vendas}
             fotoDe={fotoDe}
           />
         )}
