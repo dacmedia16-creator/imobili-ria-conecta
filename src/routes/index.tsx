@@ -3,7 +3,6 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { supabase } from "@/integrations/supabase/client";
 import { MaxHubLogo } from "@/components/MaxHubAuthShell";
 import { HubWheel, type WheelId, type WheelItem } from "@/components/HubWheel";
-import { contaMaxLoginUrl } from "@/lib/dominios";
 import { linkEntrada } from "@/lib/porta-sistemas";
 import { aplicarSistemasLigados, sistemasLigados, type SistemaModulo } from "@/lib/hub-sistemas";
 import { HUB_DESCRIPTION, HUB_TITLE, HUB_URL, ROBOTS_INDEX, hubJsonLd } from "@/lib/seo-publico";
@@ -83,7 +82,7 @@ const CARDS: ServiceCard[] = [
     icon: "/hub/app/adm.svg",
     app: true,
     color: "navy",
-    href: contaMaxLoginUrl("adm-max"),
+    href: linkEntrada(),
     pos: { left: "11%", top: "30.7%", width: "23.8%", height: "10.6%" },
     delay: "0s",
   },
