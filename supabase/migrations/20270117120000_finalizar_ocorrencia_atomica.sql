@@ -28,7 +28,8 @@ AS $function$
   SELECT split_part(lower(btrim(coalesce(_email, ''))), '@', 2) = 'teste.com.br';
 $function$;
 REVOKE ALL ON FUNCTION public.eh_conta_teste(text) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.eh_conta_teste(text) TO authenticated, service_role;
+-- mt_1b_definer (dono das 4 listas, NOINHERIT) recebe o GRANT explícito, como em eh_so_locacao.
+GRANT EXECUTE ON FUNCTION public.eh_conta_teste(text) TO authenticated, service_role, mt_1b_definer;
 
 CREATE OR REPLACE FUNCTION public.list_active_corretores()
  RETURNS TABLE(id uuid, nome text)
@@ -128,7 +129,7 @@ BEGIN
 
   -- 2) Venda: as travas de hoje (participante sem cadastro ativo, transição de status, etc.) rodam aqui. Se barrarem,
   --    o passo 1 também é desfeito.
-  SELECT status INTO v_de FROM public.sales WHERE id = p_sale_id;
+  SELECT status INTO v_de FROM public.sales WHERE id = p_sale_id FOR UPDATE;
   UPDATE public.sales SET status = 'ocorrencia_concluida' WHERE id = p_sale_id;
   GET DIAGNOSTICS v_n = ROW_COUNT;
   IF v_n = 0 THEN

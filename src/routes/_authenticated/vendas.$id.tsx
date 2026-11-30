@@ -4387,7 +4387,9 @@ function SaleDetail() {
   // t_1223bf29: participante salvo que saiu da lista de ativos (inativo ou conta de teste). Mesmos campos da trava
   // do banco que barra o envio ao Financeiro; o aviso aparece antes, enquanto ainda dá para trocar.
   const avisoInativos = vendaAberta
-    ? textoAvisoInativos(participantesInativos(sale, new Set(corretorOptions.map((o) => o.id))))
+    ? textoAvisoInativos(
+        participantesInativos(sale, new Set(corretorOptions.map((o) => o.id)), commissionExtras),
+      )
     : null;
   const faixaMidia: "midia" | "occ_midia" | null = !vendaAberta
     ? null
@@ -6192,6 +6194,7 @@ function OccurrenceReviewPanel({
             <Label htmlFor="excedido-motivo">Justificativa (obrigatória)</Label>
             <Textarea
               id="excedido-motivo"
+              maxLength={2000}
               value={excedidoMotivo}
               onChange={(e) => setExcedidoMotivo(e.target.value)}
               placeholder="Ex.: bônus extra combinado com o gestor, ajuste retroativo, etc."

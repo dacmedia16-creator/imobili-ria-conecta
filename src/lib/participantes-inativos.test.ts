@@ -16,8 +16,23 @@ describe("aviso de participante inativo na venda", () => {
       ATIVOS,
     );
     expect(lista).toEqual([{ papel: "Líder do captador", nome: "gestor" }]);
-    expect(textoAvisoInativos(lista)).toContain('Líder do captador "gestor": está inativo');
+    expect(textoAvisoInativos(lista)).toContain(
+      'Líder do captador "gestor": não está mais na lista de pessoas ativas',
+    );
     expect(textoAvisoInativos(lista)).toContain("antes de enviar ao Financeiro");
+  });
+
+  it("cobre também o corretor responsável e os extras com conta (ignora extra 'sem cadastro' confirmado)", () => {
+    const lista = participantesInativos({ corretor_id: "x" }, ATIVOS, [
+      { papel: "gestor", nome: "Extra", user_id: "y" },
+      { papel: "corretor_vendedor", nome: "Livre", user_id: "z", sem_cadastro_confirmado: true },
+      { papel: "team_leader", nome: "Ok", user_id: "a1" },
+    ]);
+    expect(lista).toEqual([
+      { papel: "Corretor responsável", nome: null },
+      { papel: "Gestor", nome: "Extra" },
+    ]);
+    expect(textoAvisoInativos(lista)).toMatch(/^Corretor responsável; Gestor "Extra": não estão/);
   });
 
   it("todos ativos ou campos vazios: sem aviso", () => {
@@ -41,9 +56,9 @@ describe("aviso de participante inativo na venda", () => {
     );
     expect(lista).toEqual([
       { papel: "Vendedor", nome: "Ana" },
-      { papel: "Indicador do vendedor", nome: "sem nome" },
+      { papel: "Indicador do vendedor", nome: null },
     ]);
-    expect(textoAvisoInativos(lista)).toContain("estão inativos");
+    expect(textoAvisoInativos(lista)).toContain("não estão mais");
   });
 });
 
