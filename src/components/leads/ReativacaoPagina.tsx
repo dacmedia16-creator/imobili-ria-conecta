@@ -32,7 +32,8 @@ import {
 } from "@/components/visual/base";
 import { errorMessage } from "@/lib/errors";
 import type { Pessoa } from "@/lib/leads";
-import { carregarOpcoes } from "@/lib/leads-db";
+import { carregarOpcoes, lerIaConfig } from "@/lib/leads-db";
+import { BotaoVerConversa, ReativacaoConversa } from "@/components/leads/ReativacaoConversa";
 import {
   agruparReativacao,
   ETIQUETA_REATIVACAO,
@@ -81,6 +82,8 @@ export function ReativacaoPagina() {
   );
   const [previa, setPrevia] = useState<string | null | undefined>(undefined);
   const [verAguardando, setVerAguardando] = useState(PASSO_LISTA);
+  const [conversa, setConversa] = useState<ItemReativacao | null>(null);
+  const [assistente, setAssistente] = useState("Victoria");
 
   const carregar = useCallback(async () => {
     try {
@@ -100,6 +103,11 @@ export function ReativacaoPagina() {
     void carregar();
     carregarOpcoes()
       .then((o) => setPessoas(o.responsaveis))
+      .catch(() => undefined);
+    lerIaConfig()
+      .then((c) => {
+        if (c.ia_nome?.trim()) setAssistente(c.ia_nome.trim());
+      })
       .catch(() => undefined);
   }, [carregar]);
 
@@ -196,6 +204,11 @@ export function ReativacaoPagina() {
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      <BotaoVerConversa
+                        nome={l.nome}
+                        className="w-full sm:w-auto"
+                        onClick={() => setConversa(l)}
+                      />
                       <select
                         className={SELECT}
                         aria-label={`Corretor para ${l.nome}`}
@@ -237,7 +250,7 @@ export function ReativacaoPagina() {
             ) : (
               <ul className="divide-y">
                 {grupos.aguardando.slice(0, verAguardando).map((l) => (
-                  <LinhaConsulta key={l.id} l={l} />
+                  <LinhaConsulta key={l.id} l={l} onVer={() => setConversa(l)} />
                 ))}
                 {grupos.aguardando.length > verAguardando && (
                   <li className="px-4 py-2 text-sm">
@@ -270,7 +283,7 @@ export function ReativacaoPagina() {
             ) : (
               <ul className="divide-y">
                 {grupos.semInteresse.map((l) => (
-                  <LinhaConsulta key={l.id} l={l} comResumo />
+                  <LinhaConsulta key={l.id} l={l} comResumo onVer={() => setConversa(l)} />
                 ))}
               </ul>
             )}
@@ -280,6 +293,12 @@ export function ReativacaoPagina() {
           )}
         </>
       )}
+
+      <ReativacaoConversa
+        lead={conversa}
+        assistente={assistente}
+        onClose={() => setConversa(null)}
+      />
 
       <AlertDialog
         open={confirmar !== null}
@@ -373,16 +392,25 @@ function Grupo({
   );
 }
 
-function LinhaConsulta({ l, comResumo = false }: { l: ItemReativacao; comResumo?: boolean }) {
+function LinhaConsulta({
+  l,
+  comResumo = false,
+  onVer,
+}: {
+  l: ItemReativacao;
+  comResumo?: boolean;
+  onVer: () => void;
+}) {
   const s = situacaoReativacao(l);
   const data = l.respondeu_em ?? l.lembrete_em ?? l.enviado_em;
   return (
     <li className="space-y-1 px-4 py-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-medium">{l.nome}</span>
-        <span className="flex items-center gap-2">
+        <span className="flex flex-wrap items-center gap-2">
           <Pill tom={s.tom}>{s.texto}</Pill>
           {data && <span className="text-xs text-muted-foreground">{quando(data)}</span>}
+          <BotaoVerConversa nome={l.nome} className="h-9 px-2 max-sm:h-10" onClick={onVer} />
         </span>
       </div>
       {comResumo && l.resumo && (
