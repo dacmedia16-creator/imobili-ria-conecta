@@ -1,11 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import {
-  ETIQUETA_REATIVACAO,
-  linhasFunil,
-  linhasPlacar,
-  type PlacarReativo,
-} from "./leads-reativo";
+import { ETIQUETA_REATIVACAO } from "./leads-reativo";
 
 // t_75223afe (Denis 30/11/2026): aba "Reativo" só do responsável da reativação. O comportamento (outro admin NÃO vê)
 // é provado no Postgres da homologação: supabase/tests/run-leads-reativo.sh (falha antes / passa depois / rollback).
@@ -20,6 +15,7 @@ const COD = MIG.split("\n")
   .map((l) => l.replace(/--.*$/, ""))
   .join("\n");
 const TELA = readFileSync("src/components/leads/LeadsPagina.tsx", "utf8");
+const ROTA = readFileSync("src/routes/_authenticated/reativacao.tsx", "utf8");
 
 describe("Reativo — trava no banco", () => {
   it("policy RESTRICTIVE nos leads: só o dono enxerga lead da reativação não distribuído", () => {
@@ -75,42 +71,9 @@ describe("Reativo — trava no banco", () => {
 });
 
 describe("Reativo — tela", () => {
-  it("aba só aparece quando o banco diz que é o dono", () => {
-    expect(TELA).toMatch(/souDonoReativo\(\)/);
-    expect(TELA).toMatch(/painel && donoReativo && \(/);
-  });
-  it("placar só com números, na ordem pedida", () => {
-    const p: PlacarReativo = {
-      aptos_total: 3998,
-      importados: 50,
-      enviados: 20,
-      lembretes: 8,
-      interesse: 3,
-      nao_ou_sair: 5,
-      sem_resposta: 12,
-      faltam_falar: 30,
-      falhas_envio: 0,
-      no_reativo: 2,
-      distribuidos: 1,
-      visita_agendada: 1,
-      proposta: 0,
-      ganho: 0,
-      perdido: 0,
-      vendas: 0,
-      vgv: 0,
-      vendidos: [],
-    };
-    expect(linhasPlacar(p).map((x) => x.rotulo)).toEqual([
-      "Aptos no total",
-      "Importados",
-      "Mensagem enviada",
-      "Lembrete enviado",
-      "Responderam com interesse",
-      "Não ou pediram para sair",
-      "Sem resposta",
-      "Faltam falar",
-    ]);
-    expect(linhasPlacar(p)[0].valor).toBe("3.998");
-    expect(linhasFunil(p).map((x) => x.rotulo)).toContain("VGV");
+  // t_a740a3a1: a aba saiu do Painel e virou a página "Reativação" (leads-reativacao-pagina.test.ts).
+  it("Painel não tem mais a aba Reativo; a página própria só abre para o dono", () => {
+    expect(TELA).not.toMatch(/donoReativo|botao-reativo/);
+    expect(ROTA).toMatch(/souDonoReativo\(\)/);
   });
 });

@@ -53,6 +53,8 @@ import { seloVenda } from "@/lib/crm-venda-selo";
 import type { SaleStatus } from "@/lib/status";
 import { SeloVendaLead } from "@/components/crm/SeloVendaLead";
 import { mapaResumo, type ResumoTarefas } from "@/lib/crm-tarefas";
+import { foraDoReativo } from "@/lib/leads-reativo";
+import { idsNoReativo } from "@/lib/leads-reativo-db";
 
 const SELECT =
   "h-9 w-full rounded-md border border-input bg-background px-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
@@ -118,7 +120,9 @@ export function CrmPagina() {
     if (!meuId) return; // login ainda carregando: mantém o esqueleto
     let lista: Lead[] = [];
     try {
-      lista = await listarLeadsCrm(meuId);
+      // t_a740a3a1: interessado da reativação ainda não distribuído fica só na página "Reativação".
+      const [todos, noReativo] = await Promise.all([listarLeadsCrm(meuId), idsNoReativo()]);
+      lista = foraDoReativo(todos, noReativo);
       setLeads(lista);
     } catch (e) {
       setLeads([]);

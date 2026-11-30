@@ -66,6 +66,7 @@ import { vouchersFotosEnabled } from "@/lib/vouchers-fotos-module";
 import { ownerFeedbackEnabled } from "@/lib/owner-feedback-module";
 import { opportunitiesEnabled } from "@/lib/oportunidades-module";
 import { leadsEnabled } from "@/lib/leads-db";
+import { souDonoReativo } from "@/lib/leads-reativo-db";
 import { crmEnabled } from "@/lib/crm-db";
 import { locacaoEnabled } from "@/lib/locacao-db";
 import { meuPlanoEnabled } from "@/lib/meu-plano-2027/modulo";
@@ -477,6 +478,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [achievementsVisible, setAchievementsVisible] = useState(false);
   const [leadsVisible, setLeadsVisible] = useState(false);
   const [crmVisible, setCrmVisible] = useState(false);
+  const [reativacaoVisible, setReativacaoVisible] = useState(false);
   const [locacaoVisible, setLocacaoVisible] = useState(false);
   const [meuPlanoVisible, setMeuPlanoVisible] = useState(false);
   // Sistemas ligados na imobiliária: mesma leitura e regra dos cartões de "Meus sistemas" (t_84e7b953).
@@ -512,6 +514,10 @@ export function AppShell({ children }: { children: ReactNode }) {
       }),
       leadsEnabled().then((enabled) => {
         if (alive) setLeadsVisible(enabled);
+      }),
+      // t_a740a3a1: item "Reativação" só para o dono do Reativo (o banco responde; erro = não).
+      souDonoReativo().then((dono) => {
+        if (alive) setReativacaoVisible(dono);
       }),
       crmEnabled().then((enabled) => {
         if (alive) setCrmVisible(enabled);
@@ -618,6 +624,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     opportunitiesVisible,
     achievementsVisible,
     leadsVisible,
+    reativacaoVisible,
     crmVisible,
     fotosVisible,
     carreiraVisible: exclusiveVisible,

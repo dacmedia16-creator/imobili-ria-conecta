@@ -93,6 +93,10 @@ describe("menu reorganizado (t_90da7ff0): quem vê cada tela continua igual", ()
     const depois = rotulos(montarMenuLateral(tudo));
     expect(depois.get(`${NOVA}{}`)).toBe("Meus sistemas");
     depois.delete(`${NOVA}{}`);
+    // "/reativacao" (t_a740a3a1) é tela NOVA, só do dono do Reativo (reativacaoVisible, fora de FLAGS:
+    // por isso nunca aparece na comparação de conjuntos acima). Teste próprio em leads-reativacao-pagina.test.ts.
+    expect(depois.get("/reativacao{}")).toBe("Reativação");
+    depois.delete("/reativacao{}");
     expect([...depois.entries()].sort()).toEqual([...antes.entries()].sort());
   });
 

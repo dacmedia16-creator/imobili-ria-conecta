@@ -47,6 +47,7 @@ import { Route as AuthenticatedPainelMetasRouteImport } from './routes/_authenti
 import { Route as AuthenticatedPainelMetasImobiliariaRouteImport } from './routes/_authenticated/painel-metas-imobiliaria'
 import { Route as AuthenticatedPerfilRouteImport } from './routes/_authenticated/perfil'
 import { Route as AuthenticatedProducaoPorPessoaRouteImport } from './routes/_authenticated/producao-por-pessoa'
+import { Route as AuthenticatedReativacaoRouteImport } from './routes/_authenticated/reativacao'
 import { Route as AuthenticatedRelatoriosRouteImport } from './routes/_authenticated/relatorios'
 import { Route as AuthenticatedReservasSalasRouteImport } from './routes/_authenticated/reservas-salas'
 import { Route as AuthenticatedVendasPorRegiaoRouteImport } from './routes/_authenticated/vendas-por-regiao'
@@ -301,6 +302,11 @@ const AuthenticatedProducaoPorPessoaRoute =
     path: '/producao-por-pessoa',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedReativacaoRoute = AuthenticatedReativacaoRouteImport.update({
+  id: '/reativacao',
+  path: '/reativacao',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedRelatoriosRoute = AuthenticatedRelatoriosRouteImport.update({
   id: '/relatorios',
   path: '/relatorios',
@@ -590,6 +596,7 @@ export interface FileRoutesByFullPath {
   '/painel-metas-imobiliaria': typeof AuthenticatedPainelMetasImobiliariaRoute
   '/perfil': typeof AuthenticatedPerfilRoute
   '/producao-por-pessoa': typeof AuthenticatedProducaoPorPessoaRoute
+  '/reativacao': typeof AuthenticatedReativacaoRoute
   '/relatorios': typeof AuthenticatedRelatoriosRoute
   '/reservas-salas': typeof AuthenticatedReservasSalasRoute
   '/vendas-por-regiao': typeof AuthenticatedVendasPorRegiaoRoute
@@ -674,6 +681,7 @@ export interface FileRoutesByTo {
   '/painel-metas-imobiliaria': typeof AuthenticatedPainelMetasImobiliariaRoute
   '/perfil': typeof AuthenticatedPerfilRoute
   '/producao-por-pessoa': typeof AuthenticatedProducaoPorPessoaRoute
+  '/reativacao': typeof AuthenticatedReativacaoRoute
   '/relatorios': typeof AuthenticatedRelatoriosRoute
   '/reservas-salas': typeof AuthenticatedReservasSalasRoute
   '/vendas-por-regiao': typeof AuthenticatedVendasPorRegiaoRoute
@@ -760,6 +768,7 @@ export interface FileRoutesById {
   '/_authenticated/painel-metas-imobiliaria': typeof AuthenticatedPainelMetasImobiliariaRoute
   '/_authenticated/perfil': typeof AuthenticatedPerfilRoute
   '/_authenticated/producao-por-pessoa': typeof AuthenticatedProducaoPorPessoaRoute
+  '/_authenticated/reativacao': typeof AuthenticatedReativacaoRoute
   '/_authenticated/relatorios': typeof AuthenticatedRelatoriosRoute
   '/_authenticated/reservas-salas': typeof AuthenticatedReservasSalasRoute
   '/_authenticated/vendas-por-regiao': typeof AuthenticatedVendasPorRegiaoRoute
@@ -846,6 +855,7 @@ export interface FileRouteTypes {
     | '/painel-metas-imobiliaria'
     | '/perfil'
     | '/producao-por-pessoa'
+    | '/reativacao'
     | '/relatorios'
     | '/reservas-salas'
     | '/vendas-por-regiao'
@@ -930,6 +940,7 @@ export interface FileRouteTypes {
     | '/painel-metas-imobiliaria'
     | '/perfil'
     | '/producao-por-pessoa'
+    | '/reativacao'
     | '/relatorios'
     | '/reservas-salas'
     | '/vendas-por-regiao'
@@ -1015,6 +1026,7 @@ export interface FileRouteTypes {
     | '/_authenticated/painel-metas-imobiliaria'
     | '/_authenticated/perfil'
     | '/_authenticated/producao-por-pessoa'
+    | '/_authenticated/reativacao'
     | '/_authenticated/relatorios'
     | '/_authenticated/reservas-salas'
     | '/_authenticated/vendas-por-regiao'
@@ -1356,6 +1368,13 @@ declare module '@tanstack/react-router' {
       path: '/producao-por-pessoa'
       fullPath: '/producao-por-pessoa'
       preLoaderRoute: typeof AuthenticatedProducaoPorPessoaRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/reativacao': {
+      id: '/_authenticated/reativacao'
+      path: '/reativacao'
+      fullPath: '/reativacao'
+      preLoaderRoute: typeof AuthenticatedReativacaoRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/relatorios': {
@@ -1706,6 +1725,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedPainelMetasImobiliariaRoute: typeof AuthenticatedPainelMetasImobiliariaRoute
   AuthenticatedPerfilRoute: typeof AuthenticatedPerfilRoute
   AuthenticatedProducaoPorPessoaRoute: typeof AuthenticatedProducaoPorPessoaRoute
+  AuthenticatedReativacaoRoute: typeof AuthenticatedReativacaoRoute
   AuthenticatedRelatoriosRoute: typeof AuthenticatedRelatoriosRoute
   AuthenticatedReservasSalasRoute: typeof AuthenticatedReservasSalasRoute
   AuthenticatedVendasPorRegiaoRoute: typeof AuthenticatedVendasPorRegiaoRoute
@@ -1769,6 +1789,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
     AuthenticatedPainelMetasImobiliariaRoute,
   AuthenticatedPerfilRoute: AuthenticatedPerfilRoute,
   AuthenticatedProducaoPorPessoaRoute: AuthenticatedProducaoPorPessoaRoute,
+  AuthenticatedReativacaoRoute: AuthenticatedReativacaoRoute,
   AuthenticatedRelatoriosRoute: AuthenticatedRelatoriosRoute,
   AuthenticatedReservasSalasRoute: AuthenticatedReservasSalasRoute,
   AuthenticatedVendasPorRegiaoRoute: AuthenticatedVendasPorRegiaoRoute,
