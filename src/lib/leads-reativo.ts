@@ -143,3 +143,32 @@ export function placarPagina(
 export function foraDoReativo<T extends { id: string }>(leads: T[], noReativo: Set<string>): T[] {
   return noReativo.size === 0 ? leads : leads.filter((l) => !noReativo.has(l.id));
 }
+
+// --- "Ver conversa" (t_a375b24e, Denis 30/11/2026) ------------------------------------------------
+
+/** Quem falou, em português. A assistente aparece pelo nome configurado (padrão Victoria). */
+export function autorConversa(autor: string, assistente: string): string {
+  if (autor === "cliente") return "Cliente";
+  if (autor === "ia") return assistente.trim() || "Victoria";
+  return "Sistema";
+}
+
+/**
+ * Áudio/arquivo vira marcador: o banco grava "[áudio ou arquivo recebido]" quando chega mídia sem texto
+ * (lead_aquecer_resposta). Também reconhece marcadores parecidos entre colchetes.
+ */
+export function ehMarcadorMidia(texto: string | null | undefined): boolean {
+  const t = (texto ?? "").trim().toLowerCase();
+  return /^\[[^\]]*(áudio|audio|arquivo|imagem|foto|vídeo|video|documento|mídia|midia)[^\]]*\]$/.test(
+    t,
+  );
+}
+
+/** Mensagens em ordem cronológica (empate pelo id, para a ordem não pular entre recargas). */
+export function ordenarConversa<T extends { id: string; created_at: string }>(msgs: T[]): T[] {
+  return [...msgs].sort(
+    (a, b) =>
+      new Date(a.created_at).getTime() - new Date(b.created_at).getTime() ||
+      a.id.localeCompare(b.id),
+  );
+}
