@@ -52,26 +52,58 @@ function ctxDe(roles: string[], mask: number): MenuContexto {
   return ctx as MenuContexto;
 }
 
+// Chave do conjunto de telas visíveis (mesmo conteúdo de `telas(...)`, unido por "|"), sem os
+// arrays intermediários de flatMap/filter/map: a varredura abaixo chama isto ~1,1 milhão de vezes.
+function chaveTelas(groups: { items: { to: string; show: boolean; search?: object }[] }[]): string {
+  const v: string[] = [];
+  for (const g of groups)
+    for (const i of g.items)
+      if (i.show && i.to !== NOVA) v.push(i.search ? i.to + JSON.stringify(i.search) : i.to);
+  return v.sort().join("|");
+}
+
+// As 8192 combinações de módulos, montadas uma vez só (ctxDe faz um forEach por chamada).
+const MODULOS = Array.from({ length: 2 ** FLAGS.length }, (_, mask) => {
+  const { roles: _r, ...flags } = ctxDe([], mask);
+  return flags;
+});
+
 describe("menu reorganizado (t_90da7ff0): quem vê cada tela continua igual", () => {
   const combos: string[][] = [[], ...PAPEIS.map((p) => [p])];
   for (let i = 0; i < PAPEIS.length; i++)
     for (let j = i + 1; j < PAPEIS.length; j++) combos.push([PAPEIS[i], PAPEIS[j]]);
 
-  it(`${combos.length} combinações de papel × ${2 ** FLAGS.length} combinações de módulos: mesmo conjunto de telas`, () => {
-    let casos = 0;
-    const divergencias: string[] = [];
-    for (const roles of combos)
-      for (let mask = 0; mask < 2 ** FLAGS.length; mask++) {
+  it("a varredura cobre todas as combinações de papel (vazio, 11 sozinhos, 55 duplas) e de módulos", () => {
+    expect(combos.length).toBe(1 + PAPEIS.length + (PAPEIS.length * (PAPEIS.length - 1)) / 2);
+    expect(new Set(combos.map((c) => c.join("+"))).size).toBe(combos.length);
+    expect(MODULOS.length).toBe(2 ** FLAGS.length);
+    // A chave rápida é igual à forma original (telas + join), para os dois menus.
+    for (const mask of [0, 1, 2 ** FLAGS.length - 1, 0b1010101010101])
+      for (const roles of [["admin", "super_admin"], ["corretor"], []]) {
         const ctx = ctxDe(roles, mask);
-        const antes = telas(montarMenuAnterior(ctx));
-        const depois = telas(montarMenuLateral(ctx));
-        if (antes.join("|") !== depois.join("|") && divergencias.length < 5)
-          divergencias.push(`${roles.join("+") || "sem papel"} mask=${mask}`);
+        expect(chaveTelas(montarMenuLateral(ctx))).toBe(telas(montarMenuLateral(ctx)).join("|"));
+        expect(chaveTelas(montarMenuAnterior(ctx))).toBe(telas(montarMenuAnterior(ctx)).join("|"));
+      }
+  });
+
+  // Um caso por combinação de papel (t_88e09d34): antes era um único teste de ~26s que estourava o
+  // limite de 30s com a VPS carregada. A varredura é a mesma: cada papel × as 8192 combinações.
+  for (const roles of combos)
+    it(`${roles.join("+") || "sem papel"} × ${2 ** FLAGS.length} combinações de módulos: mesmo conjunto de telas`, () => {
+      let casos = 0;
+      const divergencias: number[] = [];
+      for (let mask = 0; mask < MODULOS.length; mask++) {
+        const ctx = { ...MODULOS[mask], roles } as MenuContexto;
+        if (
+          chaveTelas(montarMenuAnterior(ctx)) !== chaveTelas(montarMenuLateral(ctx)) &&
+          divergencias.length < 5
+        )
+          divergencias.push(mask);
         casos++;
       }
-    expect(divergencias).toEqual([]);
-    expect(casos).toBe(combos.length * 2 ** FLAGS.length);
-  });
+      expect(divergencias).toEqual([]);
+      expect(casos).toBe(2 ** FLAGS.length);
+    });
 
   it("nenhuma tela aparece duas vezes no menu novo", () => {
     for (const roles of combos) {
