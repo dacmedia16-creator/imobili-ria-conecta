@@ -17,7 +17,6 @@ import {
   ChevronDown,
   ChevronUp,
   Search,
-  Star,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -26,14 +25,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  FAVORITOS_KEY,
-  MAX_FAVORITOS,
-  alternarFavorito,
-  chaveDoItem,
-  itensFavoritos,
-  lerFavoritos,
-} from "@/lib/menu-favoritos";
+import { chaveDoItem } from "@/lib/menu-favoritos";
 import { BarraInferior } from "@/components/BarraInferior";
 import { BuscaRapida } from "@/components/BuscaRapida";
 import {
@@ -110,8 +102,6 @@ function SidebarNav({
   gruposFechados = [],
   onAlternarGrupo,
   pathname = "",
-  favoritos = [],
-  onAlternarFavorito,
   atalhosSistemas = [],
 }: {
   groups: NavGroup[];
@@ -129,9 +119,6 @@ function SidebarNav({
   gruposFechados?: string[];
   onAlternarGrupo?: (label: string) => void;
   pathname?: string;
-  /** Chaves das telas favoritas (até 4, guardadas neste navegador). */
-  favoritos?: string[];
-  onAlternarFavorito?: (chave: string) => void;
 }) {
   const { user, roles, signOut, impersonation, restoreSuperAdmin, platformContext } = useAuth();
   const endImpersonationFn = useServerFn(endOperationalImpersonation);
@@ -180,14 +167,14 @@ function SidebarNav({
       node
     );
 
-  const favoritosVisiveis = itensFavoritos(groups, favoritos);
   // Rodapé "Sua conta": itens visíveis do grupo do rodapé (Notificações fica no sino do topo).
   const itensConta = groups.filter((g) => g.rodape).flatMap(itensDaBarra);
 
   // Nomes longos quebram em 2 linhas em vez de cortar com "…" (t_90da7ff0).
-  const renderItem = (n: NavItem, onde: "fav" | "grupo") => {
+  // Bloco Favoritos e estrela de fixar tirados a pedido de Denis (t_9806dd35); o que estava
+  // guardado no navegador (adm-max:menu-favoritos) fica intacto, só não é mais exibido.
+  const renderItem = (n: NavItem, onde: "grupo") => {
     const chave = chaveDoItem(n);
-    const favorito = favoritos.includes(chave);
     const link = (
       <Link
         key={`${onde}-${chave}`}
@@ -206,25 +193,7 @@ function SidebarNav({
         {!collapsed && <span className="min-w-0 flex-1 break-words">{n.label}</span>}
       </Link>
     );
-    if (collapsed || !onAlternarFavorito) return withTip(n.label, link);
-    return (
-      <div key={`${onde}-${chave}`} className="group/item relative flex items-center">
-        {link}
-        <button
-          type="button"
-          onClick={() => onAlternarFavorito(chave)}
-          aria-pressed={favorito}
-          aria-label={
-            favorito ? `Tirar ${n.label} dos favoritos` : `Fixar ${n.label} nos favoritos`
-          }
-          title={favorito ? "Tirar dos favoritos" : "Fixar nos favoritos"}
-          data-testid={`menu-estrela-${chave}`}
-          className={`absolute right-1 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md hover:bg-white/15 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${favorito ? "text-amber-300 opacity-100" : "text-white/45 opacity-0 group-hover/item:opacity-100 [@media(hover:none)]:opacity-100"}`}
-        >
-          <Star className={`h-3.5 w-3.5 ${favorito ? "fill-current" : ""}`} aria-hidden />
-        </button>
-      </div>
-    );
+    return withTip(n.label, link);
   };
 
   return (
@@ -302,36 +271,6 @@ function SidebarNav({
           aria-label="Menu principal"
           className={`min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain py-3 ${collapsed ? "px-2" : "px-3"}`}
         >
-          {/* Favoritos (t_90da7ff0): até 4 telas fixadas pela estrela, só entre as que a pessoa já vê. */}
-          {onAlternarFavorito && (!collapsed || favoritosVisiveis.length > 0) && (
-            <div
-              data-testid="menu-favoritos"
-              className={
-                collapsed
-                  ? "space-y-0.5"
-                  : "space-y-0.5 rounded-lg border border-dashed border-amber-300/45 bg-amber-300/[0.06] pb-1 pt-1.5"
-              }
-            >
-              {collapsed ? (
-                <div className="mx-2 mb-1 border-t border-amber-300/40" aria-hidden />
-              ) : (
-                <p className="flex items-center gap-1.5 px-3 pb-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-amber-300">
-                  <Star className="h-2.5 w-2.5 fill-current" aria-hidden />
-                  <span className="flex-1">Favoritos</span>
-                  <span className="rounded-full bg-white/10 px-1.5 normal-case tracking-normal text-white/70">
-                    {favoritosVisiveis.length}/{MAX_FAVORITOS}
-                  </span>
-                </p>
-              )}
-              {favoritosVisiveis.length > 0
-                ? favoritosVisiveis.map((n) => renderItem(n, "fav"))
-                : !collapsed && (
-                    <p className="px-3 pb-1 text-[11px] leading-snug text-white/60">
-                      Toque na estrela de uma tela para fixá-la aqui (até {MAX_FAVORITOS}).
-                    </p>
-                  )}
-            </div>
-          )}
           {groups.map((group) => {
             if (group.rodape) return null;
             const visible = itensDaBarra(group);
@@ -509,28 +448,6 @@ export function AppShell({ children }: { children: ReactNode }) {
       }
       return novo;
     });
-  };
-  // Favoritos do menu (t_90da7ff0): até 4 telas no topo; guardado neste navegador.
-  const [favoritos, setFavoritos] = useState<string[]>([]);
-  useEffect(() => {
-    try {
-      setFavoritos(lerFavoritos(window.localStorage.getItem(FAVORITOS_KEY)));
-    } catch {
-      /* navegador sem localStorage: sem favoritos */
-    }
-  }, []);
-  const alternarFavoritoMenu = (chave: string) => {
-    const { lista, cheio } = alternarFavorito(favoritos, chave);
-    if (cheio) {
-      toast.info(`Máximo de ${MAX_FAVORITOS} favoritos. Tire uma estrela antes.`);
-      return;
-    }
-    setFavoritos(lista);
-    try {
-      window.localStorage.setItem(FAVORITOS_KEY, JSON.stringify(lista));
-    } catch {
-      /* ignora */
-    }
   };
   // Menu recolhido (só ícones) no desktop; preferência guardada neste navegador.
   const [collapsed, setCollapsed] = useState(false);
@@ -822,8 +739,6 @@ export function AppShell({ children }: { children: ReactNode }) {
           gruposFechados={gruposFechados}
           onAlternarGrupo={alternarGrupoMenu}
           pathname={pathname}
-          favoritos={favoritos}
-          onAlternarFavorito={alternarFavoritoMenu}
           atalhosSistemas={atalhosSistemas}
         />
       </aside>
@@ -890,8 +805,6 @@ export function AppShell({ children }: { children: ReactNode }) {
                 gruposFechados={gruposFechados}
                 onAlternarGrupo={alternarGrupoMenu}
                 pathname={pathname}
-                favoritos={favoritos}
-                onAlternarFavorito={alternarFavoritoMenu}
                 atalhosSistemas={atalhosSistemas}
               />
             </SheetContent>
