@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { mensagemErroLead } from "@/lib/leads";
 import type { ItemReativacao, PlacarReativo } from "@/lib/leads-reativo";
+import { idsNoReativoCom } from "@/lib/leads-reativo-ids";
 
 // RPCs da migration 20270115120000 (t_75223afe), ainda fora de types.ts.
 const db = supabase as unknown as SupabaseClient;
@@ -46,12 +47,10 @@ export async function previaAvisoReativacao(leadId: string): Promise<string | nu
 
 /**
  * Ids dos leads que ainda estão no Reativo, para tirá-los do Painel/Meus leads/CRM do dono (os outros
- * usuários já não os recebem: policy zz_reativo_so_dono). Quem não é dono recebe 42501 = conjunto vazio.
+ * usuários já não os recebem: policy zz_reativo_so_dono). Regra em leads-reativo-ids.ts.
  */
-export async function idsNoReativo(): Promise<Set<string>> {
-  const { data, error } = await db.rpc("lead_reativo_pagina");
-  if (error || !Array.isArray(data)) return new Set();
-  return new Set((data as { id: string }[]).map((r) => r.id));
+export function idsNoReativo(): Promise<Set<string>> {
+  return idsNoReativoCom((nome) => db.rpc(nome));
 }
 
 /** Quais destes leads são da reativação (etiqueta). Tolerante: sem a coluna no banco, nenhum. */

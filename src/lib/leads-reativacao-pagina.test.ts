@@ -72,6 +72,20 @@ describe("Painel de leads — os leads do Reativo ficam fora", () => {
     expect(foraDoReativo(leads, new Set(["r1", "r2"])).map((l) => l.id)).toEqual(["1", "2", "3"]);
     expect(foraDoReativo(leads, new Set()).length).toBe(5);
   });
+  it("quem não é dono não chama a lista (sem 403 no log); dono recebe os ids", async () => {
+    const { idsNoReativoCom } = await import("./leads-reativo-ids");
+    const chamadas: string[] = [];
+    const rpc = (dono: boolean) => async (nome: string) => {
+      chamadas.push(nome);
+      if (nome === "lead_reativo_sou_dono") return { data: dono, error: null };
+      return { data: [{ id: "r1" }, { id: "r2" }], error: null };
+    };
+    expect([...(await idsNoReativoCom(rpc(false)))]).toEqual([]);
+    expect(chamadas).toEqual(["lead_reativo_sou_dono"]);
+    chamadas.length = 0;
+    expect([...(await idsNoReativoCom(rpc(true)))]).toEqual(["r1", "r2"]);
+    expect(chamadas).toEqual(["lead_reativo_sou_dono", "lead_reativo_pagina"]);
+  });
   it("Painel sem a aba/botão Reativo e sem 'Piloto: dados de teste.' (ia_canal não é tocado)", () => {
     expect(PAINEL).not.toMatch(/Piloto: dados de teste/);
     expect(PAINEL).not.toMatch(/botao-reativo|value="reativo"|<LeadsReativo/);
