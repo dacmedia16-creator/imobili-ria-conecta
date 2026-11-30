@@ -57,3 +57,14 @@ export function aplicarSistemasLigados<T extends { id: string; href?: string }>(
     return c.id === "60dias" ? { ...c, href: sessentaHref } : c;
   });
 }
+
+/**
+ * Feedback MAX (t_fb5d3d71): o cartão "feedback" só tem link (/feedback) se o módulo Feedback ao proprietário
+ * estiver ligado na imobiliária de quem está logado. Desligado, sem login ou erro: "Em breve", nunca some.
+ */
+export function aplicarFeedbackLigado<T extends { id: string; href?: string }>(
+  itens: readonly T[],
+  ligado: boolean,
+): T[] {
+  return itens.map((c) => (c.id === "feedback" && !ligado ? { ...c, href: undefined } : c));
+}
