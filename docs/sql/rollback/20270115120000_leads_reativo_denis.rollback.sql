@@ -561,4 +561,47 @@ ALTER TABLE public.lead_config
 ALTER TABLE public.lead_config DROP COLUMN IF EXISTS reativo_dono_id, DROP COLUMN IF EXISTS reativo_aptos_total;
 DROP INDEX IF EXISTS public.leads_reativacao_idx;
 ALTER TABLE public.leads DROP COLUMN IF EXISTS reativacao, DROP COLUMN IF EXISTS reativo_distribuido_em;
+-- t_b0e29f54: volta o texto da 1ª mensagem de reativação ao corpo de produção de 30/11.
+CREATE OR REPLACE FUNCTION public.lead_aquecer_texto(_tipo text, _nome text, _frase text, _ia text, _org text, _semente text)
+ RETURNS text
+ LANGUAGE plpgsql
+ IMMUTABLE
+ SET search_path TO ''
+AS $function$
+DECLARE _h integer := abs(hashtext(coalesce(_semente, ''))); _n text := CASE WHEN coalesce(_nome, '') = '' THEN '' ELSE ', ' || _nome END;
+  _a text; _q text; _ab text[]; _qs text[] := ARRAY['Ainda está procurando imóvel?', 'Você segue procurando um imóvel?',
+    'Ainda faz sentido eu te ajudar a encontrar um imóvel?'];
+  _sair text := ' (Se não quiser mais mensagens, responda SAIR.)';
+  _sair2 text := ' Se preferir que eu não escreva mais, é só me avisar.';
+BEGIN
+  -- t_5fcada08: modo reativação (Denis 27/11): mais curta, pergunta direta, sem tom de propaganda e sem o SAIR em maiúsculas.
+  IF _tipo = 'lembrete_reativacao' THEN
+    RETURN format('Oi%s! Só confirmando: ainda posso te ajudar a encontrar um imóvel? Um sim ou não já me ajuda.', _n) || _sair2;
+  END IF;
+  -- Base no piloto (58 envios): "Você chegou a ver" teve menos SAIR e mais retomadas; "Faz um tempinho"/"Lembrei de você"
+  -- e "Você segue procurando?" tiveram mais SAIR. Sem a palavra SAIR em maiúsculas (os 17 SAIR foram só "SAIR").
+  IF _tipo = 'primeira_reativacao' THEN
+    RETURN (ARRAY[
+      format('Oi%s! Aqui é a %s, da %s. Você chegou a ver %s com a gente. Ainda está procurando imóvel?', _n, _ia, _org, coalesce(_frase, 'um imóvel')),
+      format('Oi%s, tudo bem? Sou a %s, da %s. Um tempo atrás você se interessou por %s. Ainda está procurando imóvel?', _n, _ia, _org, coalesce(_frase, 'um imóvel nosso')),
+      format('Olá%s! Aqui é a %s, da %s. Você falou com a gente sobre %s. Ainda faz sentido eu te ajudar a encontrar um imóvel?', _n, _ia, _org, coalesce(_frase, 'um imóvel'))
+    ])[1 + _h % 3] || _sair2;
+  END IF;
+  IF _tipo = 'lembrete' THEN
+    RETURN (ARRAY[
+      format('Oi%s! Passando só para saber: ainda está procurando imóvel? Pode me responder com um sim ou não.', _n),
+      format('Oi%s, tudo bem? Só confirmando se ainda posso te ajudar a encontrar um imóvel. É só responder sim ou não.', _n)
+    ])[1 + _h % 2] || _sair;
+  END IF;
+  _ab := ARRAY[
+    format('Oi%s! Aqui é %s, da %s. Você chegou a ver %s com a gente há um tempo.', _n, _ia, _org, coalesce(_frase, 'um imóvel')),
+    format('Olá%s, tudo bem? Aqui é %s, da %s. Faz um tempinho que você viu %s com a gente.', _n, _ia, _org, coalesce(_frase, 'um imóvel')),
+    format('Oi%s, tudo certo? %s aqui, da %s. Lembrei de você, que viu %s com a gente.', _n, _ia, _org, coalesce(_frase, 'um imóvel'))];
+  IF _frase IS NOT NULL THEN
+    _ab := _ab || format('Oi%s! Sou %s, da %s. Um tempo atrás você se interessou por um imóvel nosso: %s.', _n, _ia, _org, _frase);
+  END IF;
+  _a := _ab[1 + _h % cardinality(_ab)];
+  _q := _qs[1 + (_h / 7) % cardinality(_qs)];
+  RETURN _a || ' ' || _q || _sair;
+END $function$;
 COMMIT;

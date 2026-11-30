@@ -12,7 +12,7 @@ RAIZ=$(cd "$DIR/../.." && pwd)
 MIG="$RAIZ/supabase/migrations/20270115120000_leads_reativo_denis.sql"
 RB="$RAIZ/docs/sql/rollback/20270115120000_leads_reativo_denis.rollback.sql"
 sem_tx() { grep -v -E '^(BEGIN|COMMIT|ROLLBACK);[[:space:]]*$' "$1"; }
-FNS="'public.lead_pega(uuid,uuid)','public.lead_ia_pode_ver(uuid)','public.lead_contatos(uuid[])','public.proposta_criar(uuid,uuid)','public.lead_avisos_corretor_reservar(uuid)','public.minha_imobiliaria_resumo()','public.lead_ia_passar(uuid,text,text)','public.lead_aquecer_painel(integer)','public.lead_banco_listar()','public.lead_pegar(uuid)','public.lead_mandar_banco(uuid,text,uuid)'"
+FNS="'public.lead_pega(uuid,uuid)','public.lead_ia_pode_ver(uuid)','public.lead_contatos(uuid[])','public.proposta_criar(uuid,uuid)','public.lead_avisos_corretor_reservar(uuid)','public.minha_imobiliaria_resumo()','public.lead_ia_passar(uuid,text,text)','public.lead_aquecer_painel(integer)','public.lead_banco_listar()','public.lead_pegar(uuid)','public.lead_mandar_banco(uuid,text,uuid)','public.lead_aquecer_texto(text,text,text,text,text,text)'"
 OUT=$({
   echo "BEGIN;"
   if [ "${PREREQ:-0}" = "1" ]; then

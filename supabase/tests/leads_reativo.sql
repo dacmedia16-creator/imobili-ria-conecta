@@ -239,4 +239,18 @@ BEGIN
   INSERT INTO _t (nome, ok, info) SELECT 'constraint do freio de falha nao mudou',
     pg_get_constraintdef(oid) !~ '0\.60', pg_get_constraintdef(oid) FROM pg_constraint
    WHERE conrelid = 'public.lead_config'::regclass AND pg_get_constraintdef(oid) ~ 'aquecer_freio_taxa' LIMIT 1;
+
+  -- 10) t_b0e29f54: 1ª mensagem sem "por o"/"por a"; a 2ª variação diz "pelo"/"pela"; sem frase segue "por um imóvel nosso".
+  SELECT count(*) INTO _n
+    FROM generate_series(1, 300) g, (VALUES ('o apartamento do bairro Centro'), ('a casa do bairro Jardim Europa')) v(f)
+   WHERE public.lead_aquecer_texto('primeira_reativacao', 'Ana', v.f, 'Victoria', 'Imob X', g::text) ~ ' por (o|a) ';
+  INSERT INTO _t (nome, ok, info) VALUES ('1a mensagem nao diz "por o"/"por a"', _n = 0, 'com_erro=' || _n);
+  SELECT count(*) INTO _n FROM generate_series(1, 300) g
+   WHERE public.lead_aquecer_texto('primeira_reativacao', 'Ana', 'o apartamento do bairro Centro', 'Victoria', 'Imob X', g::text)
+         LIKE '%se interessou pelo apartamento do bairro Centro. Ainda está procurando imóvel?%';
+  INSERT INTO _t (nome, ok, info) VALUES ('2a variacao diz "pelo apartamento"', _n > 0, 'n=' || _n);
+  SELECT count(*) INTO _n FROM generate_series(1, 300) g
+   WHERE public.lead_aquecer_texto('primeira_reativacao', 'Ana', NULL, 'Victoria', 'Imob X', g::text)
+         LIKE '%se interessou por um imóvel nosso.%';
+  INSERT INTO _t (nome, ok, info) VALUES ('sem frase: "por um imovel nosso" igual', _n > 0, 'n=' || _n);
 END $$;

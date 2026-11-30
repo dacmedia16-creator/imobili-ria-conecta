@@ -18,4 +18,9 @@ BEGIN
   RESET ROLE;
   INSERT INTO _t (nome, ok, info) VALUES ('antes: outro admin NAO ve lead da reativacao', _n = 0, 've=' || _n);
   DELETE FROM public.leads WHERE id = L;
+  -- t_b0e29f54: a 2ª variação da 1ª mensagem dizia "se interessou por o apartamento" (o certo é "pelo").
+  SELECT count(*) INTO _n
+    FROM generate_series(1, 300) g, (VALUES ('o apartamento do bairro Centro'), ('a casa do bairro Jardim Europa')) v(f)
+   WHERE public.lead_aquecer_texto('primeira_reativacao', 'Ana', v.f, 'Victoria', 'Imob X', g::text) ~ ' por (o|a) ';
+  INSERT INTO _t (nome, ok, info) VALUES ('antes: 1a mensagem nao diz "por o"/"por a"', _n = 0, 'com_erro=' || _n);
 END $$;
