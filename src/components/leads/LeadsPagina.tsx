@@ -59,6 +59,9 @@ import {
   type Pessoa,
 } from "@/lib/leads";
 import { carregarOpcoes, lerConfig, listarLeads, listarMotivos } from "@/lib/leads-db";
+import { LeadsReativo } from "@/components/leads/LeadsReativo";
+import { ETIQUETA_REATIVACAO } from "@/lib/leads-reativo";
+import { idsReativacao, souDonoReativo } from "@/lib/leads-reativo-db";
 import { clicavelPorTeclado } from "@/lib/clicavel";
 
 const SELECT =
@@ -92,6 +95,13 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
   const [abertoId, setAbertoId] = useState<string | null>(null);
   const [novo, setNovo] = useState(false);
 
+  const [reativados, setReativados] = useState<Set<string>>(new Set());
+  // t_75223afe: a aba "Reativo" só aparece se o BANCO disser que esta pessoa é o responsável da reativação.
+  const [donoReativo, setDonoReativo] = useState(false);
+  const [totalReativo, setTotalReativo] = useState<number | null>(null);
+  useEffect(() => {
+    if (modo === "painel") void souDonoReativo().then(setDonoReativo);
+  }, [modo]);
   const [erroCarga, setErroCarga] = useState(false);
   const [recarregando, setRecarregando] = useState(false);
 
@@ -100,6 +110,8 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
     try {
       const l = await listarLeads(modo === "meus" && user ? { responsavel: user.id } : {});
       setLeads(l);
+      // t_75223afe: etiqueta "Reativação" (o banco diz quais são; sem a migration, nenhum).
+      void idsReativacao(l.map((x) => x.id)).then(setReativados);
       setErroCarga(false);
       setVersaoBanco((v) => v + 1);
     } catch (e) {
@@ -136,7 +148,7 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
   // continua vindo de listarLeads/lead_banco_listar e a RLS decide quem vê o quê (#412/#413/#414).
   const temBanco = atende || gestor;
   // "#banco" no endereço (botão "Ver Banco da imobiliária" da fila do dia) abre direto na aba do banco.
-  const [aba, setAba] = useState<"equipe" | "banco">(() =>
+  const [aba, setAba] = useState<"equipe" | "banco" | "reativo">(() =>
     typeof window !== "undefined" && window.location.hash === "#banco" ? "banco" : "equipe",
   );
   const [totalBanco, setTotalBanco] = useState<number | null>(null);
@@ -236,7 +248,7 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
         </div>
       )}
 
-      <Tabs value={aba} onValueChange={(v) => setAba(v as "equipe" | "banco")}>
+      <Tabs value={aba} onValueChange={(v) => setAba(v as "equipe" | "banco" | "reativo")}>
         <TabsList className="flex h-auto w-full flex-wrap justify-start sm:w-auto">
           <TabsTrigger value="equipe" data-testid="aba-equipe">
             {painel ? "Leads da equipe" : "Meus leads"} ({leads?.length ?? 0})
@@ -269,6 +281,18 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
                 {ETAPA_LABEL[e]} ({porEtapa[e]})
               </Button>
             ))}
+            {/* t_75223afe: "Reativo" ao lado de "Perdido" (a área que Denis circulou). Só para o responsável. */}
+            {painel && donoReativo && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="border-violet-400 text-violet-700 dark:text-violet-300"
+                onClick={() => setAba("reativo")}
+                data-testid="botao-reativo"
+              >
+                Reativo ({totalReativo ?? "…"})
+              </Button>
+            )}
           </div>
 
           <div className="grid gap-2 sm:grid-cols-3">
@@ -358,6 +382,7 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
                           {aguardandoMeuAceite(l, user?.id) && (
                             <Pill tom="blue">Sua vez: aceitar</Pill>
                           )}
+                          {reativados.has(l.id) && <Pill tom="violet">{ETIQUETA_REATIVACAO}</Pill>}
                         </div>
                         <div className="truncate text-xs text-muted-foreground">
                           {ORIGEM_LABEL[l.origem]}
@@ -392,6 +417,22 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
               versao={versaoBanco}
               onChanged={() => void carregar()}
               onTotal={setTotalBanco}
+            />
+          </TabsContent>
+        )}
+        {painel && donoReativo && (
+          <TabsContent value="reativo" forceMount className="data-[state=inactive]:hidden">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-sm font-semibold">Reativo · reativação dos leads C2S</h2>
+              <Button size="sm" variant="ghost" onClick={() => setAba("equipe")}>
+                Voltar para os leads
+              </Button>
+            </div>
+            <LeadsReativo
+              pessoas={pessoas}
+              versao={versaoBanco}
+              onChanged={() => void carregar()}
+              onTotal={setTotalReativo}
             />
           </TabsContent>
         )}
