@@ -56,6 +56,9 @@ import {
   type NavItem,
 } from "@/lib/menu-lateral";
 import { TourPrimeiroAcesso } from "@/components/TourPrimeiroAcesso";
+import { AtalhosSistemasMenu } from "@/components/AtalhosSistemasMenu";
+import { atalhosSistemasMenu, type AtalhoSistema } from "@/lib/porta-sistemas";
+import { sistemasLigados, type SistemaModulo } from "@/lib/hub-sistemas";
 import { idDaArea, podeGravarTour } from "@/lib/tour-primeiro-acesso";
 import { AjudaSugestoesBotao } from "@/components/AjudaSugestoes";
 import { MuralCelebrationListener } from "@/components/mural/MuralCelebrationListener";
@@ -109,8 +112,11 @@ function SidebarNav({
   pathname = "",
   favoritos = [],
   onAlternarFavorito,
+  atalhosSistemas = [],
 }: {
   groups: NavGroup[];
+  /** Atalhos Estudo/Visita/Academia logo abaixo de "Meus sistemas" (t_84e7b953). */
+  atalhosSistemas?: AtalhoSistema[];
   onNavigate?: () => void;
   platformAdmin: boolean;
   agencyBrand: AgencyBrand | null;
@@ -382,7 +388,21 @@ function SidebarNav({
                     </p>
                   ))}
                 <div id={idLista} hidden={fechado} className="space-y-0.5">
-                  {visible.map((n) => renderItem(n, "grupo"))}
+                  {visible.map((n) =>
+                    n.to === "/meus-sistemas" && atalhosSistemas.length > 0 ? (
+                      <div key="meus-sistemas-com-atalhos" className="space-y-0.5">
+                        {renderItem(n, "grupo")}
+                        <AtalhosSistemasMenu
+                          atalhos={atalhosSistemas}
+                          collapsed={collapsed}
+                          onNavigate={onNavigate}
+                          withTip={withTip}
+                        />
+                      </div>
+                    ) : (
+                      renderItem(n, "grupo")
+                    ),
+                  )}
                 </div>
               </div>
             );
@@ -542,6 +562,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [crmVisible, setCrmVisible] = useState(false);
   const [locacaoVisible, setLocacaoVisible] = useState(false);
   const [meuPlanoVisible, setMeuPlanoVisible] = useState(false);
+  // Sistemas ligados na imobiliária: mesma leitura e regra dos cartões de "Meus sistemas" (t_84e7b953).
+  const [sistemasOn, setSistemasOn] = useState<ReadonlySet<SistemaModulo> | null>(null);
   // Módulos já lidos: o tour só monta os passos com o menu completo.
   const [modulosProntos, setModulosProntos] = useState(false);
   const [agencyBrand, setAgencyBrand] = useState<AgencyBrand | null>(null);
@@ -582,6 +604,9 @@ export function AppShell({ children }: { children: ReactNode }) {
       }),
       meuPlanoEnabled().then((enabled) => {
         if (alive) setMeuPlanoVisible(enabled);
+      }),
+      sistemasLigados().then((r) => {
+        if (alive) setSistemasOn(r);
       }),
     ]).then(() => {
       if (alive) setModulosProntos(true);
@@ -683,6 +708,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     meuPlanoVisible,
     inPlatformContext: Boolean(platformContext),
   });
+  const atalhosSistemas = atalhosSistemasMenu(sistemasOn);
   const unread = useUnreadNotifications();
   // Barra inferior do celular (t_29b7cd5e): some nas telas que já têm barra própria embaixo.
   const barraInferior = mostraBarraInferior(pathname);
@@ -798,6 +824,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           pathname={pathname}
           favoritos={favoritos}
           onAlternarFavorito={alternarFavoritoMenu}
+          atalhosSistemas={atalhosSistemas}
         />
       </aside>
 
@@ -865,6 +892,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 pathname={pathname}
                 favoritos={favoritos}
                 onAlternarFavorito={alternarFavoritoMenu}
+                atalhosSistemas={atalhosSistemas}
               />
             </SheetContent>
           </Sheet>

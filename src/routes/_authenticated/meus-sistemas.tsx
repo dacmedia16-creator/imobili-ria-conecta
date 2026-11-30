@@ -2,7 +2,13 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { roomReservationEnabled } from "@/lib/room-reservation-module";
 import { sistemasLigados, type SistemaModulo } from "@/lib/hub-sistemas";
-import { cartaoEmDestaque, destinoSeguro, linkPasse, SISTEMAS_PORTA } from "@/lib/porta-sistemas";
+import {
+  cartaoEmDestaque,
+  destinoSeguro,
+  linkPasse,
+  sistemaDisponivel,
+  SISTEMAS_PORTA,
+} from "@/lib/porta-sistemas";
 
 export const Route = createFileRoute("/_authenticated/meus-sistemas")({
   ssr: false,
@@ -30,11 +36,8 @@ function MeusSistemas() {
       ? destinoSeguro(new URLSearchParams(window.location.search).get("destino"))
       : null;
   const escolhido = SISTEMAS_PORTA.find((s) => s.id === destino);
-  const disponivel = (s: (typeof SISTEMAS_PORTA)[number]) => {
-    if (s.id === "salas") return salas;
-    if ("modulo" in s) return ligados?.has(s.modulo as SistemaModulo) === true;
-    return Boolean("path" in s && s.path);
-  };
+  // Mesma regra dos atalhos do menu lateral (t_84e7b953): um só lugar em porta-sistemas.ts.
+  const disponivel = (s: (typeof SISTEMAS_PORTA)[number]) => sistemaDisponivel(s, ligados, salas);
   // t_4d48d7b6 (Denis 29/11): a página para aqui; destino=... só destaca o cartão, sem redirecionar.
 
   return (

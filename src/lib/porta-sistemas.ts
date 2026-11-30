@@ -48,6 +48,40 @@ export function linkEntrada(destino?: DestinoPorta): string {
   const app = import.meta.env.VITE_HOMOLOG_ONLY === "true" ? "adm-max-homolog" : "adm-max";
   return contaMaxLoginUrl(app, destino ? `/meus-sistemas?destino=${destino}` : "/meus-sistemas");
 }
+type SistemaPorta = (typeof SISTEMAS_PORTA)[number];
+
+/**
+ * Regra ÚNICA de disponibilidade dos cartões de "Meus sistemas" (e dos atalhos do menu lateral).
+ * Sistemas com módulo: só ligados na imobiliária (`ligados === null` = ainda não deu para saber →
+ * indisponível). Reserva de salas: chave própria. ADM: sempre. Sem destino: nunca ("Em breve").
+ */
+export function sistemaDisponivel(
+  s: SistemaPorta,
+  ligados: ReadonlySet<string> | null,
+  salas: boolean,
+): boolean {
+  if (s.id === "salas") return salas;
+  if ("modulo" in s) return ligados?.has(s.modulo) === true;
+  return Boolean("path" in s && s.path);
+}
+
+/** t_84e7b953 (Denis 30/11): atalhos do menu lateral logo abaixo de "Meus sistemas", nesta ordem. */
+const ATALHOS_MENU = [
+  { id: "estudo", label: "Estudo de Mercado" },
+  { id: "visita", label: "Visita MAX" },
+  { id: "academia", label: "Academia" },
+] as const;
+export type AtalhoSistema = { id: string; label: string; icon: string; href: string | null };
+
+/** href = passe da Conta MAX (mesma aba, via=adm) quando disponível; null = desabilitado "em breve". */
+export function atalhosSistemasMenu(ligados: ReadonlySet<string> | null): AtalhoSistema[] {
+  return ATALHOS_MENU.map(({ id, label }) => {
+    const s = SISTEMAS_PORTA.find((x) => x.id === id)!;
+    const href = "app" in s && sistemaDisponivel(s, ligados, false) ? linkPasse(s.app) : null;
+    return { id, label, icon: s.icon, href };
+  });
+}
+
 export function linkPasse(app: string): string {
   // O cookie HttpOnly da Conta MAX emite um passe novo (45 s) ao clicar; não fica em storage.
   // via=adm: a Conta MAX assina no passe que a entrada veio da porta; só assim a trava do ADM vale.
