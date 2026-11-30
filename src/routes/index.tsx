@@ -5,7 +5,13 @@ import { MaxHubLogo } from "@/components/MaxHubAuthShell";
 import { HubWheel, type WheelId, type WheelItem } from "@/components/HubWheel";
 import { contaMaxLoginUrl } from "@/lib/dominios";
 import { linkEntrada } from "@/lib/porta-sistemas";
-import { aplicarSistemasLigados, sistemasLigados, type SistemaModulo } from "@/lib/hub-sistemas";
+import {
+  aplicarFeedbackLigado,
+  aplicarSistemasLigados,
+  sistemasLigados,
+  type SistemaModulo,
+} from "@/lib/hub-sistemas";
+import { ownerFeedbackEnabled } from "@/lib/owner-feedback-module";
 import { HUB_DESCRIPTION, HUB_TITLE, HUB_URL, ROBOTS_INDEX, hubJsonLd } from "@/lib/seo-publico";
 
 // O Hub fica visível mesmo pra quem já está logado no ADM -- antes, qualquer sessão ativa era
@@ -121,12 +127,14 @@ const CARDS: ServiceCard[] = [
     delay: "1.05s",
   },
   {
-    id: "recruta",
-    title: "Recruta MAX",
-    lines: ["Captação e seleção", "de talentos"],
-    icon: "/hub/app/recruta.svg",
+    // Era o Recruta MAX (Denis, 30/11/2026, t_fb5d3d71): mesma posição, cor e animação.
+    id: "feedback",
+    title: "Feedback MAX",
+    lines: ["Faça e envie", "em 5 minutos"],
+    icon: "/hub/app/feedback.svg",
     app: true,
     color: "blue",
+    href: "/feedback",
     pos: { left: "67%", top: "48.1%", width: "21.7%", height: "10.6%" },
     delay: "1.4s",
   },
@@ -214,6 +222,33 @@ function useSistemasLigados() {
   return ligados;
 }
 
+/** Feedback MAX (t_fb5d3d71): módulo "Feedback ao proprietário" ligado na imobiliária de quem está logado.
+ * Sem login, carregando ou erro = false ("Em breve", nunca some). Reconsulta a cada login/logout. */
+function useFeedbackLigado() {
+  const [ligado, setLigado] = useState(false);
+  useEffect(() => {
+    let vivo = true;
+    const consultar = () => {
+      void supabase.auth
+        .getSession()
+        .then(({ data }) => (data.session ? ownerFeedbackEnabled() : false))
+        .catch(() => false)
+        .then((r) => {
+          if (vivo) setLigado(r === true);
+        });
+    };
+    consultar();
+    const { data: sub } = supabase.auth.onAuthStateChange((evt) => {
+      if (evt === "SIGNED_IN" || evt === "SIGNED_OUT" || evt === "USER_UPDATED") consultar();
+    });
+    return () => {
+      vivo = false;
+      sub.subscription.unsubscribe();
+    };
+  }, []);
+  return ligado;
+}
+
 const SESSENTA_DIAS_URL = linkEntrada();
 
 const ADM_MAX_LOGIN_URL = linkEntrada("salas");
@@ -260,7 +295,11 @@ function CardIcon({ card, small = false }: { card: ServiceCard; small?: boolean 
 
 function FrontPage() {
   const ligados = useSistemasLigados();
-  const cards = aplicarSistemasLigados(CARDS, ligados, SESSENTA_DIAS_URL);
+  const feedbackLigado = useFeedbackLigado();
+  const cards = aplicarFeedbackLigado(
+    aplicarSistemasLigados(CARDS, ligados, SESSENTA_DIAS_URL),
+    feedbackLigado,
+  );
   const rodaItens = wheelItems(cards);
   return (
     <div className="hubpage">

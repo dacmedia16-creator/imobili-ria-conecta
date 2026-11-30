@@ -7,7 +7,12 @@ vi.mock("@/integrations/supabase/client", () => ({
   supabase: { rpc: (...a: unknown[]) => rpc(...a), auth: { getSession: () => getSession() } },
 }));
 
-import { aplicarSistemasLigados, sistemasLigados, type SistemaModulo } from "./hub-sistemas";
+import {
+  aplicarFeedbackLigado,
+  aplicarSistemasLigados,
+  sistemasLigados,
+  type SistemaModulo,
+} from "./hub-sistemas";
 
 const SESSENTA = "https://conta/login?app=sessenta-dias-max";
 const CARDS = [
@@ -15,7 +20,7 @@ const CARDS = [
   { id: "estudo", href: "https://conta/login?app=estudo-mercado-max" },
   { id: "academia", href: "https://conta/login?app=academia-max" },
   { id: "60dias" },
-  { id: "recruta" },
+  { id: "feedback", href: "/feedback" },
   { id: "locacao" },
   { id: "visita", href: "https://conta/login?app=visita-max" },
   { id: "especialistas", href: "/especialistas" },
@@ -79,6 +84,23 @@ describe('Hub: sistema desligado fica "Em breve" sem link, nunca some (t_5ea3c84
     expect(r.find((c) => c.id === "visita")?.href).toBe(CARDS[6].href);
     expect(r.find((c) => c.id === "estudo")?.href).toBe(CARDS[1].href);
     expect(CARDS[2].href).toBeDefined(); // não altera a lista original
+  });
+});
+
+describe("Feedback MAX no lugar do Recruta (t_fb5d3d71)", () => {
+  it("módulo ligado: cartão abre /feedback; nada mais muda", () => {
+    const r = aplicarFeedbackLigado(CARDS, true);
+    expect(ids(r)).toEqual(ids(CARDS));
+    expect(href(r, "feedback")).toBe("/feedback");
+    expect(r).toEqual(CARDS);
+  });
+
+  it('módulo desligado (ou sem login/erro): cartão fica "Em breve" sem link, não some', () => {
+    const r = aplicarFeedbackLigado(CARDS, false);
+    expect(ids(r)).toEqual(ids(CARDS));
+    expect(href(r, "feedback")).toBeUndefined();
+    for (const c of CARDS.filter((c) => c.id !== "feedback")) expect(href(r, c.id)).toBe(c.href);
+    expect(CARDS.find((c) => c.id === "feedback")?.href).toBe("/feedback"); // não altera a original
   });
 });
 

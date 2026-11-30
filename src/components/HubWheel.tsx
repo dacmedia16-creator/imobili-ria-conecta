@@ -8,7 +8,7 @@ import { useId } from "react";
  * para o mesmo destino do cartão correspondente; "em breve" fica apagado e sem link.
  */
 export type WheelId =
-  "adm" | "estudo" | "visita" | "especialistas" | "academia" | "60dias" | "recruta" | "locacao";
+  "adm" | "estudo" | "visita" | "especialistas" | "academia" | "60dias" | "feedback" | "locacao";
 
 /** `icon`: o mesmo SVG de app do cartão correspondente (t_5f6e3334). */
 export type WheelItem = {
@@ -27,7 +27,7 @@ const ORDER: { id: WheelId; short: string }[] = [
   { id: "especialistas", short: "Especialistas" },
   { id: "academia", short: "Academia" },
   { id: "60dias", short: "60 Dias" },
-  { id: "recruta", short: "Recruta" },
+  { id: "feedback", short: "Feedback" },
   { id: "locacao", short: "Locação" },
 ];
 
