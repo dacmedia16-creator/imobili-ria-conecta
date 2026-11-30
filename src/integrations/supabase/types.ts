@@ -3569,6 +3569,10 @@ export type Database = {
         Returns: undefined;
       };
       exclusive_valid_cpf: { Args: { _value: string }; Returns: boolean };
+      finalizar_ocorrencia: {
+        Args: { p_justificativa?: string | null; p_sale_id: string };
+        Returns: undefined;
+      };
       financeiro_distribuicao_vendas: {
         Args: never;
         Returns: {
