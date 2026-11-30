@@ -12,7 +12,7 @@ RAIZ=$(cd "$DIR/../.." && pwd)
 MIG="$RAIZ/supabase/migrations/20270115120000_leads_reativo_denis.sql"
 RB="$RAIZ/docs/sql/rollback/20270115120000_leads_reativo_denis.rollback.sql"
 sem_tx() { grep -v -E '^(BEGIN|COMMIT|ROLLBACK);[[:space:]]*$' "$1"; }
-FNS="'public.lead_pega(uuid,uuid)','public.lead_ia_pode_ver(uuid)','public.lead_contatos(uuid[])','public.proposta_criar(uuid,uuid)','public.lead_avisos_corretor_reservar(uuid)','public.minha_imobiliaria_resumo()'"
+FNS="'public.lead_pega(uuid,uuid)','public.lead_ia_pode_ver(uuid)','public.lead_contatos(uuid[])','public.proposta_criar(uuid,uuid)','public.lead_avisos_corretor_reservar(uuid)','public.minha_imobiliaria_resumo()','public.lead_ia_passar(uuid,text,text)','public.lead_aquecer_painel(integer)','public.lead_banco_listar()','public.lead_pegar(uuid)','public.lead_mandar_banco(uuid,text,uuid)'"
 OUT=$({
   echo "BEGIN;"
   if [ "${PREREQ:-0}" = "1" ]; then
@@ -39,7 +39,7 @@ OUT=$({
   echo "  NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'zz_reativo_so_dono')"
   echo "  AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name IN ('leads','lead_config') AND column_name IN ('reativacao','reativo_distribuido_em','reativo_dono_id','reativo_aptos_total'))"
   echo "  AND NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname LIKE 'lead_reativo%'), 'ok';"
-  echo "INSERT INTO _t (nome, ok, info) SELECT 'rollback: funcoes alteradas voltam ao corpo de antes (md5)', count(*) >= 5 AND bool_and(m.h = md5(pg_get_functiondef(m.f::regprocedure))), count(*)::text FROM _md5 m;"
+  echo "INSERT INTO _t (nome, ok, info) SELECT 'rollback: funcoes alteradas voltam ao corpo de antes (md5)', count(*) >= 10 AND bool_and(m.h = md5(pg_get_functiondef(m.f::regprocedure))), count(*)::text FROM _md5 m;"
   echo "SELECT CASE WHEN ok THEN 'OK   ' ELSE 'FAIL ' END || nome || ' [' || coalesce(info, '') || ']' FROM _t ORDER BY n;"
   echo "SELECT 'RESULTADO ' || count(*) FILTER (WHERE ok) || '/' || count(*) FROM _t;"
   echo "ROLLBACK;"

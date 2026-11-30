@@ -11,7 +11,7 @@ DECLARE
   ADM uuid := '7dd997f7-2021-43ea-af9c-e758b826fcfd';
   GES uuid := 'cab7391a-463f-4d97-b99b-ced6e4696796';
   C2  uuid := 'ebffaded-075c-493f-89e2-1d3d62901dc4';
-  LR uuid; LS uuid; LN uuid; CV uuid; _n int; _err text; _j jsonb; _r record; _txt text;
+  LR uuid; LS uuid; LN uuid; CV uuid; _n int; _err text; _j jsonb; _r record; _txt text; _cnt_dono int;
 BEGIN
   INSERT INTO public.organization_modules (organization_id, module, enabled) VALUES (A, 'leads', true)
   ON CONFLICT (organization_id, module) DO UPDATE SET enabled = true;
@@ -180,6 +180,45 @@ BEGIN
   _j := public.lead_reativo_placar();
   RESET ROLE;
   INSERT INTO _t (nome, ok, info) VALUES ('placar conta distribuido e etapa', (_j->>'distribuidos')::int = 1 AND (_j->>'no_reativo')::int = 0, _j::text);
+
+  -- 7b) Revisão: caminhos indiretos (LS continua no Reativo).
+  -- Notificação "sensível" de lead do Reativo sem responsável: só o dono recebe, nenhum outro admin/gestor.
+  INSERT INTO public.lead_conversas (organization_id, lead_id, canal, estado, passo)
+  VALUES (A, LS, 'teste', 'ativa', 'interesse') RETURNING id INTO CV;
+  DELETE FROM public.notifications WHERE organization_id = A AND mensagem LIKE '%Teste Reativo Sem Resposta%';
+  -- Chamada como um terceiro (corretor, não admin/gestor): lead_notificar não avisa quem fez a chamada.
+  PERFORM pg_temp.como(C2);
+  PERFORM public.lead_ia_passar(CV, 'sensivel', 'Cliente citou um assunto sensível.');
+  SELECT count(*) FILTER (WHERE user_id <> DONO), count(*) FILTER (WHERE user_id = DONO) INTO _n, _cnt_dono
+    FROM public.notifications WHERE organization_id = A AND mensagem LIKE '%Teste Reativo Sem Resposta%';
+  INSERT INTO _t (nome, ok, info) VALUES ('aviso sensivel do Reativo: so o dono recebe', _n = 0 AND _cnt_dono = 1,
+    'outros=' || _n || ' dono=' || _cnt_dono);
+  -- Painel do aquecimento (gestor/admin) não conta a reativação.
+  PERFORM pg_temp.como(ADM);
+  SET LOCAL ROLE authenticated;
+  _j := public.lead_aquecer_painel(30);
+  RESET ROLE;
+  INSERT INTO _t (nome, ok, info) VALUES ('painel do aquecimento nao mostra numeros da reativacao',
+    coalesce((_j->>'responderam')::int, 0) = 0 AND coalesce((_j->>'aguardando')::int, 0) = 0, _j::text);
+  -- Banco de leads: lead do Reativo não vai ao banco, não aparece nem pode ser pego.
+  PERFORM public.lead_mandar_banco(LS, 'teste', NULL);
+  SELECT count(*) INTO _n FROM public.leads WHERE id = LS AND no_banco_desde IS NOT NULL;
+  INSERT INTO _t (nome, ok, info) VALUES ('lead do Reativo nao vai para o banco', _n = 0, 'n=' || _n);
+  UPDATE public.leads SET no_banco_desde = now() WHERE id = LS;  -- força o pior caso (dado antigo)
+  PERFORM pg_temp.como(C2);
+  SET LOCAL ROLE authenticated;
+  _j := public.lead_banco_listar();
+  _err := NULL;
+  BEGIN PERFORM public.lead_pegar(LS); EXCEPTION WHEN OTHERS THEN _err := SQLSTATE; END;
+  RESET ROLE;
+  INSERT INTO _t (nome, ok, info) VALUES ('banco nao lista e nao deixa pegar lead do Reativo',
+    _j::text !~ 'Teste Reativo Sem Resposta' AND _err = 'P0002', coalesce(_err, 'pegou'));
+  UPDATE public.leads SET no_banco_desde = NULL WHERE id = LS;
+  -- Reativação ligada exige passagem = dono.
+  _err := NULL;
+  BEGIN UPDATE public.lead_config SET aquecer_reativacao = true, ia_corretor_passagem_id = ADM WHERE organization_id = A;
+  EXCEPTION WHEN check_violation THEN _err := 'check'; END;
+  INSERT INTO _t (nome, ok, info) VALUES ('reativacao ligada exige passagem = dono', _err = 'check', coalesce(_err, 'aceitou'));
 
   -- 8) Sem dono configurado: ninguém vê (falha fechada), nem admin.
   UPDATE public.lead_config SET reativo_dono_id = NULL WHERE organization_id = A;

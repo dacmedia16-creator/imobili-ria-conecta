@@ -32,6 +32,11 @@ ALTER TABLE public.lead_config
   ADD COLUMN IF NOT EXISTS reativo_dono_id uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
   ADD COLUMN IF NOT EXISTS reativo_aptos_total integer CHECK (reativo_aptos_total IS NULL OR reativo_aptos_total >= 0);
 
+-- Revisão (achado 3): com a reativação ligada, quem recebe o interesse (passagem) TEM de ser o dono do Reativo.
+ALTER TABLE public.lead_config DROP CONSTRAINT IF EXISTS lead_config_reativo_dono_passagem_chk;
+ALTER TABLE public.lead_config ADD CONSTRAINT lead_config_reativo_dono_passagem_chk
+  CHECK (NOT aquecer_reativacao OR (reativo_dono_id IS NOT NULL AND reativo_dono_id = ia_corretor_passagem_id));
+
 -- Freio de SAIR até 60% (antes: 5% a 50%).
 ALTER TABLE public.lead_config DROP CONSTRAINT IF EXISTS lead_config_aquecer_sair_taxa_chk;
 ALTER TABLE public.lead_config
@@ -607,6 +612,208 @@ BEGIN
     'modulos', jsonb_build_object('captacao', _caps, 'leads', _leads, 'locacao', _loc),
     'exclusivas', _exc, 'leads', _ld, 'vendas_paradas', _vp, 'alugueis', _alu,
     'produtivos', _prod, 'novos_sem_venda', coalesce(_novos, 0));
+END $function$;
+
+CREATE OR REPLACE FUNCTION public.lead_ia_passar(_conversa uuid, _motivo text, _resumo text)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+DECLARE _cv public.lead_conversas; _l public.leads; _g record; _titulo text; _msg text;
+  _c public.lead_config; _de text; _cli text;
+BEGIN
+  SELECT * INTO _cv FROM public.lead_conversas WHERE id = _conversa FOR UPDATE;
+  IF _cv.id IS NULL OR _cv.estado <> 'ativa' THEN RETURN; END IF;
+  SELECT * INTO _l FROM public.leads WHERE id = _cv.lead_id;
+  UPDATE public.lead_conversas
+     SET estado = CASE _motivo WHEN 'optout' THEN 'optout' WHEN 'parada_manual' THEN 'parada' ELSE 'passada' END,
+         motivo_fim = _motivo, resumo = left(public.lead_ia_mascarar(_resumo), 1000), passo = 'fim', encerrada_em = now(), updated_at = now()
+   WHERE id = _cv.id;
+  INSERT INTO public.lead_eventos (organization_id, lead_id, tipo, para, autor_id)
+  VALUES (_cv.organization_id, _cv.lead_id, 'ia', _motivo, auth.uid());
+  -- t_ccaa41c0: modo "Nicole passa". Cliente que fala com corretor (qualificado, visita, pediu pessoa, sensível,
+  -- conversa longa) vai AGORA para o corretor da passagem; o prazo de aceite conta daqui. Um só sino (abaixo) e,
+  -- com ia_aviso_corretor_whats, 1 WhatsApp por lead (lead_avisos_corretor, único por lead+evento).
+  SELECT * INTO _c FROM public.lead_config WHERE organization_id = _cv.organization_id;
+  IF _c.ia_corretor_passagem_id IS NOT NULL AND _c.ia_ativa AND _l.responsavel_id IS NULL
+     AND _l.etapa NOT IN ('ganho', 'perdido')
+     AND _motivo IN ('qualificado', 'visita', 'pediu_pessoa', 'sensivel', 'limite')
+     AND public.lead_pode_ser_responsavel(_c.ia_corretor_passagem_id, _cv.organization_id) THEN
+    _de := CASE WHEN _l.no_banco_desde IS NOT NULL THEN 'banco' END;
+    UPDATE public.leads SET responsavel_id = _c.ia_corretor_passagem_id, atribuido_em = now(), aceito_em = NULL,
+           ultima_interacao_em = NULL, no_banco_desde = NULL, tentativas_aceite = tentativas_aceite + 1, updated_at = now()
+     WHERE id = _l.id RETURNING * INTO _l;
+    INSERT INTO public.lead_eventos (organization_id, lead_id, tipo, de, para, nota)
+    VALUES (_cv.organization_id, _l.id, 'atribuido', _de, _c.ia_corretor_passagem_id::text,
+            left('passagem da ' || coalesce(nullif(btrim(_c.ia_nome), ''), 'IA') || ': ' || _motivo, 2000));
+    IF _c.ia_aviso_corretor_whats AND NOT _l.simulado THEN
+      _cli := split_part(btrim(coalesce(_l.nome, '')), ' ', 1);
+      IF btrim(coalesce(_l.nome, '')) ~* '^lead( grupo zap)?$' OR _cli = '' OR _cli ~ '[0-9@/:]' OR char_length(_cli) > 30 THEN
+        _cli := 'um cliente';
+      ELSE
+        _cli := 'o cliente ' || _cli;
+      END IF;
+      INSERT INTO public.lead_avisos_corretor (organization_id, lead_id, user_id, evento, texto)
+      VALUES (_cv.organization_id, _l.id, _c.ia_corretor_passagem_id, 'passagem',
+              left(coalesce(public.lead_ia_org_nome(_cv.organization_id) || ': ', '')
+                   || 'a ' || coalesce(nullif(btrim(_c.ia_nome), ''), 'IA') || ' passou ' || _cli || ' para você. '
+                   || 'Veja o resumo no ADM, em Meus leads (aceite em até ' || public.lead_prazo_txt(_c.prazo_aceite_min) || ').', 500))
+      ON CONFLICT (lead_id, evento) DO NOTHING;
+    END IF;
+  -- t_99359490: o lead já foi encaminhado na 1ª resposta (ia_encaminha_cedo). Agora a IA julgou que o cliente está
+  -- pronto: 2º aviso ao MESMO corretor ("Cliente pronto" + mensagens novas). Sem redistribuir nem reiniciar o prazo.
+  ELSIF coalesce(_c.ia_encaminha_cedo, false) AND _c.ia_aviso_corretor_whats AND _c.ia_ativa AND NOT _l.simulado
+     AND _l.responsavel_id IS NOT NULL AND _l.etapa NOT IN ('ganho', 'perdido')
+     AND _motivo IN ('qualificado', 'visita', 'pediu_pessoa', 'sensivel', 'limite')
+     AND EXISTS (SELECT 1 FROM public.lead_eventos e WHERE e.lead_id = _l.id AND e.tipo = 'ia' AND e.para = 'encaminhado_cedo') THEN
+    INSERT INTO public.lead_avisos_corretor (organization_id, lead_id, user_id, evento, texto)
+    VALUES (_cv.organization_id, _l.id, _l.responsavel_id, 'pronto',
+            left(coalesce(public.lead_ia_org_nome(_cv.organization_id) || ': ', '') || 'Cliente pronto: '
+                 || coalesce(nullif(btrim(public.lead_ia_mascarar(_resumo)), ''), 'veja a conversa no ADM'), 500))
+    ON CONFLICT (lead_id, evento) DO NOTHING;
+  END IF;
+  _titulo := CASE _motivo
+    WHEN 'qualificado' THEN 'IA qualificou um lead seu'
+    WHEN 'visita' THEN 'Pré-agendamento de visita: confirme com o cliente'
+    WHEN 'pediu_pessoa' THEN 'Cliente pediu para falar com o corretor'
+    WHEN 'sensivel' THEN 'Atenção: assunto sensível em um lead'
+    WHEN 'nao_lead' THEN 'Contato que não é comprador nem locatário'
+    WHEN 'sem_interesse' THEN 'Lead disse que não tem interesse'
+    WHEN 'optout' THEN 'Lead pediu para não receber mensagens'
+    WHEN 'limite' THEN 'Conversa da IA passou para você'
+    ELSE 'IA parada neste lead' END;
+  _msg := 'Lead "' || _l.nome || '": ' || left(public.lead_ia_mascarar(_resumo), 300) || ' Veja a conversa em Meus leads.';
+  IF _l.responsavel_id IS NOT NULL THEN
+    PERFORM public.lead_notificar(_l.responsavel_id, _cv.organization_id, _titulo,
+      CASE WHEN _l.aceito_em IS NOT NULL THEN _msg
+           ELSE 'Lead "' || _l.nome || '": aceite o lead em Meus leads para ver o resumo e a conversa.' END);
+  END IF;
+  -- Sem responsável, assunto sensível ou contato que não é lead (proprietário, parceiro, fornecedor,
+  -- pessoal): gestores e administradores da imobiliária também recebem. No assunto sensível, o
+  -- Administrador principal (super_admin da própria imobiliária) também. DISTINCT: 1 aviso por pessoa.
+  -- t_75223afe: lead no Reativo nunca avisa outros gestores/admins; só o responsável da reativação.
+  IF (_l.reativacao AND _l.reativo_distribuido_em IS NULL) THEN
+    IF _c.reativo_dono_id IS DISTINCT FROM _l.responsavel_id THEN
+      PERFORM public.lead_notificar(_c.reativo_dono_id, _cv.organization_id, _titulo, _msg);
+    END IF;
+  ELSIF _l.responsavel_id IS NULL OR _motivo IN ('sensivel', 'nao_lead') THEN
+    FOR _g IN SELECT DISTINCT r.user_id FROM public.user_roles r
+               WHERE r.organization_id = _cv.organization_id
+                 AND (r.role::text IN ('admin', 'gestor')
+                      OR (_motivo = 'sensivel' AND r.role::text = 'super_admin'))
+                 AND r.user_id IS DISTINCT FROM _l.responsavel_id LOOP
+      PERFORM public.lead_notificar(_g.user_id, _cv.organization_id, _titulo, _msg);
+    END LOOP;
+  END IF;
+END $function$;
+
+CREATE OR REPLACE FUNCTION public.lead_aquecer_painel(_dias integer DEFAULT 30)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+DECLARE _org uuid := public.lead_ctx(); _desde timestamptz; _r jsonb;
+BEGIN
+  IF NOT public.leads_gestor() THEN RAISE EXCEPTION 'Apenas gestor ou administrador' USING ERRCODE = '42501'; END IF;
+  IF _dias IS NULL OR _dias NOT BETWEEN 1 AND 365 THEN RAISE EXCEPTION 'Periodo invalido' USING ERRCODE = '22023'; END IF;
+  _desde := now() - make_interval(days => _dias);
+  SELECT jsonb_build_object(
+    'dias', _dias,
+    'enviados', (SELECT count(*) FROM public.lead_aquecer_envios e WHERE e.organization_id = _org AND e.tipo = 'primeira'
+                  AND e.status IN ('enviada', 'teste') AND e.created_at >= _desde),
+    'enviados_teste', (SELECT count(*) FROM public.lead_aquecer_envios e WHERE e.organization_id = _org AND e.tipo = 'primeira'
+                  AND e.status = 'teste' AND e.created_at >= _desde),
+    'lembretes', (SELECT count(*) FROM public.lead_aquecer_envios e WHERE e.organization_id = _org AND e.tipo = 'lembrete'
+                  AND e.status IN ('enviada', 'teste') AND e.created_at >= _desde),
+    'falhas', (SELECT count(*) FROM public.lead_aquecer_envios e WHERE e.organization_id = _org AND e.status = 'falhou'
+                  AND e.created_at >= _desde),
+    'responderam', count(*) FILTER (WHERE a.respondeu_em IS NOT NULL),
+    'voltaram', count(*) FILTER (WHERE a.estado = 'retomado'),
+    'visitas', count(*) FILTER (WHERE a.estado = 'retomado' AND (l.etapa = 'visita_agendada' OR cv.motivo_fim = 'visita'
+                 OR EXISTS (SELECT 1 FROM public.lead_eventos e WHERE e.lead_id = a.lead_id AND e.tipo = 'ia' AND e.para = 'visita'
+                             AND e.created_at >= a.retomado_em))),
+    'nao', count(*) FILTER (WHERE a.estado = 'nao'),
+    'optouts', count(*) FILTER (WHERE a.estado = 'optout'),
+    'frios', count(*) FILTER (WHERE a.estado = 'frio'),
+    'aguardando', count(*) FILTER (WHERE a.estado IN ('enviando', 'enviado', 'lembrete')),
+    'pausas', (SELECT count(*) FROM public.lead_aquecer_pausas p WHERE p.organization_id = _org AND p.created_at >= _desde),
+    'ultima_pausa', (SELECT jsonb_build_object('motivo', p.motivo, 'em', p.created_at, 'retomada_em', p.retomada_em)
+                       FROM public.lead_aquecer_pausas p WHERE p.organization_id = _org ORDER BY p.created_at DESC LIMIT 1))
+    INTO _r
+    FROM public.lead_aquecer a JOIN public.leads l ON l.id = a.lead_id
+    LEFT JOIN public.lead_conversas cv ON cv.id = a.conversa_id
+   WHERE a.organization_id = _org AND a.created_at >= _desde AND a.enviado_em IS NOT NULL
+     -- t_75223afe: números da reativação ficam só no placar do Reativo (do responsável).
+     AND NOT l.reativacao;
+  RETURN _r;
+END $function$;
+
+CREATE OR REPLACE FUNCTION public.lead_banco_listar()
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+DECLARE _org uuid := public.lead_ctx();
+BEGIN
+  IF NOT (public.leads_gestor() OR public.lead_pode_ser_responsavel(auth.uid(), _org)) THEN
+    RAISE EXCEPTION 'Sem acesso ao banco de leads' USING ERRCODE = '42501';
+  END IF;
+  RETURN coalesce((SELECT jsonb_agg(jsonb_build_object(
+      'id', l.id, 'nome', l.nome, 'origem', l.origem, 'etapa', l.etapa, 'no_banco_desde', l.no_banco_desde,
+      'created_at', l.created_at, 'com_imovel', l.capture_id IS NOT NULL, 'simulado', l.simulado,
+      'mensagem', left(l.mensagem, 280)) ORDER BY l.no_banco_desde DESC)
+    FROM (SELECT * FROM public.leads WHERE organization_id = _org AND no_banco_desde IS NOT NULL
+            AND etapa NOT IN ('ganho', 'perdido')
+            AND NOT (reativacao AND reativo_distribuido_em IS NULL)  -- t_75223afe
+          ORDER BY no_banco_desde DESC LIMIT 300) l), '[]'::jsonb);
+END $function$;
+
+CREATE OR REPLACE FUNCTION public.lead_pegar(_lead uuid)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+DECLARE _org uuid := public.lead_ctx(); _me uuid := auth.uid(); _l public.leads;
+BEGIN
+  IF NOT public.lead_pode_ser_responsavel(_me, _org) THEN
+    RAISE EXCEPTION 'Sem papel de atendimento' USING ERRCODE = '42501';
+  END IF;
+  SELECT * INTO _l FROM public.leads WHERE id = _lead AND organization_id = _org FOR UPDATE;
+  IF _l.id IS NULL OR _l.no_banco_desde IS NULL OR _l.etapa IN ('ganho', 'perdido') OR (_l.reativacao AND _l.reativo_distribuido_em IS NULL) THEN
+    RAISE EXCEPTION 'Lead nao esta mais no banco' USING ERRCODE = 'P0002';
+  END IF;
+  UPDATE public.leads SET responsavel_id = _me, atribuido_em = now(), aceito_em = now(),
+         ultima_interacao_em = NULL, no_banco_desde = NULL, tentativas_aceite = 0, updated_at = now()
+   WHERE id = _l.id;
+  INSERT INTO public.lead_eventos (organization_id, lead_id, tipo, de, para, nota, autor_id)
+  VALUES (_org, _l.id, 'redistribuido', 'banco', _me::text, 'pegou do banco', _me),
+         (_org, _l.id, 'aceite', NULL, _me::text, NULL, _me);
+  RETURN _me;
+END $function$;
+
+CREATE OR REPLACE FUNCTION public.lead_mandar_banco(_lead uuid, _motivo text, _autor uuid)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+DECLARE _l public.leads;
+BEGIN
+  SELECT * INTO _l FROM public.leads WHERE id = _lead FOR UPDATE;
+  IF _l.id IS NULL OR _l.etapa IN ('ganho', 'perdido') OR _l.no_banco_desde IS NOT NULL THEN RETURN; END IF;
+  -- t_75223afe: lead no Reativo não vai para o banco (ficaria visível para todos); continua com o responsável.
+  IF (_l.reativacao AND _l.reativo_distribuido_em IS NULL) THEN RETURN; END IF;
+  UPDATE public.leads SET responsavel_id = NULL, atribuido_em = NULL, aceito_em = NULL,
+         ultima_interacao_em = NULL, tentativas_aceite = 0, no_banco_desde = now(), updated_at = now()
+   WHERE id = _l.id;
+  INSERT INTO public.lead_eventos (organization_id, lead_id, tipo, de, para, nota, autor_id)
+  VALUES (_l.organization_id, _l.id, 'devolvido_banco', _l.responsavel_id::text, 'banco', left(_motivo, 2000), _autor);
+  PERFORM public.lead_notificar(_l.responsavel_id, _l.organization_id, 'Lead devolvido ao banco',
+    'O lead "' || _l.nome || '" voltou para Leads da imobiliária: ' || coalesce(_motivo, '') || '.');
 END $function$;
 
 COMMIT;
