@@ -1,15 +1,6 @@
-// t_75223afe (Denis 30/11/2026): aba "Reativo" da reativação C2S. Quem vê é decidido no BANCO
-// (lead_config.reativo_dono_id + policy zz_reativo_so_dono + RPCs lead_reativo_*). Aqui só formato de tela.
-
-export type LeadReativo = {
-  id: string;
-  nome: string;
-  anuncio_codigo: string | null;
-  imovel: string | null;
-  enviado_em: string | null;
-  respondeu_em: string | null;
-  resumo: string | null;
-};
+// t_75223afe (Denis 30/11/2026): reativação C2S; desde t_a740a3a1 é uma página própria ("Reativação").
+// Quem vê é decidido no BANCO (lead_config.reativo_dono_id + policy zz_reativo_so_dono + RPCs
+// lead_reativo_*). Aqui só formato de tela.
 
 export type VendaReativacao = { corretor: string; data: string; valor: number | null };
 
@@ -34,36 +25,6 @@ export type PlacarReativo = {
   vendidos: VendaReativacao[];
 };
 
-/** Linhas do placar, na ordem pedida por Denis (só números, sem nome nem telefone). */
-export function linhasPlacar(p: PlacarReativo): { rotulo: string; valor: string }[] {
-  const n = (v: number | null | undefined) =>
-    v === null || v === undefined ? "—" : v.toLocaleString("pt-BR");
-  return [
-    { rotulo: "Aptos no total", valor: n(p.aptos_total) },
-    { rotulo: "Importados", valor: n(p.importados) },
-    { rotulo: "Mensagem enviada", valor: n(p.enviados) },
-    { rotulo: "Lembrete enviado", valor: n(p.lembretes) },
-    { rotulo: "Responderam com interesse", valor: n(p.interesse) },
-    { rotulo: "Não ou pediram para sair", valor: n(p.nao_ou_sair) },
-    { rotulo: "Sem resposta", valor: n(p.sem_resposta) },
-    { rotulo: "Faltam falar", valor: n(p.faltam_falar) },
-  ];
-}
-
-/** Funil depois de distribuir (só leads da reativação). */
-export function linhasFunil(p: PlacarReativo): { rotulo: string; valor: string }[] {
-  const n = (v: number) => v.toLocaleString("pt-BR");
-  return [
-    { rotulo: "Distribuídos", valor: n(p.distribuidos) },
-    { rotulo: "Visita agendada", valor: n(p.visita_agendada) },
-    { rotulo: "Proposta", valor: n(p.proposta) },
-    { rotulo: "Ganho", valor: n(p.ganho) },
-    { rotulo: "Perdido", valor: n(p.perdido) },
-    { rotulo: "Vendas", valor: n(p.vendas) },
-    { rotulo: "VGV", valor: reais(p.vgv) },
-  ];
-}
-
 export function reais(v: number | null | undefined): string {
   if (v === null || v === undefined) return "—";
   return v.toLocaleString("pt-BR", {
@@ -75,3 +36,110 @@ export function reais(v: number | null | undefined): string {
 
 /** Etiqueta mostrada ao corretor no lead distribuído (Denis 30/11: só "Reativação"). */
 export const ETIQUETA_REATIVACAO = "Reativação";
+
+// ---------------------------------------------------------------------------------------------
+// t_a740a3a1 (Denis 30/11/2026, maquete aprovada): página própria "Reativação", fora do Painel.
+// Os dados vêm de lead_reativo_pagina (só o dono); aqui só agrupamento e textos de tela.
+
+/** Estado do aquecimento (lead_aquecer.estado); null = ainda na fila, sem mensagem. */
+export type SituacaoAquecer =
+  "enviando" | "enviado" | "lembrete" | "retomado" | "nao" | "optout" | "frio" | "falhou" | null;
+
+export type ItemReativacao = {
+  id: string;
+  nome: string;
+  anuncio_codigo: string | null;
+  situacao: SituacaoAquecer;
+  motivo: string | null;
+  enviado_em: string | null;
+  lembrete_em: string | null;
+  respondeu_em: string | null;
+  resumo: string | null;
+};
+
+export type GruposReativacao = {
+  interesse: ItemReativacao[];
+  aguardando: ItemReativacao[];
+  semInteresse: ItemReativacao[];
+  /** Dentro de "Aguardando": quantos já receberam a mensagem e quantos ainda estão na fila. */
+  enviados: number;
+  naFila: number;
+};
+
+/** 3 grupos da página: interesse no topo, aguardando, sem interesse / pediram para sair (só consulta). */
+export function agruparReativacao(itens: ItemReativacao[]): GruposReativacao {
+  const interesse = itens.filter((i) => i.situacao === "retomado");
+  const semInteresse = itens.filter((i) => i.situacao === "nao" || i.situacao === "optout");
+  const aguardando = itens.filter(
+    (i) => i.situacao !== "retomado" && i.situacao !== "nao" && i.situacao !== "optout",
+  );
+  return {
+    interesse,
+    aguardando,
+    semInteresse,
+    enviados: aguardando.filter((i) => i.situacao !== null && i.situacao !== "falhou").length,
+    naFila: aguardando.filter((i) => i.situacao === null).length,
+  };
+}
+
+const MOTIVO: Record<string, string> = {
+  ja_comprou: "já comprou",
+  desistiu: "desistiu",
+  sem_interesse: "sem interesse",
+};
+
+/** Etiqueta da situação de cada cliente (texto + cor do Pill). */
+export function situacaoReativacao(i: ItemReativacao): {
+  texto: string;
+  tom: "amber" | "blue" | "slate" | "red" | "green";
+} {
+  switch (i.situacao) {
+    case null:
+      return { texto: "Ainda na fila", tom: "blue" };
+    case "enviando":
+    case "enviado":
+      return { texto: "Mensagem enviada", tom: "amber" };
+    case "lembrete":
+      return { texto: "Lembrete enviado", tom: "amber" };
+    case "frio":
+      return { texto: "Sem resposta", tom: "slate" };
+    case "falhou":
+      return { texto: "Falha no envio", tom: "slate" };
+    case "retomado":
+      return { texto: "Respondeu com interesse", tom: "green" };
+    case "nao":
+      return {
+        texto:
+          i.motivo && MOTIVO[i.motivo] ? `Sem interesse · ${MOTIVO[i.motivo]}` : "Sem interesse",
+        tom: "red",
+      };
+    case "optout":
+      return { texto: "Pediu para sair", tom: "red" };
+    default:
+      return { texto: "—", tom: "slate" };
+  }
+}
+
+/** Placar do alto da página (maquete aprovada): 5 números. */
+export function placarPagina(
+  p: PlacarReativo,
+): { rotulo: string; valor: string; dica: string; tom: "blue" | "green" | "violet" }[] {
+  const n = (v: number | null | undefined) => (v ?? 0).toLocaleString("pt-BR");
+  return [
+    {
+      rotulo: "Mensagens enviadas",
+      valor: n(p.enviados),
+      dica: `de ${n(p.importados)} do lote`,
+      tom: "blue",
+    },
+    { rotulo: "Interessados", valor: n(p.interesse), dica: "responderam que sim", tom: "green" },
+    { rotulo: "Faltam falar", valor: n(p.faltam_falar), dica: "ainda na fila", tom: "blue" },
+    { rotulo: "Vendas", valor: n(p.vendas), dica: "leads da reativação", tom: "violet" },
+    { rotulo: "Valor vendido", valor: reais(p.vgv ?? 0), dica: "soma das vendas", tom: "violet" },
+  ];
+}
+
+/** Painel/Meus leads/CRM: tira os leads que ainda estão no Reativo (ids vindos da página do dono). */
+export function foraDoReativo<T extends { id: string }>(leads: T[], noReativo: Set<string>): T[] {
+  return noReativo.size === 0 ? leads : leads.filter((l) => !noReativo.has(l.id));
+}

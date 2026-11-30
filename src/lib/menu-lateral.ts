@@ -44,6 +44,7 @@ import {
   Goal,
   Warehouse,
   ClipboardList,
+  RotateCcw,
 } from "lucide-react";
 import { podeAtenderLeads, podeVerPainelLeads } from "@/lib/leads";
 import { podeAcessarCentralFinanceira } from "@/lib/financeiro-dashboard-calc";
@@ -94,6 +95,8 @@ export type MenuContexto = {
   achievementsVisible?: boolean;
   /** Módulo Leads (piloto t_2472761a) ligado na imobiliária (opcional: ausente = desligado). */
   leadsVisible?: boolean;
+  /** Dono do Reativo (t_a740a3a1): o banco respondeu lead_reativo_sou_dono = true (ausente = não). */
+  reativacaoVisible?: boolean;
   /** Módulo CRM (dois funis, t_188fb282) ligado: crm E leads (opcional: ausente = desligado). */
   crmVisible?: boolean;
   /** Módulo "Agendar fotos" (vouchers_fotos, t_d86ab990) ligado (opcional: ausente = desligado). */
@@ -179,6 +182,13 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
           label: "Painel de leads",
           icon: KanbanSquare,
           show: leadsVisible && podeVerPainelLeads(roles),
+        },
+        {
+          to: "/reativacao",
+          label: "Reativação",
+          icon: RotateCcw,
+          // Só o dono do Reativo (t_a740a3a1): o BANCO responde (lead_reativo_sou_dono); rota e RPCs repetem.
+          show: leadsVisible && ctx.reativacaoVisible === true,
         },
         {
           to: "/crm",
