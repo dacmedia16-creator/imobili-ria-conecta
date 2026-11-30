@@ -255,6 +255,7 @@ import type {
   SaleUpdate,
 } from "@/lib/database.types";
 import { errorMessage, mensagemErro } from "@/lib/errors";
+import { participantesInativos, textoAvisoInativos } from "@/lib/participantes-inativos";
 import { criarFilaUnicaPorChave } from "@/lib/fila-unica-por-chave";
 import {
   DETAIL_NOT_FOUND_MESSAGE,
@@ -4383,6 +4384,11 @@ function SaleDetail() {
   // Faixa amarela: venda aberta sem Mídia. Com ocorrência criada, a trava passa a ser a Mídia da
   // ocorrência (é ela que o banco confere ao enviar ao financeiro); antes disso, a Mídia da venda.
   const vendaAberta = !["ocorrencia_concluida", "arquivada", "cancelada"].includes(status);
+  // t_1223bf29: participante salvo que saiu da lista de ativos (inativo ou conta de teste). Mesmos campos da trava
+  // do banco que barra o envio ao Financeiro; o aviso aparece antes, enquanto ainda dá para trocar.
+  const avisoInativos = vendaAberta
+    ? textoAvisoInativos(participantesInativos(sale, new Set(corretorOptions.map((o) => o.id))))
+    : null;
   const faixaMidia: "midia" | "occ_midia" | null = !vendaAberta
     ? null
     : occSemMidia === null
@@ -4408,6 +4414,17 @@ function SaleDetail() {
           Voltar
         </Button>
       </div>
+
+      {avisoInativos && (
+        <div
+          role="alert"
+          data-testid="faixa-participante-inativo"
+          className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 print:hidden dark:bg-amber-950 dark:text-amber-200"
+        >
+          <AlertTriangle className="mr-2 inline h-4 w-4" />
+          <b>Pessoa inativa na venda.</b> {avisoInativos}
+        </div>
+      )}
 
       {faixaMidia && (
         <div
@@ -5992,7 +6009,7 @@ function OccurrenceReviewPanel({
   canEdit: boolean;
   onChange: () => void;
 }) {
-  const { user, hasAny } = useAuth();
+  const { hasAny } = useAuth();
   const [occ, setOcc] = useState<OccurrenceRow | null>(null);
   const [commissions, setCommissions] = useState<OccurrenceCommissionRow[]>([]);
   const [partners, setPartners] = useState<OccurrencePartnerRow[]>([]);
@@ -6041,47 +6058,17 @@ function OccurrenceReviewPanel({
     if (!occ) return;
     setFinalizing(true);
     try {
-      const { error: e0 } = await supabase
-        .from("occurrences")
-        .update({ status: "concluida" })
-        .eq("id", occ.id);
-      if (e0) {
-        toast.error(mensagemErro(e0));
-        return;
-      }
-      const { error } = await supabase
-        .from("sales")
-        .update({ status: "ocorrencia_concluida" })
-        .eq("id", saleId);
+      // t_1223bf29: uma chamada só, tudo ou nada (ocorrência + venda + histórico + log numa transação, com a RLS de
+      // quem clicou). Antes eram 4 gravações soltas: se a venda fosse barrada, a ocorrência ficava concluída e o
+      // botão sumia. Agora, em erro, nada é gravado e o botão continua.
+      const { error } = await supabase.rpc("finalizar_ocorrencia", {
+        p_sale_id: saleId,
+        p_justificativa: motivoExcedido ?? null,
+      });
       if (error) {
         toast.error(mensagemErro(error));
         return;
       }
-      const motivo = motivoExcedido
-        ? `Ocorrência finalizada com comissão excedente — justificativa: ${motivoExcedido}`
-        : "Ocorrência finalizada";
-      await supabase.from("sale_status_history").insert({
-        sale_id: saleId,
-        de: sale.status,
-        para: "ocorrencia_concluida",
-        autor_id: user!.id,
-        motivo,
-      });
-      await supabase.from("activity_logs").insert({
-        sale_id: saleId,
-        autor_id: user!.id,
-        acao: "occurrence_concluded",
-        payload: {
-          valor_total: total,
-          ...(motivoExcedido
-            ? {
-                comissao_excedida: true,
-                justificativa: motivoExcedido,
-                soma_comissoes: somaComissoes,
-              }
-            : {}),
-        },
-      });
       toast.success("Ocorrência finalizada");
       onChange();
       await load();
