@@ -98,7 +98,7 @@ describe("qualificação para minuta", () => {
     expect(text.indexOf("MARIA")).toBeLessThan(text.indexOf("BELTRANO"));
     expect(text.indexOf("BELTRANO")).toBeLessThan(text.indexOf("CICLANO"));
     expect(text).toContain("casado em regime de comunhão parcial de bens, com MARIA");
-    expect(text).not.toMatch(/n\.º\s*[,\.]/);
+    expect(text).not.toMatch(/n\.º\s*[,.]/);
   });
   it("não inventa RG/CPF e qualifica pessoa jurídica", () => {
     const text = qualificacaoCompleta({
