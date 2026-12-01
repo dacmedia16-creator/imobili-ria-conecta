@@ -62,6 +62,11 @@ for marker in "especialistas" "perfil" "vendas" "financeiro"; do
     || fail "a função crítica '${marker}' não foi encontrada no build."
 done
 
+# Entrada (index-*.js) deste build: usada depois do deploy para esperar a versão nova se espalhar (t_a5fbac60).
+# shellcheck source=lib/deploy-validacao.sh
+source "${SCRIPT_DIR}/lib/deploy-validacao.sh"
+ENTRADA_NOVA="$(entrada_do_build .output/public)" || fail "não identifiquei o index-*.js do build."
+
 if [[ "${CHECK_ONLY}" == true ]]; then
   echo "CHECK APROVADO: commit ${LOCAL_HEAD} está pronto para publicação segura."
   exit 0
@@ -118,7 +123,9 @@ smoke_logado() {
     OUT_DIR="${PROJECT_DIR}/.deploy/smoke-falhas" node scripts/smoke-telas-logado.mjs
 }
 
-if ! smoke_test || ! smoke_logado; then
+# Espera a Cloudflare parar de alternar entre a versão nova e a antiga e só então roda o smoke
+# (público + logado), repetindo 1 vez se reprovar. Detalhes em scripts/lib/deploy-validacao.sh.
+if ! validar_producao "${PRODUCTION_URL}" "${ENTRADA_NOVA}"; then
   echo "A validação de produção falhou." >&2
   if [[ -n "${PREVIOUS_VERSION}" ]]; then
     echo "Revertendo automaticamente para ${PREVIOUS_VERSION}." >&2
