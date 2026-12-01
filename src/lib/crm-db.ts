@@ -12,6 +12,7 @@ import {
   type LeadSemContato,
 } from "@/lib/leads";
 import { mensagemErroCrm, type Etapa, type Funil } from "@/lib/crm";
+import { semColunaArquivo } from "@/lib/leads-arquivo";
 import type { LeadTarefa, ResumoTarefas } from "@/lib/crm-tarefas";
 import { mapaStatusVendas } from "@/lib/crm-venda-selo";
 import type { SaleStatus } from "@/lib/status";
@@ -48,12 +49,18 @@ export async function guardCrmRoute() {
  */
 export async function listarLeadsCrm(meuId: string | null | undefined): Promise<Lead[]> {
   if (!meuId) return [];
-  const { data, error } = await db
-    .from("leads")
-    .select(CRM_LEAD_COLS)
-    .eq("responsavel_id", meuId)
-    .order("created_at", { ascending: false })
-    .limit(1000); // shortcut: até 1000 leads por tela (piloto); acima disso precisa paginar.
+  // t_8be64394: arquivado fica fora do quadro e da fila do dia (filtro no banco, não ocupa as 1000 vagas).
+  // Banco sem a migration do arquivar: consulta de antes (a tela não quebra se o site sair antes do banco).
+  const consulta = (comArquivo: boolean) => {
+    let q = db
+      .from("leads")
+      .select(comArquivo ? CRM_LEAD_COLS + ",arquivado_em" : CRM_LEAD_COLS)
+      .eq("responsavel_id", meuId);
+    if (comArquivo) q = q.is("arquivado_em", null);
+    return q.order("created_at", { ascending: false }).limit(1000); // shortcut: até 1000 leads por tela (piloto); acima disso precisa paginar.
+  };
+  let { data, error } = await consulta(true);
+  if (error && semColunaArquivo(error)) ({ data, error } = await consulta(false));
   if (error) falha(error);
   const leads = (data ?? []) as unknown as LeadSemContato[];
   if (leads.length === 0) return [];

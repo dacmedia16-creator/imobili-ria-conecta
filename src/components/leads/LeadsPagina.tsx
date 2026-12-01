@@ -62,6 +62,7 @@ import { carregarOpcoes, lerConfig, listarLeads, listarMotivos } from "@/lib/lea
 import { ETIQUETA_REATIVACAO, foraDoReativo } from "@/lib/leads-reativo";
 import { idsNoReativo, idsReativacao } from "@/lib/leads-reativo-db";
 import { clicavelPorTeclado } from "@/lib/clicavel";
+import { separarArquivados } from "@/lib/leads-arquivo";
 import {
   chaveTransacao,
   filtrarPorTransacao,
@@ -102,6 +103,7 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
   const [abertoId, setAbertoId] = useState<string | null>(null);
   const [novo, setNovo] = useState(false);
 
+  const [arquivados, setArquivados] = useState<Lead[]>([]);
   const [reativados, setReativados] = useState<Set<string>>(new Set());
   const [erroCarga, setErroCarga] = useState(false);
   const [recarregando, setRecarregando] = useState(false);
@@ -111,12 +113,20 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
     try {
       // t_a740a3a1: leads da reativação ainda não distribuídos ficam só na página "Reativação" (do dono);
       // saem daqui antes de qualquer contagem, filtro ou card. Para quem não é dono, o banco já não os entrega.
-      const [todos, noReativo] = await Promise.all([
+      // t_8be64394: arquivados vêm numa consulta própria (aba "Arquivados") e ficam fora da lista principal,
+      // das contagens, dos filtros e dos cartões. separarArquivados é a segunda trava (o banco já filtra).
+      const [todos, arqs, noReativo] = await Promise.all([
         listarLeads(modo === "meus" && user ? { responsavel: user.id } : {}),
+        listarLeads(
+          modo === "meus" && user
+            ? { responsavel: user.id, arquivados: true }
+            : { arquivados: true },
+        ),
         idsNoReativo(),
       ]);
-      const l = foraDoReativo(todos, noReativo);
+      const l = separarArquivados(foraDoReativo(todos, noReativo)).ativos;
       setLeads(l);
+      setArquivados(separarArquivados(arqs).arquivados);
       // t_75223afe: etiqueta "Reativação" (o banco diz quais são; sem a migration, nenhum).
       void idsReativacao(l.map((x) => x.id)).then(setReativados);
       setErroCarga(false);
@@ -155,7 +165,7 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
   // continua vindo de listarLeads/lead_banco_listar e a RLS decide quem vê o quê (#412/#413/#414).
   const temBanco = atende || gestor;
   // "#banco" no endereço (botão "Ver Banco da imobiliária" da fila do dia) abre direto na aba do banco.
-  const [aba, setAba] = useState<"equipe" | "banco">(() =>
+  const [aba, setAba] = useState<"equipe" | "banco" | "arquivados">(() =>
     typeof window !== "undefined" && window.location.hash === "#banco" ? "banco" : "equipe",
   );
   const [totalBanco, setTotalBanco] = useState<number | null>(null);
@@ -219,7 +229,10 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
   const resumo = useMemo(() => resumoPainel(base ?? []), [base]);
   const nomeDe = (id: string | null) =>
     id ? (pessoas.find((p) => p.id === id)?.nome ?? "Pessoa") : "Sem responsável";
-  const aberto = leads?.find((l) => l.id === abertoId) ?? null;
+  const aberto =
+    leads?.find((l) => l.id === abertoId) ?? arquivados.find((l) => l.id === abertoId) ?? null;
+  const motivoDe = (id: string | null | undefined) =>
+    motivos.find((m) => m.id === id)?.nome ?? "Motivo";
   const pendentesAceite = (leads ?? []).filter((l) => aguardandoMeuAceite(l, user?.id)).length;
 
   return (
@@ -302,7 +315,7 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
         </div>
       )}
 
-      <Tabs value={aba} onValueChange={(v) => setAba(v as "equipe" | "banco")}>
+      <Tabs value={aba} onValueChange={(v) => setAba(v as "equipe" | "banco" | "arquivados")}>
         <TabsList className="flex h-auto w-full flex-wrap justify-start sm:w-auto">
           <TabsTrigger value="equipe" data-testid="aba-equipe">
             {painel ? "Leads da equipe" : "Meus leads"} ({base?.length ?? 0})
@@ -312,6 +325,9 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
               Banco da imobiliária ({totalBanco ?? "…"})
             </TabsTrigger>
           )}
+          <TabsTrigger value="arquivados" data-testid="aba-arquivados">
+            Arquivados ({arquivados.length})
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="equipe" className="space-y-3">
@@ -451,6 +467,40 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
               </ul>
               <Paginacao {...pag} rotulo="leads" onIr={setPagina} />
             </>
+          )}
+        </TabsContent>
+
+        <TabsContent value="arquivados" className="space-y-3">
+          <p className="text-xs text-muted-foreground">
+            Leads arquivados não aparecem na lista, no CRM nem na fila do dia. Ficam disponíveis
+            para a reativação.
+            {gestor ? " Para devolver um lead à lista, abra e clique em “Desarquivar”." : ""}
+          </p>
+          {arquivados.length === 0 ? (
+            <EmptyState icon={SearchX}>Nenhum lead arquivado.</EmptyState>
+          ) : (
+            <ul className="divide-y rounded-lg border bg-card" data-testid="arquivados-lista">
+              {arquivados.map((l) => (
+                <li
+                  key={l.id}
+                  className="grid cursor-pointer gap-1 px-3 py-2.5 transition hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-3"
+                  onClick={() => setAbertoId(l.id)}
+                  {...clicavelPorTeclado(() => setAbertoId(l.id), `Abrir lead ${l.nome}`)}
+                  data-testid="arquivado-linha"
+                >
+                  <div className="min-w-0">
+                    <span className="truncate font-medium">{l.nome}</span>
+                    <div className="truncate text-xs text-muted-foreground">
+                      {painel ? `${nomeDe(l.responsavel_id)} · ` : ""}
+                      arquivado em {l.arquivado_em ? dataCurta(l.arquivado_em) : "—"}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
+                    <Pill tom="slate">{motivoDe(l.arquivado_motivo_id)}</Pill>
+                  </div>
+                </li>
+              ))}
+            </ul>
           )}
         </TabsContent>
 

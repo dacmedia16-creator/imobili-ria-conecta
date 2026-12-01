@@ -35,11 +35,14 @@ import {
 import {
   aceitarLead,
   anotarLead,
+  arquivarLead,
   atribuirLead,
+  desarquivarLead,
   listarEventos,
   mudarEtapa,
   registrarLigacao,
 } from "@/lib/leads-db";
+import { podeArquivar, podeDesarquivar, validarArquivar } from "@/lib/leads-arquivo";
 
 const SELECT =
   "h-9 w-full rounded-md border border-input bg-background px-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
@@ -84,8 +87,14 @@ export function LeadDetalhe({
   const [resp, setResp] = useState("");
   const [busy, setBusy] = useState(false);
   const [versao, setVersao] = useState(0);
+  const [arqAberto, setArqAberto] = useState(false);
+  const [arqMotivo, setArqMotivo] = useState("");
+  const [arqObs, setArqObs] = useState("");
 
   useEffect(() => {
+    setArqAberto(false);
+    setArqMotivo("");
+    setArqObs("");
     setEtapa("");
     setMotivo("");
     setObs("");
@@ -150,7 +159,34 @@ export function LeadDetalhe({
             </span>
             {lead.simulado && <Pill tom="slate">Simulado</Pill>}
           </div>
-          {prazo && (
+          {lead.arquivado_em && (
+            <section
+              className="space-y-2 rounded-lg border border-slate-300 bg-muted/40 p-3"
+              data-testid="lead-arquivado"
+            >
+              <p>
+                <strong>Arquivado</strong> em {dataHora(lead.arquivado_em)} · motivo:{" "}
+                {motivos.find((m) => m.id === lead.arquivado_motivo_id)?.nome ?? "—"}
+                {lead.arquivado_obs ? ` — ${lead.arquivado_obs}` : ""}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Fora da lista, do CRM e da fila do dia. Disponível para a reativação.
+              </p>
+              {podeDesarquivar(lead, gestor) && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() =>
+                    run(() => desarquivarLead(lead.id), "Lead desarquivado: voltou para a lista.")
+                  }
+                >
+                  Desarquivar
+                </Button>
+              )}
+            </section>
+          )}
+          {prazo && !lead.arquivado_em && (
             <p className="rounded-md border border-amber-300/60 bg-amber-50 px-2 py-1 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
               Prazo: {prazo}
             </p>
@@ -358,6 +394,75 @@ export function LeadDetalhe({
               >
                 Registrar ligação
               </Button>
+            </section>
+          )}
+
+          {podeArquivar(lead, userId, gestor) && (
+            <section className="space-y-2 rounded-lg border p-3" data-testid="lead-arquivar">
+              <h3 className="flex items-center gap-1 font-medium">
+                Arquivar
+                <AjudaInfo texto="Tira o lead da sua lista, do CRM e da fila do dia. O lead fica na aba “Arquivados” e disponível para a reativação. Só o gestor desarquiva." />
+              </h3>
+              {!arqAberto ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => setArqAberto(true)}
+                >
+                  Arquivar lead
+                </Button>
+              ) : (
+                <>
+                  <select
+                    className={SELECT}
+                    value={arqMotivo}
+                    onChange={(e) => setArqMotivo(e.target.value)}
+                    aria-label="Motivo do arquivamento"
+                  >
+                    <option value="">Motivo do arquivamento…</option>
+                    {motivos.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.nome}
+                      </option>
+                    ))}
+                  </select>
+                  {motivos.length === 0 && (
+                    <p className="text-xs text-amber-800 dark:text-amber-300">
+                      A imobiliária ainda não tem motivos cadastrados.
+                    </p>
+                  )}
+                  <Textarea
+                    value={arqObs}
+                    onChange={(e) => setArqObs(e.target.value)}
+                    maxLength={1000}
+                    placeholder="Observação (opcional)"
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      disabled={busy || validarArquivar(arqMotivo, arqObs) !== null}
+                      onClick={() =>
+                        run(async () => {
+                          await arquivarLead(lead.id, arqMotivo, arqObs);
+                          setArqAberto(false);
+                          onClose();
+                        }, "Lead arquivado.")
+                      }
+                    >
+                      Confirmar arquivamento
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => setArqAberto(false)}
+                    >
+                      Cancelar
+                    </Button>
+                  </div>
+                </>
+              )}
             </section>
           )}
 
