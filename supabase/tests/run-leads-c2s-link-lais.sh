@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Teste local (Postgres descartável em docker, nunca produção) do link da Laís no aviso C2S (t_c7337977):
-#   1) funções ATUAIS (recebimento de 20270105120000 + aviso de 20270114120000) -> suíte deve FALHAR;
-#   2) migration 20270119120000 (2x, idempotente) -> suíte deve PASSAR inteira;
+#   1) funções ATUAIS (recebimento do PR #458 20270119120000_leads_c2s_sem_corretor + aviso de 20270114120000)
+#      -> suíte deve FALHAR;
+#   2) migration 20270120120000 (2x, idempotente) -> suíte deve PASSAR inteira (inclui a regra do #458: corretor sem
+#      cadastro não importa);
 #   3) suíte antiga do aviso limpo (leads_c2s_aviso_limpo.sql) continua toda PASS (sem link nada muda);
 #   4) rollback -> corpos voltam idênticos (md5), helper e coluna somem.
 # Uso: bash supabase/tests/run-leads-c2s-link-lais.sh
@@ -18,8 +20,9 @@ fn() { awk -v n="CREATE OR REPLACE FUNCTION public.$2(" 'index($0, n) == 1 { on 
 C2S=supabase/migrations/20270102120000_leads_c2s.sql
 FUNIL=supabase/migrations/20270105120000_crm_funil_locacao.sql
 LIMPO=supabase/migrations/20270114120000_leads_c2s_aviso_limpo.sql
-MIG=supabase/migrations/20270119120000_leads_c2s_link_lais.sql
-RB=docs/sql/rollback/20270119120000_leads_c2s_link_lais.rollback.sql
+SEM=supabase/migrations/20270119120000_leads_c2s_sem_corretor.sql
+MIG=supabase/migrations/20270120120000_leads_c2s_link_lais.sql
+RB=docs/sql/rollback/20270120120000_leads_c2s_link_lais.rollback.sql
 SUITE=supabase/tests/leads_c2s_link_lais.sql
 SUITE_LIMPO=supabase/tests/leads_c2s_aviso_limpo.sql
 MD5="SELECT string_agg(md5(prosrc), ',' ORDER BY proname) FROM pg_proc WHERE proname IN ('lead_c2s_receber', 'lead_c2s_aviso_texto')"
@@ -41,9 +44,11 @@ CREATE TABLE public.leads (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), organi
 CREATE TABLE public.lead_eventos (id bigserial, organization_id uuid, lead_id uuid, tipo text, de text, para text, nota text, autor_id uuid);
 CREATE TABLE public.lead_avisos_corretor (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), organization_id uuid, lead_id uuid, user_id uuid,
   evento text, texto text, status text DEFAULT 'pendente', UNIQUE (lead_id, evento));
--- Dependências fora do escopo: stubs (responsável sempre o padrão; notificação não faz nada).
+-- Dependências fora do escopo: stubs (corretor do C2S sempre casa por e-mail com c1, menos o e-mail
+-- sem-cadastro@example.com, que não tem cadastro no ADM; notificação não faz nada).
 CREATE FUNCTION public.lead_c2s_responsavel(_org uuid, _email text, _nome text, OUT responsavel uuid, OUT casou text)
-  LANGUAGE sql AS $$ SELECT NULL::uuid, NULL::text $$;
+  LANGUAGE sql AS $$ SELECT CASE WHEN _email = 'sem-cadastro@example.com' THEN NULL ELSE '00000000-0000-0000-0000-0000000000c1'::uuid END,
+                            CASE WHEN _email = 'sem-cadastro@example.com' THEN NULL ELSE 'email' END $$;
 CREATE FUNCTION public.lead_pode_ser_responsavel(_user uuid, _org uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT _user IS NOT NULL $$;
 CREATE FUNCTION public.lead_notificar(_u uuid, _o uuid, _t text, _c text) RETURNS void LANGUAGE sql AS $$ SELECT $$;
 -- Iguais à produção (pg_get_functiondef em 30/11/2026).
@@ -63,7 +68,7 @@ SQL
 # Funções helper do aviso limpo + aviso atual, e o recebimento atual.
 sed -n '/^-- 1) HTML/,/^REVOKE ALL/p' "$LIMPO" | sed '$d' | P
 sed -n '/^CREATE OR REPLACE FUNCTION public.lead_transacao_c2s/,/^\$\$;/p;/^CREATE OR REPLACE FUNCTION public.lead_funil_da_transacao/,/^\$\$;/p' "$FUNIL" | P
-fn "$FUNIL" lead_c2s_receber | P
+P < "$SEM"   # recebimento atual = o do PR #458 (publica antes deste)
 ANTIGO=$(P -c "$MD5")
 
 roda() { P <<EOF

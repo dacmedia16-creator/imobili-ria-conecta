@@ -1,17 +1,21 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 // t_c7337977 (Denis 01/12/2026): o aviso WhatsApp do lead C2S ao corretor leva o link da conversa da Laís no C2S.
 // O comportamento ponta a ponta (webhook -> texto) é provado no Postgres pela suíte supabase/tests/leads_c2s_link_lais.sql
-// (bash supabase/tests/run-leads-c2s-link-lais.sh: funções atuais FALHAM 6/10, migration nova PASSA 10/10,
+// (bash supabase/tests/run-leads-c2s-link-lais.sh: funções atuais FALHAM, migration nova PASSA tudo,
 // suíte do aviso limpo continua 19/19, rollback volta os corpos idênticos).
 // Aqui: o texto com e sem link e as travas do arquivo (quem recebe, quando, fila e idempotência não mudam).
-const MIG_PATH = "supabase/migrations/20270119120000_leads_c2s_link_lais.sql";
-const RB_PATH = "docs/sql/rollback/20270119120000_leads_c2s_link_lais.rollback.sql";
+const MIG_PATH = "supabase/migrations/20270120120000_leads_c2s_link_lais.sql";
+const RB_PATH = "docs/sql/rollback/20270120120000_leads_c2s_link_lais.rollback.sql";
 const ler = (p: string) => (existsSync(p) ? readFileSync(p, "utf8") : "");
 const MIG = ler(MIG_PATH);
 const RB = ler(RB_PATH);
-const FUNIL = readFileSync("supabase/migrations/20270105120000_crm_funil_locacao.sql", "utf8");
+// Recebimento de partida = o do PR #458 (t_01675911), que publica antes deste.
+const SEM_CORRETOR = readFileSync(
+  "supabase/migrations/20270119120000_leads_c2s_sem_corretor.sql",
+  "utf8",
+);
 const LIMPO = readFileSync("supabase/migrations/20270114120000_leads_c2s_aviso_limpo.sql", "utf8");
 const SUITE = ler("supabase/tests/leads_c2s_link_lais.sql");
 const bloco = (src: string, nome: string) => {
@@ -26,9 +30,12 @@ const regexDaMigration = () => {
 };
 
 describe("aviso C2S com o link da conversa da Laís (Denis 01/12)", () => {
-  it("migration e rollback existem", () => {
+  it("migration e rollback existem, com versão única e depois do #458", () => {
     expect(MIG, MIG_PATH).not.toBe("");
     expect(RB, RB_PATH).not.toBe("");
+    const versoes = readdirSync("supabase/migrations").map((f) => f.split("_")[0]);
+    expect(versoes.filter((v) => v === "20270120120000")).toHaveLength(1);
+    expect(versoes.filter((v) => v === "20270119120000")).toHaveLength(1);
   });
 
   it("texto com link: bloco da Laís logo antes do 📍; sem link: igual ao de hoje", () => {
@@ -57,7 +64,7 @@ describe("aviso C2S com o link da conversa da Laís (Denis 01/12)", () => {
 
   it("recebimento: só grava a URL; quem recebe, quando, fila e idempotência iguais", () => {
     const novo = bloco(MIG, "lead_c2s_receber");
-    const antigo = bloco(FUNIL, "lead_c2s_receber");
+    const antigo = bloco(SEM_CORRETOR, "lead_c2s_receber");
     const limpo = novo
       .replace(" _lais text;", "")
       .replace(/ {2}-- t_c7337977:[^\n]*\n {2}_lais := public\.lead_c2s_lais_url\(_msgs\);\n/, "")
@@ -65,6 +72,9 @@ describe("aviso C2S com o link da conversa da Laís (Denis 01/12)", () => {
     expect(novo).not.toBe(antigo);
     expect(limpo).toBe(antigo);
     expect(novo).toContain("ON CONFLICT (lead_id, evento) DO NOTHING");
+    // regra do #458 preservada: sem cadastro = não importa (sem fallback para o responsável padrão)
+    expect(novo).toContain("RETURN jsonb_build_object('r', 'sem_corretor');");
+    expect(novo).not.toContain("ia_corretor_passagem_id");
     expect(novo).toContain(
       "IF _criado < _c.c2s_desde THEN RETURN jsonb_build_object('r', 'antigo')",
     );
@@ -85,7 +95,7 @@ describe("aviso C2S com o link da conversa da Laís (Denis 01/12)", () => {
   });
 
   it("rollback volta os corpos de antes e apaga helper e coluna", () => {
-    expect(bloco(RB, "lead_c2s_receber")).toBe(bloco(FUNIL, "lead_c2s_receber"));
+    expect(bloco(RB, "lead_c2s_receber")).toBe(bloco(SEM_CORRETOR, "lead_c2s_receber"));
     expect(bloco(RB, "lead_c2s_aviso_texto")).toBe(bloco(LIMPO, "lead_c2s_aviso_texto"));
     expect(RB).toContain("DROP FUNCTION IF EXISTS public.lead_c2s_lais_url(jsonb);");
     expect(RB).toContain("ALTER TABLE public.leads DROP COLUMN IF EXISTS c2s_lais_url;");
@@ -98,6 +108,7 @@ describe("aviso C2S com o link da conversa da Laís (Denis 01/12)", () => {
       "link falso/fora do formato: sem link",
       "reenvio: lead e aviso inalterados",
       "idempotência: 1 aviso c2s por lead",
+      "corretor sem cadastro (#458): não importa, sem aviso",
     ])
       expect(SUITE).toContain(`'${c}'`);
   });

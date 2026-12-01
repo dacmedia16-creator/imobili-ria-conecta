@@ -1,5 +1,5 @@
--- Rollback de 20270119120000_leads_c2s_link_lais (t_c7337977): o aviso C2S volta ao texto sem o link da Laís e o
--- recebimento volta a não guardar a URL (corpos idênticos aos de 20270114120000 e 20270105120000).
+-- Rollback de 20270120120000_leads_c2s_link_lais (t_c7337977): o aviso C2S volta ao texto sem o link da Laís e o
+-- recebimento volta a não guardar a URL (corpos idênticos aos de 20270114120000 e 20270119120000_leads_c2s_sem_corretor (#458)).
 -- Apaga o helper e a coluna leads.c2s_lais_url (só tinha a URL; a conversa continua no C2S). Não mexe em fila nem chave.
 BEGIN;
 
@@ -41,6 +41,18 @@ BEGIN
     RETURN jsonb_build_object('r', 'duplicado');
   END IF;
 
+  -- Responsável = o MESMO corretor do C2S (e-mail ou nome único, ativo no ADM). t_01675911 (Denis 01/12): corretor do C2S
+  -- sem cadastro ativo no ADM = o lead NÃO entra (não vai mais para o responsável padrão). Fica só a contagem técnica
+  -- (imobiliária, dia, motivo; sem dado de cliente nem de corretor) e o C2S recebe 200 para não reenviar.
+  _s := CASE WHEN jsonb_typeof(_a->'seller') = 'object' THEN _a->'seller' ELSE '{}'::jsonb END;
+  SELECT r.responsavel, r.casou INTO _resp, _casou FROM public.lead_c2s_responsavel(_c.organization_id, _s->>'email', _s->>'name') r;
+  IF _resp IS NULL THEN
+    INSERT INTO public.lead_c2s_ignorados AS g (organization_id, dia, motivo)
+    VALUES (_c.organization_id, (now() AT TIME ZONE 'America/Sao_Paulo')::date, 'corretor_sem_cadastro_ativo')
+    ON CONFLICT (organization_id, dia, motivo) DO UPDATE SET n = g.n + 1, ultimo_em = now();
+    RETURN jsonb_build_object('r', 'sem_corretor');
+  END IF;
+
   -- Cliente
   _nome := left(coalesce(nullif(btrim(regexp_replace(coalesce(_a->'customer'->>'name', ''), '\s+', ' ', 'g')), ''), 'Lead C2S'), 120);
   _tel := regexp_replace(coalesce(_a->'customer'->>'phone', ''), '[^0-9]', '', 'g');
@@ -79,12 +91,6 @@ BEGIN
   _origem_c2s := left(nullif(btrim(coalesce(_a->'lead_source'->>'name', '')), ''), 60);
   _hist := concat_ws(E'\n', CASE WHEN _origem_c2s IS NOT NULL THEN 'Origem no C2S: ' || _origem_c2s END, right(_hist, 3000));
 
-  -- Responsável = o MESMO corretor do C2S; sem correspondência = responsável padrão (ia_corretor_passagem_id).
-  _s := CASE WHEN jsonb_typeof(_a->'seller') = 'object' THEN _a->'seller' ELSE '{}'::jsonb END;
-  SELECT r.responsavel, r.casou INTO _resp, _casou FROM public.lead_c2s_responsavel(_c.organization_id, _s->>'email', _s->>'name') r;
-  IF _resp IS NULL AND public.lead_pode_ser_responsavel(_c.ia_corretor_passagem_id, _c.organization_id) THEN
-    _resp := _c.ia_corretor_passagem_id;
-  END IF;
 
   BEGIN
     _id := public.lead_inserir(_c.organization_id, _nome, _tel, _mail, 'c2s',
@@ -95,7 +101,6 @@ BEGIN
     RETURN jsonb_build_object('r', 'duplicado');
   END;
   -- Sem rodízio nem captador: só o corretor do C2S. Já aceito (sem prazo de aceite) e sem prazo por tempo.
-  -- Sem ninguém (nem o padrão pode receber): segue a regra normal da imobiliária (sem_prazo=false) e fica registrado.
   UPDATE public.leads SET anuncio_codigo = _ref, imovel_interesse = _imovel, sem_prazo = _resp IS NOT NULL,
          portal_transacao = _tran, funil = public.lead_funil_da_transacao(_tran),
          responsavel_id = _resp, atribuido_em = CASE WHEN _resp IS NOT NULL THEN now() END,
@@ -106,9 +111,7 @@ BEGIN
     INSERT INTO public.lead_eventos (organization_id, lead_id, tipo, para, nota)
     VALUES (_c.organization_id, _id, 'atribuido', _resp::text,
             left(CASE _casou WHEN 'email' THEN 'C2S: mesmo corretor do C2S (e-mail)'
-                             WHEN 'nome' THEN 'C2S: mesmo corretor do C2S (nome)'
-                             ELSE 'C2S: corretor do C2S sem correspondência no ADM ('
-                                  || coalesce(left(nullif(btrim(_s->>'name'), ''), 60), 'sem nome') || '); ficou com o responsável padrão' END
+                             ELSE 'C2S: mesmo corretor do C2S (nome)' END
                  || '; sem prazo de aceite', 2000));
     PERFORM public.lead_notificar(_resp, _c.organization_id, 'Novo lead do C2S para você',
       'Lead "' || _nome || '": já está em Meus leads, sem prazo de aceite.');
@@ -117,14 +120,8 @@ BEGIN
       VALUES (_c.organization_id, _id, _resp, 'c2s', 'Novo lead do C2S (texto montado no envio).')
       ON CONFLICT (lead_id, evento) DO NOTHING;
     END IF;
-  ELSE
-    INSERT INTO public.lead_eventos (organization_id, lead_id, tipo, para, nota)
-    VALUES (_c.organization_id, _id, 'nota', 'c2s sem responsavel',
-            left('C2S: corretor do C2S sem correspondência no ADM ('
-                 || coalesce(left(nullif(btrim(_s->>'name'), ''), 60), 'sem nome')
-                 || ') e o responsável padrão não pode receber; segue a distribuição da imobiliária.', 2000));
   END IF;
-  RETURN jsonb_build_object('r', 'ok', 'casou', coalesce(_casou, CASE WHEN _resp IS NOT NULL THEN 'padrao' ELSE 'sem_responsavel' END));
+  RETURN jsonb_build_object('r', 'ok', 'casou', _casou);
 END $function$;
 
 CREATE OR REPLACE FUNCTION public.lead_c2s_aviso_texto(_lead uuid, _transferido boolean)

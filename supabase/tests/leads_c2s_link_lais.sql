@@ -66,6 +66,14 @@ INSERT INTO rec SELECT 'link_nao_ultimo', public.lead_c2s_receber('tok_teste_lai
      jsonb_build_object('sender_type', 'Bot', 'body', (SELECT pre FROM m) || 'https://casa.lais.ai/history?chatid=1a2b3c4d-0000-4000-8000-0000000000f5'),
      jsonb_build_object('sender_type', 'Customer', 'body', 'Pode me ligar amanhã?')))));
 
+-- Regra do PR #458 continua: corretor do C2S sem cadastro no ADM = lead não entra, nem com link da Laís.
+INSERT INTO rec SELECT 'sem_cadastro', public.lead_c2s_receber('tok_teste_lais_0000000000000000000000000000000000', jsonb_build_object('data', jsonb_build_object(
+  'id', 'c2s-lais-6',
+  'attributes', jsonb_build_object('created_at', '2026-11-30T22:00:00Z', 'customer', jsonb_build_object('name', 'Eva Fora', 'phone', '15944443333'),
+     'seller', jsonb_build_object('email', 'sem-cadastro@example.com', 'name', 'Corretor Sem Cadastro')),
+  'messages', jsonb_build_array(
+     jsonb_build_object('sender_type', 'Bot', 'body', (SELECT pre FROM m) || 'https://casa.lais.ai/history?chatid=1a2b3c4d-0000-4000-8000-0000000000a6')))));
+
 -- O C2S reenvia o lead depois, agora com o link: continua "duplicado", sem novo aviso e sem mudar o lead.
 INSERT INTO rec SELECT 'reenvio', public.lead_c2s_receber('tok_teste_lais_0000000000000000000000000000000000', jsonb_build_object('data', jsonb_build_object(
   'id', 'c2s-lais-2',
@@ -105,6 +113,8 @@ INSERT INTO r SELECT 'só a URL é guardada (nunca a conversa)',
   -- o histórico (mensagem) continua como antes: a conversa da Laís não é copiada para o ADM.
   AND NOT EXISTS (SELECT 1 FROM public.leads WHERE externo_id = 'c2s-lais-1' AND mensagem ~ 'casa\.lais\.ai');
 INSERT INTO r SELECT 'link não é a última mensagem: ainda entra', txt ~ E'chatid=1a2b3c4d-0000-4000-8000-0000000000f5\n\n📍 ' FROM t WHERE k = 'c2s-lais-5';
+INSERT INTO r SELECT 'corretor sem cadastro (#458): não importa, sem aviso', (SELECT res->>'r' FROM rec WHERE k = 'sem_cadastro') = 'sem_corretor'
+  AND NOT EXISTS (SELECT 1 FROM public.leads WHERE externo_id = 'c2s-lais-6');
 INSERT INTO r SELECT 'reenvio: lead e aviso inalterados', txt !~ 'lais' FROM t WHERE k = 'c2s-lais-2';
 INSERT INTO r SELECT 'idempotência: 1 aviso c2s por lead', (SELECT count(*) FROM public.lead_avisos_corretor WHERE evento = 'c2s') = 5
   AND NOT EXISTS (SELECT 1 FROM public.lead_avisos_corretor GROUP BY lead_id, evento HAVING count(*) > 1);
