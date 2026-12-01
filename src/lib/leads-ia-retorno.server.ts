@@ -618,7 +618,10 @@ export async function responderEEnviar(banco: RespostaBanco, msg: MensagemZion, 
       );
     // t_45d0f5aa: modo equipe (só com a chave da imobiliária): sem corretor, visita marcada nem prazo.
     if (banco.tipo !== "midia" && !semResposta && modoEquipe)
-      r = aplicarModoEquipe(r, msg.texto);
+      r = aplicarModoEquipe(r, msg.texto, {
+        // t_58a9a47d: a frase da equipe não se repete na mesma conversa.
+        ultimasIa: historico.filter((f) => f.autor === "ia").map((f) => f.texto),
+      });
     for (const u of usos)
       await deps.registrarUso(banco.organization_id!, c.conversa_id, u).catch(() => undefined);
     // _resposta_falha: o banco só diz "encaminhei" se gravou o registro e o aviso (t_fc4d9b27).
