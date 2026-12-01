@@ -34,7 +34,9 @@ function politica(sql: string): string {
 
 /** O lateral de calcular_distribuicao_venda, normalizado. */
 function lateral(c: string): string {
-  const m = norm(c).match(/cross join lateral \( ?select public\.calcular_distribuicao_venda\([^)]*\) as \w+[^)]*\) d/);
+  const m = norm(c).match(
+    /cross join lateral \( ?select public\.calcular_distribuicao_venda\([^)]*\) as \w+[^)]*\) d/,
+  );
   return m ? m[0] : "";
 }
 
@@ -75,10 +77,14 @@ describe("Visão Executiva + Feedback ao proprietário sem cálculo repetido (mi
 
   it("não mexe em permissão, dono, assinatura nem dados", () => {
     const s = norm(mig);
-    expect(s).not.toMatch(/\b(grant|revoke|alter function|alter table|insert|update|delete|security definer|truncate)\b/);
+    expect(s).not.toMatch(
+      /\b(grant|revoke|alter function|alter table|insert|update|delete|security definer|truncate)\b/,
+    );
     expect(s.match(/create or replace function/g)?.length).toBe(2);
     expect(s.match(/drop policy/g)?.length).toBe(1);
-    expect(s).toContain("drop policy if exists portal_snap_read on public.portal_listing_snapshots");
+    expect(s).toContain(
+      "drop policy if exists portal_snap_read on public.portal_listing_snapshots",
+    );
   });
 
   it("rollback volta o trecho antigo (sem offset 0; is_lead_of por linha)", () => {
