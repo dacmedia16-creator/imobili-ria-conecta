@@ -3,6 +3,7 @@ import vm from "node:vm";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { mensagemErro } from "./errors";
+import { mensagemErroFinalizar } from "./previsao-ocorrencia";
 
 // t_1223bf29 (venda 630601005-118): "Confirmar e finalizar ocorrência" gravava a ocorrência como concluída e
 // SÓ DEPOIS tentava mudar a venda. Se a venda fosse barrada (ex.: trava de participante sem cadastro ativo),
@@ -111,6 +112,7 @@ async function rodar(opts: { travaVenda: boolean }) {
     somaComissoes: 900,
     supabase,
     mensagemErro,
+    mensagemErroFinalizar,
     toast: { error: (m: string) => toasts.erro.push(m), success: (m: string) => toasts.ok.push(m) },
     setFinalizing: () => {},
     onChange: () => (mudou += 1),
