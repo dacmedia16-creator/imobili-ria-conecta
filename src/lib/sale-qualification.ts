@@ -26,12 +26,14 @@ type Pessoa = {
 /** O cadastro não tem campo de gênero: deduz pelo estado civil ou pela nacionalidade digitados
  * ("casada", "brasileira" → feminino). Sem pista clara devolve null, e o texto usa a forma "(a)". */
 export function generoDe(p: Pick<Pessoa, "estadoCivil" | "nacionalidade">): Genero {
-  for (const v of [p.estadoCivil, p.nacionalidade]) {
-    const palavra = (clean(v) ?? "").toLowerCase().split(/\s+/)[0] ?? "";
-    if (!palavra || palavra.endsWith("(a)")) continue;
-    if (/a$/.test(palavra)) return "f";
-    if (/o$/.test(palavra)) return "m";
-  }
+  // Estado civil só indica gênero quando tem flexão conhecida ("união estável" não tem).
+  const ec = (clean(p.estadoCivil) ?? "").toLowerCase().split(/\s+/)[0] ?? "";
+  const m = /^(casad|solteir|divorciad|viúv|viuv|separad)(a|o)$/.exec(ec);
+  if (m) return m[2] === "a" ? "f" : "m";
+  const nac = (clean(p.nacionalidade) ?? "").toLowerCase().split(/\s+/)[0] ?? "";
+  if (!nac || nac.endsWith("(a)")) return null;
+  if (/a$/.test(nac)) return "f";
+  if (/o$/.test(nac)) return "m";
   return null;
 }
 

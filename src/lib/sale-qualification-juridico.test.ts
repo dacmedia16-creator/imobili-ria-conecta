@@ -133,6 +133,30 @@ describe("qualificação no modelo do jurídico", () => {
     );
   });
 
+  it("'união estável' não define gênero: usa a nacionalidade e, sem ela, '(a)'", () => {
+    const comNac = qualificacaoCompleta({
+      vendedor_1: parte("vendedor_1", {
+        nome: "Maria Teste",
+        nacionalidade: "brasileira",
+        estado_civil: "união estável",
+        rg: "00.000.000-9",
+        endereco: "Rua Teste, 1",
+      }),
+    });
+    expect(comNac).toContain("MARIA TESTE, brasileira, portadora do RG.");
+    expect(comNac).toContain("residente e domiciliada na Rua Teste, 1");
+    const semNac = qualificacaoCompleta({
+      vendedor_1: parte("vendedor_1", {
+        nome: "Alex Teste",
+        estado_civil: "união estável",
+        rg: "00.000.000-8",
+        endereco: "Rua Teste, 2",
+      }),
+    });
+    expect(semNac).toContain("ALEX TESTE, portador(a) do RG.");
+    expect(semNac).toContain("residente e domiciliado(a) na Rua Teste, 2");
+  });
+
   it("cônjuge antigo (colunas conjuge_*) entra no mesmo parágrafo do titular", () => {
     const text = qualificacaoCompleta({
       vendedor_1: {
