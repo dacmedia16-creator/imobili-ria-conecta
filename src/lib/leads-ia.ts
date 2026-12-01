@@ -87,6 +87,8 @@ export type FichaIa = {
 
 export type DadosQualificacao = {
   interesse?: boolean;
+  /** Conversa retomada pela reativação (o banco grava em lead_aquecer_retorno_receber). t_58a9a47d. */
+  aquecer?: boolean;
   finalidade?: "comprar" | "alugar" | string;
   faixa?: string;
   pagamento?: string[];

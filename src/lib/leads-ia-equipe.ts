@@ -4,7 +4,7 @@
 //   - "marquei visita e ninguém apareceu": reconhece a reclamação, sem assumir compromisso, e anota para a equipe.
 // Roda DEPOIS do roteiro e do modelo, ANTES de gravar (texto determinístico; não chama o modelo).
 // Desligado (ou coluna ausente) = comportamento de antes, sem nenhuma mudança.
-import { norm, semConviteVisita, type RespostaIa } from "./leads-ia";
+import { norm, resumoQualificacao, semConviteVisita, type RespostaIa } from "./leads-ia";
 
 export const EQUIPE_PASSAR = "Vou passar seu pedido para a equipe.";
 export const EQUIPE_VISITA =
@@ -59,8 +59,55 @@ export function textoModoEquipe(msg: string): string {
   return txt.replace(/\s+/g, " ").trim() || EQUIPE_PASSAR;
 }
 
+// t_58a9a47d (Denis 01/12): na reativação, a Victoria repetiu "Entendi! Anotei essa dúvida para a equipe. Quer ver
+// mais alguma?" a cada mensagem. As frases da equipe são fixas (o modelo escreve "o corretor confirma..." e o modo
+// equipe troca), então o filtro de repetição, que olha o texto do modelo, não via a repetição.
+// Regra: a frase da equipe sai no máximo 1 vez por conversa. Na reativação (dados.aquecer), já na 1ª dúvida sem
+// resposta a Victoria diz UMA vez que passa para o responsável e a conversa vai para ele (fim "qualificado": o banco
+// grava a passagem e avisa o responsável no sino). Sem pergunta no fim e sem prometer prazo nem resposta.
+const FRASES_EQUIPE = [EQUIPE_DUVIDA, EQUIPE_PASSAR];
+export const EQUIPE_PASSAR_DUVIDAS = "Vou passar suas dúvidas para {corretor}.";
+/** Piloto C2S (sem responsável nomeado): diferente de EQUIPE_PASSAR, para não repetir a mesma frase. */
+export const EQUIPE_PASSAR_DUVIDAS_PILOTO = "Deixei suas dúvidas com a equipe.";
+
+/** Já falou a frase da equipe nesta conversa? (shortcut: olha só as falas da IA no histórico lido, até 12 mensagens.) */
+const jaFalouEquipe = (ultimasIa: string[]) => ultimasIa.some((u) => FRASES_EQUIPE.some((f) => u.includes(f)));
+
+function passarDuvidas(r: RespostaIa, texto: string, reativacao: boolean): RespostaIa {
+  // Fica só o que a Victoria disse ao cliente (ex.: "Entendi!"): sai a frase da equipe e a pergunta do fim.
+  const abertura = r.resposta
+    .trim()
+    .split(/(?<=[.!?])\s+/)
+    .filter((p) => !FRASES_EQUIPE.includes(p) && !p.trim().endsWith("?"))
+    .join(" ");
+  const i = abertura ? `${abertura} ` : "";
+  const dados = { ...r.dados, convite_aberto: undefined };
+  // "Vou passar seu pedido" (ex.: fotos) continua pedido; "Anotei essa dúvida" vira "suas dúvidas".
+  const pedido = !r.resposta.includes(EQUIPE_DUVIDA);
+  const frase = (reativacao ? EQUIPE_PASSAR_DUVIDAS : EQUIPE_PASSAR_DUVIDAS_PILOTO).replace(
+    "suas dúvidas", pedido ? "seu pedido" : "suas dúvidas");
+  return {
+    ...r,
+    passo: "fim",
+    dados,
+    resposta: `${i}${frase}`,
+    resposta_falha: `${i}Anotei ${pedido ? "seu pedido" : "suas dúvidas"} aqui.`,
+    fim: "qualificado",
+    resumo: `Cliente com dúvida que a IA não tinha como responder ("${texto.replace(/\s+/g, " ").trim().slice(0, 160)}"). ${resumoQualificacao(dados)}`.slice(0, 1000),
+  };
+}
+
 /** Aplica o modo equipe na resposta já decidida (roteiro ou modelo). */
-export function aplicarModoEquipe(r: RespostaIa, texto: string): RespostaIa {
+export function aplicarModoEquipe(r: RespostaIa, texto: string, op: { ultimasIa?: string[] } = {}): RespostaIa {
+  const final = aplicarModoEquipeBase(r, texto);
+  if (final.fim) return final;
+  if (!FRASES_EQUIPE.some((f) => final.resposta.includes(f))) return final;
+  const reativacao = r.dados.aquecer === true;
+  if (!reativacao && !jaFalouEquipe(op.ultimasIa ?? [])) return final;
+  return passarDuvidas(final, texto, reativacao);
+}
+
+function aplicarModoEquipeBase(r: RespostaIa, texto: string): RespostaIa {
   if (reclamouVisita(texto)) {
     const pend = "reclamou: visita marcada antes não aconteceu";
     const dados = {
