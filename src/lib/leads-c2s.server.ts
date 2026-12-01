@@ -14,13 +14,15 @@ export const C2S_API_BASE = "https://api.contact2sale.com/integration";
 export const ENV_C2S_TOKEN = "C2S_API_TOKEN";
 
 export type ResultadoC2s =
-  "ok" | "duplicado" | "antigo" | "sem_contato" | "token" | "modulo" | "invalido";
+  "ok" | "duplicado" | "antigo" | "sem_contato" | "sem_corretor" | "token" | "modulo" | "invalido";
 
 export const STATUS_C2S: Record<ResultadoC2s, number> = {
   ok: 200,
   duplicado: 200, // reenvio: já temos
   antigo: 200, // criado antes de lead_config.c2s_desde (Denis 24/11: sem estoque antigo)
   sem_contato: 200, // sem telefone nem e-mail: não adianta reenviar
+  // corretor do C2S sem cadastro ativo no ADM: não importa (Denis 01/12, t_01675911); 200 para o C2S não reenviar
+  sem_corretor: 200,
   token: 401,
   modulo: 404,
   invalido: 400,
