@@ -55,7 +55,13 @@ export type ItemReativacao = {
   lembrete_em: string | null;
   respondeu_em: string | null;
   resumo: string | null;
+  /** t_bc62f5dc: etapa do lead e nome do motivo de perda (descartado = "perdido"). Opcional: banco antigo não manda. */
+  etapa?: string | null;
+  motivo_perda?: string | null;
 };
+
+/** t_bc62f5dc: o dono descartou (etapa "perdido") — sai de "interesse" mesmo com o aquecimento em "retomado". */
+export const descartado = (i: ItemReativacao) => i.etapa === "perdido";
 
 export type GruposReativacao = {
   interesse: ItemReativacao[];
@@ -68,10 +74,16 @@ export type GruposReativacao = {
 
 /** 3 grupos da página: interesse no topo, aguardando, sem interesse / pediram para sair (só consulta). */
 export function agruparReativacao(itens: ItemReativacao[]): GruposReativacao {
-  const interesse = itens.filter((i) => i.situacao === "retomado");
-  const semInteresse = itens.filter((i) => i.situacao === "nao" || i.situacao === "optout");
+  const interesse = itens.filter((i) => i.situacao === "retomado" && !descartado(i));
+  const semInteresse = itens.filter(
+    (i) => descartado(i) || i.situacao === "nao" || i.situacao === "optout",
+  );
   const aguardando = itens.filter(
-    (i) => i.situacao !== "retomado" && i.situacao !== "nao" && i.situacao !== "optout",
+    (i) =>
+      !descartado(i) &&
+      i.situacao !== "retomado" &&
+      i.situacao !== "nao" &&
+      i.situacao !== "optout",
   );
   return {
     interesse,
@@ -93,6 +105,9 @@ export function situacaoReativacao(i: ItemReativacao): {
   texto: string;
   tom: "amber" | "blue" | "slate" | "red" | "green";
 } {
+  if (descartado(i)) {
+    return { texto: i.motivo_perda ? `Descartado · ${i.motivo_perda}` : "Descartado", tom: "red" };
+  }
   switch (i.situacao) {
     case null:
       return { texto: "Ainda na fila", tom: "blue" };
