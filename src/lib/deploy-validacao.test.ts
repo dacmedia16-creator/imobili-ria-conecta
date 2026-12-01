@@ -66,7 +66,8 @@ if validar_producao "https://exemplo.invalid" "$ENTRADA_NOVA"; then echo RESULTA
       SMOKE_REPETIR_APOS_S: "0",
     },
   });
-  const ler = (n: string) => (fs.existsSync(path.join(dir, n)) ? fs.readFileSync(path.join(dir, n), "utf8") : "");
+  const ler = (n: string) =>
+    fs.existsSync(path.join(dir, n)) ? fs.readFileSync(path.join(dir, n), "utf8") : "";
   const out = {
     saida: res.stdout + res.stderr,
     aprovado: res.stdout.includes("RESULTADO=APROVADO"),
@@ -86,7 +87,19 @@ describe("deploy-safe: espera a versão nova se espalhar antes do smoke", () => 
 
   it("com a Cloudflare alternando nova/antiga, só roda o smoke depois de 5 leituras seguidas da nova", () => {
     const r = rodar({
-      leituras: ["antiga", "nova", "antiga", "nova", "nova", "antiga", "nova", "nova", "nova", "nova", "nova"],
+      leituras: [
+        "antiga",
+        "nova",
+        "antiga",
+        "nova",
+        "nova",
+        "antiga",
+        "nova",
+        "nova",
+        "nova",
+        "nova",
+        "nova",
+      ],
       smoke: [0],
     });
     expect(r.aprovado).toBe(true);
