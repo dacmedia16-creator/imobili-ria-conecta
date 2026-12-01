@@ -19,6 +19,7 @@ import {
   type Situacao,
 } from "@/lib/telas-lote2";
 import { LeadDetalhe } from "@/components/leads/LeadDetalhe";
+import { separarArquivados } from "@/lib/leads-arquivo";
 import { NovoLeadDialog } from "@/components/leads/NovoLeadDialog";
 import { CrmQuadro } from "@/components/crm/CrmQuadro";
 import { CrmMoverDialog, type PedidoMover } from "@/components/crm/CrmMoverDialog";
@@ -122,7 +123,9 @@ export function CrmPagina() {
     try {
       // t_a740a3a1: interessado da reativação ainda não distribuído fica só na página "Reativação".
       const [todos, noReativo] = await Promise.all([listarLeadsCrm(meuId), idsNoReativo()]);
-      lista = foraDoReativo(todos, noReativo);
+      // t_8be64394: lead arquivado sai do quadro e da fila do dia (fica na aba "Arquivados" de Meus leads).
+      // O banco já filtra (listarLeadsCrm); esta é a segunda trava.
+      lista = separarArquivados(foraDoReativo(todos, noReativo)).ativos;
       setLeads(lista);
     } catch (e) {
       setLeads([]);

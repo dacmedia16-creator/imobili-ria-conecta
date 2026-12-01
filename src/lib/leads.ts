@@ -108,6 +108,11 @@ export type Lead = {
   sale_id?: string | null;
   capture_convertida_id?: string | null;
   convertido_em?: string | null;
+  // Arquivar (migration 20270121120000, t_8be64394). Opcionais: sem a migration a tela segue igual.
+  arquivado_em?: string | null;
+  arquivado_por?: string | null;
+  arquivado_motivo_id?: string | null;
+  arquivado_obs?: string | null;
 };
 
 /** extraData.leadType do Grupo OLX (doc oficial) em português. */
@@ -194,7 +199,10 @@ export type LeadEvento = {
     // CRM (migration 20261029100000)
     | "proximo_contato"
     | "convertido"
-    | "funil";
+    | "funil"
+    // Arquivar (migration 20270121120000, t_8be64394). "para" = nome do motivo; "nota" = observação.
+    | "arquivado"
+    | "desarquivado";
   de: string | null;
   para: string | null;
   nota: string | null;
@@ -343,6 +351,10 @@ export function textoEvento(e: LeadEvento, nome: (id: string | null) => string):
       );
     case "aceite":
       return `Lead aceito por ${nome(e.para)}`;
+    case "arquivado":
+      return `Arquivado (motivo: ${e.para ?? "—"})`;
+    case "desarquivado":
+      return "Desarquivado: voltou para a lista";
     case "devolvido_banco":
       return "Devolvido ao banco “Leads da imobiliária”";
     case "redistribuido":
@@ -557,5 +569,12 @@ export function mensagemErroLead(msg: string): string {
   if (m.includes("pode ser descartado aqui"))
     return "Só lead que respondeu com interesse pode ser descartado aqui.";
   if (m.includes("observacao muito longa")) return "A observação passa de 1000 caracteres.";
+  // t_8be64394: Arquivar / desarquivar.
+  if (m.includes("motivo do arquivamento")) return "Escolha o motivo do arquivamento.";
+  if (m.includes("responsavel ou o gestor arquiva"))
+    return "Só o responsável pelo lead ou o gestor pode arquivar.";
+  if (m.includes("lead ganho nao pode ser arquivado")) return "Lead ganho não pode ser arquivado.";
+  if (m.includes("lead no banco nao pode ser arquivado"))
+    return "Lead no banco da imobiliária não pode ser arquivado.";
   return "Não foi possível concluir. Tente de novo.";
 }

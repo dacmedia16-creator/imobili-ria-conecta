@@ -27,6 +27,11 @@ vi.mock("@/integrations/supabase/client", () => {
         filtros.push([col, v]);
         return q;
       },
+      // t_8be64394: a lista do CRM também filtra arquivado_em IS NULL (nenhum lead deste dublê é arquivado).
+      is: (col: string, v: unknown) => {
+        filtros.push([`${col} is`, v]);
+        return q;
+      },
       limit: async () => ({
         data: LEADS.filter((l) => eqs.every(([c, v]) => (l as Record<string, unknown>)[c] === v)),
         error: null,

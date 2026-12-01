@@ -20,12 +20,15 @@ import {
   type Pessoa,
 } from "@/lib/leads";
 import type { ConversaIa, IaConfig, MensagemIa } from "@/lib/leads-ia";
+import { semColunaArquivo } from "@/lib/leads-arquivo";
 
 // Tabelas/RPCs da migração 20261025120000_leads_piloto (ainda fora de types.ts).
 const db = supabase as unknown as SupabaseClient;
 
 const LEAD_COLS =
-  "id,nome,origem,mensagem,etapa,etapa_em,responsavel_id,atribuido_em,capture_id,captador_id,motivo_perda_id,motivo_perda_obs,created_at,updated_at,aceito_em,ultima_interacao_em,no_banco_desde,simulado,anuncio_codigo,anuncio_portal_id,portal_tipo,portal_temperatura,portal_transacao,sem_prazo,imovel_interesse";
+  "id,nome,origem,mensagem,etapa,etapa_em,responsavel_id,atribuido_em,capture_id,captador_id,motivo_perda_id,motivo_perda_obs,created_at,updated_at,aceito_em,ultima_interacao_em,no_banco_desde,simulado,anuncio_codigo,anuncio_portal_id,portal_tipo,portal_temperatura,portal_transacao,sem_prazo,imovel_interesse,arquivado_em,arquivado_por,arquivado_motivo_id,arquivado_obs";
+// t_8be64394: as mesmas sem as colunas do "Arquivar" (banco ainda sem a migration 20270121120000).
+const LEAD_COLS_BASE = LEAD_COLS.replace(/,arquivado_\w+/g, "");
 
 function falha(error: { message?: string } | null): never {
   throw new Error(mensagemErroLead(error?.message ?? ""));
@@ -44,13 +47,29 @@ export async function guardLeadsRoute() {
   if (!data.session || !(await leadsEnabled())) throw redirect({ to: "/dashboard" });
 }
 
-/** Leads visíveis para quem está logado (a RLS decide: próprio, equipe ou imobiliária). */
-export async function listarLeads(opts: { responsavel?: string } = {}): Promise<Lead[]> {
-  let q = db.from("leads").select(LEAD_COLS).order("created_at", { ascending: false }).limit(500);
-  if (opts.responsavel) q = q.eq("responsavel_id", opts.responsavel);
-  const { data, error } = await q;
+/**
+ * Leads visíveis para quem está logado (a RLS decide: próprio, equipe ou imobiliária).
+ * t_8be64394: `arquivados` false (padrão) = lista de trabalho (sem arquivados, filtrado no banco para não ocupar as
+ * 500 vagas); true = só os arquivados. Banco ainda sem a migration do arquivar: lista igual à de antes e nenhum
+ * arquivado (a tela não quebra se o site sair antes do banco).
+ */
+export async function listarLeads(
+  opts: { responsavel?: string; arquivados?: boolean } = {},
+): Promise<Lead[]> {
+  const consulta = (cols: string, comArquivo: boolean) => {
+    let q = db.from("leads").select(cols).order("created_at", { ascending: false }).limit(500);
+    if (opts.responsavel) q = q.eq("responsavel_id", opts.responsavel);
+    if (comArquivo)
+      q = opts.arquivados ? q.not("arquivado_em", "is", null) : q.is("arquivado_em", null);
+    return q;
+  };
+  let { data, error } = await consulta(LEAD_COLS, true);
+  if (error && semColunaArquivo(error)) {
+    if (opts.arquivados) return [];
+    ({ data, error } = await consulta(LEAD_COLS_BASE, false));
+  }
   if (error) falha(error);
-  const leads = (data ?? []) as LeadSemContato[];
+  const leads = (data ?? []) as unknown as LeadSemContato[];
   return juntarContatos(leads, await lerContatos(leads.map((l) => l.id)));
 }
 
@@ -124,6 +143,22 @@ export async function atribuirLead(leadId: string, responsavelId: string) {
     _lead: leadId,
     _responsavel_id: responsavelId,
   });
+  if (error) falha(error);
+}
+
+/** t_8be64394: arquivar (motivo da lista de perda, obrigatório). Responsável com aceite ou gestor/admin. */
+export async function arquivarLead(leadId: string, motivoId: string, obs: string) {
+  const { error } = await db.rpc("lead_arquivar", {
+    _lead: leadId,
+    _motivo_id: motivoId,
+    _obs: obs.trim() || null,
+  });
+  if (error) falha(error);
+}
+
+/** t_8be64394: desarquivar (só gestor/admin). */
+export async function desarquivarLead(leadId: string) {
+  const { error } = await db.rpc("lead_desarquivar", { _lead: leadId });
   if (error) falha(error);
 }
 
