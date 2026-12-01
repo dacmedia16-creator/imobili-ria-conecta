@@ -62,6 +62,14 @@ import { carregarOpcoes, lerConfig, listarLeads, listarMotivos } from "@/lib/lea
 import { ETIQUETA_REATIVACAO, foraDoReativo } from "@/lib/leads-reativo";
 import { idsNoReativo, idsReativacao } from "@/lib/leads-reativo-db";
 import { clicavelPorTeclado } from "@/lib/clicavel";
+import {
+  chaveTransacao,
+  filtrarPorTransacao,
+  FILTROS_TRANSACAO,
+  lerFiltroTransacao,
+  TRANSACAO_PADRAO,
+  type FiltroTransacao,
+} from "@/lib/leads-transacao";
 
 const SELECT =
   "h-9 w-full rounded-md border border-input bg-background px-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
@@ -152,11 +160,37 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
   );
   const [totalBanco, setTotalBanco] = useState<number | null>(null);
   const [pagina, setPagina] = useState(1);
-  useEffect(() => setPagina(1), [filtro]);
+  const painel = modo === "painel";
+  // t_23cb4475: filtro Todos | Venda | Locação só no Painel; última escolha guardada por usuário
+  // neste navegador. Sem escolha salva = "Todos" (igual a antes). "Meus leads" não usa o filtro.
+  const [transacao, setTransacao] = useState<FiltroTransacao>(TRANSACAO_PADRAO);
+  useEffect(() => {
+    if (!painel || !user) return;
+    try {
+      setTransacao(lerFiltroTransacao(window.localStorage.getItem(chaveTransacao(user.id))));
+    } catch {
+      /* navegador sem localStorage: fica em Todos */
+    }
+  }, [painel, user]);
+  const escolherTransacao = (t: FiltroTransacao) => {
+    setTransacao(t);
+    if (!user) return;
+    try {
+      window.localStorage.setItem(chaveTransacao(user.id), t);
+    } catch {
+      /* sem localStorage: vale só nesta visita */
+    }
+  };
+  // Base da tela: lista, etapas e cartões partem daqui.
+  const base = useMemo(
+    () => (leads ? (painel ? filtrarPorTransacao(leads, transacao) : leads) : null),
+    [leads, painel, transacao],
+  );
+  useEffect(() => setPagina(1), [filtro, transacao]);
   const agora = new Date();
   const visiveis = useMemo(
-    () => ordenarPorEspera(filtrarLeads(leads ?? [], filtro)),
-    [leads, filtro],
+    () => ordenarPorEspera(filtrarLeads(base ?? [], filtro)),
+    [base, filtro],
   );
   const pag = paginar(visiveis, pagina, POR_PAGINA_LEADS);
   const chips: { chave: string; texto: string; limpar: () => void }[] = [];
@@ -181,12 +215,11 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
       texto: `Busca: “${filtro.busca.trim()}”`,
       limpar: () => setFiltro((f) => ({ ...f, busca: "" })),
     });
-  const porEtapa = useMemo(() => contarPorEtapa(leads ?? []), [leads]);
-  const resumo = useMemo(() => resumoPainel(leads ?? []), [leads]);
+  const porEtapa = useMemo(() => contarPorEtapa(base ?? []), [base]);
+  const resumo = useMemo(() => resumoPainel(base ?? []), [base]);
   const nomeDe = (id: string | null) =>
     id ? (pessoas.find((p) => p.id === id)?.nome ?? "Pessoa") : "Sem responsável";
   const aberto = leads?.find((l) => l.id === abertoId) ?? null;
-  const painel = modo === "painel";
   const pendentesAceite = (leads ?? []).filter((l) => aguardandoMeuAceite(l, user?.id)).length;
 
   return (
@@ -227,7 +260,29 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
         </p>
       )}
 
-      {painel && leads && (
+      {painel && (
+        <div
+          className="flex flex-wrap items-center gap-2"
+          role="group"
+          aria-label="Tipo de negócio"
+        >
+          <span className="text-sm text-muted-foreground">Negócio:</span>
+          {FILTROS_TRANSACAO.map((t) => (
+            <Button
+              key={t.valor}
+              size="sm"
+              variant={transacao === t.valor ? "default" : "outline"}
+              aria-pressed={transacao === t.valor}
+              data-testid={`transacao-${t.valor}`}
+              onClick={() => escolherTransacao(t.valor)}
+            >
+              {t.rotulo}
+            </Button>
+          ))}
+        </div>
+      )}
+
+      {painel && base && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
           <KpiTile icon={Users} label="Total" value={String(resumo.total)} />
           <KpiTile icon={Hourglass} tom="amber" label="Em aberto" value={String(resumo.abertos)} />
@@ -250,7 +305,7 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
       <Tabs value={aba} onValueChange={(v) => setAba(v as "equipe" | "banco")}>
         <TabsList className="flex h-auto w-full flex-wrap justify-start sm:w-auto">
           <TabsTrigger value="equipe" data-testid="aba-equipe">
-            {painel ? "Leads da equipe" : "Meus leads"} ({leads?.length ?? 0})
+            {painel ? "Leads da equipe" : "Meus leads"} ({base?.length ?? 0})
           </TabsTrigger>
           {temBanco && (
             <TabsTrigger value="banco" data-testid="aba-banco">
@@ -267,7 +322,7 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
               aria-pressed={filtro.etapa === ""}
               onClick={() => setFiltro((f) => ({ ...f, etapa: "" }))}
             >
-              Todas ({leads?.length ?? 0})
+              Todas ({base?.length ?? 0})
             </Button>
             {ETAPAS.map((e) => (
               <Button
@@ -336,15 +391,17 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
               Não foi possível carregar os leads. A lista e os contadores não foram exibidos para
               não mostrar números errados.
             </ErrorState>
-          ) : leads === null ? (
+          ) : base === null ? (
             <ListSkeleton />
           ) : visiveis.length === 0 ? (
             <EmptyState icon={SearchX}>
-              {leads.length === 0
-                ? painel
-                  ? "Nenhum lead ainda. Use “Novo lead” para cadastrar um lead de teste."
-                  : "Você ainda não tem leads."
-                : "Nenhum lead com esses filtros."}
+              {base.length === 0 && painel && transacao !== "todos"
+                ? "Nenhum lead deste tipo de negócio. Escolha “Todos” para ver os demais."
+                : base.length === 0
+                  ? painel
+                    ? "Nenhum lead ainda. Use “Novo lead” para cadastrar um lead de teste."
+                    : "Você ainda não tem leads."
+                  : "Nenhum lead com esses filtros."}
             </EmptyState>
           ) : (
             <>
