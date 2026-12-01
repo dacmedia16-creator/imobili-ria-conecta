@@ -24,7 +24,9 @@ export type AquecerConfig = {
   limite_dia: number;
   rampa_inicio: number;
   rampa_passo: number;
-  lembrete_dias: number;
+  lembrete_dias: number; // t_763ba6d7: não é mais usado pelo envio (fica para a tela antiga)
+  lembrete_horas: number; // t_763ba6d7: o lembrete sai N horas depois da 1ª mensagem (dentro da janela)
+  frio_dias: number; // t_763ba6d7: dias depois do lembrete até o lead ficar frio
   pausado_em: string | null;
   pausa_motivo: string | null;
   limite_hoje: number;
@@ -56,7 +58,7 @@ export type AquecerPainel = {
 
 export type AquecerSalvar = Pick<
   AquecerConfig,
-  "ativo" | "dias" | "limite_dia" | "rampa_inicio" | "rampa_passo" | "lembrete_dias"
+  "ativo" | "dias" | "limite_dia" | "rampa_inicio" | "rampa_passo" | "lembrete_horas" | "frio_dias"
 >;
 
 function falha(error: { message?: string } | null): never {
@@ -71,7 +73,8 @@ export function validarAquecer(c: AquecerSalvar): string | null {
   if (!ent(c.rampa_inicio, 1, 50) || c.rampa_inicio > c.limite_dia)
     return "Início da rampa: de 1 até o limite por dia.";
   if (!ent(c.rampa_passo, 0, 20)) return "Aumento por dia: de 0 a 20.";
-  if (!ent(c.lembrete_dias, 1, 14)) return "Lembrete: de 1 a 14 dias.";
+  if (!ent(c.lembrete_horas, 1, 72)) return "Lembrete: de 1 a 72 horas.";
+  if (!ent(c.frio_dias, 1, 14)) return "Frio após o lembrete: de 1 a 14 dias.";
   return null;
 }
 
@@ -100,7 +103,8 @@ export async function salvarAquecer(c: AquecerSalvar) {
     _limite_dia: c.limite_dia,
     _rampa_inicio: c.rampa_inicio,
     _rampa_passo: c.rampa_passo,
-    _lembrete_dias: c.lembrete_dias,
+    _lembrete_horas: c.lembrete_horas,
+    _frio_dias: c.frio_dias,
   });
   if (error) falha(error);
 }

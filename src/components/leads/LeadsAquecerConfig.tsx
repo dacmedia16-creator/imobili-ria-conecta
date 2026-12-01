@@ -229,16 +229,30 @@ export function LeadsAquecerConfig({ open, admin }: { open: boolean; admin: bool
         </div>
         <div className="grid gap-1">
           <Label htmlFor="cfg-aq-lembrete" className="text-xs">
-            Lembrete após (dias)
+            Lembrete após (horas)
           </Label>
           <Input
             id="cfg-aq-lembrete"
             type="number"
             min={1}
+            max={72}
+            disabled={!admin}
+            value={Number.isFinite(c.lembrete_horas) ? c.lembrete_horas : ""}
+            onChange={campo("lembrete_horas")}
+          />
+        </div>
+        <div className="grid gap-1">
+          <Label htmlFor="cfg-aq-frio" className="text-xs">
+            Frio após o lembrete (dias)
+          </Label>
+          <Input
+            id="cfg-aq-frio"
+            type="number"
+            min={1}
             max={14}
             disabled={!admin}
-            value={Number.isFinite(c.lembrete_dias) ? c.lembrete_dias : ""}
-            onChange={campo("lembrete_dias")}
+            value={Number.isFinite(c.frio_dias) ? c.frio_dias : ""}
+            onChange={campo("frio_dias")}
           />
         </div>
         <div className="grid gap-1">
@@ -279,7 +293,8 @@ export function LeadsAquecerConfig({ open, admin }: { open: boolean; admin: bool
       <p className="text-[11px] text-muted-foreground">
         Intervalo variado de 5 a 15 min entre envios, só seg. a sáb. das 9h às 19h (domingo segue a
         opção de domingo da IA). Freio automático: erro no canal do chip ou muitas falhas/pedidos de
-        SAIR pausam sozinhos e avisam o administrador. Elegíveis agora:{" "}
+        SAIR pausam sozinhos e avisam o administrador. O lembrete que vence fora desse horário sai
+        na abertura seguinte (9h). Elegíveis agora:{" "}
         {c.elegiveis >= 500 ? "500 ou mais" : n(c.elegiveis)}.
         {chips.length === 0 && <> Chip: {c.chip ?? "não configurado (modo teste)"}.</>}
       </p>
@@ -292,7 +307,11 @@ export function LeadsAquecerConfig({ open, admin }: { open: boolean; admin: bool
           </span>
           <ul className="space-y-1">
             {chips.map((k) => (
-              <li key={k.id} className="space-y-1 rounded-md border p-2 text-xs" data-testid="aq-chip">
+              <li
+                key={k.id}
+                className="space-y-1 rounded-md border p-2 text-xs"
+                data-testid="aq-chip"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-medium">{k.chip}</span>
                   <span
