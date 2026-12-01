@@ -31,6 +31,16 @@ export async function distribuirReativo(leadId: string, corretorId: string) {
   if (error) falha(error);
 }
 
+/** t_bc62f5dc: descartar (etapa "perdido" com motivo da lista de perda). Só o dono; lead segue no Reativo. */
+export async function descartarReativo(leadId: string, motivoId: string, obs: string) {
+  const { error } = await db.rpc("lead_reativo_descartar", {
+    _lead: leadId,
+    _motivo_perda_id: motivoId,
+    _obs: obs.trim() || null,
+  });
+  if (error) falha(error);
+}
+
 /** t_a740a3a1: todos os leads ainda no Reativo (3 grupos da página "Reativação"). Só o dono. */
 export async function listarPaginaReativacao(): Promise<ItemReativacao[]> {
   const { data, error } = await db.rpc("lead_reativo_pagina");

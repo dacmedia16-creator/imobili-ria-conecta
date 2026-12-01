@@ -10,6 +10,7 @@ import {
   Send,
   ShoppingBag,
   ThumbsUp,
+  XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -31,8 +32,8 @@ import {
   Pill,
 } from "@/components/visual/base";
 import { errorMessage } from "@/lib/errors";
-import type { Pessoa } from "@/lib/leads";
-import { carregarOpcoes, lerIaConfig } from "@/lib/leads-db";
+import type { MotivoPerda, Pessoa } from "@/lib/leads";
+import { carregarOpcoes, lerIaConfig, listarMotivos } from "@/lib/leads-db";
 import { BotaoVerConversa, ReativacaoConversa } from "@/components/leads/ReativacaoConversa";
 import {
   agruparReativacao,
@@ -43,6 +44,7 @@ import {
   type PlacarReativo,
 } from "@/lib/leads-reativo";
 import {
+  descartarReativo,
   distribuirReativo,
   listarPaginaReativacao,
   placarReativo,
@@ -84,6 +86,11 @@ export function ReativacaoPagina() {
   const [verAguardando, setVerAguardando] = useState(PASSO_LISTA);
   const [conversa, setConversa] = useState<ItemReativacao | null>(null);
   const [assistente, setAssistente] = useState("Victoria");
+  // t_bc62f5dc: descartar (etapa "perdido" com motivo da lista de perda da imobiliária).
+  const [motivos, setMotivos] = useState<MotivoPerda[]>([]);
+  const [descartar, setDescartar] = useState<ItemReativacao | null>(null);
+  const [motivoId, setMotivoId] = useState("");
+  const [obs, setObs] = useState("");
 
   const carregar = useCallback(async () => {
     try {
@@ -103,6 +110,9 @@ export function ReativacaoPagina() {
     void carregar();
     carregarOpcoes()
       .then((o) => setPessoas(o.responsaveis))
+      .catch(() => undefined);
+    listarMotivos()
+      .then(setMotivos)
       .catch(() => undefined);
     lerIaConfig()
       .then((c) => {
@@ -134,6 +144,29 @@ export function ReativacaoPagina() {
       await carregar();
     } catch (e) {
       toast.error(errorMessage(e, "Não foi possível distribuir o lead."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const abrirDescarte = (lead: ItemReativacao) => {
+    setDescartar(lead);
+    setMotivoId("");
+    setObs("");
+  };
+
+  const confirmarDescarte = async () => {
+    if (!descartar || !motivoId) return;
+    setBusy(true);
+    try {
+      await descartarReativo(descartar.id, motivoId, obs);
+      toast.success(
+        `${descartar.nome} foi descartado e saiu de “Responderam com interesse”. Se o cliente escrever de novo, ele volta para cá e você recebe um aviso.`,
+      );
+      setDescartar(null);
+      await carregar();
+    } catch (e) {
+      toast.error(errorMessage(e, "Não foi possível descartar o lead."));
     } finally {
       setBusy(false);
     }
@@ -230,6 +263,17 @@ export function ReativacaoPagina() {
                       >
                         <Send className="mr-1 h-4 w-4" /> Distribuir para corretor
                       </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="flex-1 text-red-700 hover:text-red-800 sm:flex-none dark:text-red-400"
+                        disabled={busy}
+                        onClick={() => abrirDescarte(l)}
+                        aria-label={`Descartar ${l.nome}`}
+                        data-testid="reativacao-descartar"
+                      >
+                        <XCircle className="mr-1 h-4 w-4" /> Descartar
+                      </Button>
                     </div>
                   </li>
                 ))}
@@ -299,6 +343,76 @@ export function ReativacaoPagina() {
         assistente={assistente}
         onClose={() => setConversa(null)}
       />
+
+      <AlertDialog
+        open={descartar !== null}
+        onOpenChange={(o) => !o && !busy && setDescartar(null)}
+      >
+        <AlertDialogContent data-testid="reativacao-descartar-confirmar">
+          {descartar && (
+            <>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Descartar {descartar.nome}?</AlertDialogTitle>
+                <AlertDialogDescription asChild>
+                  <div className="space-y-3 text-sm text-muted-foreground">
+                    <p>
+                      O lead vai para a etapa <b>“Perdido”</b> e sai de “Responderam com interesse”.
+                      A assistente para de responder. Se o cliente escrever de novo, ele volta para
+                      esta lista e você recebe um aviso.
+                    </p>
+                    <label className="block space-y-1">
+                      <span className="text-xs font-medium text-foreground">Motivo da perda</span>
+                      <select
+                        className="h-10 w-full rounded-md border border-input bg-background px-2 text-base text-foreground focus:outline-none focus:ring-2 focus:ring-ring sm:text-sm"
+                        value={motivoId}
+                        onChange={(e) => setMotivoId(e.target.value)}
+                        aria-label="Motivo da perda"
+                      >
+                        <option value="">Escolha o motivo</option>
+                        {motivos.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.nome}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {motivos.length === 0 && (
+                      <p className="text-xs text-red-700 dark:text-red-400">
+                        Nenhum motivo de perda cadastrado nesta imobiliária.
+                      </p>
+                    )}
+                    <label className="block space-y-1">
+                      <span className="text-xs font-medium text-foreground">
+                        Observação (opcional)
+                      </span>
+                      <textarea
+                        className="min-h-16 w-full rounded-md border border-input bg-background px-2 py-1.5 text-base text-foreground focus:outline-none focus:ring-2 focus:ring-ring sm:text-sm"
+                        maxLength={1000}
+                        value={obs}
+                        onChange={(e) => setObs(e.target.value)}
+                        aria-label="Observação"
+                      />
+                    </label>
+                  </div>
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={busy}>Cancelar</AlertDialogCancel>
+                <AlertDialogAction
+                  className="bg-red-700 text-white hover:bg-red-800"
+                  disabled={busy || !motivoId}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    void confirmarDescarte();
+                  }}
+                >
+                  Descartar
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </>
+          )}
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog
         open={confirmar !== null}

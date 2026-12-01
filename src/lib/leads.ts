@@ -549,5 +549,13 @@ export function mensagemErroLead(msg: string): string {
   if (m.includes("configuracao da ia invalida")) return "Confira o nome e o texto da IA.";
   if (m.includes("conversa nao encontrada")) return "Este lead não tem conversa da IA.";
   if (m.includes("mensagem vazia")) return "Escreva a mensagem (até 1000 caracteres).";
+  // t_bc62f5dc: Reativação (distribuir/descartar).
+  if (m.includes("apenas o responsavel pela reativacao"))
+    return "Só o responsável pela reativação pode fazer isso.";
+  if (m.includes("nao esta no reativo"))
+    return "Este lead já saiu da Reativação. Atualize a página.";
+  if (m.includes("pode ser descartado aqui"))
+    return "Só lead que respondeu com interesse pode ser descartado aqui.";
+  if (m.includes("observacao muito longa")) return "A observação passa de 1000 caracteres.";
   return "Não foi possível concluir. Tente de novo.";
 }
