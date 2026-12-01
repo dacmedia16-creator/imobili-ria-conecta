@@ -48,12 +48,11 @@ describe("qualificação para minuta", () => {
         conjuge_nome: "Maria", conjuge_cpf: "333",
       }),
     });
-    expect(text.indexOf("Fulano")).toBeLessThan(text.indexOf("Maria"));
-    expect(text.indexOf("Maria")).toBeLessThan(text.indexOf("Beltrano"));
-    expect(text.indexOf("Beltrano")).toBeLessThan(text.indexOf("Ciclano"));
-    expect(text).toContain("casado sob o regime de comunhão parcial");
-    expect(text).not.toMatch(/RG nº\s*[,\.]/);
-    expect(text).not.toMatch(/CPF sob nº\s*[,\.]/);
+    expect(text.indexOf("FULANO")).toBeLessThan(text.indexOf("MARIA"));
+    expect(text.indexOf("MARIA")).toBeLessThan(text.indexOf("BELTRANO"));
+    expect(text.indexOf("BELTRANO")).toBeLessThan(text.indexOf("CICLANO"));
+    expect(text).toContain("casado em regime de comunhão parcial de bens, com MARIA");
+    expect(text).not.toMatch(/n\.º\s*[,\.]/);
   });
   it("não inventa RG/CPF e qualifica pessoa jurídica", () => {
     const text = qualificacaoCompleta({ vendedor_1: parte("vendedor_1", {
