@@ -1,5 +1,15 @@
 import type { CommissionExtraRow, SaleRow } from "./database.types";
 import { COMISSAO_PAPEIS } from "./status";
+import { comissoesManuaisDescontadas } from "./occurrence-commissions";
+
+type OccurrenceCommissionInput = {
+  papel: string;
+  nome?: string | null;
+  valor?: number | null;
+  managed_by_sale?: boolean | null;
+  sale_commission_extra_id?: string | null;
+  sem_cadastro_confirmado?: boolean | null;
+};
 
 export type CommissionLine = { label: string; value: number; percent: number };
 type Distribution = {
@@ -21,6 +31,9 @@ export function commissionOverview(
   sale: SaleRow,
   distribution: Distribution | null,
   extras: CommissionExtraRow[],
+  // Linhas da Ocorrência (occurrence_commissions). As manuais já saem do saldo da imobiliária em
+  // calcular_distribuicao_venda(); sem listá-las aqui a tela acusava "diferença" falsa (t_aa20c873).
+  occurrenceCommissions: OccurrenceCommissionInput[] = [],
 ): { lines: CommissionLine[]; total: number; difference: number } {
   const total = Number(distribution?.comissao_bruta ?? sale.valor_total_comissao ?? 0);
   const lines: CommissionLine[] = [];
@@ -39,6 +52,12 @@ export function commissionOverview(
   add(`Líder do captador${sale.lider_captador_nome ? ` — ${sale.lider_captador_nome}` : ""}`, sale.valor_comissao_lider_captador);
   add(`Líder do vendedor${sale.lider_vendedor_nome ? ` — ${sale.lider_vendedor_nome}` : ""}`, sale.valor_comissao_lider_vendedor);
   extras.forEach((e) => add(`${COMISSAO_PAPEIS.find((p) => p.key === e.papel)?.label ?? e.papel}${e.nome ? ` — ${e.nome}` : ""}${e.creci ? ` (CRECI ${e.creci_tipo ?? ""} ${e.creci})` : ""}`, e.valor));
+  // Só quando a distribuição veio do banco: no fallback (sale.valor_comissao_imobiliaria) o saldo
+  // da imobiliária não desconta as manuais e listá-las criaria diferença negativa falsa.
+  comissoesManuaisDescontadas(distribution ? occurrenceCommissions : []).forEach((c) => {
+    const papel = COMISSAO_PAPEIS.find((p) => p.key === c.papel)?.label ?? c.papel;
+    add(`${papel}${c.nome ? ` — ${c.nome}` : ""} (lançado na Ocorrência)`, c.valor);
+  });
   add(`Parceria externa${sale.parceria_nome ? ` — ${sale.parceria_nome}` : ""}`, distribution?.parceria_externa ?? sale.parceria_valor);
   add("Imobiliária (saldo líquido)", distribution?.saldo_liquido_imobiliaria ?? sale.valor_comissao_imobiliaria);
   const sum = lines.reduce((value, line) => value + line.value, 0);

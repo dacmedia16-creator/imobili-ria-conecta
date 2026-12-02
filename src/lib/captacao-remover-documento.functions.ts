@@ -14,12 +14,14 @@ const KINDS = [
   "matricula",
   "gerado",
   "assinado",
+  "outros",
 ] as const;
 
+// Vaga dos "outros" (t_33900b4d): -1..-10. O banco confere tipo × vaga de novo.
 const RemoverInput = z.object({
   captureId: z.string().uuid(),
   kind: z.enum(KINDS),
-  owner: z.number().int().min(0).max(60),
+  owner: z.number().int().min(-10).max(60),
 });
 const LimparInput = z.object({
   captureId: z.string().uuid(),
