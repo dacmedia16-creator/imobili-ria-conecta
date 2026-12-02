@@ -10,6 +10,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { TestemunhasCaptadorCorretor } from "@/components/exclusividades/TestemunhasCaptadorCorretor";
 import { errorMessage } from "@/lib/errors";
 import {
   avisoSemGestor,
@@ -25,7 +26,23 @@ import {
  * Mostra quem é, o que falta no cadastro e, para quem gere a captação, permite escolher outro gestor
  * ou team leader da MESMA imobiliária (o banco confere de novo). Sem e-mail nem CPF na tela.
  */
-export function TestemunhasAutomaticas({
+export function TestemunhasAutomaticas(props: {
+  db: SupabaseClient;
+  captureId: string;
+  testemunhas: TestemunhasCaptacao;
+  /** CPFs dos proprietários (para a testemunha avulsa do captador com CRECI). */
+  donos?: string[];
+  /** Captação ainda antes da assinatura (rascunho, devolvida ou enviada) e sem envelope ativo. */
+  podeTrocar: boolean;
+  onChange: (t: TestemunhasCaptacao | null) => void;
+}) {
+  // t_9e449a79: captador com CRECI assina como Corretor; testemunhas = gestor + usuário/avulsa.
+  if (props.testemunhas.modo === "captador_corretor")
+    return <TestemunhasCaptadorCorretor {...props} donos={props.donos ?? []} />;
+  return <TestemunhasPadrao {...props} />;
+}
+
+function TestemunhasPadrao({
   db,
   captureId,
   testemunhas,
@@ -35,7 +52,6 @@ export function TestemunhasAutomaticas({
   db: SupabaseClient;
   captureId: string;
   testemunhas: TestemunhasCaptacao;
-  /** Captação ainda antes da assinatura (rascunho, devolvida ou enviada) e sem envelope ativo. */
   podeTrocar: boolean;
   onChange: (t: TestemunhasCaptacao | null) => void;
 }) {
