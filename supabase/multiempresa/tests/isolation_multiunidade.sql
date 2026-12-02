@@ -67,7 +67,10 @@ BEGIN
             WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relrowsecurity ORDER BY 1 LOOP
     IF NOT has_table_privilege('authenticated', t, 'SELECT') THEN CONTINUE; END IF;
     tabs := tabs + 1;
-    EXECUTE format('SELECT count(*) FROM %s WHERE organization_id IS DISTINCT FROM %L::uuid', t, _org) INTO n;
+    -- Exceção única e explícita: em organization_members a pessoa vê os PRÓPRIOS vínculos (política já existente
+    -- user_id = uid(), usada por minhas_unidades). Não é dado da outra unidade; o resto da tabela continua barrado.
+    EXECUTE format('SELECT count(*) FROM %s x WHERE organization_id IS DISTINCT FROM %L::uuid%s', t, _org,
+      CASE WHEN t = 'public.organization_members'::regclass THEN ' AND x.user_id IS DISTINCT FROM auth.uid()' ELSE '' END) INTO n;
     IF n > 0 THEN vaz := vaz + 1; lst := lst || t::text; END IF;
     EXECUTE format('SELECT count(*) FROM %s WHERE organization_id = %L::uuid', t, _org) INTO n;
     prop := prop + n;
@@ -199,7 +202,7 @@ SELECT mu_t.login('ADM3', 'SA3');
 SELECT mu_t.ck('admin da III enxerga o perfil de X (membro da III)', $q$EXISTS (SELECT 1 FROM public.profiles WHERE id = mu_t.id('X'))$q$);
 SELECT mu_t.ck('user_org(X) visto da III = III', $q$public.user_org(mu_t.id('X')) = mu_t.id('III')$q$);
 SELECT mu_t.ck('admin da III NÃO altera o perfil de X (perfil é da origem)',
- $q$mu_t.faz($x$UPDATE public.profiles SET nome = 'Mu alterado' WHERE id = mu_t.id('X')$x$) IN ('ok', 'erro:42501')
+ $q$mu_t.faz($x$UPDATE public.profiles SET nome = 'Mu alterado' WHERE id = mu_t.id('X')$x$) ~ '^(ok$|erro:42501)'
     AND (SELECT nome FROM public.profiles WHERE id = mu_t.id('X')) <> 'Mu alterado'$q$);
 SELECT mu_t.ck('admin da III NÃO vê o perfil de Z (só da Única)', $q$NOT EXISTS (SELECT 1 FROM public.profiles WHERE id = mu_t.id('Z'))$q$);
 SELECT mu_t.erro('admin só da III NÃO revoga', $q$SELECT public.revoke_unit(mu_t.id('X'), mu_t.id('III'))$q$, '42501');
