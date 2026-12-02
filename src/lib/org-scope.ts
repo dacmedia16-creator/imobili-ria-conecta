@@ -13,23 +13,61 @@ export type OrgAdminClient = SupabaseClient;
 
 export class OrgScopeError extends Error {}
 
-/** Agência ativa do usuário (vínculo ativo + organização com status "ativa"). Falha fechada. */
-export async function resolveActiveOrg(admin: OrgAdminClient, userId: string): Promise<string> {
-  const { data: member, error } = await admin
+export const NO_ACTIVE_ORG = "Usuário sem agência ativa.";
+export const ACTIVE_UNIT_CHECK_FAILED =
+  "Não foi possível confirmar a unidade ativa do seu acesso. Entre novamente ou troque de unidade.";
+
+/**
+ * Agência ativa do usuário (vínculo ativo + organização com status "ativa"). Falha fechada.
+ *
+ * Multiunidade (Fase 2, t_3279eaa2/t_40749e8f): quem tem 1 unidade continua exatamente igual. Quem tem
+ * 2+ unidades usa SEMPRE a unidade ativa DA SESSÃO, lida no banco com o JWT de quem chama
+ * (`current_org_id` → mt_ctx_org: escolhida nesta sessão → última usada → origem) e conferida contra os
+ * vínculos ativos. Nunca "o primeiro vínculo": sem o cliente de quem chama, ou se a unidade não bater,
+ * lança erro.
+ */
+export async function resolveActiveOrg(
+  admin: OrgAdminClient,
+  userId: string,
+  caller?: CallerRpcClient,
+): Promise<string> {
+  const { data: members, error } = await admin
     .from("organization_members")
     .select("organization_id")
     .eq("user_id", userId)
-    .eq("ativo", true)
-    .maybeSingle();
-  if (error || !member?.organization_id) throw new OrgScopeError("Usuário sem agência ativa.");
-  const { data: org, error: orgError } = await admin
+    .eq("ativo", true);
+  const memberOrgs = Array.from(
+    new Set(
+      ((members ?? []) as { organization_id: string | null }[])
+        .map((m) => m.organization_id)
+        .filter((o): o is string => Boolean(o)),
+    ),
+  );
+  if (error || memberOrgs.length === 0) throw new OrgScopeError(NO_ACTIVE_ORG);
+  const { data: orgs, error: orgError } = await admin
     .from("organizations")
     .select("id")
-    .eq("id", member.organization_id)
-    .eq("status", "ativa")
-    .maybeSingle();
-  if (orgError || !org) throw new OrgScopeError("Usuário sem agência ativa.");
-  return member.organization_id as string;
+    .in("id", memberOrgs)
+    .eq("status", "ativa");
+  if (orgError) throw new OrgScopeError(NO_ACTIVE_ORG);
+  const ativas = ((orgs ?? []) as { id: string }[]).map((o) => o.id);
+  if (ativas.length === 0) throw new OrgScopeError(NO_ACTIVE_ORG);
+  if (ativas.length === 1) return ativas[0];
+  // 2+ unidades: a unidade ativa vem da sessão de quem chama (banco), nunca de "qualquer vínculo".
+  if (!caller) throw new OrgScopeError(ACTIVE_UNIT_CHECK_FAILED);
+  const sessao = await sessionOrg(caller);
+  if (!sessao || !ativas.includes(sessao)) throw new OrgScopeError(ACTIVE_UNIT_CHECK_FAILED);
+  return sessao;
+}
+
+/** Unidade ativa da sessão de quem chama (RPC current_org_id com o JWT dele). Erro = lança. */
+async function sessionOrg(caller: CallerRpcClient): Promise<string | null> {
+  const { data, error } = await ((caller as { rpc: RpcFn }).rpc as RpcFn).call(
+    caller,
+    "current_org_id",
+  );
+  if (error) throw new OrgScopeError(ACTIVE_UNIT_CHECK_FAILED);
+  return typeof data === "string" && data ? data : null;
 }
 
 /** Cliente com o JWT de quem chama (só para RPCs que dependem de auth.uid()/session_id). */
@@ -76,7 +114,7 @@ export async function resolveCallerScope(
 ): Promise<CallerScope> {
   const ctxOrg = await currentContextOrg(user);
   if (ctxOrg) return { orgId: ctxOrg, inPlatformContext: true };
-  return { orgId: await resolveActiveOrg(admin, userId), inPlatformContext: false };
+  return { orgId: await resolveActiveOrg(admin, userId, user), inPlatformContext: false };
 }
 
 /** Gravações com service_role ficam fora da auditoria do contexto: bloqueia dentro dele. */
