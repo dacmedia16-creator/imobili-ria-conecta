@@ -125,9 +125,8 @@ const CARDS: ServiceCard[] = [
     id: "feedback",
     title: "Feedback MAX",
     lines: ["Faça e envie", "em 5 minutos"],
-    // Não existia antes do estilo B (#430) e não tem logo antigo: segue com o ícone de app (t_7fd0c4b5).
-    icon: "/hub/app/feedback.svg",
-    app: true,
+    // Logo novo no estilo dos antigos, aprovado por Denis em 02/12/2026 (t_f54cc2b8): círculo branco igual aos vizinhos.
+    icon: "/hub/feedback.png",
     color: "blue",
     href: "/feedback",
     pos: { left: "67%", top: "48.1%", width: "21.7%", height: "10.6%" },

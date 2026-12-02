@@ -14,6 +14,7 @@ import { normalizeForm } from "./exclusive-captures";
 import { creciReal } from "./exclusive-captures-ocr";
 import type { PayloadCorrecao } from "./captacao-correcao";
 import { storageOrganizationPath } from "./storage-org";
+import { descricaoOutroErro } from "./captacao-outros-documentos";
 
 // Tipos das novas tabelas/RPCs são gerados pelo Supabase somente após a migration.
 // Isolar o cast evita editar types.ts, que é gerado automaticamente pelo projeto.
@@ -283,6 +284,46 @@ export async function uploadCaptureDocument(
   check(registerError);
   return path;
 }
+/**
+ * "Outros documentos" (t_33900b4d): envia o arquivo e registra com a descrição. Nunca substitui:
+ * o banco põe na 1ª vaga livre (até 10) e confere quem pode (exclusive_register_outro).
+ */
+export async function uploadOutroDocumento(
+  id: string,
+  file: File,
+  descricao: string,
+  /** Chamado se o banco recusar o registro: o arquivo enviado ficou sem uso no bucket. */
+  onRecusado?: (path: string) => Promise<unknown>,
+) {
+  const erro = descricaoOutroErro(descricao);
+  if (erro) throw new Error(erro);
+  const extByMime: Record<string, string> = {
+    "application/pdf": "pdf",
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+  };
+  const ext = extByMime[file.type];
+  if (!ext || file.size > 16 * 1024 * 1024 || file.size === 0)
+    throw new Error("Envie PDF/JPG/PNG/WEBP de até 16 MB");
+  const path = await storageOrganizationPath(`${id}/${crypto.randomUUID()}.${ext}`);
+  const { error } = await bucket().upload(path, file, { upsert: false, contentType: file.type });
+  check(error);
+  // RPC nova (20270125120000) ainda fora dos tipos gerados: chamada sem tipagem.
+  const rpc = db.rpc as unknown as (
+    fn: string,
+    args: Record<string, unknown>,
+  ) => Promise<{ error: { message: string } | null }>;
+  const { error: registerError } = await rpc.call(db, "exclusive_register_outro", {
+    _id: id,
+    _path: path,
+    _file_name: file.name,
+    _descricao: descricao.trim(),
+  });
+  if (registerError && onRecusado) await onRecusado(path).catch(() => undefined);
+  check(registerError);
+  return path;
+}
 export async function signedDocument(doc: CaptureDocument): Promise<string> {
   const { data, error } = await bucket().createSignedUrl(doc.storage_path, 300);
   check(error);
@@ -319,7 +360,8 @@ export async function signedDocuments(
     docs.map(async (doc) => ({ file_name: doc.file_name, url: await signedDocument(doc) })),
   );
 }
-export async function downloadDocument(doc: CaptureDocument) {
+/** `nome`: nome do arquivo baixado (padrão: o nome original). Contrato usa o nome padrão. */
+export async function downloadDocument(doc: CaptureDocument, nome?: string) {
   const url = await signedDocument(doc);
   const response = await fetch(url);
   if (!response.ok) throw new Error("Falha ao baixar documento");
@@ -327,7 +369,7 @@ export async function downloadDocument(doc: CaptureDocument) {
   try {
     const a = document.createElement("a");
     a.href = objectUrl;
-    a.download = doc.file_name;
+    a.download = nome || doc.file_name;
     document.body.appendChild(a);
     a.click();
     a.remove();

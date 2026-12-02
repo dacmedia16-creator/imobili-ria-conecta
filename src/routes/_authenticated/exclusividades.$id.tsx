@@ -28,8 +28,18 @@ import {
   vendaDaCaptacao,
   corrigirCaptacaoAprovada,
   virarVenda,
+  uploadOutroDocumento,
   type VendaDaCaptacao,
 } from "@/lib/exclusive-captures-db";
+import {
+  OUTROS_DESCRICAO_MAX,
+  OUTROS_MAX,
+  descricaoOutroErro,
+  outrosDocumentos,
+  podeEnviarOutro,
+  podeRemoverOutro,
+} from "@/lib/captacao-outros-documentos";
+import { nomeDownloadCaptacao, nomePdfCompletoCaptacao } from "@/lib/contrato-nomes";
 import {
   applySignedContract,
   applySuggestedFields,
@@ -138,12 +148,7 @@ import {
   totalSemanasPlano,
   type PlanoSemanas,
 } from "@/lib/capture-dossie";
-import {
-  canBuildCompletePdf,
-  completePdfDocs,
-  completePdfName,
-  signaturePdfName,
-} from "@/lib/capture-pdfs";
+import { canBuildCompletePdf, completePdfDocs, signaturePdfName } from "@/lib/capture-pdfs";
 import type { FeedbackAction } from "@/lib/owner-feedback-actions";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
@@ -257,6 +262,7 @@ const documentLabels: Record<DocumentKind, string> = {
   matricula: "Matrícula",
   gerado: "Contrato gerado",
   assinado: "Contrato assinado",
+  outros: "Outros documentos",
 };
 const statusLabels: Record<Capture["status"], string> = {
   rascunho: "Rascunho",
@@ -307,6 +313,8 @@ function ExclusiveDetail() {
   const [dossieActions, setDossieActions] = useState<FeedbackAction[]>([]);
   const [dossieLoading, setDossieLoading] = useState(true);
   const [preview, setPreview] = useState<{ doc: CaptureDocument; url: string } | null>(null);
+  // "Outros documentos" (t_33900b4d): descrição digitada antes de escolher o arquivo.
+  const [outroDescricao, setOutroDescricao] = useState("");
   const [reason, setReason] = useState("");
   const [signedOn, setSignedOn] = useState("");
   // Data lida do PDF assinado (t_834c16c9): sugestão que o corretor/gestor confere antes de salvar.
@@ -848,9 +856,21 @@ function ExclusiveDetail() {
   const downloadComplete = () =>
     run(async () => {
       // Teto de 9 MB: se passar, nova passada reduzindo a qualidade das imagens até caber.
-      const juntado = await juntarDocumentosEmPdf(await signedDocuments(completePdfDocs(docs)));
+      const lista = completePdfDocs(docs);
+      const urls = await signedDocuments(lista);
+      // "Outros documentos" ganham uma folha com a descrição como título (t_33900b4d).
+      const juntado = await juntarDocumentosEmPdf(
+        urls.map((u, i) => ({
+          ...u,
+          titulo: lista[i].kind === "outros" ? (lista[i].descricao ?? undefined) : undefined,
+        })),
+      );
       const fit = await caberNoLimite(juntado, browserImageCodec);
-      await baixarDocumentosComoPdf([], completePdfName(id), fit.bytes);
+      await baixarDocumentosComoPdf(
+        [],
+        nomePdfCompletoCaptacao(capture?.form_data, capture?.broker_name),
+        fit.bytes,
+      );
       if (fit.cabe)
         toast.success(
           `PDF completo baixado (${formatMB(fit.bytes.length)}): contrato assinado + documentos.`,
@@ -1186,6 +1206,9 @@ function ExclusiveDetail() {
       />
     </div>
   );
+  // Contrato gerado/assinado baixa com o nome padrão (t_33900b4d); demais, com o nome original.
+  const nomeBaixado = (doc: CaptureDocument) =>
+    nomeDownloadCaptacao(doc, capture.form_data, capture.broker_name);
   const hasDoc = (kind: DocumentKind, owner: number) =>
     owner > 0
       ? !!docKinds.get(owner)?.has(kind)
@@ -1252,7 +1275,9 @@ function ExclusiveDetail() {
           title="Baixar"
           aria-label={`Baixar ${doc.file_name}`}
           onClick={() =>
-            downloadDocument(doc).catch((e) => toast.error(errorMessage(e, "Falha ao baixar")))
+            downloadDocument(doc, nomeBaixado(doc)).catch((e) =>
+              toast.error(errorMessage(e, "Falha ao baixar")),
+            )
           }
         >
           <Download className="h-4 w-4" />
@@ -1381,6 +1406,99 @@ function ExclusiveDetail() {
       {ownerResidenciaInput(n)}
     </div>
   );
+  // "Outros documentos" (t_33900b4d): certidão, procuração, planta, habite-se… Vários arquivos, cada
+  // um com descrição; só o corretor envia/remove enquanto editável. Gestor só vê e baixa.
+  const outros = outrosDocumentos(docs);
+  const enviarOutro = (file: File) => {
+    const erro = descricaoOutroErro(outroDescricao);
+    if (erro) {
+      toast.error(erro);
+      return;
+    }
+    void run(async () => {
+      await uploadOutroDocumento(id, file, outroDescricao, (path) =>
+        limparArquivoSubstituido({ data: { captureId: id, path } }),
+      );
+      setOutroDescricao("");
+      toast.success("Documento anexado");
+    });
+  };
+  const outrosCard = () => {
+    const podeEnviar = podeEnviarOutro({ editable, busy, total: outros.length });
+    const podeRemover = podeRemoverOutro({ editable, busy });
+    if (!editable && !outros.length) return null;
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Outros documentos (opcional)</CardTitle>
+          <p className="text-sm text-muted-foreground">
+            {editable
+              ? `Certidão, procuração, planta, habite-se… Até ${OUTROS_MAX} arquivos, cada um com uma descrição curta. Entram no PDF completo, depois dos demais documentos.`
+              : "Enviados pelo corretor na criação da captação. Entram no PDF completo, depois dos demais documentos."}
+          </p>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {editable && (
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="min-w-[14rem] flex-1 space-y-1">
+                <Label htmlFor="outro-descricao">Descrição do documento</Label>
+                <Input
+                  id="outro-descricao"
+                  value={outroDescricao}
+                  maxLength={OUTROS_DESCRICAO_MAX}
+                  placeholder="Ex.: Certidão de ônus reais"
+                  disabled={!podeEnviar}
+                  onChange={(e) => setOutroDescricao(e.target.value)}
+                />
+              </div>
+              {podeEnviar ? (
+                <label
+                  className={`inline-flex items-center gap-1 rounded-md border px-3 py-2 text-sm ${
+                    outroDescricao.trim() ? "cursor-pointer hover:bg-muted" : "opacity-50"
+                  }`}
+                  title={outroDescricao.trim() ? undefined : "Escreva a descrição antes"}
+                >
+                  <Upload className="h-4 w-4" /> Enviar arquivo
+                  <input
+                    type="file"
+                    accept=".pdf,.jpg,.jpeg,.png,.webp"
+                    aria-label="Enviar outro documento"
+                    className="sr-only"
+                    disabled={!outroDescricao.trim()}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (file) enviarOutro(file);
+                    }}
+                  />
+                </label>
+              ) : (
+                outros.length >= OUTROS_MAX && (
+                  <p className="pb-2 text-xs text-muted-foreground">
+                    Limite de {OUTROS_MAX} arquivos. Remova um para enviar outro.
+                  </p>
+                )
+              )}
+            </div>
+          )}
+          {!outros.length && (
+            <div className="text-xs text-muted-foreground">Nenhum documento extra enviado.</div>
+          )}
+          {outros.map((doc) => (
+            <div key={doc.id} className="space-y-1">
+              <div className="text-sm font-medium">{doc.descricao}</div>
+              {docRow(
+                doc,
+                podeRemover
+                  ? () => removeDoc(doc, doc.descricao || "Outros documentos")
+                  : undefined,
+              )}
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+    );
+  };
   const ownerBlocksCommon = {
     owners,
     docKinds,
@@ -1918,6 +2036,7 @@ function ExclusiveDetail() {
               {fileInput("Comprovante de residência (opcional)", "residencia", 0, {})}
             </CardContent>
           </Card>
+          {outrosCard()}
           {docs.some((d) => d.kind === "gerado" || d.kind === "assinado") && (
             <Card>
               <CardHeader>
@@ -2350,6 +2469,7 @@ function ExclusiveDetail() {
               </CardContent>
             </Card>
           )}
+          {manual && outrosCard()}
           {editable && (
             <div className="flex flex-wrap gap-2">
               <Button disabled={busy || !dirty} onClick={save}>
@@ -2905,7 +3025,7 @@ function ExclusiveDetail() {
               variant="outline"
               onClick={() =>
                 preview &&
-                downloadDocument(preview.doc).catch((e) =>
+                downloadDocument(preview.doc, nomeBaixado(preview.doc)).catch((e) =>
                   toast.error(errorMessage(e, "Falha ao baixar")),
                 )
               }

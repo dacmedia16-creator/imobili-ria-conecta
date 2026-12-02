@@ -4,6 +4,11 @@ import { describe, expect, it, vi } from "vitest";
 import { nomeDocumentoClicksign, sha256Hex } from "../../supabase/functions/_shared/clicksign.ts";
 import { handleSend, type SendDeps } from "../../supabase/functions/clicksign-send/core.ts";
 import { handleSale, type SaleDeps } from "../../supabase/functions/clicksign-sale/core.ts";
+import {
+  nomeContratoCaptacao,
+  nomeDownloadCaptacao,
+  nomePdfCompletoCaptacao,
+} from "./contrato-nomes";
 
 const CAP = "11111111-1111-4111-8111-111111111111";
 const ORG = "22222222-2222-4222-8222-222222222222";
@@ -112,22 +117,25 @@ function sendDeps(form: Record<string, unknown>, testMode = false) {
 const owner = (nome: string) => ({ nome_completo: nome, email: "ana@example.com" });
 
 describe("clicksign-send: nome do contrato de exclusividade", () => {
-  it("Contrato de Exclusividade – Proprietário 1 – Bairro – Corretor", async () => {
+  // t_33900b4d (Denis 02/12): "Representação Exclusiva – Cliente – Corretor"; Cliente = 1º proprietário.
+  it("Representação Exclusiva – Cliente (1º proprietário) – Corretor", async () => {
     const { deps, bodies } = sendDeps({
       proprietario_1: owner("Ana Teste Silva"),
       imovel: { bairro: "Jardim Europa" },
     });
     const r = await handleSend(deps, { capture_id: CAP, imobiliaria_ids: [IMOB] });
     expect(r.status).toBe(200);
-    const esperado =
-      "Contrato de Exclusividade – Ana Teste Silva – Jardim Europa – Carlos Corretor";
+    const esperado = "Representação Exclusiva – Ana Teste Silva – Carlos Corretor";
     expect(envName(bodies)).toBe(esperado);
     expect(fileName(bodies)).toBe(`${esperado}.pdf`);
   });
-  it("sem bairro: omite o trecho e envia normalmente", async () => {
-    const { deps, bodies } = sendDeps({ proprietario_1: owner("Ana Teste Silva"), imovel: {} });
-    expect((await handleSend(deps, { capture_id: CAP, imobiliaria_ids: [IMOB] })).status).toBe(200);
-    expect(envName(bodies)).toBe("Contrato de Exclusividade – Ana Teste Silva – Carlos Corretor");
+  it("trecho vazio (cliente/corretor) é omitido sem traço duplo", () => {
+    expect(
+      nomeDocumentoClicksign("Representação Exclusiva", ["", "Carlos Corretor"], "pdf").name,
+    ).toBe("Representação Exclusiva – Carlos Corretor");
+    expect(
+      nomeDocumentoClicksign("Compra e Venda", [undefined, "", "Carlos Corretor"], "pdf").name,
+    ).toBe("Compra e Venda – Carlos Corretor");
   });
   it("modo teste mantém o prefixo TESTE", async () => {
     const emails = [
@@ -147,7 +155,7 @@ describe("clicksign-send: nome do contrato de exclusividade", () => {
     }));
     expect((await handleSend(deps, { capture_id: CAP, imobiliaria_ids: [IMOB] })).status).toBe(200);
     expect(envName(bodies)).toBe(
-      "TESTE - Contrato de Exclusividade – Ana Teste Silva – Centro – Carlos Corretor",
+      "TESTE - Representação Exclusiva – Ana Teste Silva – Carlos Corretor",
     );
   });
 });
@@ -195,19 +203,23 @@ const saleBody = {
 };
 
 describe("clicksign-sale: nome do contrato de compra e venda", () => {
-  it("Contrato de Compra e Venda – ID do imóvel – Corretor (extensão do arquivo do jurídico)", async () => {
+  // t_33900b4d (Denis 02/12): "Compra e Venda – Cliente – ID – Corretor"; ID = código do imóvel.
+  // Cliente = 1º comprador (comprador_1), provisório até Denis confirmar (ver CLIENTE_VENDA_PAPEL).
+  it("Compra e Venda – Cliente (comprador 1) – código do imóvel – Corretor (extensão do jurídico)", async () => {
     const { deps, bodies } = saleDeps(
       [{ nome: "Carlos Corretor", email: "carlos@example.com" }],
       "630601113-27",
     );
     const r = await handleSale(deps, saleBody);
     expect(r.status).toBe(200);
-    expect(envName(bodies)).toBe("Contrato de Compra e Venda – 630601113-27 – Carlos Corretor");
+    expect(envName(bodies)).toBe(
+      "Compra e Venda – Clara Compradora – 630601113-27 – Carlos Corretor",
+    );
     expect(fileName(bodies)).toBe(
-      "Contrato de Compra e Venda – 630601113-27 – Carlos Corretor.docx",
+      "Compra e Venda – Clara Compradora – 630601113-27 – Carlos Corretor.docx",
     );
   });
-  it("captador e vendedor diferentes: os dois, em ordem alfabética; sem ID do imóvel, omite", async () => {
+  it("captador e vendedor diferentes: os dois, em ordem alfabética; sem código do imóvel, omite", async () => {
     const { deps, bodies } = saleDeps(
       [
         { nome: "Paula Vendedora", email: "paula@example.com" },
@@ -216,6 +228,53 @@ describe("clicksign-sale: nome do contrato de compra e venda", () => {
       "",
     );
     expect((await handleSale(deps, saleBody)).status).toBe(200);
-    expect(envName(bodies)).toBe("Contrato de Compra e Venda – Bruno Captador e Paula Vendedora");
+    expect(envName(bodies)).toBe(
+      "Compra e Venda – Clara Compradora – Bruno Captador e Paula Vendedora",
+    );
+  });
+});
+
+describe("nome do contrato baixado pelo sistema (captação)", () => {
+  const form = {
+    proprietario_1: { nome_completo: "Ana Teste Silva" },
+  } as unknown as Parameters<typeof nomeContratoCaptacao>[0];
+  it("contrato gerado e assinado (Clicksign ou manual) baixam com o mesmo nome padrão", () => {
+    expect(nomeContratoCaptacao(form, "Carlos Corretor")).toBe(
+      "Representação Exclusiva – Ana Teste Silva – Carlos Corretor.pdf",
+    );
+    expect(nomeContratoCaptacao(form, "Carlos Corretor", "jpg")).toBe(
+      "Representação Exclusiva – Ana Teste Silva – Carlos Corretor.jpg",
+    );
+    expect(
+      nomeDownloadCaptacao(
+        { kind: "assinado", file_name: "contrato-assinado-clicksign.pdf" },
+        form,
+        "Carlos Corretor",
+      ),
+    ).toBe("Representação Exclusiva – Ana Teste Silva – Carlos Corretor.pdf");
+    expect(
+      nomeDownloadCaptacao(
+        { kind: "gerado", file_name: "contrato-exclusividade-abc.pdf" },
+        form,
+        "Carlos Corretor",
+      ),
+    ).toBe("Representação Exclusiva – Ana Teste Silva – Carlos Corretor.pdf");
+    // Foto do assinado na captação manual: mantém a extensão do arquivo.
+    expect(
+      nomeDownloadCaptacao({ kind: "assinado", file_name: "foto.JPEG" }, form, "Carlos Corretor"),
+    ).toBe("Representação Exclusiva – Ana Teste Silva – Carlos Corretor.jpeg");
+  });
+  it("outros documentos continuam com o nome original do arquivo", () => {
+    expect(nomeDownloadCaptacao({ kind: "rg", file_name: "rg.png" }, form, "Carlos")).toBe(
+      "rg.png",
+    );
+  });
+  it("PDF completo: mesmo nome padrão com '– Completo'", () => {
+    expect(nomePdfCompletoCaptacao(form, "Carlos Corretor")).toBe(
+      "Representação Exclusiva – Ana Teste Silva – Carlos Corretor – Completo.pdf",
+    );
+    expect(nomePdfCompletoCaptacao({} as typeof form, "")).toBe(
+      "Representação Exclusiva – Completo.pdf",
+    );
   });
 });

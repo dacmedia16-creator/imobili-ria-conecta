@@ -42,6 +42,7 @@ export function rotuloDocumentoHerdado(kind: string, ownerIndex: number): string
     matricula: "Matrícula",
     residencia: "Comprovante de residência",
     assinado: "Contrato de exclusividade assinado",
+    outros: "Outro documento", // t_33900b4d (vaga -1..-10, nunca proprietário)
   };
   const nome = base[kind] ?? kind.replace(/_/g, " ");
   return ownerIndex > 0 ? `${nome} — proprietário ${ownerIndex}` : nome;

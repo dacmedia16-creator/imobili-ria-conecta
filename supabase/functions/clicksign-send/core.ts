@@ -7,6 +7,7 @@ import {
   captureOwnerList,
   corretorContratoSozinhoMsg,
   nomeDocumentoClicksign,
+  TITULO_CONTRATO_CAPTACAO,
   ClicksignActivationUnknownError,
   ClicksignClient,
   ClicksignError,
@@ -267,12 +268,11 @@ export async function handleSend(deps: SendDeps, body: unknown): Promise<CoreRes
   let built: EnvelopeResult;
   try {
     const prefix = ctx.testMode ? "TESTE - " : "";
-    // t_aa274590: "Contrato de Exclusividade – Proprietário – Bairro – Corretor".
+    // t_33900b4d (Denis 02/12): "Representação Exclusiva – Cliente (1º proprietário) – Corretor".
     const nome = nomeDocumentoClicksign(
-      "Contrato de Exclusividade",
+      TITULO_CONTRATO_CAPTACAO,
       [
         captureOwnerList(ctx.form)[0]?.nome_completo,
-        (ctx.form.imovel as Record<string, unknown> | undefined)?.bairro,
         // O captador (t_9e449a79): a testemunha 1 deixou de ser ele (com CRECI é o gestor).
         tw.captadorNome || tw.corretor.nome,
       ],
