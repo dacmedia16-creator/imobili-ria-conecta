@@ -76,6 +76,7 @@ import { achievementsEnabled } from "@/lib/mural-module";
 import { fixedLogoForOrganization } from "@/lib/agency-letterhead";
 import { contaMaxLogoutUrl } from "@/lib/dominios";
 import { ConviteDepoimento } from "@/components/depoimentos/ConviteDepoimento";
+import { SeletorUnidade } from "@/components/SeletorUnidade";
 import {
   PLATFORM_PANEL_PATH,
   contextBannerText,
@@ -244,6 +245,13 @@ function SidebarNav({
               </button>,
             )}
         </div>
+        {/* Multiunidade (t_bd292506): só aparece para quem tem 2+ unidades ativas. */}
+        {!collapsed && !impersonation && (
+          <SeletorUnidade
+            userId={user?.id ?? null}
+            emContextoPlataforma={Boolean(platformContext)}
+          />
+        )}
         {onBuscar &&
           withTip(
             "Buscar tela (Ctrl+K)",
