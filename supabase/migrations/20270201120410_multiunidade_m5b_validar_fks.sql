@@ -1,0 +1,43 @@
+-- ADM MAX — Multiunidade Fase 1 (M5b) — t_3279eaa2 — aprovado por Denis em 02/12/2026 ("1 sim / 2 sim").
+-- Gerado de definições lidas da cópia restaurada de produção (02/12/2026 14:14 UTC). Desfazer: supabase/rollback/20270201120410_multiunidade_m5b_validar_fks.rollback.sql
+-- Validação separada das 40 FKs (lê as tabelas sem bloquear escrita: SHARE UPDATE EXCLUSIVE).
+ALTER TABLE public.corretor_positioning_regions VALIDATE CONSTRAINT corretor_positioning_regions_corretor_org_fk;
+ALTER TABLE public.exclusive_captures VALIDATE CONSTRAINT exclusive_captures_captador_original_org_fk;
+ALTER TABLE public.exclusive_captures VALIDATE CONSTRAINT mt_1b_exclusive_captures_captor_id_org_fk;
+ALTER TABLE public.exclusive_captures VALIDATE CONSTRAINT mt_1b_exclusive_captures_created_by_org_fk;
+ALTER TABLE public.leads VALIDATE CONSTRAINT leads_captador_org_fk;
+ALTER TABLE public.leads VALIDATE CONSTRAINT leads_responsavel_org_fk;
+ALTER TABLE public.metas VALIDATE CONSTRAINT mt_1b_metas_corretor_id_org_fk;
+ALTER TABLE public.notifications VALIDATE CONSTRAINT mt_1b_notifications_user_id_org_fk;
+ALTER TABLE public.occurrence_commissions VALIDATE CONSTRAINT mt_1b_occurrence_commissions_user_id_org_fk;
+ALTER TABLE public.operational_impersonation_actions VALIDATE CONSTRAINT mt_1b_operational_impersonation_actions_target_user_id_org_fk;
+ALTER TABLE public.operational_impersonation_sessions VALIDATE CONSTRAINT mt_1b_operational_impersonation_sessions_target_user_id_org_fk;
+ALTER TABLE public.photo_agenda VALIDATE CONSTRAINT photo_agenda_fotografo_org_fk;
+ALTER TABLE public.photo_penalidades VALIDATE CONSTRAINT photo_penalidades_corretor_org_fk;
+ALTER TABLE public.photo_sessions VALIDATE CONSTRAINT photo_sessions_corretor_org_fk;
+ALTER TABLE public.photo_sessions VALIDATE CONSTRAINT photo_sessions_fotografo_org_fk;
+ALTER TABLE public.photo_settings VALIDATE CONSTRAINT photo_settings_fotografo_org_fk;
+ALTER TABLE public.photo_vouchers VALIDATE CONSTRAINT photo_vouchers_corretor_org_fk;
+ALTER TABLE public.positioning_region_suggestions VALIDATE CONSTRAINT positioning_region_suggestions_suggested_by_org_fk;
+ALTER TABLE public.propostas_compra VALIDATE CONSTRAINT propostas_compra_corretor_org_fk;
+ALTER TABLE public.room_reservation_cancellation_penalties VALIDATE CONSTRAINT mt_1b_room_reservation_cancellation_penalties_user_id_org_fk;
+ALTER TABLE public.room_reservation_reminder_deliveries VALIDATE CONSTRAINT mt_1b_room_reservation_reminder_deliveries_recipient_id_org_fk;
+ALTER TABLE public.room_reservations VALIDATE CONSTRAINT room_reservations_responsible_org_fk;
+ALTER TABLE public.sale_comment_recipients VALIDATE CONSTRAINT mt_1b_sale_comment_recipients_user_id_org_fk;
+ALTER TABLE public.sale_commission_extras VALIDATE CONSTRAINT mt_1b_sale_commission_extras_user_id_org_fk;
+ALTER TABLE public.sales VALIDATE CONSTRAINT sales_coordenador_org_fk;
+ALTER TABLE public.sales VALIDATE CONSTRAINT sales_corretor_captador_org_fk;
+ALTER TABLE public.sales VALIDATE CONSTRAINT sales_corretor_org_fk;
+ALTER TABLE public.sales VALIDATE CONSTRAINT sales_corretor_vendedor_org_fk;
+ALTER TABLE public.sales VALIDATE CONSTRAINT sales_indicador_captador_org_fk;
+ALTER TABLE public.sales VALIDATE CONSTRAINT sales_indicador_vendedor_org_fk;
+ALTER TABLE public.sales VALIDATE CONSTRAINT sales_lider_captador_org_fk;
+ALTER TABLE public.sales VALIDATE CONSTRAINT sales_lider_vendedor_org_fk;
+ALTER TABLE public.sales VALIDATE CONSTRAINT sales_team_leader_org_fk;
+ALTER TABLE public.support_tickets VALIDATE CONSTRAINT support_tickets_author_org_fk;
+ALTER TABLE public.team_co_leaders VALIDATE CONSTRAINT mt_1b_team_co_leaders_user_id_org_fk;
+ALTER TABLE public.team_members VALIDATE CONSTRAINT team_members_membro_org_fk;
+ALTER TABLE public.team_membership_history VALIDATE CONSTRAINT mt_1b_team_membership_history_membro_id_org_fk;
+ALTER TABLE public.teams VALIDATE CONSTRAINT teams_lider_org_fk;
+ALTER TABLE public.user_preview_audit VALIDATE CONSTRAINT mt_1b_user_preview_audit_target_user_id_org_fk;
+ALTER TABLE public.user_roles VALIDATE CONSTRAINT user_roles_profile_org_fk;
