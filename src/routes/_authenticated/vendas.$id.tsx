@@ -257,6 +257,11 @@ import type {
 } from "@/lib/database.types";
 import { errorMessage, mensagemErro } from "@/lib/errors";
 import {
+  mensagemFalhasSalvar,
+  salvarBlocosIndependentes,
+  type PassoSalvar,
+} from "@/lib/salvar-ocorrencia-blocos";
+import {
   ALVO_PREVISAO_OCORRENCIA,
   mensagemErroFinalizar,
   previsaoEditavelNoResumo,
@@ -7187,162 +7192,176 @@ function OccurrencePanel({
 
   const save = useCallback(async (): Promise<boolean> => {
     if (!occ) return false;
-    if (!occ) return true;
     setSaving(true);
     try {
-      if (dirtyOcc) {
-        // Na venda padrão a data de assinatura é somente leitura (vem do histórico): o valor do
-        // formulário nunca entra no update; só a data oficial pode ser gravada (alinhamento abaixo).
-        const fields = camposSalvaveisOcorrencia<keyof OccurrenceRow>(
-          [
-            "codigo_imovel",
-            "tempo_venda_dias",
-            "data_assinatura",
-            "midia",
-            "nota_fiscal_obrigatoria",
-            "valor_anunciado",
-            "valor_negociado",
-            "percentual_comissao",
-            "valor_comissao",
-            "financiamento",
-            "financiamento_valor",
-            "financiamento_banco",
-            "financiamento_correspondente",
-            "financiamento_previsao",
-            "oba_credito",
-            "prev_recebimento_valor",
-            "prev_recebimento_data",
-            "prev_recebimento_forma",
-            "prev_recebimento2_valor",
-            "prev_recebimento2_data",
-            "prev_recebimento2_forma",
-            "prev_recebimento3_valor",
-            "prev_recebimento3_data",
-            "prev_recebimento3_forma",
-            "observacoes",
-          ],
-          sale.modalidade,
-        );
-        const patch: OccurrencePatch = {};
-        for (const k of fields)
-          if ((formOcc?.[k] ?? null) !== (occ?.[k] ?? null))
-            patch[k] = formOcc[k] === "" ? null : formOcc[k];
-        // Venda padrão: grava a data oficial quando divergir (Financeiro/Relatórios leem o campo).
-        // Se a consulta da data oficial falhou (null), não mexe no campo. Lançamento: inalterado.
-        const dataAlinhada = dataAssinaturaParaAlinhar(
-          sale.modalidade,
-          dataAssinaturaOficial,
-          occ?.data_assinatura,
-        );
-        if (dataAlinhada) patch.data_assinatura = dataAlinhada;
-        const erroValorOcc = erroValorNegociadoNoPatch(patch, occ ?? {});
-        if (erroValorOcc) {
-          toast.error(erroValorOcc, { id: "valor-negociado-fora" });
-          return false;
-        }
-        if (Object.keys(patch).length) {
-          const { error } = await supabase
-            .from("occurrences")
-            .update(patch as Partial<OccurrenceRow>)
-            .eq("id", occ.id);
-          if (error) {
-            toast.error(mensagemErro(error));
-            return false;
-          }
-        }
-      }
-      if (dirtyComms) {
-        const semEscolha = formComms.find(precisaEscolherBeneficiario);
-        if (semEscolha) {
-          toast.error(
-            'Escolha uma pessoa cadastrada ou marque explicitamente "Sem cadastro / parceiro externo" antes de salvar a comissão.',
-          );
-          return false;
-        }
-        const currentIds = new Set(formComms.filter((r) => !r._new).map((r) => r.id));
-        const removed = commissions.filter(
-          (r) => podeEditarComissaoNaOcorrencia(r) && !currentIds.has(r.id),
-        );
-        for (const r of removed) {
-          const { error } = await supabase.from("occurrence_commissions").delete().eq("id", r.id);
-          if (error) {
-            toast.error(mensagemErro(error));
-            return false;
-          }
-        }
-        for (const r of formComms) {
-          // Uma linha automática é somente um espelho da revisão do gestor. Mesmo que um buffer
-          // antigo tente enviá-la, nunca grava alterações pela Ocorrência; a fonte oficial é sales.
-          if (!r._new && !podeEditarComissaoNaOcorrencia(r)) continue;
-          const data = {
-            papel: r.papel,
-            nome: r.nome ?? null,
-            percentual: r.percentual ?? null,
-            valor: r.valor ?? null,
-            user_id: r.user_id ?? null,
-            sem_cadastro_confirmado: !!r.sem_cadastro_confirmado,
-            creci_tipo: r.sem_cadastro_confirmado ? (r.creci_tipo ?? null) : null,
-            creci: r.sem_cadastro_confirmado ? (r.creci ?? null) : null,
-          };
-          // managed_by_sale só é gravado na criação — nunca muda o "dono" de uma linha já existente
-          // por uma edição feita aqui (evita que uma linha manual vire "gerenciada" só por ter sido
-          // reeditada na tela, ou vice-versa).
-          const { error } = r._new
-            ? await supabase.from("occurrence_commissions").insert({
-                occurrence_id: occ.id,
-                managed_by_sale: r.managed_by_sale ?? false,
-                ...data,
-              })
-            : await supabase.from("occurrence_commissions").update(data).eq("id", r.id);
-          if (error) {
-            toast.error(mensagemErro(error));
-            return false;
-          }
-        }
-      }
-      if (dirtyPartners) {
-        const currentIds = new Set(formPartners.filter((r) => !r._new).map((r) => r.id));
-        const removed = partners.filter((r) => !currentIds.has(r.id));
-        for (const r of removed) {
-          const { error } = await supabase.from("occurrence_partners").delete().eq("id", r.id);
-          if (error) {
-            toast.error(mensagemErro(error));
-            return false;
-          }
-        }
-        for (const r of formPartners) {
-          const data = {
-            nome: r.nome ?? null,
-            email: r.email?.trim() || null,
-            cpf_cnpj: r.cpf_cnpj ?? null,
-            creci_tipo: r.creci_tipo ?? null,
-            creci: r.creci ?? null,
-            percentual: r.percentual ?? null,
-            valor: r.valor ?? null,
-            banco: r.banco ?? null,
-            agencia: r.agencia ?? null,
-            conta: r.conta ?? null,
-            pix: r.pix ?? null,
-          };
-          const { error } = r._new
-            ? await supabase.from("occurrence_partners").insert({ occurrence_id: occ.id, ...data })
-            : await supabase.from("occurrence_partners").update(data).eq("id", r.id);
-          if (error) {
-            toast.error(mensagemErro(error));
-            return false;
-          }
-        }
-      }
+      // Cada bloco salva de forma independente: um erro nos dados da Ocorrência (ex.: previsão
+      // incompleta) não pode impedir que uma linha de comissão removida no × seja apagada (t_99648bc1).
+      const passos: PassoSalvar[] = [];
+      if (dirtyOcc)
+        passos.push({
+          bloco: "ocorrencia",
+          executar: async () => {
+            // Na venda padrão a data de assinatura é somente leitura (vem do histórico): o valor do
+            // formulário nunca entra no update; só a data oficial pode ser gravada (alinhamento abaixo).
+            const fields = camposSalvaveisOcorrencia<keyof OccurrenceRow>(
+              [
+                "codigo_imovel",
+                "tempo_venda_dias",
+                "data_assinatura",
+                "midia",
+                "nota_fiscal_obrigatoria",
+                "valor_anunciado",
+                "valor_negociado",
+                "percentual_comissao",
+                "valor_comissao",
+                "financiamento",
+                "financiamento_valor",
+                "financiamento_banco",
+                "financiamento_correspondente",
+                "financiamento_previsao",
+                "oba_credito",
+                "prev_recebimento_valor",
+                "prev_recebimento_data",
+                "prev_recebimento_forma",
+                "prev_recebimento2_valor",
+                "prev_recebimento2_data",
+                "prev_recebimento2_forma",
+                "prev_recebimento3_valor",
+                "prev_recebimento3_data",
+                "prev_recebimento3_forma",
+                "observacoes",
+              ],
+              sale.modalidade,
+            );
+            const patch: OccurrencePatch = {};
+            for (const k of fields)
+              if ((formOcc?.[k] ?? null) !== (occ?.[k] ?? null))
+                patch[k] = formOcc[k] === "" ? null : formOcc[k];
+            // Venda padrão: grava a data oficial quando divergir (Financeiro/Relatórios leem o campo).
+            // Se a consulta da data oficial falhou (null), não mexe no campo. Lançamento: inalterado.
+            const dataAlinhada = dataAssinaturaParaAlinhar(
+              sale.modalidade,
+              dataAssinaturaOficial,
+              occ?.data_assinatura,
+            );
+            if (dataAlinhada) patch.data_assinatura = dataAlinhada;
+            const erroValorOcc = erroValorNegociadoNoPatch(patch, occ ?? {});
+            if (erroValorOcc) return erroValorOcc;
+            if (Object.keys(patch).length) {
+              const { error } = await supabase
+                .from("occurrences")
+                .update(patch as Partial<OccurrenceRow>)
+                .eq("id", occ.id);
+              if (error) return mensagemErro(error);
+            }
+            return null;
+          },
+        });
+      if (dirtyComms)
+        passos.push({
+          bloco: "comissoes",
+          executar: async () => {
+            const semEscolha = formComms.find(precisaEscolherBeneficiario);
+            if (semEscolha) {
+              return 'Escolha uma pessoa cadastrada ou marque explicitamente "Sem cadastro / parceiro externo" antes de salvar a comissão.';
+            }
+            const currentIds = new Set(formComms.filter((r) => !r._new).map((r) => r.id));
+            const removed = commissions.filter(
+              (r) => podeEditarComissaoNaOcorrencia(r) && !currentIds.has(r.id),
+            );
+            for (const r of removed) {
+              const { error } = await supabase
+                .from("occurrence_commissions")
+                .delete()
+                .eq("id", r.id);
+              if (error) return mensagemErro(error);
+            }
+            for (const r of formComms) {
+              // Uma linha automática é somente um espelho da revisão do gestor. Mesmo que um buffer
+              // antigo tente enviá-la, nunca grava alterações pela Ocorrência; a fonte oficial é sales.
+              if (!r._new && !podeEditarComissaoNaOcorrencia(r)) continue;
+              const data = {
+                papel: r.papel,
+                nome: r.nome ?? null,
+                percentual: r.percentual ?? null,
+                valor: r.valor ?? null,
+                user_id: r.user_id ?? null,
+                sem_cadastro_confirmado: !!r.sem_cadastro_confirmado,
+                creci_tipo: r.sem_cadastro_confirmado ? (r.creci_tipo ?? null) : null,
+                creci: r.sem_cadastro_confirmado ? (r.creci ?? null) : null,
+              };
+              // managed_by_sale só é gravado na criação — nunca muda o "dono" de uma linha já existente
+              // por uma edição feita aqui (evita que uma linha manual vire "gerenciada" só por ter sido
+              // reeditada na tela, ou vice-versa).
+              const { error } = r._new
+                ? await supabase.from("occurrence_commissions").insert({
+                    occurrence_id: occ.id,
+                    managed_by_sale: r.managed_by_sale ?? false,
+                    ...data,
+                  })
+                : await supabase.from("occurrence_commissions").update(data).eq("id", r.id);
+              if (error) return mensagemErro(error);
+            }
+            return null;
+          },
+        });
+      if (dirtyPartners)
+        passos.push({
+          bloco: "parcerias",
+          executar: async () => {
+            const currentIds = new Set(formPartners.filter((r) => !r._new).map((r) => r.id));
+            const removed = partners.filter((r) => !currentIds.has(r.id));
+            for (const r of removed) {
+              const { error } = await supabase.from("occurrence_partners").delete().eq("id", r.id);
+              if (error) return mensagemErro(error);
+            }
+            for (const r of formPartners) {
+              const data = {
+                nome: r.nome ?? null,
+                email: r.email?.trim() || null,
+                cpf_cnpj: r.cpf_cnpj ?? null,
+                creci_tipo: r.creci_tipo ?? null,
+                creci: r.creci ?? null,
+                percentual: r.percentual ?? null,
+                valor: r.valor ?? null,
+                banco: r.banco ?? null,
+                agencia: r.agencia ?? null,
+                conta: r.conta ?? null,
+                pix: r.pix ?? null,
+              };
+              const { error } = r._new
+                ? await supabase
+                    .from("occurrence_partners")
+                    .insert({ occurrence_id: occ.id, ...data })
+                : await supabase.from("occurrence_partners").update(data).eq("id", r.id);
+              if (error) return mensagemErro(error);
+            }
+            return null;
+          },
+        });
+      const { salvos, falhas } = await salvarBlocosIndependentes(passos);
       // Limpa os refs de dirty já aqui (síncrono), antes do load() logo abaixo — senão load() ainda
       // enxergaria os buffers como dirty (o useEffect que espelha dirty*->ref só roda no próximo
-      // render) e pularia a sincronização com o que acabou de ser salvo.
-      dirtyOccRef.current = false;
-      dirtyCommsRef.current = false;
-      dirtyPartnersRef.current = false;
-      setDirtyOcc(false);
-      setDirtyComms(false);
-      setDirtyPartners(false);
-      await load();
+      // render) e pularia a sincronização com o que acabou de ser salvo. Só limpa o bloco que
+      // de fato foi salvo: o que falhou continua na tela para a pessoa corrigir.
+      if (salvos.includes("ocorrencia")) {
+        dirtyOccRef.current = false;
+        setDirtyOcc(false);
+      }
+      if (salvos.includes("comissoes")) {
+        dirtyCommsRef.current = false;
+        setDirtyComms(false);
+      }
+      if (salvos.includes("parcerias")) {
+        dirtyPartnersRef.current = false;
+        setDirtyPartners(false);
+      }
+      if (salvos.length || falhas.length) await load();
+      const msgFalha = mensagemFalhasSalvar(falhas, salvos);
+      if (msgFalha) {
+        toast.error(msgFalha, { id: "salvar-ocorrencia" });
+        return false;
+      }
       setMostrarErrosFinanceiros(false);
       return true;
     } finally {
