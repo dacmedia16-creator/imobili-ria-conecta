@@ -10,7 +10,7 @@ type Row = {
 };
 
 describe("visibleOccurrenceCommissions", () => {
-  it("oculta linhas fixas legadas quando já existe uma linha sincronizada do mesmo papel", () => {
+  it("só oculta linha fixa legada ZERADA quando já existe uma linha sincronizada do mesmo papel", () => {
     const rows: Row[] = [
       {
         id: "captador-legado",
@@ -49,10 +49,20 @@ describe("visibleOccurrenceCommissions", () => {
       },
     ];
 
+    // t_aa20c873: desde a migration 20260923160000 o banco desconta toda linha manual do saldo da
+    // imobiliária; esconder uma manual com valor deixava a ficha sem fechar. Agora só a zerada some.
     expect(visibleOccurrenceCommissions(rows).map((row) => row.id)).toEqual([
+      "captador-legado",
       "captador-atual",
+      "lider-legado-1",
+      "lider-legado-2",
       "lider-atual",
     ]);
+    expect(
+      visibleOccurrenceCommissions(
+        rows.map((r) => (r.managed_by_sale ? r : { ...r, valor: 0 })),
+      ).map((row) => row.id),
+    ).toEqual(["captador-atual", "lider-atual"]);
   });
 
   it("preserva comissões extras e papéis sem substituto sincronizado", () => {
