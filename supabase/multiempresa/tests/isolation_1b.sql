@@ -43,12 +43,6 @@ INSERT INTO public.sale_documents(sale_id,tipo,parte) VALUES
 INSERT INTO public.occurrences(sale_id) VALUES ('25000000-0000-4000-8000-000000000001');
 INSERT INTO public.clientes(id,tipo_pessoa,nome,organization_id) VALUES
  ('2c000000-0000-4000-8000-000000000001','fisica','Cliente B','b0000000-0000-4000-8000-000000000001');
--- M0 (t_3279eaa2): salas precisam estar cadastradas em agency_rooms da agência sintética (regra atual).
-INSERT INTO public.agency_rooms(organization_id,nome)
- SELECT o.id, r.nome FROM public.organizations o
-  CROSS JOIN (VALUES ('Barão Sala 1'),('Barão Sala 2'),('Barão Sala 3'),('Campolim Sala 1'),('Campolim Sala 2')) r(nome)
- WHERE NOT o.legacy_default AND o.created_at >= now() - interval '1 minute'
-   AND NOT EXISTS (SELECT 1 FROM public.agency_rooms a WHERE a.organization_id=o.id AND a.nome=r.nome);
 INSERT INTO public.room_reservations(id,room,reserved_date,start_time,end_time,responsible_id,responsible_name,purpose,organization_id) VALUES
  ('2d000000-0000-4000-8000-000000000001','Barão Sala 1',current_date+10,'10:00','11:00','20000000-0000-4000-8000-000000000003','Corretor B','Reunião com cliente','b0000000-0000-4000-8000-000000000001');
 INSERT INTO public.room_reservation_reminder_deliveries(reservation_id,recipient_id,phone) VALUES
@@ -62,10 +56,6 @@ INSERT INTO public.metas(tipo,corretor_id,mes,meta_comissao) VALUES
  ('corretor','20000000-0000-4000-8000-000000000003',date_trunc('month',current_date)::date,200);
 INSERT INTO public.sale_comments(sale_id,autor_id,texto) VALUES
  ('25000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001','Teste B');
--- M0 t_3279eaa2: o módulo hoje é ligado em organization_modules.
-INSERT INTO public.organization_modules(organization_id,module,enabled) VALUES
- ('b0000000-0000-4000-8000-000000000001','captacao_exclusiva',true)
- ON CONFLICT (organization_id,module) DO UPDATE SET enabled=true;
 INSERT INTO public.exclusive_capture_settings(organization_id,id,enabled) VALUES
  ('b0000000-0000-4000-8000-000000000001',true,true);
 INSERT INTO public.exclusive_captures(id,captor_id,created_by,template) VALUES
@@ -74,8 +64,8 @@ INSERT INTO public.exclusive_captures(id,captor_id,created_by,template) VALUES
 -- 26 tabelas de agência do marco 1b têm coluna não nula, índice e gate restritivo.
 SELECT mt_test.check('26 tabelas de agencia com organizacao NOT NULL e gate',
  (SELECT count(*) FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid
-   WHERE c.relnamespace='public'::regnamespace AND c.relkind='r' AND a.attname='organization_id' AND a.attnotnull)>=40 /* M0 t_3279eaa2: piso, esquema cresceu */
- AND (SELECT count(*) FROM pg_policies WHERE schemaname='public' AND policyname='org_isolation' AND permissive='RESTRICTIVE')>=39);
+   WHERE c.relnamespace='public'::regnamespace AND c.relkind='r' AND a.attname='organization_id' AND a.attnotnull)=40
+ AND (SELECT count(*) FROM pg_policies WHERE schemaname='public' AND policyname='org_isolation' AND permissive='RESTRICTIVE')=39);
 SELECT mt_test.check('2 tabelas globais Conta MAX sem org e sem RLS publica',
  (SELECT count(*) FROM pg_class c WHERE c.oid IN ('public.conta_max_identity_links'::regclass,'public.conta_max_ticket_uses'::regclass)
  AND c.relrowsecurity)=2
@@ -84,8 +74,7 @@ SELECT mt_test.check('novo grant de funcao usa dono nao BYPASSRLS',
  (SELECT rolbypassrls FROM pg_roles WHERE rolname='mt_1b_definer')=false
  AND (SELECT proowner::regrole::text FROM pg_proc WHERE oid='public.list_active_users()'::regprocedure)='mt_1b_definer');
 SELECT mt_test.check('dono de RPC nao le backup nem identidade global',
- (to_regclass('public.mt_1b_function_backup') IS NULL /* M0 t_3279eaa2: backup já removido */
-  OR NOT has_table_privilege('mt_1b_definer','public.mt_1b_function_backup','SELECT'))
+ NOT has_table_privilege('mt_1b_definer','public.mt_1b_function_backup','SELECT')
  AND NOT has_table_privilege('mt_1b_definer','public.conta_max_identity_links','SELECT')
  AND NOT has_table_privilege('mt_1b_definer','public.conta_max_ticket_uses','SELECT'));
 SELECT mt_test.check('conta max global permanece fechada para anon e autenticado',
@@ -93,7 +82,7 @@ SELECT mt_test.check('conta max global permanece fechada para anon e autenticado
  AND NOT has_table_privilege('authenticated','public.conta_max_ticket_uses','SELECT'));
 SELECT mt_test.check('metas com corretor de B herdam B',
  (SELECT organization_id FROM public.metas WHERE corretor_id='20000000-0000-4000-8000-000000000003')='b0000000-0000-4000-8000-000000000001');
-SELECT mt_test.check('mesma meta/mes nos dois tenants aceita', (SELECT count(*) FROM public.metas WHERE corretor_id IN ('10000000-0000-4000-8000-000000000003','20000000-0000-4000-8000-000000000003'))=2); -- M0 t_3279eaa2: base real tem metas
+SELECT mt_test.check('mesma meta/mes nos dois tenants aceita', (SELECT count(*) FROM public.metas)=2);
 SELECT mt_test.check('notificacao para B e venda A rejeitada por FK composta',
  mt_test.try($$INSERT INTO public.notifications(user_id,tipo,titulo,sale_id) VALUES ('20000000-0000-4000-8000-000000000003','teste','X','15000000-0000-4000-8000-000000000001')$$)='erro:23503');
 SELECT mt_test.check('document extraction para venda B e documento A rejeitada',
@@ -115,7 +104,7 @@ SELECT mt_test.check('A admin nao pode consultar papel de B por RPC',NOT public.
 SELECT mt_test.check('A admin nao pode consultar activity via can_view_sale de B',NOT public.can_view_sale('20000000-0000-4000-8000-000000000003','25000000-0000-4000-8000-000000000001'));
 SELECT mt_test.check('A admin lista usuarios sem B via SD',mt_test.cnt($$SELECT 1 FROM public.list_active_users() WHERE id='20000000-0000-4000-8000-000000000001'$$)=0);
 SELECT mt_test.check('A admin lista usuarios proprios via SD',mt_test.cnt($$SELECT 1 FROM public.list_active_users() WHERE id='10000000-0000-4000-8000-000000000001'$$)=1);
-SELECT mt_test.check('A admin lista regioes sem B via SD',mt_test.cnt($$SELECT 1 FROM public.list_public_positioning_regions() r JOIN public.positioning_regions p ON p.id=r.id WHERE p.organization_id='b0000000-0000-4000-8000-000000000001'$$)=0); -- M0 t_3279eaa2: base real tem regiões de A
+SELECT mt_test.check('A admin lista regioes sem B via SD',mt_test.cnt($$SELECT 1 FROM public.list_public_positioning_regions()$$)=1);
 SELECT mt_test.check('A admin le 0 exclusive_captures B',mt_test.cnt($$SELECT 1 FROM public.exclusive_captures WHERE id='2f000000-0000-4000-8000-000000000001'$$)=0);
 SELECT mt_test.check('A admin nao acessa exclusive B via RPC',NOT public.exclusive_can_view('2f000000-0000-4000-8000-000000000001',auth.uid()));
 SELECT mt_test.check('A admin nao cancela reserva B via RPC',mt_test.try($$SELECT public.cancel_room_reservation('2d000000-0000-4000-8000-000000000001')$$) LIKE 'erro:%');

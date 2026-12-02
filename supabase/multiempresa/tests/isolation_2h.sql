@@ -47,15 +47,15 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA mt_2h_test TO service_role, authenticat
 -- Agência B: gestor gb (equipe com cb), admin adb, corretor cb.
 INSERT INTO public.organizations(id,slug,nome) VALUES ('2b000000-0000-4000-8000-0000000000b0','mt-2h-b','Agencia B 2h');
 INSERT INTO auth.users (id,email,raw_user_meta_data,raw_app_meta_data) VALUES
- ('2b000000-0000-4000-8000-0000000000a1','g.2h@example.test','{"nome":"A Gestor 2h"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
- ('2b000000-0000-4000-8000-0000000000a2','tl.2h@example.test','{"nome":"A TL 2h"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
- ('2b000000-0000-4000-8000-0000000000a3','c1.2h@example.test','{"nome":"A C1 2h"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
- ('2b000000-0000-4000-8000-0000000000a4','c2.2h@example.test','{"nome":"A C2 2h"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
- ('2b000000-0000-4000-8000-0000000000a5','c3.2h@example.test','{"nome":"A C3 2h"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
- ('2b000000-0000-4000-8000-0000000000a6','c4.2h@example.test','{"nome":"A C4 2h"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
- ('2b000000-0000-4000-8000-0000000000a7','cl.2h@example.test','{"nome":"A CoLider 2h"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
- ('2b000000-0000-4000-8000-0000000000a8','ad.2h@example.test','{"nome":"A Admin 2h"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
- ('2b000000-0000-4000-8000-0000000000a9','s.2h@example.test','{"nome":"A Staff 2h"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
+ ('2b000000-0000-4000-8000-0000000000a1','g.2h@example.test','{"nome":"A Gestor 2h"}','{}'),
+ ('2b000000-0000-4000-8000-0000000000a2','tl.2h@example.test','{"nome":"A TL 2h"}','{}'),
+ ('2b000000-0000-4000-8000-0000000000a3','c1.2h@example.test','{"nome":"A C1 2h"}','{}'),
+ ('2b000000-0000-4000-8000-0000000000a4','c2.2h@example.test','{"nome":"A C2 2h"}','{}'),
+ ('2b000000-0000-4000-8000-0000000000a5','c3.2h@example.test','{"nome":"A C3 2h"}','{}'),
+ ('2b000000-0000-4000-8000-0000000000a6','c4.2h@example.test','{"nome":"A C4 2h"}','{}'),
+ ('2b000000-0000-4000-8000-0000000000a7','cl.2h@example.test','{"nome":"A CoLider 2h"}','{}'),
+ ('2b000000-0000-4000-8000-0000000000a8','ad.2h@example.test','{"nome":"A Admin 2h"}','{}'),
+ ('2b000000-0000-4000-8000-0000000000a9','s.2h@example.test','{"nome":"A Staff 2h"}','{}'),
  ('2b000000-0000-4000-8000-0000000000b1','gb.2h@example.test','{"nome":"B Gestor 2h"}','{"organization_id":"2b000000-0000-4000-8000-0000000000b0"}'),
  ('2b000000-0000-4000-8000-0000000000b2','cb.2h@example.test','{"nome":"B C 2h"}','{"organization_id":"2b000000-0000-4000-8000-0000000000b0"}'),
  ('2b000000-0000-4000-8000-0000000000b3','adb.2h@example.test','{"nome":"B Admin 2h"}','{"organization_id":"2b000000-0000-4000-8000-0000000000b0"}');
@@ -74,7 +74,7 @@ INSERT INTO public.teams(id,lider_id,nome,organization_id,parent_team_id) VALUES
 -- Equipe-filha G2 (mãe = G): líder é outro team_leader (tl2), para provar que o gestor g enxerga pela
 -- equipe-mãe e que o tl2 não enxerga a equipe-mãe.
 INSERT INTO auth.users (id,email,raw_user_meta_data,raw_app_meta_data) VALUES
- ('2b000000-0000-4000-8000-0000000000aa','tl2.2h@example.test','{"nome":"A TL2 2h"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}');
+ ('2b000000-0000-4000-8000-0000000000aa','tl2.2h@example.test','{"nome":"A TL2 2h"}','{}');
 INSERT INTO public.user_roles(user_id,role) VALUES ('2b000000-0000-4000-8000-0000000000aa','team_leader');
 INSERT INTO public.teams(id,lider_id,nome,organization_id,parent_team_id) VALUES
  ('2b0a0000-0000-4000-8000-000000000002','2b000000-0000-4000-8000-0000000000aa','Equipe G2 2h','00000000-0000-4000-8000-000000000001','2b0a0000-0000-4000-8000-000000000001');
@@ -89,12 +89,6 @@ INSERT INTO public.team_co_leaders(team_id,user_id) VALUES
 -- Reservas (Campolim, 06h–07h, datas distantes: não colidem com dados reais).
 -- rg=gestor, rt=tl, r1=c1 (equipe G), r3=c3 (equipe-filha G2), r2=c2 (equipe T), r4=c4 (sem equipe),
 -- r4p=c4 com c1 participante, rb=cb (agência B).
--- M0 (t_3279eaa2): salas precisam estar cadastradas em agency_rooms da agência sintética (regra atual).
-INSERT INTO public.agency_rooms(organization_id,nome)
- SELECT o.id, r.nome FROM public.organizations o
-  CROSS JOIN (VALUES ('Barão Sala 1'),('Barão Sala 2'),('Barão Sala 3'),('Campolim Sala 1'),('Campolim Sala 2')) r(nome)
- WHERE NOT o.legacy_default AND o.created_at >= now() - interval '1 minute'
-   AND NOT EXISTS (SELECT 1 FROM public.agency_rooms a WHERE a.organization_id=o.id AND a.nome=r.nome);
 INSERT INTO public.room_reservations(id,room,reserved_date,start_time,end_time,responsible_id,responsible_name,purpose,organization_id,participant_user_ids) VALUES
  ('2b070000-0000-4000-8000-0000000000a1','Campolim Sala 1',current_date+50,'06:00','06:30','2b000000-0000-4000-8000-0000000000a1','A Gestor 2h','Reunião de equipe','00000000-0000-4000-8000-000000000001','{}'),
  ('2b070000-0000-4000-8000-0000000000a2','Campolim Sala 2',current_date+50,'06:00','06:30','2b000000-0000-4000-8000-0000000000a2','A TL 2h','Reunião de equipe','00000000-0000-4000-8000-000000000001','{}'),
@@ -188,9 +182,7 @@ SELECT mt_2h_test.check('anon sem EXECUTE nas funcoes de reserva',
   AND NOT has_function_privilege('anon','public.can_view_room_reservation(uuid,uuid[],uuid)','EXECUTE'));
 SELECT mt_2h_test.check('org_isolation RESTRICTIVE continua em room_reservations',
   EXISTS (SELECT 1 FROM pg_policies WHERE tablename='room_reservations' AND policyname='org_isolation' AND permissive='RESTRICTIVE'));
--- M0 t_3279eaa2: o backup da 2h foi removido após a estabilização; vale só não estar exposto se existir.
-SELECT mt_2h_test.check('backup 2h ausente ou fechado ao app', to_regclass('public.mt_2h_backup') IS NULL
- OR NOT has_table_privilege('authenticated','public.mt_2h_backup','SELECT'));
+SELECT mt_2h_test.check('backup 2h presente (rollback possivel)', to_regclass('public.mt_2h_backup') IS NOT NULL);
 
 SELECT set_config('request.jwt.claims','',true);
 SELECT 'FALHA: ' || label FROM mt_2h_test.results WHERE NOT ok ORDER BY n;

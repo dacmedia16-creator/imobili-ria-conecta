@@ -37,10 +37,10 @@ SET LOCAL session_replication_role = origin;
 SELECT set_config('request.jwt.claims', json_build_object('sub','6b000000-0000-4000-8000-00000000000a','role','authenticated')::text, true);
 SET LOCAL ROLE authenticated;
 INSERT INTO r SELECT 'A vê a própria venda com a última assinatura DA SUA agência (04/09)',
-  (public.list_vendas_comerciais_paginadas(0,50,NULL,NULL,NULL,NULL,'VUAISO-',NULL,NULL,NULL)->'rows'->0->>'data_venda') = '2026-09-04'
-  AND (public.list_vendas_comerciais_paginadas(0,50,NULL,NULL,NULL,NULL,'VUAISO-',NULL,NULL,NULL)->>'total_count')::int = 1;
+  (public.list_vendas_comerciais_paginadas(0,50,NULL,NULL,NULL,NULL,'VUAISO-',NULL)->'rows'->0->>'data_venda') = '2026-09-04'
+  AND (public.list_vendas_comerciais_paginadas(0,50,NULL,NULL,NULL,NULL,'VUAISO-',NULL)->>'total_count')::int = 1;
 INSERT INTO r SELECT 'A não vê a venda de B (lista)',
-  NOT (public.list_vendas_comerciais_paginadas(0,50,NULL,NULL,NULL,NULL,'VUAISO-B',NULL,NULL,NULL)->'rows') @> '[{"imovel_id":"VUAISO-B"}]';
+  NOT (public.list_vendas_comerciais_paginadas(0,50,NULL,NULL,NULL,NULL,'VUAISO-B',NULL)->'rows') @> '[{"imovel_id":"VUAISO-B"}]';
 INSERT INTO r SELECT 'A não vê a venda de B (fila)',
   (public.list_vendas_comerciais_paginadas_fila(0,50,NULL,NULL,NULL,NULL,'VUAISO-B',NULL)->>'total_count')::int = 0;
 INSERT INTO r SELECT 'A não lê eventos de histórico da agência B',
@@ -49,14 +49,14 @@ RESET ROLE;
 SELECT set_config('request.jwt.claims', json_build_object('sub','6b000000-0000-4000-8000-00000000000b','role','authenticated')::text, true);
 SET LOCAL ROLE authenticated;
 INSERT INTO r SELECT 'B vê só a própria venda (05/09)',
-  (public.list_vendas_comerciais_paginadas(0,50,NULL,NULL,NULL,NULL,'VUAISO-',NULL,NULL,NULL)->>'total_count')::int = 1
-  AND (public.list_vendas_comerciais_paginadas(0,50,NULL,NULL,NULL,NULL,'VUAISO-',NULL,NULL,NULL)->'rows'->0->>'imovel_id') = 'VUAISO-B'
-  AND (public.list_vendas_comerciais_paginadas(0,50,NULL,NULL,NULL,NULL,'VUAISO-',NULL,NULL,NULL)->'rows'->0->>'data_venda') = '2026-09-05';
+  (public.list_vendas_comerciais_paginadas(0,50,NULL,NULL,NULL,NULL,'VUAISO-',NULL)->>'total_count')::int = 1
+  AND (public.list_vendas_comerciais_paginadas(0,50,NULL,NULL,NULL,NULL,'VUAISO-',NULL)->'rows'->0->>'imovel_id') = 'VUAISO-B'
+  AND (public.list_vendas_comerciais_paginadas(0,50,NULL,NULL,NULL,NULL,'VUAISO-',NULL)->'rows'->0->>'data_venda') = '2026-09-05';
 RESET ROLE;
 SELECT set_config('request.jwt.claims', '', true);
 SET LOCAL ROLE anon;
 INSERT INTO r SELECT 'anon não executa a RPC', NOT has_function_privilege('anon',
-  'public.list_vendas_comerciais_paginadas(integer,integer,text,text[],date,date,text,uuid[],text,text)','EXECUTE');
+  'public.list_vendas_comerciais_paginadas(integer,integer,text,text[],date,date,text,uuid[])','EXECUTE');
 RESET ROLE;
 SELECT CASE WHEN ok THEN 'OK    ' ELSE 'FALHA ' END || label FROM r;
 SELECT 'TOTAL=' || count(*) || ' OK=' || count(*) FILTER (WHERE ok) || ' FALHAS=' || count(*) FILTER (WHERE NOT coalesce(ok,false)) FROM r;

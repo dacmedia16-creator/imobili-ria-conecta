@@ -85,9 +85,8 @@ SELECT ap_test.check('caps: Administrador principal A pode gerir a venda (can_ma
   ap_test.val(:A1, format('SELECT (public.sale_management_capabilities(%L)->>''can_manage'')||(public.sale_management_capabilities(%L)->>''can_edit'')', :S1, :S1)) = 'truetrue');
 SELECT ap_test.check('caps: corretor NÃO gere',
   ap_test.val(:C, format('SELECT public.sale_management_capabilities(%L)->>''can_manage''', :S1)) = 'false');
--- M0 t_3279eaa2: desde t_3c10bab8 (Denis 27/10) o admin comum também gere a venda (ver admin_todos_botoes_venda.sql).
-SELECT ap_test.check('caps: admin comum gere a venda (regra t_3c10bab8)',
-  ap_test.val(:AD, format('SELECT public.sale_management_capabilities(%L)->>''can_manage''', :S1)) = 'true');
+SELECT ap_test.check('caps: admin comum continua sem capability de gestor (sem mudança)',
+  ap_test.val(:AD, format('SELECT public.sale_management_capabilities(%L)->>''can_manage''', :S1)) = 'false');
 SELECT ap_test.check('caps: Administrador principal da OUTRA imobiliária (B) NÃO gere venda da A',
   ap_test.val(:B1, format('SELECT public.sale_management_capabilities(%L)->>''can_manage''', :S1)) = 'false');
 

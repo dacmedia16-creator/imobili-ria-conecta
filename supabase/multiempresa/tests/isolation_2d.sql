@@ -28,11 +28,11 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA mt_2d_test TO service_role, authenticat
 INSERT INTO public.organizations(id,slug,nome) VALUES
  ('2d000000-0000-4000-8000-0000000000b0','mt-2d-b','Agencia B 2d');
 INSERT INTO auth.users (id,email,raw_user_meta_data,raw_app_meta_data) VALUES
- ('2d000000-0000-4000-8000-0000000000a1','a1.2d@example.test','{"nome":"A Gestor Lider"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
- ('2d000000-0000-4000-8000-0000000000a2','a2.2d@example.test','{"nome":"A Corretor"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
- ('2d000000-0000-4000-8000-0000000000a3','a3.2d@example.test','{"nome":"A Gestor Sem Equipe"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
- ('2d000000-0000-4000-8000-0000000000a4','a4.2d@example.test','{"nome":"A TL Outra Equipe"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
- ('2d000000-0000-4000-8000-0000000000a5','a5.2d@example.test','{"nome":"A Financeiro"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
+ ('2d000000-0000-4000-8000-0000000000a1','a1.2d@example.test','{"nome":"A Gestor Lider"}','{}'),
+ ('2d000000-0000-4000-8000-0000000000a2','a2.2d@example.test','{"nome":"A Corretor"}','{}'),
+ ('2d000000-0000-4000-8000-0000000000a3','a3.2d@example.test','{"nome":"A Gestor Sem Equipe"}','{}'),
+ ('2d000000-0000-4000-8000-0000000000a4','a4.2d@example.test','{"nome":"A TL Outra Equipe"}','{}'),
+ ('2d000000-0000-4000-8000-0000000000a5','a5.2d@example.test','{"nome":"A Financeiro"}','{}'),
  ('2d000000-0000-4000-8000-0000000000b1','b1.2d@example.test','{"nome":"B Gestor Lider"}','{"organization_id":"2d000000-0000-4000-8000-0000000000b0"}'),
  ('2d000000-0000-4000-8000-0000000000b2','b2.2d@example.test','{"nome":"B Corretor"}','{"organization_id":"2d000000-0000-4000-8000-0000000000b0"}');
 INSERT INTO public.user_roles(user_id,role) VALUES
