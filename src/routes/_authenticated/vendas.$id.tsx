@@ -18,6 +18,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { DescricaoMatricula } from "@/components/vendas/DescricaoMatricula";
 import { bankMode, sharedBank } from "@/lib/sale-bank-mode";
 import { commissionOverview } from "@/lib/sale-commission-overview";
+import { manualRepetePapelAutomatico } from "@/lib/occurrence-commissions";
 import { qualificacaoCompleta, listaDocumentos } from "@/lib/sale-qualification";
 import { Wizard, type WizardStep } from "@/components/Wizard";
 import {
@@ -437,6 +438,9 @@ function SaleDetail() {
   const [occSemMidia, setOccSemMidia] = useState<boolean | null>(null);
   // A venda já tem Ocorrência: a previsão de recebimento passa a ser editada só lá (t_8f18d797).
   const [temOcorrencia, setTemOcorrencia] = useState(false);
+  const [occurrenceCommissions, setOccurrenceCommissions] = useState<
+    Parameters<typeof commissionOverview>[3]
+  >([]);
   // Pedido para a etapa Partes abrir a aba de uma parte (comprador/vendedor) faltante.
   const [partesFoco, setPartesFoco] = useState<{ papel: string; n: number } | null>(null);
   // "Adicionar comprador/vendedor / cônjuge" na etapa Partes leva ao envio de documentos da parte nova.
@@ -848,6 +852,20 @@ function SaleDetail() {
     setOccSemMidia(oc.data?.length ? oc.data.some((o) => !midiaPreenchida(o.midia)) : null);
     setTemOcorrencia((oc.data?.length ?? 0) > 0);
     setLoading(false);
+    // Linhas da Ocorrência para a Divisão de comissão da visão geral: lista as manuais que
+    // calcular_distribuicao_venda() já desconta da imobiliária (t_aa20c873). Consulta separada de
+    // propósito: se falhar, só essas linhas somem (a diferença volta a aparecer, sem esconder
+    // valor), sem afetar aceitaFin/temOcorrencia acima.
+    void supabase
+      .from("occurrence_commissions")
+      .select(
+        "papel,nome,valor,managed_by_sale,sale_commission_extra_id,sem_cadastro_confirmado,occurrences!occurrence_commissions_occurrence_id_fkey!inner(sale_id)",
+      )
+      .eq("occurrences.sale_id", id)
+      .then(({ data, error }) => {
+        if (error) console.error("Falha ao carregar comissões da Ocorrência:", error.code);
+        setOccurrenceCommissions(error ? [] : (data ?? []));
+      });
     // Ficha do imóvel: sugestão de área a partir das leituras JÁ gravadas (sem reler nem chamar a
     // IA) e nome de quem confirmou. Falha aqui não impede a tela (só some a sugestão).
     void (async () => {
@@ -1418,7 +1436,12 @@ function SaleDetail() {
   }
 
   const status = sale.status as SaleStatus;
-  const resumoComissao = commissionOverview(sale, distribuicao, commissionExtras);
+  const resumoComissao = commissionOverview(
+    sale,
+    distribuicao,
+    commissionExtras,
+    occurrenceCommissions,
+  );
   const {
     isOwner,
     isFinanceiro,
@@ -8132,6 +8155,17 @@ function OccurrencePanel({
                 <p className="text-xs text-muted-foreground md:col-span-12">
                   Valor automático da revisão do gestor. Para alterar, edite a divisão da comissão
                   na aba Resumo.
+                </p>
+              )}
+              {manualRepetePapelAutomatico(formComms, c) && (
+                <p
+                  role="alert"
+                  className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 md:col-span-12 dark:bg-amber-950 dark:text-amber-200"
+                >
+                  <AlertTriangle className="mr-1 inline h-3.5 w-3.5" />
+                  Este papel já tem a linha automática da revisão do gestor. O valor desta linha
+                  manual é pago a mais e sai da parte da imobiliária. Para corrigir o valor desse
+                  papel, remova esta linha e ajuste a divisão da comissão na aba Resumo.
                 </p>
               )}
             </div>
