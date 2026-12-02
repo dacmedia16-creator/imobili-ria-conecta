@@ -2206,8 +2206,9 @@ function ExclusiveDetail() {
               )}
               <p className="text-xs text-muted-foreground sm:col-span-2">
                 Dados carregados de Meu acesso; preencha aqui se o perfil ainda não estiver
-                completo. Sem CRECI, o contrato sai com um gestor ou team leader com CRECI e o
-                captador assina como testemunha.
+                completo. Com CRECI, o captador assina o contrato como Corretor. Sem CRECI, o
+                contrato sai com um gestor ou team leader com CRECI e o captador assina como
+                testemunha.
               </p>
             </CardContent>
           </Card>
@@ -2370,6 +2371,7 @@ function ExclusiveDetail() {
                   db={supabase as unknown as SupabaseClient}
                   captureId={capture.id}
                   testemunhas={testemunhas}
+                  donos={cpfsProprietarios(form as unknown as Record<string, unknown>)}
                   podeTrocar={
                     !archived && ["rascunho", "devolvida", "enviada"].includes(capture.status)
                   }

@@ -93,8 +93,11 @@ export type TestemunhaPessoa = {
   cpf?: string;
   ok: boolean;
   falta: string[];
-  /** manual = testemunha 2 digitada (captador sem CRECI, t_e75b58c5). */
-  origem?: "equipe" | "escolhido" | "manual";
+  /**
+   * manual = testemunha digitada/avulsa (t_e75b58c5, t_9e449a79); captador = o captador como Corretor
+   * do contrato (t_9e449a79).
+   */
+  origem?: "equipe" | "escolhido" | "manual" | "captador";
   /** Só no corretor do contrato (captador sem CRECI). */
   creci?: string;
 };
@@ -108,10 +111,18 @@ export type TestemunhasCaptacao = {
    * sem_creci = captador sem CRECI (t_e75b58c5): o bloco corretor do contrato sai com `contrato`
    * (gestor/TL com CRECI), o captador é a testemunha 1 e a testemunha 2 (`gestor`) é digitada.
    */
-  /** Ausente = padrao (respostas antigas e fixtures). */
-  modo?: "padrao" | "sem_creci";
-  /** Corretor do contrato (só no modo sem_creci). */
+  /**
+   * captador_corretor = captador COM CRECI (t_9e449a79): ele assina como Corretor (`contrato`); a
+   * testemunha 1 (`corretor`, nome antigo da chave) é o gestor da equipe ou o gestor/TL escolhido; a
+   * testemunha 2 (`gestor`) é um gestor/TL da imobiliária ou uma pessoa avulsa (`manual`).
+   * padrao = só o captador que também é proprietário (t_77132312) ou respostas antigas.
+   * Ausente = padrao (respostas antigas e fixtures).
+   */
+  modo?: "padrao" | "sem_creci" | "captador_corretor";
+  /** Quem assina como Corretor: gestor/TL (sem_creci) ou o captador (captador_corretor). */
   contrato?: TestemunhaPessoa | null;
+  /** Nome do captador (vem do banco em todos os modos). */
+  captadorNome?: string;
   contratoEscolhido?: boolean;
   /** Testemunha 2 digitada (modo sem_creci ou captador proprietário; só para quem gere). */
   manual?: TestemunhaManual | null;
@@ -152,7 +163,10 @@ function pessoa(v: unknown): TestemunhaPessoa | null {
     ...(typeof o.cpf === "string" ? { cpf: o.cpf } : {}),
     ok: o.ok === true,
     falta: Array.isArray(o.falta) ? o.falta.filter((x): x is string => typeof x === "string") : [],
-    ...(o.origem === "equipe" || o.origem === "escolhido" || o.origem === "manual"
+    ...(o.origem === "equipe" ||
+    o.origem === "escolhido" ||
+    o.origem === "manual" ||
+    o.origem === "captador"
       ? { origem: o.origem }
       : {}),
     ...(typeof o.creci === "string" ? { creci: o.creci } : {}),
@@ -174,12 +188,14 @@ export function parseTestemunhas(raw: unknown): TestemunhasCaptacao | null {
   if (!corretor) return null;
   const ge = r.gestor_equipe as Record<string, unknown> | null | undefined;
   const semCreci = r.modo === "sem_creci";
+  const novo = r.modo === "captador_corretor";
   const prop = r.captador_proprietario === true;
   return {
-    modo: semCreci ? "sem_creci" : "padrao",
-    contrato: semCreci ? pessoa(r.contrato) : null,
+    modo: semCreci ? "sem_creci" : novo ? "captador_corretor" : "padrao",
+    contrato: semCreci || novo ? pessoa(r.contrato) : null,
     contratoEscolhido: semCreci && r.contrato_escolhido === true,
-    manual: semCreci || prop ? manualDoBanco(r.manual) : null,
+    captadorNome: typeof r.captador_nome === "string" ? r.captador_nome : "",
+    manual: semCreci || novo || prop ? manualDoBanco(r.manual) : null,
     captadorProprietario: prop,
     manual1: prop ? manualDoBanco(r.manual_1) : null,
     aplica: r.aplica === true,
@@ -240,7 +256,10 @@ export async function candidatosTestemunha(
   }));
 }
 
-/** Escolhe a testemunha 2 (null = volta para o gestor da equipe). O banco confere tudo de novo. */
+/**
+ * Escolhe o gestor/TL testemunha (null = volta para o gestor da equipe). Captador com CRECI
+ * (t_9e449a79): é a testemunha 1. O banco confere tudo de novo.
+ */
 export async function escolherTestemunhaGestor(
   db: SupabaseClient,
   captureId: string,
@@ -253,6 +272,27 @@ export async function escolherTestemunhaGestor(
   if (error) throw new Error(error.message);
   return parseTestemunhas(data);
 }
+
+/**
+ * Captador com CRECI (t_9e449a79): testemunha 2 = gestor/TL da imobiliária (null = desfaz). Apaga a
+ * avulsa. O banco confere tudo de novo.
+ */
+export async function escolherTestemunha2Usuario(
+  db: SupabaseClient,
+  captureId: string,
+  userId: string | null,
+): Promise<TestemunhasCaptacao | null> {
+  const { data, error } = await db.rpc("exclusive_testemunha_2_usuario_escolher", {
+    _id: captureId,
+    _user: userId,
+  });
+  if (error) throw new Error(error.message);
+  return parseTestemunhas(data);
+}
+
+/** Aviso fixo na testemunha avulsa: o link da Clicksign vai para o e-mail digitado. */
+export const AVISO_EMAIL_AVULSA =
+  "Confira o e-mail com a própria pessoa: o link para assinar vai para ele. E-mail errado atrasa a assinatura.";
 
 /**
  * Registra quem foi impresso no PDF gerado (o envio pela Clicksign confere). `path` = caminho do
@@ -430,6 +470,13 @@ export function testemunhaManualErros(
     const outra = qual === 2 ? t.corretor : t.gestor;
     if (qual === 2 && cpf && outra?.cpf && cpf === so(outra.cpf))
       erros.push("ser outra pessoa (não pode ser a testemunha 1)");
+  } else if (t?.modo === "captador_corretor") {
+    // t_9e449a79: avulsa não pode ser o captador (Corretor) nem a testemunha 1 (gestor).
+    if (cpf && t.contrato?.cpf && cpf === so(t.contrato.cpf))
+      erros.push("ser outra pessoa (não pode ser o captador, que assina como Corretor)");
+    if (cpf && t.corretor.cpf && cpf === so(t.corretor.cpf))
+      erros.push("ser outra pessoa (não pode ser a testemunha 1)");
+    return erros;
   } else if (cpf && t?.corretor.cpf && cpf === so(t.corretor.cpf))
     erros.push("ser outra pessoa (o captador já é a testemunha 1)");
   if (cpf && t?.contrato?.cpf && cpf === so(t.contrato.cpf))
@@ -498,6 +545,13 @@ export function rotuloTestemunha(p: TestemunhaPessoa | null, papel: string): str
 
 /** Mensagem da tela quando não há gestor padrão. */
 export function avisoSemGestor(t: TestemunhasCaptacao): string | null {
+  if (t.modo === "captador_corretor") {
+    // t_9e449a79: o gestor da equipe é a testemunha 1.
+    if (t.corretor.id) return null;
+    return t.motivo === "corretor_e_lider"
+      ? "O captador é o próprio líder da equipe, então não há gestor da equipe para ser a testemunha 1. Escolha um gestor ou team leader desta imobiliária."
+      : "O captador não está em nenhuma equipe com líder. Escolha um gestor ou team leader desta imobiliária para ser a testemunha 1.";
+  }
   if (t.gestor) return null;
   return t.motivo === "corretor_e_lider"
     ? "O corretor é o próprio líder da equipe, então não pode ser as duas testemunhas. Escolha outro gestor ou team leader desta imobiliária."
@@ -524,11 +578,12 @@ function ownerFilled(o: unknown): boolean {
 }
 
 /**
- * Captador sem CRECI (t_c0453ded): o gestor/TL do bloco corretor do contrato assina na Clicksign
- * como Corretor (real_estate_broker), automaticamente. Com CRECI: false (nada muda).
+ * Alguém assina na Clicksign como Corretor (real_estate_broker), automaticamente: o gestor/TL do
+ * contrato (captador sem CRECI, t_c0453ded) ou o próprio captador (com CRECI, t_9e449a79). Captador
+ * também proprietário: false.
  */
 export function corretorContratoAssina(t: TestemunhasCaptacao | null): boolean {
-  return !!t && t.modo === "sem_creci" && !!t.contrato?.id;
+  return !!t && (t.modo === "sem_creci" || t.modo === "captador_corretor") && !!t.contrato?.id;
 }
 
 /**
@@ -560,17 +615,17 @@ export function sendDialogErrors(input: SendDialogInput): string[] {
   if (!t) errors.push("Não foi possível conferir as testemunhas. Atualize a página.");
   else if (t.problemas.length) errors.push(...t.problemas);
   else if (!t.gestor) errors.push(avisoSemGestor(t) ?? "Testemunha 2: escolha um gestor");
-  else if (input.imobiliariaIds.some((id) => id === t.gestor!.id || id === t.corretor.id))
+  else if (input.imobiliariaIds.some((id) => !!id && (id === t.gestor!.id || id === t.corretor.id)))
     errors.push(
-      "Quem já é testemunha (corretor ou gestor) não pode assinar também pela imobiliária. Desmarque essa pessoa ou troque a testemunha 2.",
+      "Quem já é testemunha não pode assinar também pela imobiliária. Desmarque essa pessoa ou troque a testemunha.",
     );
   else if (
     corretorContratoAssina(t) &&
     input.imobiliariaIds.length > 0 &&
     input.imobiliariaIds.every((id) => id === t.contrato!.id)
   )
-    // t_c0453ded: ele já assina como Corretor; marcado também "pela imobiliária" sai uma vez só.
-    errors.push(corretorContratoSozinhoMsg(t.contrato!.nome));
+    // Ele já assina como Corretor; marcado também "pela imobiliária" sai uma vez só.
+    errors.push(corretorContratoSozinhoMsg(t.contrato!.nome, t.modo === "sem_creci"));
   else if (!t.pdfOk)
     errors.push(
       "As testemunhas impressas no PDF não são as atuais. Gere o PDF para assinatura de novo.",

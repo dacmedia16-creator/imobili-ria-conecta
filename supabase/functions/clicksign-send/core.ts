@@ -40,13 +40,20 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * pelo staff). `problemas` vazio e `pdfOk` = pode enviar.
  */
 export type TestemunhasAuto = {
+  /** Testemunha 1 (a chave mantém o nome antigo: era o corretor da captação). */
   corretor: PersonInput;
+  /** Testemunha 2. */
   gestor: PersonInput | null;
   /**
-   * Captador SEM CRECI (t_e75b58c5): gestor/TL que vai no bloco corretor do contrato. Desde
-   * t_c0453ded ele ASSINA na Clicksign como Corretor (real_estate_broker). Ausente/null = modo padrão.
+   * Quem assina como Corretor (real_estate_broker). Captador SEM CRECI (t_e75b58c5/t_c0453ded): o
+   * gestor/TL do bloco corretor. Captador COM CRECI (t_9e449a79): o próprio captador. null = ninguém
+   * assina como Corretor (captador também proprietário, ou resposta antiga).
    */
   contrato?: (PersonInput & { id: string | null }) | null;
+  /** Nome do captador (nome do documento na Clicksign). Vazio = usa a testemunha 1 (respostas antigas). */
+  captadorNome?: string;
+  /** O captador é quem assina como Corretor (t_9e449a79): muda só o texto do aviso. */
+  captadorCorretor?: boolean;
   problemas: string[];
   pdfOk: boolean;
 };
@@ -72,9 +79,10 @@ export function testemunhasDoBanco(raw: unknown): TestemunhasAuto {
   if (!corretor || r.ok !== true) {
     if (!problemas.length) problemas.push("Não foi possível conferir as testemunhas da captação");
   }
-  // Captador sem CRECI: o corretor do contrato é obrigatório (fail-closed se o banco não o devolver).
+  // Sem CRECI (gestor/TL) ou com CRECI (o captador, t_9e449a79): quem assina como Corretor é
+  // obrigatório (fail-closed se o banco não o devolver).
   let contrato: TestemunhasAuto["contrato"] = null;
-  if (r.modo === "sem_creci") {
+  if (r.modo === "sem_creci" || r.modo === "captador_corretor") {
     const c = pessoa(r.contrato);
     const raw = (r.contrato ?? {}) as Record<string, unknown>;
     if (c) contrato = { ...c, id: typeof raw.id === "string" ? raw.id : null };
@@ -84,6 +92,8 @@ export function testemunhasDoBanco(raw: unknown): TestemunhasAuto {
     corretor: corretor ?? { nome: "", email: "" },
     gestor: pessoa(r.gestor),
     contrato,
+    captadorNome: typeof r.captador_nome === "string" ? r.captador_nome : "",
+    captadorCorretor: r.modo === "captador_corretor",
     problemas,
     pdfOk: r.pdf_ok === true,
   };
@@ -96,8 +106,9 @@ export type SendContext = {
   organizationId: string;
   form: Record<string, unknown>;
   /**
-   * Testemunhas do banco. O captador assina só como testemunha 1 (não como parte). Sem CRECI, o
-   * gestor/TL do contrato (`contrato`) assina como Corretor (t_c0453ded).
+   * Signatários decididos no banco. Com CRECI (t_9e449a79): o captador assina como Corretor
+   * (`contrato`), testemunha 1 = gestor, testemunha 2 = usuário ou avulsa. Sem CRECI: o gestor/TL do
+   * contrato assina como Corretor e o captador é a testemunha 1 (t_c0453ded).
    */
   testemunhas: TestemunhasAuto;
   /** Signatários válidos da imobiliária (usuários ativos da org com e-mail do cadastro). */
@@ -170,7 +181,7 @@ export async function handleSend(deps: SendDeps, body: unknown): Promise<CoreRes
   if (!tw.pdfOk) {
     return fail(422, TESTEMUNHAS_PDF_MSG, { code: "testemunhas:pdf" });
   }
-  // t_c0453ded: captador sem CRECI = o gestor/TL do bloco corretor do contrato assina como Corretor.
+  // Quem assina como Corretor (sem CRECI: gestor/TL, t_c0453ded; com CRECI: o captador, t_9e449a79).
   // Se ele também foi marcado "pela imobiliária", assina uma vez só (como Corretor).
   const ctr = tw.contrato ?? null;
   const ctrEmail = (ctr?.email ?? "").trim().toLowerCase();
@@ -183,7 +194,7 @@ export async function handleSend(deps: SendDeps, body: unknown): Promise<CoreRes
     );
   if (ctr && imobIds.length > 0 && imobiliaria.length === 0) {
     return fail(422, "Signatário da imobiliária inválido", {
-      details: [corretorContratoSozinhoMsg(ctr.nome)],
+      details: [corretorContratoSozinhoMsg(ctr.nome, !tw.captadorCorretor)],
     });
   }
   const { signers, errors } = buildCaptureSigners({
@@ -260,7 +271,11 @@ export async function handleSend(deps: SendDeps, body: unknown): Promise<CoreRes
     // t_33900b4d (Denis 02/12): "Representação Exclusiva – Cliente (1º proprietário) – Corretor".
     const nome = nomeDocumentoClicksign(
       TITULO_CONTRATO_CAPTACAO,
-      [captureOwnerList(ctx.form)[0]?.nome_completo, tw.corretor.nome],
+      [
+        captureOwnerList(ctx.form)[0]?.nome_completo,
+        // O captador (t_9e449a79): a testemunha 1 deixou de ser ele (com CRECI é o gestor).
+        tw.captadorNome || tw.corretor.nome,
+      ],
       "pdf",
       prefix,
     );

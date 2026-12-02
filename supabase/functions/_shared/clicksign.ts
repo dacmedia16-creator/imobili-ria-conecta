@@ -94,18 +94,21 @@ function ownerFilled(o: Record<string, unknown> | null | undefined): boolean {
   return Object.values(o).some((v) => typeof v === "string" && v.trim() !== "");
 }
 
-/** Gestor/TL do contrato marcado como ÚNICO signatário da imobiliária (ele já assina como Corretor). */
-export function corretorContratoSozinhoMsg(nome?: string | null): string {
+/**
+ * Quem assina como Corretor marcado como ÚNICO signatário da imobiliária. `semCreci` = é o gestor/TL
+ * porque o captador não tem CRECI; false = é o próprio captador (t_9e449a79).
+ */
+export function corretorContratoSozinhoMsg(nome?: string | null, semCreci = true): string {
   const n = (nome ?? "").trim();
-  return `${n || "O corretor do contrato"} já assina como Corretor (o captador não tem CRECI). Escolha outra pessoa para assinar pela imobiliária.`;
+  return `${n || "O corretor do contrato"} já assina como Corretor${semCreci ? " (o captador não tem CRECI)" : ""}. Escolha outra pessoa para assinar pela imobiliária.`;
 }
 
 export type BuildInput = {
   form: Record<string, unknown>;
   /**
-   * Corretor como PARTE (real_estate_broker). Na captação, desde t_e8078685 o captador assina só
-   * como testemunha (vem em `testemunhas`). Captador SEM CRECI (t_c0453ded): aqui vai o gestor/TL
-   * do bloco corretor do contrato. Com CRECI: null.
+   * Corretor como PARTE (real_estate_broker). Captador COM CRECI (t_9e449a79): o próprio captador.
+   * Captador SEM CRECI (t_c0453ded): o gestor/TL do bloco corretor do contrato. Captador também
+   * proprietário: null (ele já assina como proprietário).
    */
   corretor?: PersonInput | null;
   /** Signatários da Imobiliária JÁ filtrados pelo servidor (usuários da org, com e-mail do cadastro). */
