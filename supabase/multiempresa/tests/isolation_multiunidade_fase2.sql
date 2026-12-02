@@ -96,7 +96,7 @@ CREATE FUNCTION mu_t.log_def(_org uuid, _acao text, _payload jsonb) RETURNS void
 GRANT EXECUTE ON FUNCTION mu_t.log_def(uuid, text, jsonb) TO authenticated;
 -- Libera X (corretor+gestor da Única) na III pelo dono da plataforma (mesma regra da Fase 1).
 SELECT mu_t.login('P', 'SP');
-SELECT mu_t.ck('prep: dono libera X na III', $q$(public.grant_second_unit(mu_t.id('X'), mu_t.id('III'))->'papeis') @> '["gestor"]'$q$);
+SELECT mu_t.ck('prep: dono libera X na III', $q$(public.grant_second_unit(mu_t.id('X'), mu_t.id('III'), ARRAY['corretor','gestor']::public.app_role[])->'papeis') @> '["gestor"]'$q$);
 SELECT mu_t.ck('prep: dono libera Y na III só como corretor',
  $q$(public.grant_second_unit(mu_t.id('Y'), mu_t.id('III'), ARRAY['corretor']::public.app_role[])->'papeis') = '["corretor"]'$q$);
 SELECT mu_t.sair();

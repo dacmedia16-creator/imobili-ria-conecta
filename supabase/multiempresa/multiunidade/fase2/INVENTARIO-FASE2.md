@@ -6,7 +6,7 @@ Decisão (a): `admins_liberam` continua `false` (só o dono da plataforma libera
 
 ## Como o inventário foi feito
 1. **Código (src + supabase/functions):** `grep` de `resolveActiveOrg`, `organization_members`, `select("organization_id")`, `app_metadata` e `rpc("current_org_id")`.
-2. **Banco (cópia com M1–M8):** `inv.sql` / `dumpfn.sql` listam as 116 funções que leem `organization_members` ou `profiles` junto com `organization_id`. `inv3.py` procura três padrões de risco: (A) `SELECT organization_id INTO` da pessoa que chama; (B) `profiles.organization_id = _org` usado como prova de que quem age pertence à unidade, o que só vale para a unidade de origem; (C) `organization_members` lido sem filtro de unidade.
+2. **Banco (cópia com M1–M8):** `inv.sql` / `dumpfn.sql` listam as 116 funções que leem `organization_members` ou `profiles` junto com `organization_id`. Um roteiro de apoio (fora do repositório desde a Fase 3) procura três padrões de risco: (A) `SELECT organization_id INTO` da pessoa que chama; (B) `profiles.organization_id = _org` usado como prova de que quem age pertence à unidade, o que só vale para a unidade de origem; (C) `organization_members` lido sem filtro de unidade.
 
 ## Pontos que resolvem a unidade: antes e depois
 
