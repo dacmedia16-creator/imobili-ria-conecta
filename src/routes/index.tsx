@@ -71,10 +71,9 @@ type ServiceCard = {
   title: string;
   lines: [string, string];
   icon: string;
-  /** Ícone no estilo de app (SVG com fundo próprio; estilo B, t_89a6d507): sem o círculo branco. A Obah não usa. */
+  /** Ícone no estilo de app (SVG com fundo próprio; estilo B, t_89a6d507): sem o círculo branco.
+   * Desde t_7fd0c4b5 os cartões voltaram aos logos antigos (PNG no círculo branco); só o Feedback usa. */
   app?: boolean;
-  /** Versão para tamanho pequeno (lista do celular e roda), quando existe. Hoje só o 60 Dias. */
-  iconSm?: string;
   color: CardColor;
   href?: string;
   pos: { left: string; top: string; width: string; height: string };
@@ -86,8 +85,7 @@ const CARDS: ServiceCard[] = [
     id: "adm",
     title: "Sistema ADM MAX",
     lines: ["Gestão administrativa", "Subir Contratos"],
-    icon: "/hub/app/adm.svg",
-    app: true,
+    icon: "/hub/adm.png",
     color: "navy",
     href: contaMaxLoginUrl("adm-max"),
     pos: { left: "11%", top: "30.7%", width: "23.8%", height: "10.6%" },
@@ -97,8 +95,7 @@ const CARDS: ServiceCard[] = [
     id: "estudo",
     title: "Estudo de Mercado MAX",
     lines: ["Análise estratégica", "de mercado"],
-    icon: "/hub/app/estudo.svg",
-    app: true,
+    icon: "/hub/estudo.png",
     color: "blue",
     href: linkEntrada("estudo"),
     pos: { left: "7.7%", top: "48.1%", width: "27.5%", height: "10.6%" },
@@ -108,8 +105,7 @@ const CARDS: ServiceCard[] = [
     id: "academia",
     title: "Academia MAX",
     lines: ["Treinamento e", "desenvolvimento"],
-    icon: "/hub/app/academia.svg",
-    app: true,
+    icon: "/hub/academia.png",
     color: "blue",
     href: linkEntrada(),
     pos: { left: "9.7%", top: "65.1%", width: "25.8%", height: "10.6%" },
@@ -119,9 +115,7 @@ const CARDS: ServiceCard[] = [
     id: "60dias",
     title: "60 Dias MAX",
     lines: ["Acompanhamento e", "performance inicial"],
-    icon: "/hub/app/60dias.svg",
-    iconSm: "/hub/app/60dias-sm.svg",
-    app: true,
+    icon: "/hub/60dias.png",
     color: "red",
     pos: { left: "65.2%", top: "30.7%", width: "23.2%", height: "10.6%" },
     delay: "1.05s",
@@ -131,6 +125,7 @@ const CARDS: ServiceCard[] = [
     id: "feedback",
     title: "Feedback MAX",
     lines: ["Faça e envie", "em 5 minutos"],
+    // Não existia antes do estilo B (#430) e não tem logo antigo: segue com o ícone de app (t_7fd0c4b5).
     icon: "/hub/app/feedback.svg",
     app: true,
     color: "blue",
@@ -142,8 +137,7 @@ const CARDS: ServiceCard[] = [
     id: "locacao",
     title: "Locação MAX",
     lines: ["Gestão do setor", "de locação"],
-    icon: "/hub/app/locacao.svg",
-    app: true,
+    icon: "/hub/locacao.png",
     color: "blue",
     pos: { left: "65.2%", top: "65.1%", width: "23.2%", height: "10.6%" },
     delay: "1.75s",
@@ -152,8 +146,7 @@ const CARDS: ServiceCard[] = [
     id: "visita",
     title: "Visita MAX",
     lines: ["Registro e proteção", "de visitas"],
-    icon: "/hub/app/visita.svg",
-    app: true,
+    icon: "/hub/visita.png",
     color: "blue",
     href: linkEntrada("visita"),
     pos: { left: "39%", top: "75.1%", width: "22.3%", height: "11.6%" },
@@ -163,8 +156,7 @@ const CARDS: ServiceCard[] = [
     id: "especialistas",
     title: "Ache um especialista",
     lines: ["Encontre corretores", "por região"],
-    icon: "/hub/app/especialistas.svg",
-    app: true,
+    icon: "/hub/especialistas.svg",
     color: "red",
     href: "/especialistas",
     pos: { left: "67%", top: "78.2%", width: "23.2%", height: "10.6%" },
@@ -194,7 +186,6 @@ function wheelItems(cards: ServiceCard[]): WheelItem[] {
       title: c.title,
       href: c.href,
       soonHref: !c.href && c.id !== "especialistas" ? linkEntrada() : undefined,
-      icon: c.iconSm ?? c.icon,
     }));
 }
 
@@ -278,16 +269,12 @@ function SistemasRemaxIcon() {
   );
 }
 
-function CardIcon({ card, small = false }: { card: ServiceCard; small?: boolean }) {
+function CardIcon({ card }: { card: ServiceCard }) {
   return (
     <span className={`icon-wrap ${card.color}${card.app ? " app" : ""}`}>
       <span className="icon-ping" style={{ animationDelay: card.delay }} />
       <span className={card.app ? "icon app" : "icon"}>
-        <img
-          src={small && card.iconSm ? card.iconSm : card.icon}
-          alt={card.title}
-          style={{ animationDelay: card.delay }}
-        />
+        <img src={card.icon} alt={card.title} style={{ animationDelay: card.delay }} />
       </span>
     </span>
   );
@@ -719,7 +706,7 @@ function FrontPage() {
                     : { target: "_blank", rel: "noopener noreferrer" })}
                 >
                   <span className="access-badge">Acessar →</span>
-                  <CardIcon card={c} small />
+                  <CardIcon card={c} />
                   <span className="txt">
                     <h3>{c.title}</h3>
                     <p>
@@ -736,7 +723,7 @@ function FrontPage() {
                   rel="noopener noreferrer"
                 >
                   <span className="soon-badge">Em breve</span>
-                  <CardIcon card={c} small />
+                  <CardIcon card={c} />
                   <span className="txt">
                     <h3>{c.title}</h3>
                     <p>

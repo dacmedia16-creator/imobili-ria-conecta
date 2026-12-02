@@ -1,3 +1,4 @@
+import { ChartLine, GraduationCap, KeyRound, MessageSquareText, UserSearch } from "lucide-react";
 import { useId } from "react";
 
 /**
@@ -10,13 +11,11 @@ import { useId } from "react";
 export type WheelId =
   "adm" | "estudo" | "visita" | "especialistas" | "academia" | "60dias" | "feedback" | "locacao";
 
-/** `icon`: o mesmo SVG de app do cartão correspondente (t_5f6e3334). */
 export type WheelItem = {
   id: WheelId;
   title: string;
   href?: string;
   soonHref?: string;
-  icon: string;
 };
 
 // Ordem igual à da página MAX HUB (sentido horário a partir do topo).
@@ -38,6 +37,30 @@ function hexPoints(cx: number, cy: number, r: number) {
     const a = ((60 * i - 30) * Math.PI) / 180;
     return `${(cx + r * Math.cos(a)).toFixed(2)},${(cy + r * Math.sin(a)).toFixed(2)}`;
   }).join(" ");
+}
+
+/** Ícone de cada nó: o desenho de antes do estilo B (#430), restaurado a pedido de Denis (t_7fd0c4b5).
+ * Feedback não existia antes; usa um ícone de traço no mesmo padrão. */
+function WheelIcon({ id }: { id: WheelId }) {
+  const text = (t: string) => <span className={`hw-txt${t.length > 2 ? " long" : ""}`}>{t}</span>;
+  switch (id) {
+    case "adm":
+      return text("ADM");
+    case "60dias":
+      return text("60");
+    case "visita":
+      return text("VM");
+    case "estudo":
+      return <ChartLine strokeWidth={1.6} aria-hidden />;
+    case "especialistas":
+      return <UserSearch strokeWidth={1.6} aria-hidden />;
+    case "academia":
+      return <GraduationCap strokeWidth={1.6} aria-hidden />;
+    case "feedback":
+      return <MessageSquareText strokeWidth={1.6} aria-hidden />;
+    case "locacao":
+      return <KeyRound strokeWidth={1.6} aria-hidden />;
+  }
 }
 
 const CSS = `
@@ -63,18 +86,22 @@ const CSS = `
 }
 .hubwheel .hw-node {
   position: absolute; width: 14%; height: 14%; transform: translate(-50%, -50%);
-  display: block; border-radius: 999px;
-  text-decoration: none; transition: box-shadow 0.3s ease, transform 0.3s ease;
+  display: grid; place-items: center; border-radius: 999px; border: 1.5px solid;
+  text-decoration: none; transition: border-color 0.3s ease, background 0.3s ease, box-shadow 0.3s ease, color 0.3s ease;
 }
-.hubwheel .hw-icon { display: block; width: 100%; height: 100%; border-radius: 999px; }
-.hubwheel a.hw-node { cursor: pointer; }
+.hubwheel .hw-node svg { width: 46%; height: 46%; }
+.hubwheel .hw-txt {
+  font-family: "Barlow Condensed", "Sora", ui-sans-serif, sans-serif; font-weight: 800;
+  letter-spacing: -0.01em; line-height: 1; font-size: 5.4cqw;
+}
+.hubwheel .hw-txt.long { font-size: 4.3cqw; }
+.hubwheel a.hw-node { border-color: rgba(220, 28, 46, 0.6); background: #071325; color: #f04a59; cursor: pointer; }
 .hubwheel a.hw-node:hover, .hubwheel a.hw-node:focus-visible, .hubwheel a.hw-node:active {
-  transform: translate(-50%, -50%) scale(1.08);
-  box-shadow: 0 0 0 4px rgba(220, 28, 46, 0.35), 0 0 30px rgba(220, 28, 46, 0.45);
+  border-color: #dc1c2e; background: #dc1c2e; color: #fff;
+  box-shadow: 0 0 0 6px rgba(220, 28, 46, 0.15), 0 0 30px rgba(220, 28, 46, 0.45);
 }
 .hubwheel a.hw-node:focus-visible { outline: 2px solid #e3c682; outline-offset: 3px; }
-.hubwheel .hw-node.soon { cursor: default; }
-.hubwheel .hw-node.soon .hw-icon { opacity: 0.6; filter: grayscale(0.5); }
+.hubwheel .hw-node.soon { border-color: rgba(255, 255, 255, 0.2); background: #0d1f3b; color: rgba(255, 255, 255, 0.55); cursor: default; }
 .hubwheel .hw-label {
   pointer-events: none; position: absolute; top: 100%; left: 50%; transform: translateX(-50%);
   margin-top: 4px; padding: 1px 6px; border-radius: 6px; background: rgba(7, 19, 37, 0.85);
@@ -197,7 +224,7 @@ export function HubWheel({ items, className = "" }: { items: WheelItem[]; classN
               aria-label={`${n.title} (em breve)`}
               data-wheel={n.id}
             >
-              <img className="hw-icon" src={n.icon} alt="" aria-hidden="true" />
+              <WheelIcon id={n.id} />
               <span className="hw-label" aria-hidden="true">
                 {n.short}
                 <small>Em breve</small>
@@ -216,7 +243,7 @@ export function HubWheel({ items, className = "" }: { items: WheelItem[]; classN
             data-wheel={n.id}
             {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
           >
-            <img className="hw-icon" src={n.icon} alt="" aria-hidden="true" />
+            <WheelIcon id={n.id} />
             <span className="hw-label" aria-hidden="true">
               {n.short}
             </span>
