@@ -27,7 +27,7 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA mt_1e_test TO service_role, authenticat
 -- ---------- Preparação (dono do banco) ----------
 -- A: admin 10..01, gestor 10..02 (lidera equipe com corretor 10..03), corretor 10..03.
 INSERT INTO auth.users (id,email,raw_user_meta_data,raw_app_meta_data) VALUES
- ('e0000000-0000-4000-8000-00000000000d','denis.1e@example.test','{"nome":"Denis Plataforma"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}');
+ ('e0000000-0000-4000-8000-00000000000d','denis.1e@example.test','{"nome":"Denis Plataforma"}','{}');
 INSERT INTO public.platform_admins(user_id) VALUES ('e0000000-0000-4000-8000-00000000000d');
 INSERT INTO public.organizations(id,slug,nome) VALUES
  ('be000000-0000-4000-8000-0000000000b0','mt-1e-b','Agencia B 1e');

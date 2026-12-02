@@ -154,8 +154,7 @@ export const createUser = createServerFn({ method: "POST" })
     // CADASTRAR usuário na imobiliária do contexto (validada no banco). Demais escritas seguem
     // bloqueadas. O cadastro fica registrado em activity_logs com o autor real.
     const ctxOrg = await scope.currentContextOrg(context.supabase);
-    if (!ctxOrg)
-      return policy.createAgencyUser(admin, context.userId, data, undefined, context.supabase);
+    if (!ctxOrg) return policy.createAgencyUser(admin, context.userId, data);
     const created = await policy.createAgencyUser(admin, context.userId, data, {
       userId: context.userId,
       orgId: ctxOrg,
@@ -370,8 +369,7 @@ export const setUserRole = createServerFn({ method: "POST" })
       "write",
       data.motivo,
     );
-    if (!inPlatformContext)
-      return policy.setAgencyUserRole(admin, context.userId, data, undefined, context.supabase);
+    if (!inPlatformContext) return policy.setAgencyUserRole(admin, context.userId, data);
     const res = await policy.setAgencyUserRole(admin, context.userId, data, actor);
     await logUserAction(
       admin,

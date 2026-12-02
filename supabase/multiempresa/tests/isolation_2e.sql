@@ -44,14 +44,14 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA mt_2e_test TO service_role, authenticat
 INSERT INTO public.organizations(id,slug,nome) VALUES
  ('2e000000-0000-4000-8000-0000000000b0','mt-2e-b','Agencia B 2e');
 INSERT INTO auth.users (id,email,raw_user_meta_data,raw_app_meta_data) VALUES
- ('2e000000-0000-4000-8000-0000000000a1','g.2e@example.test','{"nome":"A Gestor"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
- ('2e000000-0000-4000-8000-0000000000a2','tl.2e@example.test','{"nome":"A Team Leader"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
- ('2e000000-0000-4000-8000-0000000000a3','c1.2e@example.test','{"nome":"A Corretor 1"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
- ('2e000000-0000-4000-8000-0000000000a4','c2.2e@example.test','{"nome":"A Corretor 2"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
- ('2e000000-0000-4000-8000-0000000000a5','f.2e@example.test','{"nome":"A Financeiro"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
- ('2e000000-0000-4000-8000-0000000000a6','s.2e@example.test','{"nome":"A Staff"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
- ('2e000000-0000-4000-8000-0000000000a7','ad.2e@example.test','{"nome":"A Admin"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
- ('2e000000-0000-4000-8000-0000000000a8','j.2e@example.test','{"nome":"A Juridico"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
+ ('2e000000-0000-4000-8000-0000000000a1','g.2e@example.test','{"nome":"A Gestor"}','{}'),
+ ('2e000000-0000-4000-8000-0000000000a2','tl.2e@example.test','{"nome":"A Team Leader"}','{}'),
+ ('2e000000-0000-4000-8000-0000000000a3','c1.2e@example.test','{"nome":"A Corretor 1"}','{}'),
+ ('2e000000-0000-4000-8000-0000000000a4','c2.2e@example.test','{"nome":"A Corretor 2"}','{}'),
+ ('2e000000-0000-4000-8000-0000000000a5','f.2e@example.test','{"nome":"A Financeiro"}','{}'),
+ ('2e000000-0000-4000-8000-0000000000a6','s.2e@example.test','{"nome":"A Staff"}','{}'),
+ ('2e000000-0000-4000-8000-0000000000a7','ad.2e@example.test','{"nome":"A Admin"}','{}'),
+ ('2e000000-0000-4000-8000-0000000000a8','j.2e@example.test','{"nome":"A Juridico"}','{}'),
  ('2e000000-0000-4000-8000-0000000000b1','gb.2e@example.test','{"nome":"B Gestor"}','{"organization_id":"2e000000-0000-4000-8000-0000000000b0"}'),
  ('2e000000-0000-4000-8000-0000000000b2','cb.2e@example.test','{"nome":"B Corretor"}','{"organization_id":"2e000000-0000-4000-8000-0000000000b0"}'),
  ('2e000000-0000-4000-8000-0000000000b3','fb.2e@example.test','{"nome":"B Financeiro"}','{"organization_id":"2e000000-0000-4000-8000-0000000000b0"}'),
@@ -76,12 +76,6 @@ INSERT INTO public.team_members(team_id,membro_id,tipo) VALUES
  ('2e0a0000-0000-4000-8000-0000000000b1','2e000000-0000-4000-8000-0000000000b2','corretor');
 
 -- Reservas (sala/horário distintos): c1 (equipe 1), c2 (equipe 2), cb (agência B).
--- M0 (t_3279eaa2): salas precisam estar cadastradas em agency_rooms da agência sintética (regra atual).
-INSERT INTO public.agency_rooms(organization_id,nome)
- SELECT o.id, r.nome FROM public.organizations o
-  CROSS JOIN (VALUES ('Barão Sala 1'),('Barão Sala 2'),('Barão Sala 3'),('Campolim Sala 1'),('Campolim Sala 2')) r(nome)
- WHERE NOT o.legacy_default AND o.created_at >= now() - interval '1 minute'
-   AND NOT EXISTS (SELECT 1 FROM public.agency_rooms a WHERE a.organization_id=o.id AND a.nome=r.nome);
 INSERT INTO public.room_reservations(id,room,reserved_date,start_time,end_time,responsible_id,responsible_name,purpose,organization_id) VALUES
  ('2e070000-0000-4000-8000-0000000000a3','Barão Sala 1',current_date+40,'08:00','09:00','2e000000-0000-4000-8000-0000000000a3','A Corretor 1','Reunião com cliente','00000000-0000-4000-8000-000000000001'),
  ('2e070000-0000-4000-8000-0000000000a4','Barão Sala 2',current_date+40,'08:00','09:00','2e000000-0000-4000-8000-0000000000a4','A Corretor 2','Reunião com cliente','00000000-0000-4000-8000-000000000001'),
@@ -126,7 +120,7 @@ SELECT mt_2e_test.as_user('2e000000-0000-4000-8000-0000000000a1');
 -- as verificações de "outra equipe" abaixo passam a esperar recusa.
 SELECT mt_2e_test.check('gestor: cancela reserva de outra equipe (2e) / NAO cancela (com 2h)',
   public.can_cancel_room_reservation('2e000000-0000-4000-8000-0000000000a4')
-    = false /* M0 t_3279eaa2: 2h aplicada */);
+    = (to_regclass('public.mt_2h_backup') IS NULL));
 SELECT mt_2e_test.check('gestor: NAO cancela reserva da agencia B',
   NOT public.can_cancel_room_reservation('2e000000-0000-4000-8000-0000000000b2'));
 SELECT mt_2e_test.check('gestor: le vinculos da propria agencia',
@@ -137,13 +131,13 @@ SELECT mt_2e_test.check('team_leader: cancela reserva da propria equipe',
   public.can_cancel_room_reservation('2e000000-0000-4000-8000-0000000000a4'));
 SELECT mt_2e_test.check('team_leader: cancela reserva de OUTRA equipe (2e) / NAO cancela (com 2h)',
   public.can_cancel_room_reservation('2e000000-0000-4000-8000-0000000000a3')
-    = false /* M0 t_3279eaa2: 2h aplicada */);
+    = (to_regclass('public.mt_2h_backup') IS NULL));
 SELECT mt_2e_test.check('team_leader: RPC cancel_room_reservation de outra equipe funciona (2e) / recusa (com 2h)',
   (mt_2e_test.dry_rpc($$SELECT * FROM public.cancel_room_reservation('2e070000-0000-4000-8000-0000000000a3')$$) = 'ok')
-    = false /* M0 t_3279eaa2: 2h aplicada */);
+    = (to_regclass('public.mt_2h_backup') IS NULL));
 SELECT mt_2e_test.check('team_leader: ve detalhes da reserva de outra equipe (2e) / NAO ve (com 2h)',
   (SELECT count(*) FROM public.room_reservations WHERE id = '2e070000-0000-4000-8000-0000000000a3')
-    = 0 /* M0 t_3279eaa2: 2h aplicada */);
+    = CASE WHEN to_regclass('public.mt_2h_backup') IS NULL THEN 1 ELSE 0 END);
 SELECT mt_2e_test.check('team_leader: le vinculos da propria agencia (igual gestor)',
   (SELECT count(*) FROM public.organization_members WHERE user_id::text LIKE '2e000000-%-0000000000a%') = 8);
 SELECT mt_2e_test.check('team_leader: NAO le vinculos da agencia B',
@@ -193,7 +187,7 @@ SELECT mt_2e_test.check('rascunho: gestor lider da equipe exclui',
 -- A 2f (decisão final de Denis) tira o financeiro da exclusão; com a 2f aplicada, espera-se recusa.
 SELECT mt_2e_test.check('rascunho: financeiro exclui (2e) / NAO exclui (com 2f)',
   mt_2e_test.del('2e000000-0000-4000-8000-0000000000a5','2e050000-0000-4000-8000-000000000001')
-    = 'ok:0' /* M0 t_3279eaa2: 2f aplicada */);
+    = CASE WHEN to_regclass('public.mt_2f_backup') IS NULL THEN 'ok:1' ELSE 'ok:0' END);
 SELECT mt_2e_test.check('rascunho: admin exclui',
   mt_2e_test.del('2e000000-0000-4000-8000-0000000000a7','2e050000-0000-4000-8000-000000000001') = 'ok:1');
 -- Rascunho: quem não edita não exclui.

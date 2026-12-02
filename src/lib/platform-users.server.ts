@@ -28,9 +28,6 @@ export type PlatformUserRow = {
   organizationNome: string;
   roles: ManagedRole[];
   lastSignInAt: string | null;
-  /** Multiunidade (t_bd292506): outras unidades ATIVAS além da origem (nomes). Papéis e ações
-   * desta tela continuam valendo para a unidade de origem; a 2ª unidade é gerida em "Unidades". */
-  outrasUnidades: string[];
 };
 
 export const PLATFORM_REASON_REQUIRED =
@@ -49,20 +46,14 @@ export async function listPlatformUsers(
   callerId: string,
 ): Promise<PlatformUserRow[]> {
   await assertPlatformAdmin(admin, callerId);
-  const [orgs, profiles, roles, members] = await Promise.all([
+  const [orgs, profiles, roles] = await Promise.all([
     admin.from("organizations").select("id, nome"),
     admin.from("profiles").select("id, nome, email, telefone, ativo, organization_id"),
     admin.from("user_roles").select("user_id, organization_id, role"),
-    admin.from("organization_members").select("user_id, organization_id").eq("ativo", true),
   ]);
   if (orgs.error) throw new Error(orgs.error.message);
   if (profiles.error) throw new Error(profiles.error.message);
   if (roles.error) throw new Error(roles.error.message);
-  if (members.error) throw new Error(members.error.message);
-  const vinculos = new Map<string, string[]>();
-  for (const m of (members.data ?? []) as { user_id: string; organization_id: string }[]) {
-    vinculos.set(m.user_id, [...(vinculos.get(m.user_id) ?? []), m.organization_id]);
-  }
 
   const orgRows = (orgs.data ?? []) as { id: string; nome: string }[];
   const orgName = new Map(orgRows.map((o) => [o.id, o.nome]));
@@ -111,10 +102,6 @@ export async function listPlatformUsers(
         organizationNome: orgName.get(p.organization_id as string) as string,
         roles: rolesBy.get(k) ?? [],
         lastSignInAt: lastSignIn.get(k) ?? null,
-        outrasUnidades: (vinculos.get(p.id) ?? [])
-          .filter((o) => o !== p.organization_id && orgName.has(o))
-          .map((o) => orgName.get(o) as string)
-          .sort(),
       };
     })
     .sort(

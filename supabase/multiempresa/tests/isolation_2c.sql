@@ -22,19 +22,11 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA mt_2c_test TO service_role, authenticat
 INSERT INTO public.organizations(id,slug,nome) VALUES
  ('2c000000-0000-4000-8000-0000000000b0','mt-2c-b','Agencia B 2c');
 INSERT INTO auth.users (id,email,raw_user_meta_data,raw_app_meta_data) VALUES
- ('2c000000-0000-4000-8000-0000000000a1','a2c.corretor@example.test','{"nome":"Zz2c Corretor A"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
+ ('2c000000-0000-4000-8000-0000000000a1','a2c.corretor@example.test','{"nome":"Zz2c Corretor A"}','{}'),
  ('2c000000-0000-4000-8000-0000000000b1','b2c.corretor@example.test','{"nome":"Zz2c Corretor B"}','{"organization_id":"2c000000-0000-4000-8000-0000000000b0"}');
-INSERT INTO public.positioning_regions(id, organization_id, cidade, uf, zona, nome, tipo) VALUES
- (920001,'00000000-0000-4000-8000-000000000001','Cidade2c','SP','Zona','Bairro2c A','bairro'),
- (920002,'2c000000-0000-4000-8000-0000000000b0','Cidade2c','SP','Zona','Bairro2c B','bairro');
--- M0 t_3279eaa2 (2c-mod): a vitrine pública hoje exige o módulo especialistas_publico ligado.
-INSERT INTO public.organization_modules(organization_id,module,enabled) VALUES
- ('2c000000-0000-4000-8000-0000000000b0','especialistas_publico',true)
- ON CONFLICT (organization_id,module) DO UPDATE SET enabled=true;
--- M0 (t_3279eaa2): regra atual exige a região liberada para a imobiliária.
-INSERT INTO public.positioning_region_orgs(region_id, organization_id, status) VALUES
- (920001,'00000000-0000-4000-8000-000000000001','ativa'),
- (920002,'2c000000-0000-4000-8000-0000000000b0','ativa');
+INSERT INTO public.positioning_regions(id, organization_id, cidade, zona, nome, tipo) VALUES
+ (920001,'00000000-0000-4000-8000-000000000001','Cidade2c','Zona','Bairro2c A','bairro'),
+ (920002,'2c000000-0000-4000-8000-0000000000b0','Cidade2c','Zona','Bairro2c B','bairro');
 INSERT INTO public.corretor_positioning_regions(corretor_id, region_id) VALUES
  ('2c000000-0000-4000-8000-0000000000a1',920001),
  ('2c000000-0000-4000-8000-0000000000b1',920002);
