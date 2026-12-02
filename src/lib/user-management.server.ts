@@ -1,4 +1,4 @@
-import type { CallerRpcClient, OrgAdminClient } from "./org-scope";
+import type { OrgAdminClient } from "./org-scope";
 import { OrgScopeError, resolveActiveOrg } from "./org-scope";
 import {
   decideCreateUser,
@@ -111,16 +111,9 @@ export function assertCreateAllowed(actor: Actor, role: ManagedRole) {
   if (!d.allowed) throw new OrgScopeError(d.reason);
 }
 
-/**
- * Agência ativa + papéis de quem chama (falha fechada). `caller` (cliente com o JWT de quem chama) é
- * obrigatório para quem tem 2+ unidades: a unidade é a ativa da sessão (multiunidade, Fase 2).
- */
-export async function loadCallerActor(
-  admin: OrgAdminClient,
-  callerId: string,
-  caller?: CallerRpcClient,
-): Promise<Actor> {
-  return loadActor(admin, await resolveActiveOrg(admin, callerId, caller), callerId);
+/** Agência ativa + papéis de quem chama (falha fechada). */
+export async function loadCallerActor(admin: OrgAdminClient, callerId: string): Promise<Actor> {
+  return loadActor(admin, await resolveActiveOrg(admin, callerId), callerId);
 }
 
 export type CreateAgencyUserInput = {
@@ -140,11 +133,10 @@ export async function createAgencyUser(
   callerId: string,
   data: CreateAgencyUserInput,
   actorOverride?: Actor,
-  caller?: CallerRpcClient,
 ): Promise<{ id: string; email: string }> {
   // actorOverride: super-admin da plataforma na visão de uma imobiliária (agência do contexto,
   // validada no banco por platform_current_org); senão, agência ativa de quem chama.
-  const actor = actorOverride ?? (await loadCallerActor(admin, callerId, caller));
+  const actor = actorOverride ?? (await loadCallerActor(admin, callerId));
   assertCreateAllowed(actor, data.role);
   const orgId = actor.orgId as string;
   const callerRoles = actor.roles;
@@ -250,10 +242,9 @@ export async function setAgencyUserRole(
   callerId: string,
   data: { userId: string; role: ManagedRole; grant: boolean },
   actorOverride?: Actor,
-  caller?: CallerRpcClient,
 ) {
   // actorOverride: super-admin da plataforma no contexto (agência validada no banco).
-  const actor = actorOverride ?? (await loadCallerActor(admin, callerId, caller));
+  const actor = actorOverride ?? (await loadCallerActor(admin, callerId));
   const orgId = actor.orgId as string;
   await assertUserActionAllowed(admin, actor, "change_roles", data.userId, data.role);
   if (data.grant) {
