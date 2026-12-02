@@ -1,17 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import {
-  Building2,
-  Clock,
-  KeyRound,
-  Pencil,
-  Power,
-  ShieldCheck,
-  UserCheck,
-  UserX,
-  Users,
-} from "lucide-react";
+import { Clock, KeyRound, Pencil, Power, ShieldCheck, UserCheck, UserX, Users } from "lucide-react";
 import { LOGIN_SO_GOOGLE } from "@/lib/login-so-google";
 import { toast } from "sonner";
 import {
@@ -33,7 +23,6 @@ import {
   platformUpdateUserFn,
 } from "@/lib/platform-users.functions";
 import type { PlatformUserRow } from "@/lib/platform-users.server";
-import { UnidadesDialog } from "@/components/platform/UnidadesDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -80,8 +69,7 @@ type Action =
   | { kind: "senha"; user: PlatformUserRow }
   | { kind: "ativo"; user: PlatformUserRow }
   | { kind: "papeis"; user: PlatformUserRow }
-  | { kind: "editar"; user: PlatformUserRow }
-  | { kind: "unidades"; user: PlatformUserRow };
+  | { kind: "editar"; user: PlatformUserRow };
 
 const DAY = 86_400_000;
 
@@ -178,16 +166,6 @@ function PlatformUsers() {
       ))}
     </div>
   );
-  const renderUnidade = (u: PlatformUserRow) => (
-    <span>
-      {u.organizationNome}
-      {(u.outrasUnidades ?? []).length > 0 && (
-        <span className="block text-xs text-muted-foreground" data-testid="outras-unidades">
-          também em {u.outrasUnidades.join(", ")}
-        </span>
-      )}
-    </span>
-  );
   const renderSituacao = (u: PlatformUserRow) =>
     u.ativo ? (
       <Badge className="bg-emerald-600 hover:bg-emerald-600">Ativo</Badge>
@@ -230,16 +208,6 @@ function PlatformUsers() {
           onClick={() => setAction({ kind: "papeis", user: u })}
         >
           <ShieldCheck className="h-4 w-4" />
-        </Button>
-        {/* Multiunidade (t_bd292506): liberar/retirar a 2ª unidade — só na tela do dono da plataforma. */}
-        <Button
-          size="sm"
-          variant="ghost"
-          title="Unidades"
-          aria-label={`Unidades de ${u.nome}`}
-          onClick={() => setAction({ kind: "unidades", user: u })}
-        >
-          <Building2 className="h-4 w-4" />
         </Button>
         <Button
           size="sm"
@@ -372,7 +340,7 @@ function PlatformUsers() {
                     {renderSituacao(u)}
                   </div>
                   <dl className="mt-2 grid grid-cols-2 gap-2">
-                    <CardField label="Imobiliária">{renderUnidade(u)}</CardField>
+                    <CardField label="Imobiliária">{u.organizationNome}</CardField>
                     <CardField label="Último acesso">
                       <span className={!u.lastSignInAt ? "font-medium text-amber-700" : ""}>
                         {lastAccessLabel(u.lastSignInAt)}
@@ -411,7 +379,7 @@ function PlatformUsers() {
                       <div className="font-medium">{u.nome}</div>
                       <div className="text-xs text-muted-foreground">{u.email}</div>
                     </td>
-                    <td className="p-3">{renderUnidade(u)}</td>
+                    <td className="p-3">{u.organizationNome}</td>
                     <td className="p-3">{renderPapeis(u)}</td>
                     <td className="p-3">{renderSituacao(u)}</td>
                     <td
@@ -435,16 +403,7 @@ function PlatformUsers() {
         </CardContent>
       </Card>
 
-      {action?.kind === "unidades" && (
-        <UnidadesDialog
-          user={action.user}
-          onClose={() => {
-            setAction(null);
-            void load();
-          }}
-        />
-      )}
-      {action && action.kind !== "unidades" && (
+      {action && (
         <ActionDialog
           action={action}
           onClose={() => setAction(null)}
@@ -463,7 +422,7 @@ function ActionDialog({
   onClose,
   onDone,
 }: {
-  action: Exclude<Action, { kind: "unidades" }>;
+  action: Action;
   onClose: () => void;
   onDone: () => void;
 }) {

@@ -137,9 +137,9 @@ SELECT mu_t.login('P', 'SP');
 SELECT mu_t.erro('dono da plataforma NÃO liga unidades de grupos diferentes', $q$SELECT public.grant_second_unit(mu_t.id('X'), mu_t.id('FORA'))$q$, '42501');
 
 -- ---------- Liberação pelo dono da plataforma ----------
-SELECT mu_t.ck('dono da plataforma libera X na III (papéis escolhidos: corretor+gestor)',
- $q$(public.grant_second_unit(mu_t.id('X'), mu_t.id('III'), ARRAY['corretor','gestor']::public.app_role[])->'papeis') @> '["corretor","gestor"]'$q$);
-SELECT mu_t.erro('liberar de novo a mesma unidade é recusado', $q$SELECT public.grant_second_unit(mu_t.id('X'), mu_t.id('III'), ARRAY['corretor']::public.app_role[])$q$, '22023');
+SELECT mu_t.ck('dono da plataforma libera X na III (copia papéis da origem)',
+ $q$(public.grant_second_unit(mu_t.id('X'), mu_t.id('III'))->'papeis') @> '["corretor","gestor"]'$q$);
+SELECT mu_t.erro('liberar de novo a mesma unidade é recusado', $q$SELECT public.grant_second_unit(mu_t.id('X'), mu_t.id('III'))$q$, '22023');
 SELECT mu_t.ck('dono libera Y na III só como corretor',
  $q$(public.grant_second_unit(mu_t.id('Y'), mu_t.id('III'), ARRAY['corretor']::public.app_role[])->'papeis') = '["corretor"]'$q$);
 SELECT mu_t.ck('dono libera Y2 na III como admin',
@@ -215,7 +215,7 @@ SELECT mu_t.sair();
 SELECT mu_t.faz($q$UPDATE public.organization_groups SET admins_liberam = true WHERE nome = 'Única'$q$);
 SELECT mu_t.login('Y2', 'SY2');
 SELECT mu_t.erro('admin das duas NÃO concede papel admin', $q$SELECT public.grant_second_unit(mu_t.id('Z'), mu_t.id('III'), ARRAY['admin']::public.app_role[])$q$, '42501');
-SELECT mu_t.ck('admin das duas libera Z na III (grupo permite)', $q$(public.grant_second_unit(mu_t.id('Z'), mu_t.id('III'), ARRAY['corretor']::public.app_role[])->'papeis') = '["corretor"]'$q$);
+SELECT mu_t.ck('admin das duas libera Z na III (grupo permite)', $q$(public.grant_second_unit(mu_t.id('Z'), mu_t.id('III'))->'papeis') = '["corretor"]'$q$);
 SELECT mu_t.sair();
 SELECT mu_t.login('ADM1', 'SA1');
 SELECT mu_t.erro('com o grupo permitindo, admin de 1 unidade continua NÃO liberando', $q$SELECT public.grant_second_unit(mu_t.id('Y'), mu_t.id('III'))$q$, '*');
@@ -243,7 +243,7 @@ SELECT mu_t.ck('revogação apaga papéis da III, encerra a sessão e audita',
     AND EXISTS (SELECT 1 FROM public.organization_member_grants_audit WHERE acao = 'REVOKE' AND alvo_user_id = mu_t.id('X')
                 AND organization_id = mu_t.id('III') AND papeis @> ARRAY['corretor', 'gestor'])$q$);
 SELECT mu_t.login('P', 'SP');
-SELECT mu_t.ck('reliberar reativa o mesmo vínculo (sem duplicar)', $q$(public.grant_second_unit(mu_t.id('X'), mu_t.id('III'), ARRAY['corretor']::public.app_role[])->>'organization_id')::uuid = mu_t.id('III')
+SELECT mu_t.ck('reliberar reativa o mesmo vínculo (sem duplicar)', $q$(public.grant_second_unit(mu_t.id('X'), mu_t.id('III'))->>'organization_id')::uuid = mu_t.id('III')
    AND (SELECT count(*) FROM public.organization_members WHERE user_id = mu_t.id('X')) = 2$q$);
 SELECT mu_t.sair();
 
