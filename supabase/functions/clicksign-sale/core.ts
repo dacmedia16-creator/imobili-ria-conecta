@@ -17,6 +17,8 @@ import {
   MAX_CLICKSIGN_FILE_BYTES,
   mimeForFilename,
   nomeDocumentoClicksign,
+  CLIENTE_VENDA_PAPEL,
+  TITULO_CONTRATO_VENDA,
   normName,
   notifySigners,
   sendFailure,
@@ -292,14 +294,15 @@ async function handleSaleSend(deps: SaleDeps, b: Record<string, unknown>): Promi
   try {
     const prefix = ctx.testMode ? "TESTE - " : "";
     const ext = ctx.contrato.fileName.toLowerCase().split(".").pop() ?? "pdf";
-    // t_aa274590: "Contrato de Compra e Venda – ID do imóvel – Corretor(es)". Vários corretores
-    // (captador/vendedor) entram todos, em ordem alfabética, ligados por " e ".
+    // t_33900b4d (Denis 02/12): "Compra e Venda – Cliente – código do imóvel – Corretor(es)".
+    // Vários corretores (captador/vendedor) entram todos, em ordem alfabética, ligados por " e ".
     const corretores = [...new Set(ctx.corretores.map((c) => normName(c.nome)).filter(Boolean))]
       .sort((a, b) => a.localeCompare(b, "pt-BR"))
       .join(" e ");
+    const cliente = ctx.parties.find((p) => p.papel === CLIENTE_VENDA_PAPEL)?.nome;
     const nome = nomeDocumentoClicksign(
-      "Contrato de Compra e Venda",
-      [ctx.imovel, corretores],
+      TITULO_CONTRATO_VENDA,
+      [cliente, ctx.imovel, corretores],
       ext,
       prefix,
     );

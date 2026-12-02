@@ -6,12 +6,16 @@
  *    repetido, porque já está dentro do contrato assinado. Disponível depois da aprovação.
  */
 import type { Capture, CaptureDocument } from "@/lib/exclusive-captures";
+import { outrosDocumentos } from "@/lib/captacao-outros-documentos";
 
 /** Ordem do PDF completo: contrato assinado primeiro, depois os documentos (sem o contrato gerado). */
 export function completePdfDocs(docs: CaptureDocument[]): CaptureDocument[] {
   const signed = docs.filter((d) => d.kind === "assinado");
-  const others = docs.filter((d) => d.kind !== "assinado" && d.kind !== "gerado");
-  return [...signed, ...others];
+  const others = docs.filter(
+    (d) => d.kind !== "assinado" && d.kind !== "gerado" && d.kind !== "outros",
+  );
+  // "Outros documentos" (t_33900b4d) por último, na ordem de envio.
+  return [...signed, ...others, ...outrosDocumentos(docs)];
 }
 
 /**
