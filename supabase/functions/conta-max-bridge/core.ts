@@ -107,30 +107,47 @@ export async function bridgeOrgGate(
   admUserId: string,
   ticketOrganizationId?: unknown,
 ): Promise<OrgGate> {
-  const { data: member, error } = await admin
+  // Multiunidade (Fase 2, t_40749e8f): a pessoa pode ter mais de um vínculo ativo (unidades do mesmo
+  // grupo). Lê TODOS (sem maybeSingle, que dava erro com 2 e barrava o login). A unidade de trabalho não é
+  // escolhida aqui: no banco vale a unidade ativa da sessão (mt_ctx_org). Quem tem 1 unidade: idêntico.
+  const { data: members, error } = await admin
     .from("organization_members")
     .select("organization_id")
     .eq("user_id", admUserId)
-    .eq("ativo", true)
-    .maybeSingle();
+    .eq("ativo", true);
   if (error) return { ok: false, error: "organization_inactive" };
-  if (!member?.organization_id) {
+  const ids = Array.from(
+    new Set(
+      ((members ?? []) as Array<{ organization_id?: string | null }>)
+        .map((m) => m.organization_id)
+        .filter((o): o is string => Boolean(o)),
+    ),
+  );
+  if (ids.length === 0) {
     if (await isPlatformAdmin(admin, admUserId)) return { ok: true, organizationId: null };
     return { ok: false, error: "organization_inactive" };
   }
-  const { data: org, error: orgError } = await admin
+  const { data: orgs, error: orgError } = await admin
     .from("organizations")
     .select("id")
-    .eq("id", member.organization_id)
-    .eq("status", "ativa")
-    .maybeSingle();
-  if (orgError || !org) return { ok: false, error: "organization_inactive" };
-  if (
-    ticketOrganizationId !== undefined &&
-    ticketOrganizationId !== null &&
-    String(ticketOrganizationId) !== member.organization_id
-  ) {
-    return { ok: false, error: "organization_mismatch" };
+    .in("id", ids)
+    .eq("status", "ativa");
+  const ativas = ((orgs ?? []) as Array<{ id: string }>).map((o) => o.id);
+  if (orgError || ativas.length === 0) return { ok: false, error: "organization_inactive" };
+  if (ticketOrganizationId !== undefined && ticketOrganizationId !== null) {
+    // Ticket com agência: precisa ser uma das unidades ativas da pessoa (nunca outra).
+    const t = String(ticketOrganizationId);
+    return ativas.includes(t)
+      ? { ok: true, organizationId: t }
+      : { ok: false, error: "organization_mismatch" };
   }
-  return { ok: true, organizationId: member.organization_id as string };
+  if (ativas.length === 1) return { ok: true, organizationId: ativas[0] };
+  // Várias unidades e ticket sem agência: informa a de origem (perfil) se for uma delas; senão null.
+  const { data: perfil } = await admin
+    .from("profiles")
+    .select("organization_id")
+    .eq("id", admUserId)
+    .maybeSingle();
+  const origem = (perfil as { organization_id?: string | null } | null)?.organization_id ?? null;
+  return { ok: true, organizationId: origem && ativas.includes(origem) ? origem : null };
 }
