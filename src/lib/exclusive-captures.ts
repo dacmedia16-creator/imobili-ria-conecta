@@ -793,6 +793,15 @@ const UNIT_FIELD_SIZE: Record<string, number> = { Franquia: 15.49, REMAX_2: 8.54
 /** Pág. 6: faixa branca sob o "RE/MAX" do logo (cobre as bordas da área apagada da imagem). */
 const LOGO6 = { x0: 427, x1: 539, y0: 760.4, y1: 784.6, centerX: 482.4, baseline: 766.58 };
 
+/** Os três modelos (campolim, barao-de-tatui, remax-padrao) trazem "202" impresso antes do campo
+ * "Name" da data; o campo recebe só o último dígito do ano ("2026" → "6").
+ * shortcut: vale de 2020 a 2029; a partir de 2030 os modelos PDF precisam ser ajustados. */
+export function contractYearSuffix(year: number): string {
+  if (!Number.isInteger(year) || year < 2020 || year > 2029)
+    throw new Error("Ano do contrato fora do modelo (202_): ajuste o PDF");
+  return String(year - 2020);
+}
+
 /** Recebe os bytes do modelo ORIGINAL, nunca dados de exemplo do protótipo. Com `unit`, o PDF é
  * o contrato-base e os dados da unidade são preenchidos aqui. */
 export async function fillExclusiveTemplate(
@@ -896,7 +905,7 @@ export async function fillExclusiveTemplate(
   set("NaEme", data.imovel.municipio);
   set("NamBe", String(day));
   set("NamEe", monthName);
-  set("Name", String(year).slice(-2));
+  set("Name", contractYearSuffix(year));
   set("NaGme", capture.broker_name);
   set("kgmf", capture.broker_creci);
   set("NameGF", capture.broker_cpf);
