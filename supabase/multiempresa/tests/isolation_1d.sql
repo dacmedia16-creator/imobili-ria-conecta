@@ -32,6 +32,12 @@ INSERT INTO public.user_roles(user_id,role) VALUES ('2d000000-0000-4000-8000-000
 INSERT INTO public.sales(id,corretor_id,imovel_id,organization_id) VALUES
  ('2d500000-0000-4000-8000-000000000001','2d000000-0000-4000-8000-000000000002','SVC-B',
   'b0000000-0000-4000-8000-00000000000d');
+-- M0 (t_3279eaa2): salas precisam estar cadastradas em agency_rooms da agência sintética (regra atual).
+INSERT INTO public.agency_rooms(organization_id,nome)
+ SELECT o.id, r.nome FROM public.organizations o
+  CROSS JOIN (VALUES ('Barão Sala 1'),('Barão Sala 2'),('Barão Sala 3'),('Campolim Sala 1'),('Campolim Sala 2')) r(nome)
+ WHERE NOT o.legacy_default AND o.created_at >= now() - interval '1 minute'
+   AND NOT EXISTS (SELECT 1 FROM public.agency_rooms a WHERE a.organization_id=o.id AND a.nome=r.nome);
 INSERT INTO public.room_reservations(id,room,reserved_date,start_time,end_time,responsible_id,
   responsible_name,purpose,organization_id) VALUES
  ('2d700000-0000-4000-8000-000000000001','Barão Sala 2',current_date+5,'09:00','10:00',
