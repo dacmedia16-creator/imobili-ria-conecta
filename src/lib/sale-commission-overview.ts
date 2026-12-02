@@ -52,7 +52,9 @@ export function commissionOverview(
   add(`Líder do captador${sale.lider_captador_nome ? ` — ${sale.lider_captador_nome}` : ""}`, sale.valor_comissao_lider_captador);
   add(`Líder do vendedor${sale.lider_vendedor_nome ? ` — ${sale.lider_vendedor_nome}` : ""}`, sale.valor_comissao_lider_vendedor);
   extras.forEach((e) => add(`${COMISSAO_PAPEIS.find((p) => p.key === e.papel)?.label ?? e.papel}${e.nome ? ` — ${e.nome}` : ""}${e.creci ? ` (CRECI ${e.creci_tipo ?? ""} ${e.creci})` : ""}`, e.valor));
-  comissoesManuaisDescontadas(occurrenceCommissions).forEach((c) => {
+  // Só quando a distribuição veio do banco: no fallback (sale.valor_comissao_imobiliaria) o saldo
+  // da imobiliária não desconta as manuais e listá-las criaria diferença negativa falsa.
+  comissoesManuaisDescontadas(distribution ? occurrenceCommissions : []).forEach((c) => {
     const papel = COMISSAO_PAPEIS.find((p) => p.key === c.papel)?.label ?? c.papel;
     add(`${papel}${c.nome ? ` — ${c.nome}` : ""} (lançado na Ocorrência)`, c.valor);
   });

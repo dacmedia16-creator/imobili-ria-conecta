@@ -104,6 +104,13 @@ describe("Visão geral considera as linhas manuais da Ocorrência (t_aa20c873)",
   });
 });
 
+describe("Visão geral sem distribuição do banco (t_aa20c873)", () => {
+  it("não lista manuais quando a distribuição falhou (saldo legado não as desconta)", () => {
+    const rows = [manual("m1", "corretor_captador", 4725)];
+    expect(commissionOverview(sale, null, [], rows)).toEqual(commissionOverview(sale, null, []));
+  });
+});
+
 describe("Ficha da ocorrência não esconde linha manual com valor (t_aa20c873)", () => {
   const ids = (rows: Row[]) => visibleOccurrenceCommissions(rows).map((r) => r.id);
 
@@ -152,13 +159,19 @@ describe("Aviso de linha manual que repete o papel de uma automática (t_aa20c87
     manual("m1", "corretor_captador", 4725),
     manual("m2", "outro", 100),
     { ...manual("m3", "corretor_captador", 50), sale_commission_extra_id: "extra-1" },
+    { ...manual("m4", "corretor_captador", 70), sem_cadastro_confirmado: true },
   ];
-  it("avisa só na manual comum cujo papel já tem linha automática", () => {
+  it("avisa só na manual descontada cujo papel já tem linha automática", () => {
     expect(rows.map((r) => manualRepetePapelAutomatico(rows, r))).toEqual([
       false,
       true,
       false,
       false,
+      false,
     ]);
+  });
+  it("manual 'sem cadastro' com valor não esconde a automática zerada", () => {
+    const ficha = [auto("a1", "corretor_captador", 0), rows[4]];
+    expect(visibleOccurrenceCommissions(ficha).map((r) => r.id)).toEqual(["a1", "m4"]);
   });
 });

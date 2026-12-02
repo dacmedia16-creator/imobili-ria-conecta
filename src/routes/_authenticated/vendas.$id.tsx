@@ -773,14 +773,7 @@ function SaleDetail() {
           .select("*")
           .eq("sale_id", id)
           .order("created_at", { ascending: false }),
-        // Linhas da Ocorrência vêm junto: a Divisão de comissão da visão geral precisa listar as
-        // manuais que calcular_distribuicao_venda() já desconta da imobiliária (t_aa20c873).
-        supabase
-          .from("occurrences")
-          .select(
-            "aceita_financeiro,midia,occurrence_commissions!occurrence_commissions_occurrence_id_fkey(papel,nome,valor,managed_by_sale,sale_commission_extra_id,sem_cadastro_confirmado)",
-          )
-          .eq("sale_id", id),
+        supabase.from("occurrences").select("aceita_financeiro,midia").eq("sale_id", id),
         supabase.from("sale_commission_extras").select("*").eq("sale_id", id).order("created_at"),
         supabase
           .from("activity_logs")
@@ -858,8 +851,21 @@ function SaleDetail() {
     setAceitaFin((oc.data ?? []).some((o) => o.aceita_financeiro));
     setOccSemMidia(oc.data?.length ? oc.data.some((o) => !midiaPreenchida(o.midia)) : null);
     setTemOcorrencia((oc.data?.length ?? 0) > 0);
-    setOccurrenceCommissions((oc.data ?? []).flatMap((o) => o.occurrence_commissions ?? []));
     setLoading(false);
+    // Linhas da Ocorrência para a Divisão de comissão da visão geral: lista as manuais que
+    // calcular_distribuicao_venda() já desconta da imobiliária (t_aa20c873). Consulta separada de
+    // propósito: se falhar, só essas linhas somem (a diferença volta a aparecer, sem esconder
+    // valor), sem afetar aceitaFin/temOcorrencia acima.
+    void supabase
+      .from("occurrence_commissions")
+      .select(
+        "papel,nome,valor,managed_by_sale,sale_commission_extra_id,sem_cadastro_confirmado,occurrences!occurrence_commissions_occurrence_id_fkey!inner(sale_id)",
+      )
+      .eq("occurrences.sale_id", id)
+      .then(({ data, error }) => {
+        if (error) console.error("Falha ao carregar comissões da Ocorrência:", error.code);
+        setOccurrenceCommissions(error ? [] : (data ?? []));
+      });
     // Ficha do imóvel: sugestão de área a partir das leituras JÁ gravadas (sem reler nem chamar a
     // IA) e nome de quem confirmou. Falha aqui não impede a tela (só some a sugestão).
     void (async () => {
