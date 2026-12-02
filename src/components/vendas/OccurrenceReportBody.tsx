@@ -110,9 +110,8 @@ export function OccurrenceReportBody({
   const compradores = Object.entries(parties)
     .filter(([papel]) => papel.startsWith("comprador"))
     .map(([, p]) => ({ ...p, nome: p.nome || p.razao_social, cpf_cnpj: p.cpf_cnpj || p.cnpj }));
-  // Migrações antigas podiam deixar a linha manual original junto da versão sincronizada pela
-  // venda. Quando existe a versão atual, oculta apenas a linha fixa legada; extras vinculados
-  // continuam aparecendo normalmente.
+  // Linha manual e linha automática do mesmo papel: só a ZERADA é ocultada; linha manual com valor
+  // sempre aparece, pois o banco a desconta da imobiliária (t_aa20c873). Extras sempre aparecem.
   const visibleCommissions = visibleOccurrenceCommissions(commissions);
   // Todas as linhas visíveis daquele papel, não só a primeira — um papel pode ter extras válidos.
   const commByPapel = (papel: string) => visibleCommissions.filter((c) => c.papel === papel);
