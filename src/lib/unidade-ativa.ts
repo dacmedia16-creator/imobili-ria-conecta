@@ -110,6 +110,11 @@ type Rpc = (
   error: { code?: string; message?: string } | null;
 }>;
 
+// Sempre chamar como método (`cliente.rpc(...)`): guardar `supabase.rpc` solto perde o `this` e o
+// supabase-js quebra com "reading 'rest'" (falha da publicação t_5e029223; teste em
+// unidade-ativa.cliente-real.test.ts).
+const rpcPadrao: Rpc = (fn, args) => (supabase as unknown as { rpc: Rpc }).rpc(fn, args);
+
 export type TrocaDeps = {
   rpc?: Rpc;
   sessao?: Storage | null;
@@ -131,7 +136,7 @@ function storage(kind: "sessionStorage" | "localStorage"): Storage | null {
  * Só recarrega se o banco confirmar exatamente a unidade pedida; qualquer outra resposta = erro.
  */
 export async function trocarUnidade(uid: string, orgId: string, deps: TrocaDeps = {}) {
-  const rpc = deps.rpc ?? (supabase.rpc as unknown as Rpc);
+  const rpc = deps.rpc ?? rpcPadrao;
   const sessao = deps.sessao !== undefined ? deps.sessao : storage("sessionStorage");
   const local = deps.local !== undefined ? deps.local : storage("localStorage");
   const pend = pendenciaAntesDeTrocar(local);
@@ -156,7 +161,7 @@ export function limparCacheUnidades() {
 
 export async function carregarMinhasUnidades(rpc?: Rpc): Promise<Unidade[]> {
   if (!rpc && cacheUnidades) return cacheUnidades;
-  const call = rpc ?? (supabase.rpc as unknown as Rpc);
+  const call = rpc ?? rpcPadrao;
   const p = Promise.resolve(call("minhas_unidades")).then(({ data, error }) =>
     // Banco sem a função (antes da publicação) ou erro: ninguém vê seletor (comportamento de hoje).
     error ? [] : parseMinhasUnidades(data),
