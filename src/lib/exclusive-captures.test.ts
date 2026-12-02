@@ -6,6 +6,7 @@ import {
   applySuggestedFields,
   captureNextAction,
   captureValidity,
+  contractYearSuffix,
   validityText,
   emptyForm,
   fillExclusiveTemplate,
@@ -15,6 +16,7 @@ import {
   propertyDocumentsMissing,
   type Capture,
   type CaptureDocument,
+  type ExclusiveUnit,
   type Template,
 } from "./exclusive-captures";
 
@@ -145,6 +147,46 @@ describe("captação exclusiva", () => {
     ]);
     expect(PROPERTY_REQUIRED_DOCS.map(([k]) => k)).toEqual(["matricula", "iptu"]);
   });
+  it("ano do contrato completa o '202' impresso no modelo (sem dígito a mais)", () => {
+    expect(contractYearSuffix(2026)).toBe("6");
+    expect(contractYearSuffix(2029)).toBe("9");
+    expect(() => contractYearSuffix(2030)).toThrow();
+  });
+  for (const template of ["campolim", "barao-de-tatui", "remax-padrao"] as Template[]) {
+    const tpl = new URL(`../../assets/exclusividade/${template}.pdf`, import.meta.url);
+    it.skipIf(!existsSync(tpl))(
+      `data do modelo ${template} sai "2026" e não "20226"`,
+      async () => {
+        const generated = await fillExclusiveTemplate(
+          await readFile(tpl),
+          { ...fixture, template, form_data: emptyForm() },
+          false,
+          "2026-11-25",
+          template === "remax-padrao"
+            ? ({
+                id: "u1",
+                nome: "Unidade Teste",
+                creci: "99999-J",
+                razao_social: "TESTE LTDA",
+                endereco: "Rua X, 1",
+                cidade: "Sorocaba",
+                estado: "São Paulo",
+                cnpj: "11.222.333/0001-81",
+                nome_comercial: "RE/MAX TESTE",
+                legacy_template: null,
+                contrato_antigo: false,
+                ativo: true,
+              } as ExclusiveUnit)
+            : null,
+        );
+        const form = (await PDFDocument.load(generated)).getForm();
+        // O modelo traz "202" impresso antes do campo "Name".
+        expect(`202${form.getTextField("Name").getText()}`).toBe("2026");
+        expect(form.getTextField("NamEe").getText()).toBe("novembro");
+      },
+      120000,
+    );
+  }
   for (const template of ["campolim", "barao-de-tatui"] as Template[]) {
     const privateTemplate = new URL(`../../assets/exclusividade/${template}.pdf`, import.meta.url);
     // Modelos originais ficam fora do Git público; sem eles, a prova local é pulada explicitamente.
