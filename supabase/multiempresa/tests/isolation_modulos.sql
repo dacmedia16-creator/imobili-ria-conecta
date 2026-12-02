@@ -19,6 +19,11 @@ BEGIN
       WHERE legacy_default)))::text, true);
   PERFORM set_config('role', 'authenticated', true);
 END $$;
+-- M0 t_3279eaa2 (mod-dono): em produção o vínculo do dono da plataforma com a agência histórica está
+-- ativo=false; a RPC antiga usa current_org_id(). Reativa só dentro desta transação (ROLLBACK no fim).
+UPDATE public.organization_members m SET ativo = true FROM public.organizations o
+ WHERE o.id = m.organization_id AND o.legacy_default
+   AND m.user_id = (SELECT user_id FROM public.platform_admins LIMIT 1);
 CREATE TABLE mod_test.ids AS SELECT
   (SELECT user_id FROM public.platform_admins LIMIT 1) AS owner,
   -- super-admin da agência; sem ele (ex.: homologação), qualquer membro ativo que não seja da plataforma.

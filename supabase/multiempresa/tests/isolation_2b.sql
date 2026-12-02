@@ -30,8 +30,8 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA mt_2b_test TO service_role, authenticat
 INSERT INTO public.organizations(id,slug,nome) VALUES
  ('2b000000-0000-4000-8000-0000000000b0','mt-2b-b','Agencia B 2b');
 INSERT INTO auth.users (id,email,raw_user_meta_data,raw_app_meta_data) VALUES
- ('2b000000-0000-4000-8000-00000000000d','denis.2b@example.test','{"nome":"Denis Plataforma"}','{}'),
- ('2b000000-0000-4000-8000-0000000000a1','a2b.admin@example.test','{"nome":"A Admin"}','{}'),
+ ('2b000000-0000-4000-8000-00000000000d','denis.2b@example.test','{"nome":"Denis Plataforma"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
+ ('2b000000-0000-4000-8000-0000000000a1','a2b.admin@example.test','{"nome":"A Admin"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
  ('2b000000-0000-4000-8000-0000000000b1','b2b.admin@example.test','{"nome":"B Admin"}','{"organization_id":"2b000000-0000-4000-8000-0000000000b0"}'),
  ('2b000000-0000-4000-8000-0000000000b2','b2b.corretor@example.test','{"nome":"B Corretor"}','{"organization_id":"2b000000-0000-4000-8000-0000000000b0"}');
 INSERT INTO public.platform_admins(user_id) VALUES ('2b000000-0000-4000-8000-00000000000d');

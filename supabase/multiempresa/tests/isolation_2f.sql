@@ -48,18 +48,18 @@ CREATE FUNCTION mt_2f_test.cancel_update(u uuid, sale uuid) RETURNS text LANGUAG
 INSERT INTO public.organizations(id,slug,nome) VALUES
  ('2f000000-0000-4000-8000-0000000000b0','mt-2f-b','Agencia B 2f');
 INSERT INTO auth.users (id,email,raw_user_meta_data,raw_app_meta_data) VALUES
- ('2f000000-0000-4000-8000-0000000000a0','p.2f@example.test','{"nome":"Plataforma 2f"}','{}'),
- ('2f000000-0000-4000-8000-0000000000a1','g.2f@example.test','{"nome":"A Gestor"}','{}'),
- ('2f000000-0000-4000-8000-0000000000a2','tl.2f@example.test','{"nome":"A Team Leader"}','{}'),
- ('2f000000-0000-4000-8000-0000000000a3','c1.2f@example.test','{"nome":"A Corretor 1"}','{}'),
- ('2f000000-0000-4000-8000-0000000000a4','c2.2f@example.test','{"nome":"A Corretor 2"}','{}'),
- ('2f000000-0000-4000-8000-0000000000a5','f.2f@example.test','{"nome":"A Financeiro"}','{}'),
- ('2f000000-0000-4000-8000-0000000000a6','s.2f@example.test','{"nome":"A Staff"}','{}'),
- ('2f000000-0000-4000-8000-0000000000a7','ad.2f@example.test','{"nome":"A Admin"}','{}'),
- ('2f000000-0000-4000-8000-0000000000a8','j.2f@example.test','{"nome":"A Juridico"}','{}'),
- ('2f000000-0000-4000-8000-0000000000a9','sa.2f@example.test','{"nome":"A Super Admin agencia"}','{}'),
- ('2f000000-0000-4000-8000-0000000000aa','l.2f@example.test','{"nome":"A Lancamento"}','{}'),
- ('2f000000-0000-4000-8000-0000000000ab','l2.2f@example.test','{"nome":"A Lancamento 2"}','{}'),
+ ('2f000000-0000-4000-8000-0000000000a0','p.2f@example.test','{"nome":"Plataforma 2f"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
+ ('2f000000-0000-4000-8000-0000000000a1','g.2f@example.test','{"nome":"A Gestor"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
+ ('2f000000-0000-4000-8000-0000000000a2','tl.2f@example.test','{"nome":"A Team Leader"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
+ ('2f000000-0000-4000-8000-0000000000a3','c1.2f@example.test','{"nome":"A Corretor 1"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
+ ('2f000000-0000-4000-8000-0000000000a4','c2.2f@example.test','{"nome":"A Corretor 2"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
+ ('2f000000-0000-4000-8000-0000000000a5','f.2f@example.test','{"nome":"A Financeiro"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
+ ('2f000000-0000-4000-8000-0000000000a6','s.2f@example.test','{"nome":"A Staff"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
+ ('2f000000-0000-4000-8000-0000000000a7','ad.2f@example.test','{"nome":"A Admin"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
+ ('2f000000-0000-4000-8000-0000000000a8','j.2f@example.test','{"nome":"A Juridico"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
+ ('2f000000-0000-4000-8000-0000000000a9','sa.2f@example.test','{"nome":"A Super Admin agencia"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
+ ('2f000000-0000-4000-8000-0000000000aa','l.2f@example.test','{"nome":"A Lancamento"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
+ ('2f000000-0000-4000-8000-0000000000ab','l2.2f@example.test','{"nome":"A Lancamento 2"}','{"organization_id":"00000000-0000-4000-8000-000000000001"}'),
  ('2f000000-0000-4000-8000-0000000000b1','ab.2f@example.test','{"nome":"B Admin"}','{"organization_id":"2f000000-0000-4000-8000-0000000000b0"}'),
  ('2f000000-0000-4000-8000-0000000000b2','cb.2f@example.test','{"nome":"B Corretor"}','{"organization_id":"2f000000-0000-4000-8000-0000000000b0"}');
 INSERT INTO public.platform_admins(user_id) VALUES ('2f000000-0000-4000-8000-0000000000a0');
