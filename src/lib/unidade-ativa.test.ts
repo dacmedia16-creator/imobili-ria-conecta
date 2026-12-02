@@ -15,6 +15,8 @@ const toastError = vi.fn();
 vi.mock("sonner", () => ({ toast: { error: (...a: unknown[]) => toastError(...a) } }));
 
 import {
+  AVISO_TROCA_KEY,
+  ouvirTrocaEmOutraAba,
   carregarMinhasUnidades,
   mostrarSeletor,
   parseMinhasUnidades,
@@ -163,6 +165,23 @@ describe("tela: seletor", () => {
   });
 });
 
+describe("outras abas (a unidade é da sessão de login)", () => {
+  it("a troca avisa as outras abas, que recarregam; outras chaves não disparam", async () => {
+    const banco = bancoFalso(A);
+    await trocarUnidade("u1", B, { rpc: banco.rpc, recarregar: vi.fn() });
+    expect(window.localStorage.getItem(AVISO_TROCA_KEY)).toMatch(new RegExp(`^${B}:`));
+    const recarregar = vi.fn();
+    const desligar = ouvirTrocaEmOutraAba(recarregar);
+    window.dispatchEvent(new StorageEvent("storage", { key: "outra", newValue: "1" }));
+    expect(recarregar).not.toHaveBeenCalled();
+    window.dispatchEvent(new StorageEvent("storage", { key: AVISO_TROCA_KEY, newValue: `${B}:1` }));
+    expect(recarregar).toHaveBeenCalledTimes(1);
+    desligar();
+    window.dispatchEvent(new StorageEvent("storage", { key: AVISO_TROCA_KEY, newValue: `${A}:2` }));
+    expect(recarregar).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("troca: falha fechada", () => {
   it("banco confirma outra unidade: erro e NÃO recarrega nem limpa", async () => {
     const banco = bancoFalso(A, () => A);
@@ -187,9 +206,13 @@ describe("troca: falha fechada", () => {
   });
 
   it("Meu Plano com alteração não salva: não troca (senão gravaria na unidade nova)", async () => {
+    expect(pendenciaAntesDeTrocar(window.localStorage)).toBeNull();
+    // Fila de quem edita o plano de OUTRA pessoa (chave com o id da pessoa editada) também conta.
+    window.localStorage.setItem("meu-plano-2027:fila-admin:outra-pessoa", '{"x":1}');
+    expect(pendenciaAntesDeTrocar(window.localStorage)).toMatch(/Meu Plano/);
+    window.localStorage.clear();
     window.localStorage.setItem("meu-plano-2027:fila:u1", '{"x":1}');
-    expect(pendenciaAntesDeTrocar(window.localStorage, "u1")).toMatch(/Meu Plano/);
-    expect(pendenciaAntesDeTrocar(window.localStorage, "u2")).toBeNull();
+    expect(pendenciaAntesDeTrocar(window.localStorage)).toMatch(/Meu Plano/);
     const banco = bancoFalso(A);
     await expect(trocarUnidade("u1", B, { rpc: banco.rpc, recarregar: vi.fn() })).rejects.toThrow(
       /Meu Plano/,

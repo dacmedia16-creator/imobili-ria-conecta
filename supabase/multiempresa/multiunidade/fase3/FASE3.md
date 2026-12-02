@@ -15,6 +15,15 @@ Decisão de Denis: só o **dono da plataforma** libera a 2ª unidade. `admins_li
 
 Fica para a Fase 4: suporte de satélite (`suporte-satelite`/`support_ticket_origem_exec`) e satélites Visita/Estudo.
 
+## Ajustes vindos da revisão "tentar provar que está errado"
+- **Outras abas:** a unidade vale para a sessão de login inteira, então todas as abas abertas usam a mesma. Quando uma aba troca de unidade, ela avisa as outras pelo evento `storage`, e elas recarregam já na unidade nova, sem dado da anterior na tela.
+- **Meu Plano não salvo:** a troca agora é bloqueada com qualquer fila pendente do Meu Plano, incluindo a de quem está editando o plano de outra pessoa.
+- **2ª unidade suspensa ou que saiu do grupo:** continua aparecendo na lista, para que sempre dê para retirá-la.
+- **Ação sem dono identificado:** se não houver perfil de quem fez a liberação, a tela mostra "Desconhecido" e não atribui a ação ao dono da plataforma.
+- **Erro inesperado do banco:** a tela mostra uma mensagem genérica, sem o texto técnico do banco.
+- **Menos consultas:** o menu do computador e o do celular usam a mesma consulta `minhas_unidades` em cada carregamento da página.
+- **Fica como está, por decisão:** no banco, `mu_pode_liberar` ainda aceita "admin ativo das duas unidades" quando `admins_liberam` = true. É o interruptor que Denis vai ligar pessoalmente no futuro. Hoje ele está false, e a tela/servidor só aceitam o dono da plataforma.
+
 ## Conferido e mantido
 - Os papéis da tela (`auth.tsx`, `loadMyAccess`) leem `user_roles` com a RLS `org_isolation` (unidade atual): na 2ª unidade, só os papéis dela (SQL T5g/T5h/T5j).
 - Caches em memória (`platform-context`, `route-access`, react-query) somem com a recarga completa depois da troca.

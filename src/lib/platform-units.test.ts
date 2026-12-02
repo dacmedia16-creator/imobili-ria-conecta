@@ -208,6 +208,50 @@ describe("servidor: unidades da pessoa e auditoria", () => {
   });
 });
 
+describe("servidor: 2ª unidade suspensa continua retirável", () => {
+  it("unidade liberada que foi suspensa aparece como liberada; autor sem perfil = Desconhecido", async () => {
+    const rows = {
+      ...BASE,
+      organizations: [
+        BASE.organizations[0],
+        { ...BASE.organizations[1], status: "suspensa" },
+        BASE.organizations[2],
+      ],
+      organization_members: [
+        {
+          user_id: U,
+          organization_id: ORIG,
+          ativo: true,
+          origem: "cadastro",
+          liberado_por: null,
+          liberado_em: null,
+        },
+        {
+          user_id: U,
+          organization_id: III,
+          ativo: true,
+          origem: "segunda_unidade",
+          liberado_por: "sumiu",
+          liberado_em: "2026-12-02T15:00:00Z",
+        },
+      ],
+      user_roles: [{ user_id: U, organization_id: III, role: "corretor" }],
+      organization_member_grants_audit: [],
+    };
+    const r = await unidadesDaPessoa(fakeAdmin(rows) as never, "dono", U);
+    expect(r.unidades.find((x) => x.id === III)).toMatchObject({
+      situacao: "liberada",
+      liberadoPor: "Desconhecido",
+    });
+  });
+  it("erro do banco não previsto não vai cru para a tela", async () => {
+    const u = userClient({ error: { message: "relation x does not exist", code: "42P01" } });
+    await expect(
+      retirarSegundaUnidade(fakeAdmin({}) as never, u, "dono", { userId: U, orgId: III }),
+    ).rejects.toThrow("Não foi possível concluir. Tente de novo.");
+  });
+});
+
 // ------------------------------- Tela -------------------------------
 const grant = vi.fn();
 const revoke = vi.fn();

@@ -77,6 +77,7 @@ import { fixedLogoForOrganization } from "@/lib/agency-letterhead";
 import { contaMaxLogoutUrl } from "@/lib/dominios";
 import { ConviteDepoimento } from "@/components/depoimentos/ConviteDepoimento";
 import { SeletorUnidade } from "@/components/SeletorUnidade";
+import { ouvirTrocaEmOutraAba } from "@/lib/unidade-ativa";
 import {
   PLATFORM_PANEL_PATH,
   contextBannerText,
@@ -568,6 +569,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = useRouterState({ select: (st) => st.location.pathname });
   const [leavingContext, setLeavingContext] = useState(false);
+
+  // Multiunidade (t_bd292506): a unidade é da sessão de login (todas as abas). Se outra aba trocar,
+  // esta recarrega já na unidade nova, sem mostrar nem gravar dados da anterior.
+  useEffect(() => ouvirTrocaEmOutraAba(() => window.location.assign("/dashboard")), []);
 
   useEffect(() => {
     if (!platformReady || platformLandingHandled || !userId) return;

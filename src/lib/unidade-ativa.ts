@@ -49,16 +49,50 @@ export const CHAVES_DA_UNIDADE_SESSAO = [
   "adm-max:vendas-list-restore",
 ];
 
-/** Fila do Meu Plano ainda não enviada ao banco: trocar agora gravaria na unidade nova. */
-export function pendenciaAntesDeTrocar(local: Storage | null, uid: string): string | null {
+/**
+ * Fila do Meu Plano ainda não enviada ao banco: trocar agora gravaria na unidade nova.
+ * Vale para qualquer fila neste navegador (a do próprio plano e a de quem edita o plano de outra
+ * pessoa, que usa o id da pessoa editada na chave).
+ */
+export function pendenciaAntesDeTrocar(local: Storage | null): string | null {
   if (!local) return null;
   for (let i = 0; i < local.length; i++) {
     const k = local.key(i) ?? "";
-    if (/^meu-plano-\d{4}:fila(-admin)?:/.test(k) && k.endsWith(`:${uid}`) && local.getItem(k)) {
+    if (/^meu-plano-\d{4}:fila(-admin)?:/.test(k) && local.getItem(k)) {
       return "Há alterações do Meu Plano ainda não salvas. Aguarde salvar antes de trocar de unidade.";
     }
   }
   return null;
+}
+
+/**
+ * A unidade é da SESSÃO de login, que vale para todas as abas. Quando uma aba troca, avisa as outras
+ * (evento `storage`) para recarregarem já na unidade nova, sem mostrar/gravar dados da anterior.
+ */
+export const AVISO_TROCA_KEY = "adm-max:unidade-trocada:v1";
+
+export function avisarOutrasAbas(local: Storage | null, orgId: string, agora = Date.now()) {
+  try {
+    local?.setItem(AVISO_TROCA_KEY, `${orgId}:${agora}`);
+  } catch {
+    /* navegador sem armazenamento: as outras abas pegam a unidade nova na próxima recarga */
+  }
+}
+
+/** Liga o aviso entre abas; devolve a função para desligar. */
+export function ouvirTrocaEmOutraAba(
+  recarregar: () => void,
+  alvo: Pick<Window, "addEventListener" | "removeEventListener"> | null = typeof window ===
+  "undefined"
+    ? null
+    : window,
+) {
+  if (!alvo) return () => {};
+  const fn = (e: StorageEvent) => {
+    if (e.key === AVISO_TROCA_KEY && e.newValue) recarregar();
+  };
+  alvo.addEventListener("storage", fn as EventListener);
+  return () => alvo.removeEventListener("storage", fn as EventListener);
 }
 
 export function limparEstadoDaUnidade(sessao: Storage | null) {
@@ -100,7 +134,7 @@ export async function trocarUnidade(uid: string, orgId: string, deps: TrocaDeps 
   const rpc = deps.rpc ?? (supabase.rpc as unknown as Rpc);
   const sessao = deps.sessao !== undefined ? deps.sessao : storage("sessionStorage");
   const local = deps.local !== undefined ? deps.local : storage("localStorage");
-  const pend = pendenciaAntesDeTrocar(local, uid);
+  const pend = pendenciaAntesDeTrocar(local);
   if (pend) throw new Error(pend);
   const { data, error } = await rpc("trocar_unidade", { _org: orgId });
   if (error) throw new Error(error.message || TROCA_FALHOU);
@@ -108,13 +142,31 @@ export async function trocarUnidade(uid: string, orgId: string, deps: TrocaDeps 
     data && typeof data === "object" ? (data as Record<string, unknown>).organization_id : null;
   if (confirmada !== orgId) throw new Error(TROCA_FALHOU);
   limparEstadoDaUnidade(sessao);
+  limparCacheUnidades();
+  avisarOutrasAbas(local, orgId);
   (deps.recarregar ?? ((url: string) => window.location.assign(url)))("/dashboard");
 }
 
+// Uma consulta por carregamento de página (o menu do computador e o do celular usam o mesmo
+// resultado). A troca recarrega a página, então o cache nunca sobrevive a ela.
+let cacheUnidades: Promise<Unidade[]> | null = null;
+export function limparCacheUnidades() {
+  cacheUnidades = null;
+}
+
 export async function carregarMinhasUnidades(rpc?: Rpc): Promise<Unidade[]> {
+  if (!rpc && cacheUnidades) return cacheUnidades;
   const call = rpc ?? (supabase.rpc as unknown as Rpc);
-  const { data, error } = await call("minhas_unidades");
-  // Banco sem a função (antes da publicação) ou erro: ninguém vê seletor (comportamento de hoje).
-  if (error) return [];
-  return parseMinhasUnidades(data);
+  const p = Promise.resolve(call("minhas_unidades")).then(({ data, error }) =>
+    // Banco sem a função (antes da publicação) ou erro: ninguém vê seletor (comportamento de hoje).
+    error ? [] : parseMinhasUnidades(data),
+  );
+  if (!rpc) {
+    cacheUnidades = p;
+    // Erro não fica em cache: a próxima tela tenta de novo.
+    void p.then((u) => {
+      if (u.length === 0 && cacheUnidades === p) cacheUnidades = null;
+    });
+  }
+  return p;
 }

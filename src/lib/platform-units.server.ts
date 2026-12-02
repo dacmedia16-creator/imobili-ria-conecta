@@ -132,10 +132,19 @@ export async function unidadesDaPessoa(
     if (p.error) throw new Error(p.error.message);
     for (const x of p.data ?? []) nomes.set(x.id, x.nome ?? "(sem nome)");
   }
-  const nomeDe = (id: string | null) => (id ? (nomes.get(id) ?? "Dono da plataforma") : null);
+  // Sem perfil encontrado: não atribui a ação a ninguém sem prova.
+  const nomeDe = (id: string | null) => (id ? (nomes.get(id) ?? "Desconhecido") : null);
 
+  // Unidades do grupo disponíveis + qualquer 2ª unidade ainda ativa (mesmo se suspensa ou fora do
+  // grupo depois), para que sempre dê para retirá-la por aqui.
+  const ativasDaPessoa = new Set(
+    (mem.data ?? []).filter((m) => m.ativo).map((m) => m.organization_id),
+  );
   const candidatas = orgs.filter(
-    (o) => o.id === origem || (grupoId && o.group_id === grupoId && o.status === "ativa"),
+    (o) =>
+      o.id === origem ||
+      ativasDaPessoa.has(o.id) ||
+      (grupoId && o.group_id === grupoId && o.status === "ativa"),
   );
   const unidades = candidatas
     .map((o): UnidadeDaPessoa => {
@@ -180,7 +189,8 @@ function erroDoBanco(e: { message?: string; code?: string }): Error {
     return new Error("Saia da imobiliária em que você entrou antes de liberar unidades.");
   if (e.code === "42501" || /dono da plataforma|administrador ativo/i.test(m))
     return new Error("Só o dono da plataforma libera ou retira a 2ª unidade.");
-  return new Error(m || "Não foi possível concluir.");
+  // Erro não previsto: texto genérico (o detalhe do banco não vai para a tela).
+  return new Error("Não foi possível concluir. Tente de novo.");
 }
 
 type UserClient = {
