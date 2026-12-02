@@ -255,6 +255,12 @@ import type {
   SaleUpdate,
 } from "@/lib/database.types";
 import { errorMessage, mensagemErro } from "@/lib/errors";
+import {
+  ALVO_PREVISAO_OCORRENCIA,
+  mensagemErroFinalizar,
+  previsaoEditavelNoResumo,
+} from "@/lib/previsao-ocorrencia";
+import { PrevisaoNaOcorrenciaAviso } from "@/components/vendas/PrevisaoNaOcorrenciaAviso";
 import { participantesInativos, textoAvisoInativos } from "@/lib/participantes-inativos";
 import { criarFilaUnicaPorChave } from "@/lib/fila-unica-por-chave";
 import {
@@ -429,6 +435,8 @@ function SaleDetail() {
   // Ocorrência sem Mídia (trava o envio ao financeiro) — alimenta a faixa amarela.
   // null = a venda ainda não tem ocorrência (vale a Mídia da venda).
   const [occSemMidia, setOccSemMidia] = useState<boolean | null>(null);
+  // A venda já tem Ocorrência: a previsão de recebimento passa a ser editada só lá (t_8f18d797).
+  const [temOcorrencia, setTemOcorrencia] = useState(false);
   // Pedido para a etapa Partes abrir a aba de uma parte (comprador/vendedor) faltante.
   const [partesFoco, setPartesFoco] = useState<{ papel: string; n: number } | null>(null);
   // "Adicionar comprador/vendedor / cônjuge" na etapa Partes leva ao envio de documentos da parte nova.
@@ -838,6 +846,7 @@ function SaleDetail() {
     setActivity(ac.data ?? []);
     setAceitaFin((oc.data ?? []).some((o) => o.aceita_financeiro));
     setOccSemMidia(oc.data?.length ? oc.data.some((o) => !midiaPreenchida(o.midia)) : null);
+    setTemOcorrencia((oc.data?.length ?? 0) > 0);
     setLoading(false);
     // Ficha do imóvel: sugestão de área a partir das leituras JÁ gravadas (sem reler nem chamar a
     // IA) e nome de quem confirmou. Falha aqui não impede a tela (só some a sugestão).
@@ -1516,6 +1525,9 @@ function SaleDetail() {
   // campos ficavam clicáveis pro corretor mas todo save estourava o erro "Somente o gestor/team
   // leader..." vindo direto do trigger, sem nenhum aviso antes de tentar digitar.
   const editableComissao = editable && (isGestor || isFinanceiro || isAdminLike);
+  // Com a Ocorrência criada, o Finalizar confere a previsão DELA; editar a do Resumo gravava só na venda
+  // e não chegava lá (t_74830310). Antes da Ocorrência, segue a regra de cima sem mudança.
+  const editPrevisaoResumo = previsaoEditavelNoResumo(editableComissao, temOcorrencia);
   const verValorImobiliaria = podeVerValorImobiliaria(roles);
   // Única regra da divisão de comissão: captador + vendedor não pode ultrapassar o valor total da
   // comissão. Fora isso o preenchimento é livre — isso só vira bloqueio na hora de avançar pro
@@ -2351,6 +2363,14 @@ function SaleDetail() {
   };
 
   const currentDirty = step === "resumo" ? dirtyResumo || dirtyExtras : !!dirtyMap[step];
+
+  // Atalho do aviso do Resumo: salva o que estiver pendente (mesmo caminho do wizard) e abre o quadro da
+  // previsão na etapa 5.
+  const irParaPrevisaoOcorrencia = async () => {
+    if (step !== "ocorrencia" && !(await onBeforeLeave(step))) return;
+    setStep("ocorrencia");
+    irParaCampo(ALVO_PREVISAO_OCORRENCIA);
+  };
 
   // "Voltar" também é uma saída da página — sem isso, dado digitado mas ainda não salvo
   // (autosave ainda não disparou) era perdido em silêncio ao clicar aqui.
@@ -3727,6 +3747,13 @@ function SaleDetail() {
                         )}
                       </FieldGrid>
                       <div className="mt-4 border-t pt-4">
+                        {temOcorrencia && (
+                          <PrevisaoNaOcorrenciaAviso
+                            onIrParaOcorrencia={
+                              canOccurrence ? () => void irParaPrevisaoOcorrencia() : undefined
+                            }
+                          />
+                        )}
                         <p className="mb-3 text-xs text-muted-foreground">
                           Previsão de recebimento da comissão — se for parcelada, adicione quantas
                           parcelas precisar. Vira a previsão de recebimento na Ocorrência quando ela
@@ -3748,7 +3775,7 @@ function SaleDetail() {
                           <Field label="1ª parcela — valor (R$)">
                             <CurrencyInput
                               value={formSale.previsao_recebimento_valor}
-                              disabled={!editableComissao}
+                              disabled={!editPrevisaoResumo}
                               onChange={(v) => updResumo({ previsao_recebimento_valor: v })}
                             />
                           </Field>
@@ -3756,7 +3783,7 @@ function SaleDetail() {
                             <Input
                               type="date"
                               value={formSale.previsao_recebimento_data ?? ""}
-                              disabled={!editableComissao}
+                              disabled={!editPrevisaoResumo}
                               onChange={(e) =>
                                 updResumo({ previsao_recebimento_data: e.target.value || null })
                               }
@@ -3766,7 +3793,7 @@ function SaleDetail() {
                             <Input
                               value={formSale.previsao_recebimento_forma ?? ""}
                               placeholder="PIX, TED, boleto…"
-                              disabled={!editableComissao}
+                              disabled={!editPrevisaoResumo}
                               onChange={(e) =>
                                 updResumo({ previsao_recebimento_forma: e.target.value })
                               }
@@ -3782,7 +3809,7 @@ function SaleDetail() {
                               <Field label="2ª parcela — valor (R$)">
                                 <CurrencyInput
                                   value={formSale.previsao_recebimento2_valor}
-                                  disabled={!editableComissao}
+                                  disabled={!editPrevisaoResumo}
                                   onChange={(v) => updResumo({ previsao_recebimento2_valor: v })}
                                 />
                               </Field>
@@ -3790,7 +3817,7 @@ function SaleDetail() {
                                 <Input
                                   type="date"
                                   value={formSale.previsao_recebimento2_data ?? ""}
-                                  disabled={!editableComissao}
+                                  disabled={!editPrevisaoResumo}
                                   onChange={(e) =>
                                     updResumo({
                                       previsao_recebimento2_data: e.target.value || null,
@@ -3802,14 +3829,14 @@ function SaleDetail() {
                                 <Input
                                   value={formSale.previsao_recebimento2_forma ?? ""}
                                   placeholder="PIX, TED, boleto…"
-                                  disabled={!editableComissao}
+                                  disabled={!editPrevisaoResumo}
                                   onChange={(e) =>
                                     updResumo({ previsao_recebimento2_forma: e.target.value })
                                   }
                                 />
                               </Field>
                             </div>
-                            {editableComissao && (
+                            {editPrevisaoResumo && (
                               <div className="mt-2 flex justify-end">
                                 <Button
                                   type="button"
@@ -3834,7 +3861,7 @@ function SaleDetail() {
                               <Field label="3ª parcela — valor (R$)">
                                 <CurrencyInput
                                   value={formSale.previsao_recebimento3_valor}
-                                  disabled={!editableComissao}
+                                  disabled={!editPrevisaoResumo}
                                   onChange={(v) => updResumo({ previsao_recebimento3_valor: v })}
                                 />
                               </Field>
@@ -3842,7 +3869,7 @@ function SaleDetail() {
                                 <Input
                                   type="date"
                                   value={formSale.previsao_recebimento3_data ?? ""}
-                                  disabled={!editableComissao}
+                                  disabled={!editPrevisaoResumo}
                                   onChange={(e) =>
                                     updResumo({
                                       previsao_recebimento3_data: e.target.value || null,
@@ -3854,14 +3881,14 @@ function SaleDetail() {
                                 <Input
                                   value={formSale.previsao_recebimento3_forma ?? ""}
                                   placeholder="PIX, TED, boleto…"
-                                  disabled={!editableComissao}
+                                  disabled={!editPrevisaoResumo}
                                   onChange={(e) =>
                                     updResumo({ previsao_recebimento3_forma: e.target.value })
                                   }
                                 />
                               </Field>
                             </div>
-                            {editableComissao && (
+                            {editPrevisaoResumo && (
                               <div className="mt-2 flex justify-end">
                                 <Button
                                   type="button"
@@ -3877,7 +3904,7 @@ function SaleDetail() {
                             )}
                           </div>
                         )}
-                        {editableComissao &&
+                        {editPrevisaoResumo &&
                           !showParcela2Recebimento &&
                           formSale.previsao_recebimento2_valor == null &&
                           !formSale.previsao_recebimento2_data &&
@@ -3892,7 +3919,7 @@ function SaleDetail() {
                               Adicionar parcela
                             </Button>
                           )}
-                        {editableComissao &&
+                        {editPrevisaoResumo &&
                           (showParcela2Recebimento ||
                             formSale.previsao_recebimento2_valor != null ||
                             formSale.previsao_recebimento2_data ||
@@ -6068,7 +6095,12 @@ function OccurrenceReviewPanel({
         p_justificativa: motivoExcedido ?? null,
       });
       if (error) {
-        toast.error(mensagemErro(error));
+        // Recusa pela previsão (23514): mostra soma das parcelas × comissão e onde corrigir.
+        const m = mensagemErroFinalizar(error);
+        toast.error(
+          m.titulo,
+          m.descricao ? { description: m.descricao, duration: 15000 } : undefined,
+        );
         return;
       }
       toast.success("Ocorrência finalizada");
@@ -7770,7 +7802,7 @@ function OccurrencePanel({
         </CardContent>
       </Card>
 
-      <Card>
+      <Card id={ALVO_PREVISAO_OCORRENCIA}>
         <CardHeader>
           <CardTitle className="text-base">Previsão de recebimento da comissão</CardTitle>
         </CardHeader>
