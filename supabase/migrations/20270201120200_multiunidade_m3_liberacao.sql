@@ -34,7 +34,7 @@ CREATE OR REPLACE FUNCTION public.grant_second_unit(_user uuid, _org uuid, _role
 AS $function$
 DECLARE
   _ator uuid := auth.uid(); _plat boolean; _origem uuid; _g uuid; _gd uuid; _sa boolean;
-  _perm public.app_role[]; _r public.app_role[]; _m public.organization_members%ROWTYPE;
+  _perm public.app_role[]; _r public.app_role[]; _m public.organization_members%ROWTYPE; _existe boolean;
 BEGIN
   IF NOT public.mu_multiunidade_pronta() THEN
     RAISE EXCEPTION 'Multiunidade ainda nao liberada' USING ERRCODE = '42501';
@@ -80,13 +80,14 @@ BEGIN
   IF coalesce(cardinality(_r), 0) = 0 THEN RAISE EXCEPTION 'Informe ao menos um papel' USING ERRCODE = '22023'; END IF;
 
   SELECT * INTO _m FROM public.organization_members WHERE organization_id = _org AND user_id = _user FOR UPDATE;
-  IF FOUND AND _m.ativo THEN RAISE EXCEPTION 'Pessoa ja esta nesta unidade' USING ERRCODE = '22023'; END IF;
-  IF FOUND AND _m.origem <> 'segunda_unidade' THEN
+  _existe := FOUND; -- guardar já: PERFORM abaixo sobrescreve FOUND
+  IF _existe AND _m.ativo THEN RAISE EXCEPTION 'Pessoa ja esta nesta unidade' USING ERRCODE = '22023'; END IF;
+  IF _existe AND _m.origem <> 'segunda_unidade' THEN
     RAISE EXCEPTION 'Vinculo de cadastro inativo: reative pelo cadastro da unidade' USING ERRCODE = '22023';
   END IF;
 
   PERFORM set_config('mu.liberacao', '1', true);
-  IF FOUND THEN
+  IF _existe THEN
     UPDATE public.organization_members SET ativo = true, liberado_por = _ator, liberado_em = now()
      WHERE organization_id = _org AND user_id = _user;
   ELSE
