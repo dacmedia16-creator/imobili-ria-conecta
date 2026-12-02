@@ -849,6 +849,15 @@ export function requirementIdsFor(reqResp: any, signerId: string, documentId: st
     .map((r: any) => String(r.id));
 }
 
+/** Títulos padrão dos contratos (t_33900b4d, Denis 02/12/2026). */
+export const TITULO_CONTRATO_CAPTACAO = "Representação Exclusiva";
+export const TITULO_CONTRATO_VENDA = "Compra e Venda";
+/**
+ * Quem é o "Cliente" no nome do contrato de venda. Provisório: o 1º comprador (quem compra pela
+ * imobiliária). Para usar o proprietário, troque para "vendedor_1" (só este ponto muda).
+ */
+export const CLIENTE_VENDA_PAPEL = "comprador_1";
+
 /** Teto do nome do envelope na Clicksign (o buildEnvelope já corta em 100). */
 export const DOC_NAME_MAX = 100;
 

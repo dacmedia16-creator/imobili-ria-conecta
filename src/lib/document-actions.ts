@@ -1,6 +1,7 @@
 import { toast } from "sonner";
 
-export type PrintableDocument = { file_name: string; url: string };
+/** `titulo`: quando vem, o PDF junto ganha uma folha com esse título antes do documento. */
+export type PrintableDocument = { file_name: string; url: string; titulo?: string };
 export const isImageFile = (name: string) => /\.(jpe?g|png|gif|webp|bmp)$/i.test(name);
 const escapeHtml = (s: string) =>
   s.replace(
@@ -74,6 +75,50 @@ async function encryptedPdfPagesAsJpeg(bytes: Uint8Array): Promise<Uint8Array[]>
   return out;
 }
 
+type PdfDoc = Awaited<ReturnType<(typeof import("pdf-lib"))["PDFDocument"]["create"]>>;
+
+/** Folha A4 com o título do documento (ex.: descrição dos "Outros documentos" da captação). */
+async function folhaDeTitulo(pdf: PdfDoc, titulo: string, arquivo: string) {
+  const { StandardFonts, rgb } = await import("pdf-lib");
+  const { pdfSafe } = await import("@/lib/owner-feedback-pdf");
+  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  const page = pdf.addPage([595.28, 841.89]);
+  const M = 56;
+  const W = 595.28 - 2 * M;
+  const palavras = pdfSafe(titulo).split(/\s+/).filter(Boolean);
+  const linhas: string[] = [];
+  let atual = "";
+  for (const p of palavras) {
+    const prox = atual ? `${atual} ${p}` : p;
+    if (bold.widthOfTextAtSize(prox, 22) > W && atual) {
+      linhas.push(atual);
+      atual = p;
+    } else atual = prox;
+  }
+  if (atual) linhas.push(atual);
+  let y = 841.89 / 2 + 40;
+  page.drawText("OUTROS DOCUMENTOS", {
+    x: M,
+    y,
+    size: 9,
+    font: bold,
+    color: rgb(0.45, 0.48, 0.55),
+  });
+  y -= 34;
+  for (const l of linhas) {
+    page.drawText(l, { x: M, y, size: 22, font: bold, color: rgb(0, 0.16, 0.42) });
+    y -= 28;
+  }
+  page.drawText(pdfSafe(`Arquivo: ${arquivo}`).slice(0, 110), {
+    x: M,
+    y: y - 6,
+    size: 9,
+    font,
+    color: rgb(0.45, 0.48, 0.55),
+  });
+}
+
 /**
  * Junta tudo num PDF só: `head` (ex.: contrato + Plano de Marketing recém-gerados) primeiro e depois os
  * documentos na ordem recebida. Somente URLs assinadas do storage privado.
@@ -89,6 +134,7 @@ export async function juntarDocumentosEmPdf(
     (await merged.copyPages(src, src.getPageIndices())).forEach((p) => merged.addPage(p));
   }
   for (const doc of list) {
+    if (doc.titulo?.trim()) await folhaDeTitulo(merged, doc.titulo, doc.file_name);
     const resp = await fetch(doc.url);
     if (!resp.ok) throw new Error(`Falha ao baixar ${doc.file_name}`);
     const blob = await resp.blob();

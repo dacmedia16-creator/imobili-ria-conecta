@@ -132,7 +132,16 @@ export function unitSaveErrorMessage(raw: string): string {
 }
 export type CaptureStatus = "rascunho" | "devolvida" | "enviada" | "em_assinatura" | "aprovada";
 export type DocumentKind =
-  "rg" | "cpf" | "cnh" | "residencia" | "iptu" | "matricula" | "gerado" | "assinado";
+  | "rg"
+  | "cpf"
+  | "cnh"
+  | "residencia"
+  | "iptu"
+  | "matricula"
+  | "gerado"
+  | "assinado"
+  /** Outros documentos (t_33900b4d): vários arquivos, vaga owner_index -1..-10, com descrição. */
+  | "outros";
 export type OwnerField =
   | "nome_completo"
   | "rg"
@@ -226,6 +235,8 @@ export type CaptureDocument = {
   storage_path: string;
   file_name: string;
   created_at?: string;
+  /** Só nos "outros" (t_33900b4d): descrição curta digitada pelo corretor. */
+  descricao?: string | null;
 };
 export type CaptureEvent = {
   id: number;
