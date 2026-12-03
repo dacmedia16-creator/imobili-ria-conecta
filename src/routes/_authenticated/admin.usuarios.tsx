@@ -183,7 +183,7 @@ function AdminUsers() {
   const [rolesByUser, setRolesByUser] = useState<Record<string, AppRole[]>>({});
   const [teamLeads, setTeamLeads] = useState<Record<string, string[]>>({});
   const [teamsRaw, setTeamsRaw] = useState<
-    { id: string; nome: string; lider_id: string; parent_team_id: string | null }[]
+    { id: string; nome: string; lider_id: string | null; parent_team_id: string | null }[]
   >([]);
   const [teamMembersRaw, setTeamMembersRaw] = useState<{ membro_id: string; team_id: string }[]>(
     [],
@@ -372,7 +372,11 @@ function AdminUsers() {
     (t ?? []).forEach((x) => {
       const team = teamById[x.team_id];
       if (!team) return;
-      const lideres = [team.lider_id, ...(coLeadersByTeam[team.id] ?? [])];
+      // Equipe sem líder (t_182cb2f2): lider_id null fica de fora.
+      const lideres = [
+        ...(team.lider_id ? [team.lider_id] : []),
+        ...(coLeadersByTeam[team.id] ?? []),
+      ];
       const parent = team.parent_team_id ? teamById[team.parent_team_id] : null;
       if (parent?.lider_id) lideres.push(parent.lider_id);
       if (parent) lideres.push(...(coLeadersByTeam[parent.id] ?? []));
@@ -419,7 +423,7 @@ function AdminUsers() {
     const groups: {
       key: string;
       label: string;
-      primaryLeaderId: string;
+      primaryLeaderId: string | null;
       coLeaderIds: string[];
       memberIds: string[];
     }[] = [];
@@ -430,7 +434,7 @@ function AdminUsers() {
       for (const t of [top, ...subs]) {
         const coLeaderIds = (coLeaderIdsByTeam[t.id] ?? []).filter((id) => id !== t.lider_id);
         const memberIds = memberIdsByTeam[t.id] ?? [];
-        assigned.add(t.lider_id);
+        if (t.lider_id) assigned.add(t.lider_id);
         coLeaderIds.forEach((id) => assigned.add(id));
         memberIds.forEach((id) => assigned.add(id));
         groups.push({
@@ -936,7 +940,10 @@ function AdminUsers() {
               const visibleGroups = teamGroups.groups
                 .map((g) => ({
                   ...g,
-                  visiblePrimary: activeIdSet.has(g.primaryLeaderId) ? g.primaryLeaderId : null,
+                  visiblePrimary:
+                    g.primaryLeaderId && activeIdSet.has(g.primaryLeaderId)
+                      ? g.primaryLeaderId
+                      : null,
                   visibleCoLeaders: g.coLeaderIds.filter((id) => activeIdSet.has(id)),
                   visibleMembers: g.memberIds.filter((id) => activeIdSet.has(id)),
                 }))

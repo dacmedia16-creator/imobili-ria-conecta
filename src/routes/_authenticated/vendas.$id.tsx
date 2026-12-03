@@ -269,6 +269,7 @@ import {
 import { PrevisaoNaOcorrenciaAviso } from "@/components/vendas/PrevisaoNaOcorrenciaAviso";
 import { participantesInativos, textoAvisoInativos } from "@/lib/participantes-inativos";
 import { criarFilaUnicaPorChave } from "@/lib/fila-unica-por-chave";
+import { idsValidos } from "@/lib/equipe-lider";
 import {
   DETAIL_NOT_FOUND_MESSAGE,
   isDetailRouteId,
@@ -616,7 +617,8 @@ function SaleDetail() {
         .select("user_id")
         .in("team_id", teamIdsForCoLideres);
       (coLideres ?? []).forEach((c) => liderIds.push(c.user_id));
-      const uniqueIds = Array.from(new Set(liderIds));
+      // Equipe sem líder (t_182cb2f2): lider_id null não entra na busca de perfis.
+      const uniqueIds = idsValidos(liderIds);
       const { data: profs } = await supabase
         .from("profiles")
         .select("id, nome")

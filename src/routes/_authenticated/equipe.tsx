@@ -69,6 +69,7 @@ import {
   SearchX,
   MoreHorizontal,
   ChevronDown,
+  AlertTriangle,
 } from "lucide-react";
 import { CardField, EmptyState, KpiTile, ListSkeleton, PageHeader } from "@/components/visual/base";
 import {
@@ -82,6 +83,16 @@ import {
 } from "@/lib/vendas-comerciais-query";
 import type { SaleRow } from "@/lib/database.types";
 import { errorMessage, mensagemErro } from "@/lib/errors";
+import {
+  SEM_LIDER,
+  ROTULO_SEM_LIDER,
+  dadosEquipe,
+  idsValidos,
+  liderInicial,
+  nomeLider,
+  podeDeixarSemLider,
+  podeSalvarEquipe,
+} from "@/lib/equipe-lider";
 import { formatBRL } from "@/lib/formato-moeda";
 
 export const Route = createFileRoute("/_authenticated/equipe")({
@@ -121,7 +132,8 @@ type Team = {
   id: string;
   nome: string;
   cor: string;
-  lider_id: string;
+  /** null = "Sem líder definido" (só admin/super_admin cria ou deixa assim; t_182cb2f2). */
+  lider_id: string | null;
   parent_team_id: string | null;
 };
 type Profile = { id: string; nome: string; email: string | null };
@@ -205,7 +217,9 @@ function EquipesPage() {
     );
 
     const ids = new Set<string>();
-    (t ?? []).forEach((x) => ids.add(x.lider_id));
+    (t ?? []).forEach((x) => {
+      if (x.lider_id) ids.add(x.lider_id);
+    });
     (tm ?? []).forEach((x) => ids.add(x.membro_id));
     (cl ?? []).forEach((x) => ids.add(x.user_id));
     (salesRes.data ?? []).forEach((s) =>
@@ -267,11 +281,14 @@ function EquipesPage() {
     (team: Team) => {
       if (isAdminLike) return true;
       if (!user?.id) return false;
-      if (team.lider_id === user.id) return true;
+      if (team.lider_id && team.lider_id === user.id) return true;
       if ((coLeadersByTeam[team.id] ?? []).includes(user.id)) return true;
       const parent = team.parent_team_id ? teams.find((t) => t.id === team.parent_team_id) : null;
       if (!parent) return false;
-      return parent.lider_id === user.id || (coLeadersByTeam[parent.id] ?? []).includes(user.id);
+      return (
+        (!!parent.lider_id && parent.lider_id === user.id) ||
+        (coLeadersByTeam[parent.id] ?? []).includes(user.id)
+      );
     },
     [isAdminLike, user?.id, teams, coLeadersByTeam],
   );
@@ -404,6 +421,7 @@ function EquipesPage() {
         <TeamFormDialog
           state={formState}
           gestores={liderOptions}
+          isAdminLike={isAdminLike}
           onOpenChange={(open) => {
             if (!open) setFormState(null);
           }}
@@ -487,7 +505,7 @@ function VisaoGeralCard({
     });
     const teamLeaderSet = new Set(teamLeaderIds);
     teams.forEach((team) => {
-      if (teamLeaderSet.has(team.lider_id)) map[team.lider_id] = team.nome;
+      if (team.lider_id && teamLeaderSet.has(team.lider_id)) map[team.lider_id] = team.nome;
     });
     return map;
   }, [teams, members, teamLeaderIds]);
@@ -803,7 +821,11 @@ function TeamCard({
           </div>
         ) : (
           <p className="border-t pt-3 text-xs text-muted-foreground">
-            Equipe-mãe — gerenciada por {profiles[team.lider_id]?.nome || "outro líder"}.
+            Equipe-mãe —{" "}
+            {team.lider_id
+              ? `gerenciada por ${profiles[team.lider_id]?.nome || "outro líder"}`
+              : "sem líder definido"}
+            .
           </p>
         )}
 
@@ -832,7 +854,9 @@ function TeamCard({
                   />
                 ) : (
                   <p className="text-xs text-muted-foreground">
-                    Gerenciada por {profiles[sub.lider_id]?.nome || "outro líder"}.
+                    {sub.lider_id
+                      ? `Gerenciada por ${profiles[sub.lider_id]?.nome || "outro líder"}.`
+                      : "Sem líder definido."}
                   </p>
                 )}
               </div>
@@ -941,7 +965,7 @@ function TeamRow({
   coLiderIds?: string[];
   compact?: boolean;
 }) {
-  const leader = profiles[team.lider_id];
+  const semLider = !team.lider_id;
   const coLideres = (coLiderIds ?? [])
     .map((id) => profiles[id]?.nome || profiles[id]?.email || id)
     .filter(Boolean);
@@ -951,10 +975,20 @@ function TeamRow({
         <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: team.cor }} />
         <span className={compact ? "text-sm font-medium" : "font-semibold"}>{team.nome}</span>
       </div>
-      <div className="flex items-center gap-1 text-xs text-muted-foreground">
-        <Crown className="h-3.5 w-3.5" />
-        <span>Líder da equipe: {leader?.nome || leader?.email || "—"}</span>
-      </div>
+      {semLider ? (
+        <div
+          className="flex items-center gap-1 text-xs font-medium text-amber-700 dark:text-amber-400"
+          data-testid="equipe-sem-lider"
+        >
+          <AlertTriangle className="h-3.5 w-3.5" />
+          <span>{ROTULO_SEM_LIDER}</span>
+        </div>
+      ) : (
+        <div className="flex items-center gap-1 text-xs text-muted-foreground">
+          <Crown className="h-3.5 w-3.5" />
+          <span>Líder da equipe: {nomeLider(team.lider_id, profiles)}</span>
+        </div>
+      )}
       {coLideres.length > 0 && (
         <div className="flex items-center gap-1 text-xs text-muted-foreground">
           <Crown className="h-3.5 w-3.5" />
@@ -974,20 +1008,23 @@ function TeamRow({
 function TeamFormDialog({
   state,
   gestores,
+  isAdminLike,
   onOpenChange,
   onSaved,
 }: {
   state: { mode: "create" | "create-sub" | "edit"; parent?: Team; initial?: Team };
   gestores: Profile[];
+  isAdminLike: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved: () => void;
 }) {
   const [nome, setNome] = useState(state.initial?.nome ?? "");
   const [cor, setCor] = useState(state.initial?.cor ?? TEAM_COLORS[0]);
-  const [liderId, setLiderId] = useState(
-    state.initial?.lider_id ?? (gestores.length === 1 ? gestores[0].id : ""),
-  );
+  // t_182cb2f2: admin/super_admin pode deixar "Definir depois" (lider_id null); gestor continua escolhendo.
+  const [liderId, setLiderId] = useState(() => liderInicial(state.initial, gestores, isAdminLike));
   const [saving, setSaving] = useState(false);
+  const semLiderPermitido = podeDeixarSemLider(isAdminLike);
+  const podeSalvar = podeSalvarEquipe(nome, liderId, isAdminLike);
 
   const title =
     state.mode === "edit"
@@ -998,23 +1035,20 @@ function TeamFormDialog({
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!nome.trim() || !liderId) return;
+    const dados = dadosEquipe(
+      state.mode,
+      { nome, cor, lider: liderId, parentId: state.parent?.id ?? null },
+      isAdminLike,
+    );
+    if (!dados) return;
     setSaving(true);
     try {
       if (state.mode === "edit" && state.initial) {
-        const { error } = await supabase
-          .from("teams")
-          .update({ nome: nome.trim(), cor, lider_id: liderId })
-          .eq("id", state.initial.id);
+        const { error } = await supabase.from("teams").update(dados).eq("id", state.initial.id);
         if (error) throw error;
         toast.success("Equipe atualizada");
       } else {
-        const { error } = await supabase.from("teams").insert({
-          nome: nome.trim(),
-          cor,
-          lider_id: liderId,
-          parent_team_id: state.mode === "create-sub" ? state.parent?.id : null,
-        });
+        const { error } = await supabase.from("teams").insert(dados);
         if (error) throw error;
         toast.success("Equipe criada");
       }
@@ -1066,6 +1100,9 @@ function TeamFormDialog({
                 <SelectValue placeholder="Selecione um gestor" />
               </SelectTrigger>
               <SelectContent>
+                {semLiderPermitido && (
+                  <SelectItem value={SEM_LIDER}>Definir depois (sem líder)</SelectItem>
+                )}
                 {gestores.map((g) => (
                   <SelectItem key={g.id} value={g.id}>
                     {g.nome || g.email}
@@ -1073,14 +1110,19 @@ function TeamFormDialog({
                 ))}
               </SelectContent>
             </Select>
-            {gestores.length === 0 && (
+            {semLiderPermitido && liderId === SEM_LIDER && (
+              <p className="mt-1 text-xs text-muted-foreground" data-testid="aviso-definir-depois">
+                A equipe fica como “{ROTULO_SEM_LIDER}”. Defina o líder depois em Editar.
+              </p>
+            )}
+            {gestores.length === 0 && !semLiderPermitido && (
               <p className="mt-1 text-xs text-muted-foreground">
                 Nenhum usuário com papel gestor ou líder da equipe cadastrado ainda.
               </p>
             )}
           </div>
           <DialogFooter>
-            <Button type="submit" disabled={saving || !nome.trim() || !liderId}>
+            <Button type="submit" disabled={saving || !podeSalvar}>
               {saving ? "Salvando…" : "Salvar"}
             </Button>
           </DialogFooter>
