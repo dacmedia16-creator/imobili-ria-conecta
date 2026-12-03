@@ -234,6 +234,32 @@ describe("troca: falha fechada", () => {
     expect(window.localStorage.getItem("meu-plano-2027:fila:u1")).toBeNull();
   });
 
+  it("cópia automática das metas (ms.*) + marcador ui.* na fila NÃO trava; ms.* + campo real trava — t_ec131334", async () => {
+    window.localStorage.clear();
+    // Abrir o próprio plano não assinado regrava sozinho a cópia das metas (ms.*) para o team leader.
+    window.localStorage.setItem("meu-plano-2027:fila:u1", '{"ms.lig":40,"ms.v1":3,"ui.ult":"p11"}');
+    expect(pendenciaAntesDeTrocar(window.localStorage, "u1")).toBeNull();
+    const banco = bancoFalso(A);
+    const recarregar = vi.fn();
+    await trocarUnidade("u1", B, { rpc: banco.rpc, recarregar });
+    expect(recarregar).toHaveBeenCalledWith("/dashboard");
+    expect(window.localStorage.getItem("meu-plano-2027:fila:u1")).toBeNull();
+
+    window.localStorage.setItem(
+      "meu-plano-2027:fila:u1",
+      '{"ms.lig":40,"ui.ult":"p11","p11.meta":"10"}',
+    );
+    expect(pendenciaAntesDeTrocar(window.localStorage, "u1")).toMatch(/Meu Plano/);
+    const banco2 = bancoFalso(A);
+    await expect(trocarUnidade("u1", B, { rpc: banco2.rpc, recarregar: vi.fn() })).rejects.toThrow(
+      /Meu Plano/,
+    );
+    expect(banco2.chamadas).toHaveLength(0);
+    // Edição real nunca é apagada.
+    expect(window.localStorage.getItem("meu-plano-2027:fila:u1")).toContain("p11.meta");
+    window.localStorage.clear();
+  });
+
   it("fila do próprio plano de OUTRO login neste navegador não trava a troca; edição real continua travando", () => {
     window.localStorage.clear();
     window.localStorage.setItem("meu-plano-2027:fila:outro-login", '{"p11.meta":"10"}');

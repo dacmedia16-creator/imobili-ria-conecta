@@ -52,12 +52,17 @@ export const CHAVES_DA_UNIDADE_SESSAO = [
 const FILA_PLANO = /^meu-plano-\d{4}:fila(-admin)?:(.+)$/;
 
 /**
- * Campos que a própria tela grava sozinha ao ABRIR o Meu Plano (onde a pessoa parou: "ui.ult"/"ui.pag").
- * Não são alteração da pessoa: se o envio falhou e ficaram na fila, não podem travar a troca
- * (falso positivo de t_ec131334).
+ * Campos que a própria tela grava sozinha ao ABRIR o Meu Plano, sem edição da pessoa:
+ * - "ui.*": onde a pessoa parou ("ui.ult"/"ui.pag");
+ * - "ms.*": cópia das metas calculadas para o team leader (recalculada ao abrir o plano).
+ * Se o envio falhou e ficaram na fila, não podem travar a troca (falso positivo de t_ec131334).
+ * Mesma regra de MeuPlanoCartao ("comecou" ignora ui./ms.).
  */
-const soMarcadorDeTela = (fila: Record<string, unknown>) =>
-  Object.keys(fila).every((k) => k.startsWith("ui."));
+const PREFIXOS_AUTOMATICOS = ["ui.", "ms."] as const;
+export const campoAutomaticoDoPlano = (k: string) =>
+  PREFIXOS_AUTOMATICOS.some((p) => k.startsWith(p));
+const soCampoAutomatico = (fila: Record<string, unknown>) =>
+  Object.keys(fila).every(campoAutomaticoDoPlano);
 
 function lerFilaPlano(local: Storage, k: string): Record<string, unknown> | null {
   const raw = local.getItem(k);
@@ -72,7 +77,7 @@ function lerFilaPlano(local: Storage, k: string): Record<string, unknown> | null
 
 /**
  * Fila do Meu Plano ainda não enviada ao banco: trocar agora gravaria na unidade nova.
- * Conta só alteração de verdade (marcador de tela "ui.*" não conta). Com `uid`, a fila do PRÓPRIO plano
+ * Conta só alteração de verdade (campos automáticos "ui.*"/"ms.*" não contam). Com `uid`, a fila do PRÓPRIO plano
  * só conta se for desta pessoa (fila de outro login neste navegador não é gravada por esta sessão).
  * A fila de quem edita o plano de outra pessoa usa o id da pessoa editada na chave: sempre conta.
  */
@@ -85,13 +90,13 @@ export function pendenciaAntesDeTrocar(local: Storage | null, uid?: string): str
     const admin = !!m[1];
     if (!admin && uid && m[2] !== uid) continue;
     const fila = lerFilaPlano(local, k);
-    if (!fila || Object.keys(fila).length === 0 || soMarcadorDeTela(fila)) continue;
+    if (!fila || Object.keys(fila).length === 0 || soCampoAutomatico(fila)) continue;
     return "Há alterações do Meu Plano ainda não salvas. Aguarde salvar antes de trocar de unidade.";
   }
   return null;
 }
 
-/** Tira da fila do próprio plano os marcadores de tela (eram da unidade anterior). */
+/** Tira da fila do próprio plano os campos automáticos ui.* e ms.* (eram da unidade anterior). */
 export function limparMarcadoresDoPlano(local: Storage | null, uid: string) {
   if (!local) return;
   const chaves: string[] = [];
@@ -102,7 +107,7 @@ export function limparMarcadoresDoPlano(local: Storage | null, uid: string) {
   for (const k of chaves) {
     const fila = lerFilaPlano(local, k);
     if (!fila) continue;
-    for (const c of Object.keys(fila)) if (c.startsWith("ui.")) delete fila[c];
+    for (const c of Object.keys(fila)) if (campoAutomaticoDoPlano(c)) delete fila[c];
     try {
       if (Object.keys(fila).length) local.setItem(k, JSON.stringify(fila));
       else local.removeItem(k);
