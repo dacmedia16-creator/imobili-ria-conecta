@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { abaInicialLocacao, veAbaModelosLocacao, veAbaRegrasLocacao } from "./locacao-abas";
+import {
+  ABAS_LOCACAO,
+  abaInicialLocacao,
+  abaLocacao,
+  veAbaModelosLocacao,
+  veAbaRegrasLocacao,
+} from "./locacao-abas";
 import type { PapelExtra } from "./locacao";
 
 // t_5cf46658 (Denis 03/12): "Regras e papéis" só admin; "Modelos de contrato" admin ou papel contratos;
@@ -92,5 +98,53 @@ describe("Esteira primeira e em destaque na barra de abas", () => {
     const esteira = barra.slice(barra.indexOf('value="esteira"'), barra.indexOf("</TabsTrigger>"));
     expect(esteira).toMatch(/className="[^"]*\bfont-semibold\b[^"]*\btext-primary\b/);
     expect(esteira).toContain("<Workflow");
+  });
+});
+
+// t_a130c38d (Denis 03/12): clicar em "Locação" no menu lateral sempre volta para a Esteira
+// (só-Financeiro continua em Financeiro). A aba fica no endereço (?aba=); o menu leva a /locacoes sem ?aba=.
+describe("menu lateral Locação volta para a aba inicial", () => {
+  const menu = readFileSync("src/lib/menu-lateral.ts", "utf8");
+
+  it("abaLocacao aceita só as abas da tela; o resto vira aba inicial", () => {
+    for (const a of ABAS_LOCACAO) expect(abaLocacao(a)).toBe(a);
+    for (const v of [undefined, null, "", "xyz", 1, "Esteira"])
+      expect(abaLocacao(v)).toBeUndefined();
+  });
+
+  it("as abas aceitas no endereço são as mesmas da barra", () => {
+    const barra = tela.slice(tela.indexOf("<TabsList"), tela.indexOf("</TabsList>"));
+    const naBarra = [...barra.matchAll(/<TabsTrigger\s+value="([a-z]+)"/g)].map((m) => m[1]);
+    expect([...naBarra].sort()).toEqual([...ABAS_LOCACAO].sort());
+  });
+
+  it("fluxo: em Contratos (?aba=contratos), clicar em Locação (sem ?aba=) volta para a Esteira", () => {
+    const atual = (search: Record<string, unknown>, soFinanceiro: boolean) =>
+      soFinanceiro ? "financeiro" : (abaLocacao(search.aba) ?? abaInicialLocacao(soFinanceiro));
+    expect(atual({ aba: "contratos" }, false)).toBe("contratos");
+    expect(atual({}, false)).toBe("esteira");
+    expect(atual({ aba: "contratos" }, true)).toBe("financeiro");
+    expect(atual({}, true)).toBe("financeiro");
+  });
+
+  it("a tela lê a aba do endereço (não de estado local) e grava ao trocar de aba", () => {
+    const s = tela.replace(/\s+/g, " ");
+    expect(s).toContain(
+      "validateSearch: (s: Record<string, unknown>): { aba?: AbaLocacao } => ({ aba: abaLocacao(s.aba), })",
+    );
+    expect(tela).toContain("const { aba } = Route.useSearch();");
+    expect(tela).not.toMatch(/useState<Aba/);
+    expect(s).toContain(
+      'onValueChange={(v) => void navigate({ to: ".", search: { aba: abaLocacao(v) }, replace: true }) }',
+    );
+    expect(tela).toContain(
+      'const atual = soFinanceiro ? "financeiro" : (aba ?? abaInicialLocacao(soFinanceiro));',
+    );
+  });
+
+  it("o item Locação do menu lateral não leva ?aba= (cai na aba inicial)", () => {
+    const itens = [...menu.matchAll(/\{[^{}]*to: "\/locacoes"[^{}]*\}/g)].map((m) => m[0]);
+    expect(itens.length).toBeGreaterThan(0);
+    for (const i of itens) expect(i).not.toMatch(/search:/);
   });
 });

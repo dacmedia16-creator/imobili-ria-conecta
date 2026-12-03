@@ -34,7 +34,13 @@ import {
   filtrarEsteira,
   resumoEsteiraLocacao,
 } from "@/lib/locacao-esteira";
-import { abaInicialLocacao, veAbaModelosLocacao, veAbaRegrasLocacao } from "@/lib/locacao-abas";
+import {
+  abaInicialLocacao,
+  abaLocacao,
+  type AbaLocacao,
+  veAbaModelosLocacao,
+  veAbaRegrasLocacao,
+} from "@/lib/locacao-abas";
 import { errorMessage } from "@/lib/errors";
 import {
   ETAPAS,
@@ -77,28 +83,20 @@ import {
 // "locacao"; o banco decide o que cada papel vê e faz.
 export const Route = createFileRoute("/_authenticated/locacoes/")({
   head: () => ({ meta: [{ title: "Locação" }] }),
+  // t_a130c38d: aba no endereço; o menu lateral abre /locacoes sem ?aba= e cai sempre na aba inicial.
+  validateSearch: (s: Record<string, unknown>): { aba?: AbaLocacao } => ({
+    aba: abaLocacao(s.aba),
+  }),
   beforeLoad: guardLocacaoRoute,
   component: LocacoesPage,
 });
-
-type Aba =
-  | "minhas"
-  | "gestora"
-  | "contratos"
-  | "pos"
-  | "comissao"
-  | "financeiro"
-  | "esteira"
-  | "visao"
-  | "regras"
-  | "modelos";
 
 function LocacoesPage() {
   const navigate = useNavigate();
   const [lista, setLista] = useState<Locacao[] | null>(null);
   const [ctx, setCtx] = useState<ContextoLocacao | null>(null);
   const [erro, setErro] = useState<string | null>(null);
-  const [aba, setAba] = useState<Aba | null>(null);
+  const { aba } = Route.useSearch();
   const [criando, setCriando] = useState(false);
   const [escolhendoTipo, setEscolhendoTipo] = useState(false);
   // t_8f09d406 item 5: filtro por equipe gravada na abertura ("" = todas).
@@ -233,7 +231,12 @@ function LocacoesPage() {
         </div>
       )}
       {!soFinanceiro && <LocacaoConsultarImovel />}
-      <Tabs value={atual} onValueChange={(v) => setAba(v as Aba)}>
+      <Tabs
+        value={atual}
+        onValueChange={(v) =>
+          void navigate({ to: ".", search: { aba: abaLocacao(v) }, replace: true })
+        }
+      >
         <TabsList className="flex h-auto flex-wrap">
           {/* t_e690333a (Denis 03/12): Esteira é a primeira aba e fica em destaque mesmo sem estar selecionada. */}
           {!soFinanceiro && (
