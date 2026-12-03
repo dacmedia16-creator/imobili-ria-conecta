@@ -7,6 +7,7 @@
 --    trg_sincronizar_previsao_ocorrencia_pendente (ce29769a…): dono postgres, EXECUTE postgres/authenticated/
 --      service_role/mt_1b_definer (como estava; nenhum gatilho a usa).
 BEGIN;
+SET LOCAL lock_timeout = '5s';
 CREATE OR REPLACE FUNCTION public.sincronizar_ocorrencia_antes_financeiro(p_sale_id uuid)
  RETURNS void
  LANGUAGE plpgsql

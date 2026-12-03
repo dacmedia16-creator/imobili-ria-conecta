@@ -31,6 +31,9 @@
 -- Desfazer: supabase/rollback/20270204120000_ocorrencia_fonte_dos_valores.rollback.sql
 
 BEGIN;
+-- O ALTER TRIGGER pega trava exclusiva em sales: se outra transação longa (ex.: pg_dump do backup) estiver
+-- lendo a tabela, falha em 5 s em vez de enfileirar e travar a tela de vendas. Basta rodar de novo.
+SET LOCAL lock_timeout = '5s';
 CREATE OR REPLACE FUNCTION public.sincronizar_ocorrencia_antes_financeiro(p_sale_id uuid)
  RETURNS void
  LANGUAGE plpgsql

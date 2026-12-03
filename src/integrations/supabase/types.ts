@@ -3879,15 +3879,7 @@ export type Database = {
         Returns: boolean;
       };
       sees_team: { Args: { _team_id: string; _user: string }; Returns: boolean };
-      sincronizar_base_financeira_ocorrencia: {
-        Args: { p_sale_id: string };
-        Returns: undefined;
-      };
       sincronizar_ocorrencia_antes_financeiro: {
-        Args: { p_sale_id: string };
-        Returns: undefined;
-      };
-      sincronizar_previsao_ocorrencia_pendente: {
         Args: { p_sale_id: string };
         Returns: undefined;
       };
