@@ -37,6 +37,9 @@ import {
   enderecoCompleto,
   equipeTexto,
   etapaIndex,
+  motivoDecisaoValido,
+  podeDecidirEtapa,
+  textoDevolvida,
   reaisNumero,
   valoresParaComissao,
   lerContexto,
@@ -197,19 +200,23 @@ export function LocacaoDetalhe({ id }: { id: string }) {
       />
     );
   } else if (e === "aprovacao" || e === "conferencia") {
+    // t_fbd19cab: aprovação = gestora; conferência = setor de contratos. Quem não decide só acompanha (leitura).
+    const quem = e === "aprovacao" ? "a gestora de locação" : "o setor de contratos";
     corpo =
       ver === atual ? (
-        tenho("gestora") ? (
+        podeDecidirEtapa(e, ctx.papeis) ? (
           <DecisaoGestora {...props} />
         ) : (
           <Aviso tom="blue">
-            Aguardando a gestora de locação{" "}
+            Aguardando {quem}{" "}
             {e === "aprovacao" ? "aprovar a pré-análise" : "conferir a documentação"} (
-            {textoParado(dias)}). O corretor só acompanha.
+            {textoParado(dias)}). Você só acompanha.
           </Aviso>
         )
       ) : (
-        <Aviso tom="green">Concluída pela gestora.</Aviso>
+        <Aviso tom="green">
+          Concluída pel{e === "aprovacao" ? "a gestora" : "o setor de contratos"}.
+        </Aviso>
       );
   } else if (e === "minuta") {
     corpo =
@@ -346,7 +353,7 @@ export function LocacaoDetalhe({ id }: { id: string }) {
           />
           {d.devolvida && d.motivoDevolucao && (
             <Aviso tom="amber">
-              <b>Devolvida pela gestora:</b> {d.motivoDevolucao}
+              <b>{textoDevolvida(d.etapa)}</b> {d.motivoDevolucao}
             </Aviso>
           )}
           {atual >= etapaIndex("documentacao") && d.situacao === "ativa" && (
@@ -398,7 +405,7 @@ type P = {
   rodar: (fn: () => Promise<unknown>, ok: string) => Promise<void>;
 };
 
-// Etapas 2 e 4 ------------------------------------------------------------------------------------------------
+// Etapas 2 (gestora) e 4 (setor de contratos, t_fbd19cab) ---------------------------------------------------------
 function DecisaoGestora({ d, ctx, busy, rodar }: P) {
   const [motivo, setMotivo] = useState("");
   const pre = d.etapa === "aprovacao";
@@ -488,7 +495,7 @@ function DecisaoGestora({ d, ctx, busy, rodar }: P) {
       <div className="flex flex-wrap gap-2">
         <Button
           variant="destructive"
-          disabled={busy || motivo.trim().length < 5}
+          disabled={busy || !motivoDecisaoValido(motivo)}
           onClick={() =>
             void rodar(
               () => gestoraDecidir(d.id, false, motivo),
@@ -504,11 +511,11 @@ function DecisaoGestora({ d, ctx, busy, rodar }: P) {
           onClick={() =>
             void rodar(
               () => gestoraDecidir(d.id, true, null),
-              pre ? "Pré-análise aprovada" : "Enviada ao setor de contratos",
+              pre ? "Pré-análise aprovada" : "Conferida — segue para a Minuta",
             )
           }
         >
-          {pre ? "Aprovar pré-análise" : "Ok — enviar ao setor de contratos"}
+          {pre ? "Aprovar pré-análise" : "Ok — conferida, seguir para a Minuta"}
         </Button>
       </div>
       {pre && (
