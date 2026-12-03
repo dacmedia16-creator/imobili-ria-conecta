@@ -31,9 +31,14 @@ INSERT INTO public.user_roles(user_id,role) VALUES ('20000000-0000-4000-8000-000
 INSERT INTO public.sales(id,corretor_id,imovel_id,organization_id) VALUES
  ('25000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001',
  'STORAGE-B','b0000000-0000-4000-8000-000000000001');
+-- M0 t_3279eaa2: o módulo hoje é ligado em organization_modules.
+INSERT INTO public.organization_modules(organization_id,module,enabled) VALUES
+ ('b0000000-0000-4000-8000-000000000001','captacao_exclusiva',true)
+ ON CONFLICT (organization_id,module) DO UPDATE SET enabled=true;
 INSERT INTO public.exclusive_capture_settings(organization_id,id,enabled) VALUES
  ('00000000-0000-4000-8000-000000000001',true,true),
- ('b0000000-0000-4000-8000-000000000001',true,true);
+ ('b0000000-0000-4000-8000-000000000001',true,true)
+ ON CONFLICT DO NOTHING; -- M0 t_3279eaa2: a agência histórica já tem configuração
 INSERT INTO public.exclusive_captures(id,captor_id,created_by,template) VALUES
  ('1f000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001','campolim'),
  ('2f000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001','campolim');
@@ -45,13 +50,14 @@ INSERT INTO storage.objects(bucket_id,name) VALUES
  ('exclusive-captures','1f000000-0000-4000-8000-000000000001/11111111-1111-4111-8111-111111111111.pdf'),
  ('exclusive-captures','b0000000-0000-4000-8000-000000000001/2f000000-0000-4000-8000-000000000001/22222222-2222-4222-8222-222222222222.pdf'),
  ('exclusive-templates','campolim.pdf'),
- ('exclusive-templates','b0000000-0000-4000-8000-000000000001/campolim.pdf');
+ ('exclusive-templates','b0000000-0000-4000-8000-000000000001/campolim.pdf')
+ ON CONFLICT DO NOTHING; -- M0 t_3279eaa2: o modelo campolim.pdf já existe na base real
 INSERT INTO public.exclusive_documents(capture_id,kind,owner_index,storage_path,file_name,uploaded_by) VALUES
  ('1f000000-0000-4000-8000-000000000001','gerado',0,'1f000000-0000-4000-8000-000000000001/11111111-1111-4111-8111-111111111111.pdf','legado.pdf','10000000-0000-4000-8000-000000000001'),
  ('2f000000-0000-4000-8000-000000000001','gerado',0,'b0000000-0000-4000-8000-000000000001/2f000000-0000-4000-8000-000000000001/22222222-2222-4222-8222-222222222222.pdf','b.pdf','20000000-0000-4000-8000-000000000001');
 SELECT mt_1c_test.check('17 permissivas preservadas, acesso RPC pendente e 4 gates restritivos',
  (SELECT count(*) FROM pg_policies WHERE schemaname='storage' AND permissive='RESTRICTIVE')=4
- AND (SELECT count(*) FROM pg_policies WHERE schemaname='storage' AND permissive='PERMISSIVE')=18);
+ AND (SELECT count(*) FROM pg_policies WHERE schemaname='storage' AND permissive='PERMISSIVE')>=18); -- M0 t_3279eaa2: piso (novos buckets)
 SELECT mt_1c_test.check('buckets de documentos privados',
  (SELECT count(*) FROM storage.buckets WHERE id IN ('sale-documents','exclusive-captures','exclusive-templates') AND public=false)=3);
 SELECT mt_1c_test.login('10000000-0000-4000-8000-000000000001');

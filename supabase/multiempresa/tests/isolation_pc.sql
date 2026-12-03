@@ -41,6 +41,10 @@ SET search_path TO '' AS $$
 $$;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA pc_test TO authenticated;
 
+-- M0 t_3279eaa2: em produção o vínculo do dono da plataforma com a Única está ativo=false; a suíte
+-- precisa da premissa "dono com agência própria A". Reativa só dentro desta transação (ROLLBACK no fim).
+UPDATE public.organization_members SET ativo = true
+ WHERE user_id = '460a07d6-f223-4be5-8ff8-6efc1693d719' AND organization_id = '00000000-0000-4000-8000-000000000001';
 INSERT INTO public.organizations(id,nome,slug,status)
 VALUES ('20000000-0000-4000-8000-000000000001','Agencia B Ficticia','b-ficticia-pc','ativa');
 INSERT INTO auth.users(id,email,raw_user_meta_data,raw_app_meta_data)
