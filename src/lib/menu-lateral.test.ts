@@ -344,7 +344,8 @@ describe("menu lateral agrupado", () => {
       "/admin/configuracoes": "admin.configuracoes.tsx",
       "/admin/assinatura-digital": "admin.assinatura-digital.tsx",
       "/plataforma/usuarios": "plataforma.usuarios.tsx",
-      "/plataforma/grupos": "plataforma.grupos.tsx",
+      // Tela fora do arquivo da rota (server functions só carregam bem assim): lê o componente.
+      "/plataforma/grupos": "../../components/platform/GruposImobiliarias.tsx",
       "/plataforma/chamados": "plataforma.chamados.tsx",
       "/plataforma/depoimentos": "plataforma.depoimentos.tsx",
     };

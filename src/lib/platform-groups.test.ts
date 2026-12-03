@@ -76,7 +76,7 @@ vi.mock("@/lib/platform-groups.functions", async () => {
       s.definirGrupoDaImobiliaria(a(), u(), callerId, data),
   };
 });
-vi.mock("./plataforma.imobiliarias", () => ({ guardPlatformRoute: vi.fn() }));
+
 vi.mock("@/routes/_authenticated/plataforma.imobiliarias", () => ({ guardPlatformRoute: vi.fn() }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -87,7 +87,7 @@ import {
   painelGrupos,
   renomearGrupo,
 } from "./platform-groups.server";
-import { GruposImobiliarias } from "@/routes/_authenticated/plataforma.grupos";
+import { GruposImobiliarias } from "@/components/platform/GruposImobiliarias";
 import { textoEvento } from "./platform-groups-texto";
 
 const PAINEL = {
@@ -339,6 +339,7 @@ describe("decisões de Denis", () => {
   it("nenhum código de grupos liga admins_liberam (sem atalho)", () => {
     for (const f of [
       "src/routes/_authenticated/plataforma.grupos.tsx",
+      "src/components/platform/GruposImobiliarias.tsx",
       "src/lib/platform-groups.server.ts",
       "src/lib/platform-groups.functions.ts",
       "supabase/migrations/20270202120000_multiunidade_m11_grupos_renomear.sql",
@@ -351,5 +352,6 @@ describe("decisões de Denis", () => {
   it("a tela só existe para o dono da plataforma (rota guardada)", () => {
     const rota = readFileSync("src/routes/_authenticated/plataforma.grupos.tsx", "utf8");
     expect(rota).toMatch(/beforeLoad: guardPlatformRoute/);
+    expect(rota).toMatch(/component: GruposImobiliarias/);
   });
 });
