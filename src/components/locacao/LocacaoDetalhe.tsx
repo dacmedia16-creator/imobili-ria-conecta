@@ -309,7 +309,8 @@ export function LocacaoDetalhe({ id }: { id: string }) {
       <p className="text-sm text-muted-foreground">
         Corretor responsável: {d.corretorNome}
         {d.captadorNome ? ` · Captador: ${d.captadorNome}` : ""}
-        {d.ficha.imovelId ? ` · ${d.ficha.imovelId}` : ""} ·{" "}
+        {/* t_161120ca: o título já mostra o ID do imóvel; aqui fica o código interno, para quem procura por ele. */}
+        {d.codigo !== d.codigoInterno ? ` · ${d.codigoInterno}` : ""} ·{" "}
         {enderecoCompleto(d.endereco, d.ficha.complemento) || "imóvel não informado"}
         {d.imovelTipo ? ` · ${IMOVEL_TIPO_LABEL[d.imovelTipo]}` : ""}
       </p>
@@ -421,7 +422,7 @@ function DecisaoGestora({ d, ctx, busy, rodar }: P) {
           {d.candidato.telefone} · {d.candidato.email}
         </div>
         <div>
-          <b>Imóvel:</b> {d.endereco} ({d.tipo})
+          <b>Imóvel:</b> {enderecoCompleto(d.endereco, d.ficha.complemento)} ({d.tipo})
           <br />
           Aluguel {brl(d.aluguel)} · Cond. {brl(d.condominio)} · IPTU {brl(d.iptu)}
           <br />
