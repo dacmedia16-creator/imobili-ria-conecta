@@ -1,4 +1,4 @@
-const CACHE_NAME = "remax-portal-static-v3";
+const CACHE_NAME = "remax-portal-static-v4";
 const STATIC_WHITELIST = [
   "/remax-icon.png",
   "/remax-icon-512.png",
@@ -6,11 +6,13 @@ const STATIC_WHITELIST = [
   "/remax-logo-white.png",
   "/remax-logo-transparent.png",
   "/remax-pin-watermark.png",
-  "/og-image.png",
-  "/apple-touch-icon.png",
-  "/favicon-32.png",
-  "/pwa-192.png",
-  "/pwa-512.png",
+  "/unihub-previa-link-1200x630.png",
+  "/unihub-apple-touch-icon-180.png",
+  "/favicon.ico",
+  "/unihub-favicon.svg",
+  "/unihub-favicon-32.png",
+  "/unihub-pwa-192.png",
+  "/unihub-pwa-512.png",
   "/hub/adm.png",
   "/hub/estudo.png",
   "/hub/academia.png",
@@ -73,8 +75,8 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(d.title || "ADM MAX", {
       body: d.body || "",
-      icon: "/pwa-192.png",
-      badge: "/pwa-192.png",
+      icon: "/unihub-pwa-192.png",
+      badge: "/unihub-pwa-192.png",
       tag: d.tag || undefined,
       data: { url },
     }),

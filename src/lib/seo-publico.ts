@@ -71,9 +71,11 @@ export const ROBOTS_ALLOW = [
   "/fonts/",
   "/hub/",
   "/remax-logo-white.png",
-  "/og-image.png",
-  "/favicon-32.png",
-  "/apple-touch-icon.png",
+  "/unihub-previa-link-1200x630.png",
+  "/favicon.ico",
+  "/unihub-favicon.svg",
+  "/unihub-favicon-32.png",
+  "/unihub-apple-touch-icon-180.png",
   "/sitemap.xml",
 ] as const;
 
