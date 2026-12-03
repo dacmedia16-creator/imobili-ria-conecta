@@ -342,7 +342,7 @@ describe("decisões de Denis", () => {
       "src/components/platform/GruposImobiliarias.tsx",
       "src/lib/platform-groups.server.ts",
       "src/lib/platform-groups.functions.ts",
-      "supabase/migrations/20270202120000_multiunidade_m11_grupos_renomear.sql",
+      "supabase/migrations/20270203120000_multiunidade_m11_grupos_renomear.sql",
     ]) {
       expect(readFileSync(f, "utf8")).not.toMatch(
         /admins_liberam\s*[:=]\s*true|SET\s+admins_liberam|update\([^)]*admins_liberam/i,

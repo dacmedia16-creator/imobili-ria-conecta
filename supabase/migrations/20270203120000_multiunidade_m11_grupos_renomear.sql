@@ -1,5 +1,5 @@
 -- ADM MAX — Multiunidade M11 — tela "Grupos de imobiliárias" — t_f96ddf5a — autorizado por Denis em 03/12/2026
--- ("pode fazer os grupos"). Desfazer: supabase/rollback/20270202120000_multiunidade_m11_grupos_renomear.rollback.sql
+-- ("pode fazer os grupos"). Desfazer: supabase/rollback/20270203120000_multiunidade_m11_grupos_renomear.rollback.sql
 --
 -- Reaproveita a M1: organization_groups, organizations.group_id (uma coluna = no máximo 1 grupo por imobiliária),
 -- organization_group_audit, platform_group_create, platform_group_set_org e o gatilho mu_org_group_guard (que
