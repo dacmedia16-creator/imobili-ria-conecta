@@ -257,6 +257,10 @@ Quando o código e este glossário divergirem, vale o código; corrija o glossá
 - Código: módulo `locacao`, tabelas `locacoes`, `locacao_*`; rotas `/locacoes`.
 - Evite: "aluguel" como nome do módulo.
 
+**Esteira da locação** — As 9 etapas, cada uma com um dono: Pré-análise (corretor) → Aprovação gestora → Documentação (corretor) → **Conferência contratos** (setor de contratos confere; pode devolver ao corretor com motivo) → Minuta (contratos) → Assinatura (contratos) → Pós-assinatura e Entrega das chaves (vistoria) → Comissão. A Conferência era da gestora até 03/12/2026 (Denis, t_fbd19cab); a gestora segue vendo, sem decidir nela.
+- Código: `ETAPAS` em `src/lib/locacao.ts`; quem decide = `papelQueDecide` / `locacao_papel_decisao` (RPC `locacao_gestora_decidir`).
+- Evite: "Conferência gestora" (nome antigo).
+
 **Garantia (locatícia)** — Forma de garantia do aluguel: seguro-fiança, caução, fiador, Loft, título de capitalização, outras.
 - Código: `src/lib/locacao.ts`.
 

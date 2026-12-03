@@ -236,13 +236,11 @@ function LocacoesPage() {
             <TabsTrigger value="minhas">Minhas locações ({minhas.length})</TabsTrigger>
           )}
           {vePapel("gestora") && (
-            <TabsTrigger value="gestora">
-              Gestora ({naEtapa("aprovacao", "conferencia").length})
-            </TabsTrigger>
+            <TabsTrigger value="gestora">Gestora ({naEtapa("aprovacao").length})</TabsTrigger>
           )}
           {vePapel("contratos") && (
             <TabsTrigger value="contratos">
-              Contratos ({naEtapa("minuta", "assinatura").length})
+              Contratos ({naEtapa("conferencia", "minuta", "assinatura").length})
             </TabsTrigger>
           )}
           {vePapel("vistoria") && (
@@ -268,9 +266,10 @@ function LocacoesPage() {
         </TabsContent>
         <TabsContent value="gestora" className="space-y-4">
           <Fila titulo="Pré-análises aguardando" itens={naEtapa("aprovacao")} />
-          <Fila titulo="Documentações para conferir" itens={naEtapa("conferencia")} />
         </TabsContent>
-        <TabsContent value="contratos">
+        {/* t_fbd19cab: a Conferência é do setor de contratos; a gestora acompanha pela Visão geral (só leitura). */}
+        <TabsContent value="contratos" className="space-y-4">
+          <Fila titulo="Documentações para conferir" itens={naEtapa("conferencia")} />
           <Fila titulo="Minutas e assinaturas" itens={naEtapa("minuta", "assinatura")} />
         </TabsContent>
         <TabsContent value="pos">

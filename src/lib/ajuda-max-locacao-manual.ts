@@ -3,7 +3,7 @@
 // É o ÚNICO conhecimento que a IA recebe: nenhum dado de locação, cliente, contrato ou valor real entra aqui.
 // Ao mudar botão/aba/etapa da Locação, atualize este texto (o teste confere os nomes das abas e etapas).
 
-export const MANUAL_VERSAO = "2026-11-11";
+export const MANUAL_VERSAO = "2026-12-03";
 
 export const MANUAL_LOCACAO = `
 # Como usar a Locação no ADM MAX
@@ -16,8 +16,8 @@ export const MANUAL_LOCACAO = `
 
 ## Papéis
 - **Corretor**: abre a locação, preenche a ficha e sobe os documentos.
-- **Gestora de locação**: aprova a pré-análise e confere a documentação.
-- **Setor de contratos**: monta a minuta e controla as assinaturas.
+- **Gestora de locação**: aprova a pré-análise. Acompanha as demais etapas só para leitura.
+- **Setor de contratos**: confere a documentação (pode devolver ao corretor com motivo), monta a minuta e controla as assinaturas.
 - **Vistoria/Seguro**: cuida do pós-assinatura e da entrega das chaves.
 - **Financeiro da locação**: cobranças, baixas e repasses (aba Financeiro).
 - Administrador e administrador principal podem agir em qualquer papel. Uma pessoa pode ter mais de um papel.
@@ -25,8 +25,8 @@ export const MANUAL_LOCACAO = `
 
 ## As 8 abas da tela Locação
 1. **Minhas locações** — lista das locações do corretor (código, candidato, imóvel, etapa, com quem está). Se estiver vazia: clique em **Nova locação**.
-2. **Gestora** — duas filas: **Pré-análises aguardando** e **Documentações para conferir**. Clique no código para abrir e decidir.
-3. **Contratos** — fila **Minutas e assinaturas** (etapas 5 e 6).
+2. **Gestora** — fila **Pré-análises aguardando**. Clique no código para abrir e decidir.
+3. **Contratos** — duas filas: **Documentações para conferir** (etapa 4) e **Minutas e assinaturas** (etapas 5 e 6).
 4. **Pós-assinatura e chaves** — fila **Pós-assinatura e entrega das chaves**, com a situação de vistoria, seguro e titularidade.
 5. **Comissão** — locações com chave entregue: 1º aluguel, taxa de administração → %, comissão do lado da casa, coordenador, corretor, parceiro e data de pagamento. É só cálculo para conferência; nada é lançado no financeiro por esta aba. Aparece para gerência, financeiro e gestora.
 6. **Financeiro** — só para quem tem o papel Financeiro da locação. Subabas: **Painel**, **Contratos**, **Repasse e extrato**, **Regras financeiras**. Baixa e repasse são registros manuais: o ADM MAX não gera boleto, não recebe Pix e não transfere dinheiro.
@@ -58,13 +58,14 @@ export const MANUAL_LOCACAO = `
 2. Em cada item, escolha o arquivo (PDF, JPG, PNG ou WEBP). Item que termina em "(opcional)" não trava.
 3. A IA pode ler o documento e preencher os **Dados do contrato** (só campos vazios). Use **Ler com IA** se houver documentos esperando leitura; o selo mostra "Aguardando IA", "IA falhou" (aí digite à mão) ou "Lido pela IA". Confira sempre o que foi preenchido.
 4. Complete o quadro **Dados do contrato**. Se a pessoa não tem um dado, marque **Não possui**.
-5. Quando aparecer "Tudo anexado e preenchido. Pode enviar para conferência.", clique **Enviar documentação à gestora**. O botão fica travado com o aviso 🔒 **Falta preencher** enquanto faltar documento obrigatório ou dado.
+5. Quando aparecer "Tudo anexado e preenchido. Confira os dados e confirme o envio ao setor de contratos.", clique **Enviar documentação ao setor de contratos**. O botão fica travado com o aviso 🔒 **Falta preencher** enquanto faltar documento obrigatório ou dado.
 - Para trocar um arquivo: clique no ícone de lixeira (Remover) e envie outro.
 
-### Etapa 4 — Conferência gestora
-1. A gestora abre a aba **Gestora** → **Documentações para conferir** → clica no código.
-2. Confere os documentos e o resumo **Dados do contrato** (mostra de onde veio cada campo).
-3. Clica **Ok — enviar ao setor de contratos**, ou escreve o motivo e clica **Devolver ao corretor**.
+### Etapa 4 — Conferência contratos
+1. O setor de contratos abre a aba **Contratos** → **Documentações para conferir** → clica no código.
+2. Confere os documentos, a ficha dos moradores e o resumo **Dados do contrato** (mostra de onde veio cada campo).
+3. Clica **Ok — conferida, seguir para a Minuta**, ou escreve o motivo (obrigatório) e clica **Devolver ao corretor**. Devolvida, a locação volta para a Documentação com o aviso amarelo **Devolvida pelo setor de contratos:** e o motivo.
+- A gestora continua vendo a locação, mas não decide nesta etapa.
 
 ### Etapa 5 — Minuta (setor de contratos)
 1. O setor de contratos abre a aba **Contratos** → **Minutas e assinaturas** → clica no código.
