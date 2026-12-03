@@ -29,7 +29,8 @@ describe("sincronizar_ocorrencia_antes_financeiro preserva a previsão da Ocorr�
     }
   });
 
-  it("demais campos continuam sincronizados como antes", () => {
+  // t_25ae4815: na 20270203120000 esses campos passaram a só preencher vazio (ocorrencia-fonte-dos-valores.test.ts).
+  it("(histórico) na 20270202120000 os demais campos ainda eram copiados como antes", () => {
     for (const trecho of [
       "valor_negociado = v_sale.valor_negociado",
       "percentual_comissao = v_sale.percentual_comissao",

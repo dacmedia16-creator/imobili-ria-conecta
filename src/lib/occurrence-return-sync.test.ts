@@ -22,8 +22,19 @@ describe("reenvio de ocorrência devolvida", () => {
     expect(migration).toContain("perform public.sincronizar_ocorrencia_antes_financeiro(old.id);");
   });
 
-  it("continua sincronizando alterações feitas na Resumo enquanto a venda está devolvida", () => {
+  // t_25ae4815: a cópia incondicional da 20260902203000 foi substituída pela 20270203120000 (a Resumo só
+  // preenche campo vazio na Ocorrência devolvida). Este teste confere o texto histórico; o atual está abaixo.
+  it("(histórico) a sincronização original copiava a Resumo enquanto a venda estava devolvida", () => {
     expect(syncMigration).toContain("'ocorrencia_devolvida_gestor'");
     expect(syncMigration).toContain("prev_recebimento_valor = v_sale.previsao_recebimento_valor");
+  });
+
+  it("devolvida continua sincronizando, mas só campo vazio (20270203120000)", () => {
+    const atual = readFileSync(
+      resolve(process.cwd(), "supabase/migrations/20270203120000_ocorrencia_fonte_dos_valores.sql"),
+      "utf8",
+    );
+    expect(atual).toContain("'ocorrencia_devolvida_gestor'");
+    expect(atual).toContain("valor_negociado = coalesce(valor_negociado, v_sale.valor_negociado)");
   });
 });
