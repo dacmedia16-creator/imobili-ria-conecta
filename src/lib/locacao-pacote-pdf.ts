@@ -20,8 +20,9 @@ export type PacoteRg = { item: string; bytes: Uint8Array; tipo: "pdf" | "jpg" | 
 /** Teto do pacote: soma das cópias de RG lidas do bucket (o PDF final fica um pouco maior). */
 export const PACOTE_MAX_BYTES = 25 * 1024 * 1024;
 
+// t_161120ca: o código pode ser o ID do imóvel (texto livre); se nada sobrar após a limpeza, usa "LOC".
 export const nomeArquivoPacote = (codigo: string) =>
-  `pacote-administradora-${codigo.replace(/[^A-Za-z0-9-]/g, "")}.pdf`;
+  `pacote-administradora-${codigo.replace(/[^A-Za-z0-9-]/g, "") || "LOC"}.pdf`;
 
 /** Tipo pelo conteúdo (não pela extensão): PDF, JPEG ou PNG entram no pacote; o resto (ex.: WEBP) vira aviso. */
 export function tipoArquivo(b: Uint8Array): PacoteRg["tipo"] {

@@ -1,6 +1,7 @@
 // Módulo de Locação — Fase 1 (t_74426f94; maquete aprovada por Denis em 09/11/2026, t_660d2262).
 // Regras puras (sem banco): etapas, leitura fechada do que vem das RPCs, comissão, data de pagamento,
 // tempo parado. O banco (migration 20261110120000) repete toda checagem de permissão, etapa e trava.
+import { codigoDaLocacao, codigoInternoLocacao } from "@/lib/locacao-codigo";
 
 export type EtapaLocacao =
   | "pre_analise"
@@ -131,7 +132,10 @@ export type EquipeGravada = {
 
 export type Locacao = {
   id: string;
+  /** Nome mostrado: ID do imóvel, ou LOC-0000 quando o ID está vazio (codigoDaLocacao). */
   codigo: string;
+  /** Código interno LOC-0000 (numero), sempre o mesmo. */
+  codigoInterno: string;
   corretorId: string;
   corretorNome: string;
   coordenadorNome: string | null;
@@ -434,7 +438,16 @@ export function lerLocacao(raw: unknown): Locacao {
   const garantia = s(o.garantia) as Garantia;
   return {
     id: s(o.id),
-    codigo: s(o.codigo) || "LOC",
+    // t_161120ca: nome = ID do imóvel; LOC-0000 só sem ID. A lista não traz a ficha (locacao_lista tira), então
+    // vale o codigo que o banco já montou com locacao_codigo; com a ficha (detalhe), o ID digitado vem primeiro.
+    codigo:
+      s(obj(o.ficha).imovel_id).trim() ||
+      s(o.codigo) ||
+      codigoDaLocacao(null, o.numero as number | string | null | undefined),
+    codigoInterno:
+      o.numero === undefined || o.numero === null
+        ? s(o.codigo) || "LOC"
+        : codigoInternoLocacao(o.numero as number | string),
     corretorId: s(o.corretor_id),
     corretorNome: s(o.corretor_nome) || "—",
     coordenadorNome: sn(o.coordenador_nome),
