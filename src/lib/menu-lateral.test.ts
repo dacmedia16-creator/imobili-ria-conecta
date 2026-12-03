@@ -77,6 +77,8 @@ function menuAnterior(ctx: MenuContexto): Set<string> {
     ["/admin/assinatura-digital", hasAny(["super_admin"])],
     ["/plataforma/imobiliarias", platformAdmin],
     ["/plataforma/usuarios", platformAdmin],
+    // Grupos de imobiliárias (t_f96ddf5a): item novo, só a plataforma.
+    ["/plataforma/grupos", platformAdmin],
     ["/plataforma/chamados", platformAdmin],
     // Depoimentos (t_c7cfaf00): item novo, só a plataforma.
     ["/plataforma/depoimentos", platformAdmin],
@@ -287,6 +289,7 @@ describe("menu lateral agrupado", () => {
     expect(doGrupo("Plataforma")).toEqual([
       "/plataforma/imobiliarias",
       "/plataforma/usuarios",
+      "/plataforma/grupos",
       "/plataforma/chamados",
       "/plataforma/depoimentos",
     ]);
@@ -341,6 +344,8 @@ describe("menu lateral agrupado", () => {
       "/admin/configuracoes": "admin.configuracoes.tsx",
       "/admin/assinatura-digital": "admin.assinatura-digital.tsx",
       "/plataforma/usuarios": "plataforma.usuarios.tsx",
+      // Tela fora do arquivo da rota (server functions só carregam bem assim): lê o componente.
+      "/plataforma/grupos": "../../components/platform/GruposImobiliarias.tsx",
       "/plataforma/chamados": "plataforma.chamados.tsx",
       "/plataforma/depoimentos": "plataforma.depoimentos.tsx",
     };
@@ -538,6 +543,7 @@ describe("menu lateral agrupado", () => {
     const PLATAFORMA = [
       "/plataforma/imobiliarias",
       "/plataforma/usuarios",
+      "/plataforma/grupos",
       "/plataforma/chamados",
       "/plataforma/depoimentos",
       "/ficha-colaboradores",
