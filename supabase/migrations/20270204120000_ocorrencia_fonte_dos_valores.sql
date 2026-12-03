@@ -28,7 +28,7 @@
 --    DROP sem CASCADE: se aparecer alguma dependência, a migration falha inteira.
 -- CREATE OR REPLACE mantém dono (mt_1b_definer em produção) e permissões. Fora do escopo:
 -- sincronizar_comissao_ocorrencia_em_analise (etapa de análise) e validate_sale_status_transition.
--- Desfazer: supabase/rollback/20270203120000_ocorrencia_fonte_dos_valores.rollback.sql
+-- Desfazer: supabase/rollback/20270204120000_ocorrencia_fonte_dos_valores.rollback.sql
 
 BEGIN;
 CREATE OR REPLACE FUNCTION public.sincronizar_ocorrencia_antes_financeiro(p_sale_id uuid)
