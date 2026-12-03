@@ -29,6 +29,7 @@ import {
   Signature,
   Building,
   Users,
+  Network,
   Inbox,
   MessageSquareQuote,
   Radar,
@@ -401,6 +402,13 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
           to: "/plataforma/usuarios",
           label: "Usuários da plataforma",
           icon: Users,
+          show: platformItems,
+        },
+        {
+          // Item novo (t_f96ddf5a), só a plataforma: entra aqui para a equivalência seguir valendo.
+          to: "/plataforma/grupos",
+          label: "Grupos de imobiliárias",
+          icon: Network,
           show: platformItems,
         },
         {

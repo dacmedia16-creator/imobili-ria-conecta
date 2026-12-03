@@ -80,6 +80,7 @@ import { Route as AuthenticatedLocacoesSugestoesRouteImport } from './routes/_au
 import { Route as AuthenticatedMinhaCarreiraPlanoRouteImport } from './routes/_authenticated/minha-carreira_.plano'
 import { Route as AuthenticatedPlataformaChamadosRouteImport } from './routes/_authenticated/plataforma.chamados'
 import { Route as AuthenticatedPlataformaDepoimentosRouteImport } from './routes/_authenticated/plataforma.depoimentos'
+import { Route as AuthenticatedPlataformaGruposRouteImport } from './routes/_authenticated/plataforma.grupos'
 import { Route as AuthenticatedPlataformaImobiliariasRouteImport } from './routes/_authenticated/plataforma.imobiliarias'
 import { Route as AuthenticatedPlataformaUsuariosRouteImport } from './routes/_authenticated/plataforma.usuarios'
 import { Route as AuthenticatedPropostasIdRouteImport } from './routes/_authenticated/propostas.$id'
@@ -486,6 +487,12 @@ const AuthenticatedPlataformaDepoimentosRoute =
     path: '/plataforma/depoimentos',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedPlataformaGruposRoute =
+  AuthenticatedPlataformaGruposRouteImport.update({
+    id: '/plataforma/grupos',
+    path: '/plataforma/grupos',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedPlataformaImobiliariasRoute =
   AuthenticatedPlataformaImobiliariasRouteImport.update({
     id: '/plataforma/imobiliarias',
@@ -627,6 +634,7 @@ export interface FileRoutesByFullPath {
   '/minha-carreira/plano': typeof AuthenticatedMinhaCarreiraPlanoRoute
   '/plataforma/chamados': typeof AuthenticatedPlataformaChamadosRoute
   '/plataforma/depoimentos': typeof AuthenticatedPlataformaDepoimentosRoute
+  '/plataforma/grupos': typeof AuthenticatedPlataformaGruposRoute
   '/plataforma/imobiliarias': typeof AuthenticatedPlataformaImobiliariasRoute
   '/plataforma/usuarios': typeof AuthenticatedPlataformaUsuariosRoute
   '/propostas/$id': typeof AuthenticatedPropostasIdRoute
@@ -712,6 +720,7 @@ export interface FileRoutesByTo {
   '/minha-carreira/plano': typeof AuthenticatedMinhaCarreiraPlanoRoute
   '/plataforma/chamados': typeof AuthenticatedPlataformaChamadosRoute
   '/plataforma/depoimentos': typeof AuthenticatedPlataformaDepoimentosRoute
+  '/plataforma/grupos': typeof AuthenticatedPlataformaGruposRoute
   '/plataforma/imobiliarias': typeof AuthenticatedPlataformaImobiliariasRoute
   '/plataforma/usuarios': typeof AuthenticatedPlataformaUsuariosRoute
   '/propostas/$id': typeof AuthenticatedPropostasIdRoute
@@ -799,6 +808,7 @@ export interface FileRoutesById {
   '/_authenticated/minha-carreira_/plano': typeof AuthenticatedMinhaCarreiraPlanoRoute
   '/_authenticated/plataforma/chamados': typeof AuthenticatedPlataformaChamadosRoute
   '/_authenticated/plataforma/depoimentos': typeof AuthenticatedPlataformaDepoimentosRoute
+  '/_authenticated/plataforma/grupos': typeof AuthenticatedPlataformaGruposRoute
   '/_authenticated/plataforma/imobiliarias': typeof AuthenticatedPlataformaImobiliariasRoute
   '/_authenticated/plataforma/usuarios': typeof AuthenticatedPlataformaUsuariosRoute
   '/_authenticated/propostas/$id': typeof AuthenticatedPropostasIdRoute
@@ -886,6 +896,7 @@ export interface FileRouteTypes {
     | '/minha-carreira/plano'
     | '/plataforma/chamados'
     | '/plataforma/depoimentos'
+    | '/plataforma/grupos'
     | '/plataforma/imobiliarias'
     | '/plataforma/usuarios'
     | '/propostas/$id'
@@ -971,6 +982,7 @@ export interface FileRouteTypes {
     | '/minha-carreira/plano'
     | '/plataforma/chamados'
     | '/plataforma/depoimentos'
+    | '/plataforma/grupos'
     | '/plataforma/imobiliarias'
     | '/plataforma/usuarios'
     | '/propostas/$id'
@@ -1057,6 +1069,7 @@ export interface FileRouteTypes {
     | '/_authenticated/minha-carreira_/plano'
     | '/_authenticated/plataforma/chamados'
     | '/_authenticated/plataforma/depoimentos'
+    | '/_authenticated/plataforma/grupos'
     | '/_authenticated/plataforma/imobiliarias'
     | '/_authenticated/plataforma/usuarios'
     | '/_authenticated/propostas/$id'
@@ -1601,6 +1614,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedPlataformaDepoimentosRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/plataforma/grupos': {
+      id: '/_authenticated/plataforma/grupos'
+      path: '/plataforma/grupos'
+      fullPath: '/plataforma/grupos'
+      preLoaderRoute: typeof AuthenticatedPlataformaGruposRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/plataforma/imobiliarias': {
       id: '/_authenticated/plataforma/imobiliarias'
       path: '/plataforma/imobiliarias'
@@ -1746,6 +1766,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedMinhaCarreiraPlanoRoute: typeof AuthenticatedMinhaCarreiraPlanoRoute
   AuthenticatedPlataformaChamadosRoute: typeof AuthenticatedPlataformaChamadosRoute
   AuthenticatedPlataformaDepoimentosRoute: typeof AuthenticatedPlataformaDepoimentosRoute
+  AuthenticatedPlataformaGruposRoute: typeof AuthenticatedPlataformaGruposRoute
   AuthenticatedPlataformaImobiliariasRoute: typeof AuthenticatedPlataformaImobiliariasRoute
   AuthenticatedPlataformaUsuariosRoute: typeof AuthenticatedPlataformaUsuariosRoute
   AuthenticatedPropostasIdRoute: typeof AuthenticatedPropostasIdRoute
@@ -1815,6 +1836,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedPlataformaChamadosRoute: AuthenticatedPlataformaChamadosRoute,
   AuthenticatedPlataformaDepoimentosRoute:
     AuthenticatedPlataformaDepoimentosRoute,
+  AuthenticatedPlataformaGruposRoute: AuthenticatedPlataformaGruposRoute,
   AuthenticatedPlataformaImobiliariasRoute:
     AuthenticatedPlataformaImobiliariasRoute,
   AuthenticatedPlataformaUsuariosRoute: AuthenticatedPlataformaUsuariosRoute,
