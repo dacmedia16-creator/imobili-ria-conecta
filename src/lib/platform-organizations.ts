@@ -113,6 +113,8 @@ export type OrganizationRow = {
   cor_secundaria: string | null;
   logo_path: string | null;
   created_at: string;
+  /** Imobiliária de teste (t_222ac343): fora dos totais do Painel da Plataforma. Só contagem/etiqueta. */
+  eh_teste: boolean;
 };
 
 export const ORGANIZATION_MODULES = [
@@ -198,6 +200,45 @@ export type OrganizationSummary = OrganizationRow & {
   administradores: number;
   modulos: Record<OrganizationModule, boolean>;
 };
+
+export type TotaisPlataforma = {
+  ativas: number;
+  suspensas: number;
+  /** Pessoas distintas com vínculo ativo em imobiliária real (quem está em duas conta uma vez). */
+  usuarios: number;
+  semAdmin: number;
+  /** Quantas imobiliárias de teste ficaram de fora dos números. */
+  teste: number;
+};
+
+/**
+ * Totais do Painel da Plataforma (t_222ac343). Regra única: imobiliária de teste (`eh_teste`) não entra
+ * em nenhum card; pessoa que só tem vínculo em imobiliária de teste não conta; pessoa com vínculo em
+ * imobiliária real conta uma vez. Sem `vinculos`, soma `membros` das imobiliárias reais (aproximação usada
+ * só na exibição filtrada da homologação).
+ */
+export function totaisPlataforma(
+  orgs: readonly Pick<
+    OrganizationSummary,
+    "id" | "status" | "eh_teste" | "administradores" | "membros"
+  >[],
+  vinculos?: readonly { organization_id: string; user_id: string }[],
+): TotaisPlataforma {
+  const reais = orgs.filter((o) => !o.eh_teste);
+  const idsReais = new Set(reais.map((o) => o.id));
+  const usuarios = vinculos
+    ? new Set(vinculos.filter((v) => idsReais.has(v.organization_id)).map((v) => v.user_id)).size
+    : reais.reduce((s, o) => s + o.membros, 0);
+  return {
+    ativas: reais.filter((o) => o.status === "ativa").length,
+    suspensas: reais.filter((o) => o.status !== "ativa").length,
+    usuarios,
+    semAdmin: reais.filter((o) => o.administradores === 0).length,
+    teste: orgs.length - reais.length,
+  };
+}
+
+export type PainelOrganizacoes = { organizacoes: OrganizationSummary[]; totais: TotaisPlataforma };
 
 /** Mensagem clara para erros comuns do banco (sem expor detalhes internos). */
 export function friendlyOrgError(message: string): string {

@@ -131,6 +131,25 @@ export const listPlatformOrganizations = createServerFn({ method: "GET" })
     return server.listOrganizations(admin, callerId);
   });
 
+/** Lista + totais do Painel da Plataforma; os totais deixam de fora as imobiliárias de teste (t_222ac343). */
+export const getPlatformOrganizationsPanel = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const { admin, callerId, server } = await clients(context);
+    return server.painelOrganizacoes(admin, callerId);
+  });
+
+const testeSchema = z.object({ organizationId: z.string().uuid(), teste: z.boolean() });
+
+export const setPlatformOrganizationTest = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((input: unknown) => testeSchema.parse(input))
+  .handler(async ({ data, context }) => {
+    const { user, admin, callerId, server } = await clients(context);
+    await server.setOrganizationTest(user, admin, callerId, data.organizationId, data.teste);
+    return { ok: true };
+  });
+
 export const createPlatformOrganization = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => createSchema.parse(input))
