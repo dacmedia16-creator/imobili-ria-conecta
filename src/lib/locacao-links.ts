@@ -1,4 +1,4 @@
-import { CAMPOS_CONTRATO, casado } from "@/lib/locacao-contrato";
+import { CAMPOS_CONTRATO, casado, docConjugal } from "@/lib/locacao-contrato";
 
 export type ParteLink = "proprietario" | "locatario" | "fiador";
 export type EstadoLink = { parte: ParteLink; status: string };
@@ -16,6 +16,18 @@ export function podeEnviarLinks(modo: string, garantia: string, links: EstadoLin
     partesParaLink(garantia).every((p) =>
       links.some((l) => l.parte === p && l.status === "enviado"),
     )
+  );
+}
+
+export type ItemLink = { item: string; enviado: boolean; conjugal?: boolean };
+
+/**
+ * Documentos do link conforme o estado civil escolhido (t_2e01a599): item "(se casado)" só aparece para casado(a)
+ * ou união estável. Item com arquivo já enviado continua visível. Mesma regra de public.locacao_docs_parte.
+ */
+export function itensDoLink<T extends ItemLink>(itens: T[], estadoCivil: string | undefined): T[] {
+  return itens.filter(
+    (x) => x.enviado || !(x.conjugal ?? docConjugal(x.item)) || casado(estadoCivil),
   );
 }
 

@@ -91,6 +91,14 @@ export function LocacaoConsultarImovel() {
                       {s.emoji} {s.label}
                     </Pill>
                   </div>
+                  {i.codigos.length > 0 && (
+                    <div
+                      className="text-[11px] text-muted-foreground"
+                      data-testid="consulta-codigos"
+                    >
+                      {i.codigos.join(" · ")}
+                    </div>
+                  )}
                   {i.endereco && <div className="text-muted-foreground">{i.endereco}</div>}
                   {i.corretor && (
                     <div>

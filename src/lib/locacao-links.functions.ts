@@ -31,9 +31,11 @@ type PublicResult = {
   pessoa?: string;
   status?: string;
   dados?: Record<string, string>;
-  itens?: { item: string; enviado: boolean }[];
+  itens?: { item: string; enviado: boolean; conjugal?: boolean }[];
   expira_em?: string;
   path?: string;
+  /** t_2e01a599: motivo da recusa do envio ("estado_civil" = fiador sem estado civil). */
+  erro?: string;
 };
 async function publico(
   nome: string,
