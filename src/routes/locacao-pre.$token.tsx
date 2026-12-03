@@ -11,11 +11,16 @@ import { Label } from "@/components/ui/label";
 import { TOKEN_LINK_RE } from "@/lib/locacao-links";
 import {
   extensaoDoc,
+  faltaComprovanteRenda,
   faltasParte,
+  MAX_ARQUIVOS_RENDA,
+  MSG_COMPROVANTE_RENDA,
   reaisParaBanco,
   reaisParaTela,
+  RENDA_TIPO_LABEL,
   TAMANHO_MAX_DOC,
   type Garantia,
+  type RendaTipo,
 } from "@/lib/locacao";
 import { supabase } from "@/integrations/supabase/client";
 import {
@@ -109,16 +114,32 @@ function Page() {
 
   const parte = dados?.parte === "fiador" ? "fiador" : "locatario";
   const campos = CAMPOS[parte].filter((c) => c.k !== "renda" || dados?.pede_renda);
-  const banco = () =>
-    Object.fromEntries(
+  // t_e5abad95: caução — comprovante de renda (holerites OU extratos + 1 a 3 arquivos).
+  const pedeComprovante = !!dados?.pede_comprovante_renda;
+  const rendaTipo: RendaTipo | null =
+    form.renda_tipo === "holerites" || form.renda_tipo === "extratos" ? form.renda_tipo : null;
+  const nArquivos = dados?.arquivos?.length ?? 0;
+  const banco = (): Record<string, string> => ({
+    ...Object.fromEntries(
       campos.map((c) => [
         c.k,
         c.tipo === "reais" ? reaisParaBanco(form[c.k] ?? "") : (form[c.k] ?? "").trim(),
       ]),
-    );
-  // Mesma regra do banco (locacao_pre_parte_faltando), pela garantia ATUAL da locação.
+    ),
+    ...(pedeComprovante ? { renda_tipo: rendaTipo ?? "" } : {}),
+  });
+  // Mesma regra do banco (locacao_pre_parte_faltando + locacao_pre_link_enviar), pela garantia ATUAL da locação.
   const faltas = dados
-    ? faltasParte(parte, (dados.garantia ?? "seguro_fianca") as Garantia, banco())
+    ? [
+        ...faltasParte(parte, (dados.garantia ?? "seguro_fianca") as Garantia, banco()),
+        ...(faltaComprovanteRenda({
+          exigido: pedeComprovante,
+          tipo: rendaTipo,
+          arquivos: nArquivos,
+        })
+          ? [MSG_COMPROVANTE_RENDA]
+          : []),
+      ]
     : [];
 
   const agir = async (fn: () => Promise<void>) => {
@@ -157,7 +178,7 @@ function Page() {
       });
       if (!r.ok) throw new Error("Arquivo não registrado.");
       await atualizar();
-      toast.success("Matrícula recebida");
+      toast.success(parte === "fiador" ? "Matrícula recebida" : "Arquivo recebido");
     });
   };
   const enviar = () => {
@@ -226,7 +247,9 @@ function Page() {
                     <div>
                       <h2 className="text-lg font-bold">Preencha seus dados</h2>
                       <p className="text-sm text-slate-600">
-                        Somente sua parte é exibida aqui. Nenhum documento é obrigatório agora.
+                        {pedeComprovante
+                          ? "Somente sua parte é exibida aqui. O único documento pedido agora é o comprovante de renda."
+                          : "Somente sua parte é exibida aqui. Nenhum documento é obrigatório agora."}
                       </p>
                     </div>
                     {campos.map((c) => (
@@ -258,6 +281,60 @@ function Page() {
                       </div>
                     ))}
                   </section>
+                  {pedeComprovante && (
+                    <section className="space-y-2" data-testid="pre-link-comprovante-renda">
+                      <h2 className="text-lg font-bold">Comprovante de renda</h2>
+                      <p className="text-sm text-slate-600">
+                        Escolha um e anexe de 1 a {MAX_ARQUIVOS_RENDA} arquivos (PDF ou imagem). Se
+                        os 3 meses estiverem num PDF só, basta ele.
+                      </p>
+                      <div role="radiogroup" className="grid gap-2 sm:grid-cols-2">
+                        {(Object.keys(RENDA_TIPO_LABEL) as RendaTipo[]).map((t) => (
+                          <label
+                            key={t}
+                            className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-3 text-sm font-medium ${
+                              rendaTipo === t ? "border-[#003DA5] bg-blue-50" : "border-slate-200"
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name="renda_tipo"
+                              value={t}
+                              checked={rendaTipo === t}
+                              onChange={() => setForm((f) => ({ ...f, renda_tipo: t }))}
+                            />
+                            {RENDA_TIPO_LABEL[t]}
+                          </label>
+                        ))}
+                      </div>
+                      <div className="rounded-lg border border-blue-100 p-3 text-sm">
+                        {(dados.arquivos ?? []).map((n, i) => (
+                          <p key={`${n}-${i}`} className="font-semibold text-slate-800">
+                            ✓ {n}
+                          </p>
+                        ))}
+                        {nArquivos < MAX_ARQUIVOS_RENDA ? (
+                          <label className="mt-1 inline-block cursor-pointer font-semibold text-[#003DA5]">
+                            {nArquivos ? "+ Anexar outro" : "+ Anexar PDF ou imagem"}
+                            <input
+                              className="sr-only"
+                              type="file"
+                              accept=".pdf,.jpg,.jpeg,.png,.webp"
+                              disabled={busy}
+                              onChange={(e) => {
+                                upload(e.target.files?.[0]);
+                                e.target.value = "";
+                              }}
+                            />
+                          </label>
+                        ) : (
+                          <p className="mt-1 text-xs text-slate-500">
+                            Limite de {MAX_ARQUIVOS_RENDA} arquivos atingido.
+                          </p>
+                        )}
+                      </div>
+                    </section>
+                  )}
                   {dados.anexo_matricula && (
                     <section className="space-y-2">
                       <h2 className="text-lg font-bold">Matrícula do imóvel (opcional)</h2>
