@@ -764,7 +764,7 @@ function Esteira({ itens, ctx }: { itens: Locacao[]; ctx: ContextoLocacao }) {
                   <th>Etapa</th>
                   <th>Vez de</th>
                   <th>Corretor</th>
-                  <th />
+                  <th>Parado</th>
                 </tr>
               </thead>
               <tbody>
