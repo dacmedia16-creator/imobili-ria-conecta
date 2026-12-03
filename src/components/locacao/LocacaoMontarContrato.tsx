@@ -28,6 +28,7 @@ import {
 } from "@/lib/locacao-montagem";
 import { chaveBaseModelo, modelosDaGarantia } from "@/lib/locacao-modelos";
 import { linhasPessoas, parseSexos } from "@/lib/locacao-concordancia";
+import { enderecoCompleto } from "@/lib/locacao";
 import { mensagemErro } from "@/lib/errors";
 
 export function LocacaoMontarContrato({
@@ -203,7 +204,8 @@ export function LocacaoMontarContrato({
       {passo === 0 && (
         <div className="grid gap-2 text-sm">
           <p>
-            <b>Imóvel:</b> {d.ficha.imovelId || "—"} · {d.endereco}
+            <b>Imóvel:</b> {d.ficha.imovelId || "—"} ·{" "}
+            {enderecoCompleto(d.endereco, d.ficha.complemento)}
           </p>
           <p>
             <b>Proprietário:</b> {v.prop_nome || "a conferir na documentação"}

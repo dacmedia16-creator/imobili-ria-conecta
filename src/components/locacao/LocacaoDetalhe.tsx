@@ -413,7 +413,7 @@ function DecisaoGestora({ d, ctx, busy, rodar }: P) {
           {d.candidato.telefone} · {d.candidato.email}
         </div>
         <div>
-          <b>Imóvel:</b> {d.endereco} ({d.tipo})
+          <b>Imóvel:</b> {enderecoCompleto(d.endereco, d.ficha.complemento)} ({d.tipo})
           <br />
           Aluguel {brl(d.aluguel)} · Cond. {brl(d.condominio)} · IPTU {brl(d.iptu)}
           <br />
