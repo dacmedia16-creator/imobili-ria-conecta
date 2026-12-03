@@ -28,7 +28,7 @@
 --    DROP sem CASCADE: se aparecer alguma dependência, a migration falha inteira.
 -- CREATE OR REPLACE mantém dono (mt_1b_definer em produção) e permissões. Fora do escopo:
 -- sincronizar_comissao_ocorrencia_em_analise (etapa de análise) e validate_sale_status_transition.
--- Desfazer: supabase/rollback/20270204120000_ocorrencia_fonte_dos_valores.rollback.sql
+-- Desfazer: supabase/rollback/20270205120000_ocorrencia_fonte_dos_valores.rollback.sql
 
 BEGIN;
 -- O ALTER TRIGGER pega trava exclusiva em sales: se outra transação longa (ex.: pg_dump do backup) estiver

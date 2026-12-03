@@ -1,4 +1,4 @@
--- Desfaz 20270204120000 (t_25ae4815). Volta ao estado de produção lido em 03/12/2026:
+-- Desfaz 20270205120000 (t_25ae4815). Volta ao estado de produção lido em 03/12/2026:
 -- 1) sincronizar_ocorrencia_antes_financeiro = definição do PR #481 (md5(prosrc) 92c948476c142bc9d8a0bc9669434671);
 -- 2) gatilho de status volta ao nome trg_sales_sync_antes_financeiro_status;
 -- 3) recria as 3 funções sem chamador com o mesmo texto, dono e permissões de produção:

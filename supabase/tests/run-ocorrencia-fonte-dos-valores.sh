@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Ocorrência é a fonte dos valores (migration 20270204120000, t_25ae4815) numa ÚNICA transação revertida:
+# Ocorrência é a fonte dos valores (migration 20270205120000, t_25ae4815) numa ÚNICA transação revertida:
 #   pré-requisitos (20261205120000 se faltar, 20270202120000) -> impressão digital A -> migration ->
 #   suíte nova + suítes antigas atualizadas (ocorrencia_preserva_previsao, comissao_analise_financeiro) ->
 #   rollback -> impressão digital == A -> reaplica -> ROLLBACK. Nada fica gravado.
@@ -11,8 +11,8 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 PSQL="${PSQL:?defina PSQL (banco local descartável ou homologação; nunca produção)}"
 PRE="$ROOT/supabase/migrations/20261205120000_clicksign_venda_validadores_webhook.sql"
 P481="$ROOT/supabase/migrations/20270202120000_ocorrencia_preserva_previsao.sql"
-MIG="$ROOT/supabase/migrations/20270204120000_ocorrencia_fonte_dos_valores.sql"
-RB="$ROOT/supabase/rollback/20270204120000_ocorrencia_fonte_dos_valores.rollback.sql"
+MIG="$ROOT/supabase/migrations/20270205120000_ocorrencia_fonte_dos_valores.sql"
+RB="$ROOT/supabase/rollback/20270205120000_ocorrencia_fonte_dos_valores.rollback.sql"
 strip() { grep -v -E '^(BEGIN|COMMIT|ROLLBACK);\s*$' "$1"; }
 # Impressão digital: funções tocadas (texto, dono, permissões) + gatilhos de sales/sale_payment/extras.
 FP="SELECT 'FP: ' || md5(coalesce((SELECT string_agg(x, ',' ORDER BY x) FROM (
@@ -45,7 +45,7 @@ OUT="$(
   echo "REVOKE ALL ON FUNCTION public.trg_sincronizar_previsao_ocorrencia_pendente() FROM PUBLIC, anon;"
   echo "$FP"
   if [[ "${SEM_MIGRATION:-}" == "1" ]]; then
-    echo "\\echo [CONTROLE NEGATIVO: sem a migration 20270204120000]"
+    echo "\\echo [CONTROLE NEGATIVO: sem a migration 20270205120000]"
     echo "SAVEPOINT s1;"
     strip "$HERE/ocorrencia_fonte_dos_valores.sql"
     echo "RESET ROLE;"

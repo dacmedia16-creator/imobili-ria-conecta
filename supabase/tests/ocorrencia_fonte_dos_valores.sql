@@ -1,4 +1,4 @@
--- Suíte da migration 20270204120000 (t_25ae4815, auditoria t_75233d5a C2/C7): depois que a Ocorrência existe,
+-- Suíte da migration 20270205120000 (t_25ae4815, auditoria t_75233d5a C2/C7): depois que a Ocorrência existe,
 -- ela é a fonte dos valores; a sincronização vinda da venda só preenche campo vazio. Roda DENTRO de transação
 -- revertida (run-ocorrencia-fonte-dos-valores.sh). Dados fictícios.
 -- Caso-modelo: negociado R$ 300.000, comissão 5% = R$ 15.000, pagamento com financiamento "Caixa".

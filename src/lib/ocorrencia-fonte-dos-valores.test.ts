@@ -8,8 +8,8 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const ler = (p: string) => readFileSync(resolve(process.cwd(), p), "utf8");
-const migration = ler("supabase/migrations/20270204120000_ocorrencia_fonte_dos_valores.sql");
-const rollback = ler("supabase/rollback/20270204120000_ocorrencia_fonte_dos_valores.rollback.sql");
+const migration = ler("supabase/migrations/20270205120000_ocorrencia_fonte_dos_valores.sql");
+const rollback = ler("supabase/rollback/20270205120000_ocorrencia_fonte_dos_valores.rollback.sql");
 
 const VALORES = ["valor_anunciado", "valor_negociado", "percentual_comissao"];
 const FIN = ["financiamento_valor", "financiamento_previsao"];

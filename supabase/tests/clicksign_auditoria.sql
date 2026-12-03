@@ -47,7 +47,7 @@ ALTER TABLE public.sales DISABLE TRIGGER trg_bloquear_pagamento_inconsistente,
   DISABLE TRIGGER trg_bloquear_participante_sem_cadastro, DISABLE TRIGGER trg_bloquear_valor_negociado_inconsistente,
   DISABLE TRIGGER trg_validar_distribuicao_aprovar_gestor, DISABLE TRIGGER trg_sales_sync_antes_financeiro,
   DISABLE TRIGGER enforce_matricula_descricao;
--- t_25ae4815: o gatilho de status mudou de nome na 20270204120000 (trg_a_...); desliga o que existir.
+-- t_25ae4815: o gatilho de status mudou de nome na 20270205120000 (trg_a_...); desliga o que existir.
 DO $sync$ BEGIN EXECUTE format('ALTER TABLE public.sales DISABLE TRIGGER %I', coalesce(
   (SELECT tgname FROM pg_trigger WHERE tgrelid = 'public.sales'::regclass
     AND tgname IN ('trg_a_sales_sync_antes_financeiro_status', 'trg_sales_sync_antes_financeiro_status') LIMIT 1),
