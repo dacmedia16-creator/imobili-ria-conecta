@@ -14,10 +14,11 @@ import {
   faltaComprovanteRenda,
   faltasParte,
   MAX_ARQUIVOS_RENDA,
-  MSG_COMPROVANTE_RENDA,
+  msgComprovanteRenda,
   reaisParaBanco,
   reaisParaTela,
-  RENDA_TIPO_LABEL,
+  rendaTipoLabel,
+  rendaTiposDe,
   TAMANHO_MAX_DOC,
   type Garantia,
   type RendaTipo,
@@ -116,8 +117,12 @@ function Page() {
   const campos = CAMPOS[parte].filter((c) => c.k !== "renda" || dados?.pede_renda);
   // t_e5abad95: caução — comprovante de renda (holerites OU extratos + 1 a 3 arquivos).
   const pedeComprovante = !!dados?.pede_comprovante_renda;
-  const rendaTipo: RendaTipo | null =
-    form.renda_tipo === "holerites" || form.renda_tipo === "extratos" ? form.renda_tipo : null;
+  // Decisão de Denis 03/12: locatário PJ escolhe extratos da empresa OU balanço/DRE.
+  const pessoa = dados?.locatario_pj ? "pj" : "pf";
+  const tipos = rendaTiposDe(pessoa);
+  const rendaTipo: RendaTipo | null = tipos.includes(form.renda_tipo as RendaTipo)
+    ? (form.renda_tipo as RendaTipo)
+    : null;
   const nArquivos = dados?.arquivos?.length ?? 0;
   const banco = (): Record<string, string> => ({
     ...Object.fromEntries(
@@ -136,8 +141,9 @@ function Page() {
           exigido: pedeComprovante,
           tipo: rendaTipo,
           arquivos: nArquivos,
+          pessoa,
         })
-          ? [MSG_COMPROVANTE_RENDA]
+          ? [msgComprovanteRenda(pessoa)]
           : []),
       ]
     : [];
@@ -283,13 +289,17 @@ function Page() {
                   </section>
                   {pedeComprovante && (
                     <section className="space-y-2" data-testid="pre-link-comprovante-renda">
-                      <h2 className="text-lg font-bold">Comprovante de renda</h2>
+                      <h2 className="text-lg font-bold">
+                        {pessoa === "pj"
+                          ? "Comprovante de renda da empresa"
+                          : "Comprovante de renda"}
+                      </h2>
                       <p className="text-sm text-slate-600">
                         Escolha um e anexe de 1 a {MAX_ARQUIVOS_RENDA} arquivos (PDF ou imagem). Se
-                        os 3 meses estiverem num PDF só, basta ele.
+                        tudo estiver num PDF só, basta ele.
                       </p>
                       <div role="radiogroup" className="grid gap-2 sm:grid-cols-2">
-                        {(Object.keys(RENDA_TIPO_LABEL) as RendaTipo[]).map((t) => (
+                        {tipos.map((t) => (
                           <label
                             key={t}
                             className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-3 text-sm font-medium ${
@@ -303,7 +313,7 @@ function Page() {
                               checked={rendaTipo === t}
                               onChange={() => setForm((f) => ({ ...f, renda_tipo: t }))}
                             />
-                            {RENDA_TIPO_LABEL[t]}
+                            {rendaTipoLabel(t, pessoa)}
                           </label>
                         ))}
                       </div>

@@ -217,17 +217,35 @@ export type Locacao = {
   preRendaDispensada: boolean;
 };
 
-/** Comprovante de renda do locatário na pré-análise da caução (t_e5abad95). */
-export type RendaTipo = "holerites" | "extratos";
-export const RENDA_TIPO_LABEL: Record<RendaTipo, string> = {
+/**
+ * Comprovante de renda do locatário na pré-análise da caução (t_e5abad95).
+ * PF: holerites OU extratos. PJ (decisão de Denis 03/12): extratos da empresa OU balanço/DRE.
+ */
+export type RendaTipo = "holerites" | "extratos" | "balanco_dre";
+export const RENDA_TIPO_LABEL: Record<"holerites" | "extratos", string> = {
   holerites: "3 últimos holerites",
   extratos: "3 últimos extratos bancários",
 };
+export const RENDA_TIPO_LABEL_PJ: Record<"extratos" | "balanco_dre", string> = {
+  extratos: "3 últimos extratos bancários da empresa",
+  balanco_dre: "Balanço/DRE",
+};
+/** Tipos aceitos para a pessoa do locatário (mesma regra de locacao_pre_renda_tipo_ok). */
+export const rendaTiposDe = (pessoa: "pf" | "pj"): RendaTipo[] =>
+  pessoa === "pj" ? ["extratos", "balanco_dre"] : ["holerites", "extratos"];
+/** Rótulo do tipo conforme a pessoa do locatário. */
+export const rendaTipoLabel = (t: RendaTipo, pessoa: "pf" | "pj"): string =>
+  pessoa === "pj"
+    ? (RENDA_TIPO_LABEL_PJ[t as "extratos" | "balanco_dre"] ?? t)
+    : (RENDA_TIPO_LABEL[t as "holerites" | "extratos"] ?? t);
 /** Mesmo texto do banco (locacao_pre_faltando / locacao_pre_link_enviar). */
 export const MSG_COMPROVANTE_RENDA = "comprovante de renda (holerites ou extratos)";
+export const MSG_COMPROVANTE_RENDA_PJ = "comprovante de renda da empresa (extratos ou balanço/DRE)";
+export const msgComprovanteRenda = (pessoa: "pf" | "pj") =>
+  pessoa === "pj" ? MSG_COMPROVANTE_RENDA_PJ : MSG_COMPROVANTE_RENDA;
 export const MAX_ARQUIVOS_RENDA = 3;
 const lerRendaTipo = (v: unknown): RendaTipo | null =>
-  v === "holerites" || v === "extratos" ? v : null;
+  v === "holerites" || v === "extratos" || v === "balanco_dre" ? v : null;
 
 export type Pessoa = "pf" | "pj";
 export type Mobilia = "mobiliado" | "semi" | "sem";
@@ -1011,7 +1029,8 @@ export const pedeRendaLocatario = (g: Garantia) => g === "caucao" || g === "fiad
 /**
  * Item da Documentação que recebe o comprovante de renda da caução. Espelho de locacao_pre_item_renda(): primeiro item
  * obrigatório com "renda" no nome da lista do locatário (PF: o banco garante "Comprovante de renda do locatário").
- * PJ usa a lista da empresa (ou a do PF, se a da empresa estiver vazia) e não ganha item garantido.
+ * PJ usa a lista da empresa (ou a do PF, se a da empresa estiver vazia), aceita também "extrato", "faturamento" ou
+ * "balanço" no nome e, sem nenhum, usa o item fixo "Comprovante de renda da empresa locatária" (decisão de Denis 03/12).
  */
 export function itemRendaLocatario(
   documentos: Record<string, string[]>,
@@ -1020,18 +1039,24 @@ export function itemRendaLocatario(
   const pj = locatarioPessoa === "pj";
   const lista =
     pj && documentos.locatario_pj?.length ? documentos.locatario_pj : (documentos.locatario ?? []);
-  const achado = lista.find((x) => /renda/i.test(x) && !itemOpcional(x));
-  // locacao_docs_grupo só garante o item no grupo "locatario" (PF).
-  return achado ?? (pj ? null : "Comprovante de renda do locatário");
+  const re = pj ? /renda|extrato|faturamento|balan[çc]o/i : /renda/i;
+  const achado = lista.find((x) => re.test(x) && !itemOpcional(x));
+  return (
+    achado ??
+    (pj ? "Comprovante de renda da empresa locatária" : "Comprovante de renda do locatário")
+  );
 }
 
-/** Falta o comprovante de renda: exigido e sem tipo escolhido ou sem arquivo. */
+/** Falta o comprovante de renda: exigido e sem tipo válido para a pessoa ou sem arquivo. */
 export function faltaComprovanteRenda(c: {
   exigido: boolean;
   tipo: RendaTipo | null;
   arquivos: number;
+  pessoa?: "pf" | "pj";
 }): boolean {
-  return c.exigido && (!c.tipo || c.arquivos < 1);
+  return (
+    c.exigido && (!c.tipo || !rendaTiposDe(c.pessoa ?? "pf").includes(c.tipo) || c.arquivos < 1)
+  );
 }
 
 const dataValida = (v: string) => {
@@ -1086,7 +1111,12 @@ export function faltasPreAprovacao(x: {
   fiador: FiadorPre;
   observacao: string;
   /** t_e5abad95: comprovante de renda da caução; `undefined` = não cobra (tela que não informa). */
-  comprovanteRenda?: { exigido: boolean; tipo: RendaTipo | null; arquivos: number };
+  comprovanteRenda?: {
+    exigido: boolean;
+    tipo: RendaTipo | null;
+    arquivos: number;
+    pessoa?: "pf" | "pj";
+  };
   /** t_8f09d406: tipo do imóvel; `undefined` = tela antiga que não informa (não cobra). */
   imovelTipo?: ImovelTipo | null;
 }): string[] {
@@ -1099,7 +1129,7 @@ export function faltasPreAprovacao(x: {
   if (x.iptu === null) f.push("IPTU");
   f.push(...faltasParte("locatario", x.garantia, x.candidato));
   if (x.comprovanteRenda && faltaComprovanteRenda(x.comprovanteRenda))
-    f.push(MSG_COMPROVANTE_RENDA);
+    f.push(msgComprovanteRenda(x.comprovanteRenda.pessoa ?? "pf"));
   f.push(...faltasParte("fiador", x.garantia, x.fiador));
   if (x.garantia === "outras" && x.observacao.trim().length < 3) f.push("observação da garantia");
   return f;

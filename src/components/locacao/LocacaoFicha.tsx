@@ -17,8 +17,9 @@ import {
   IMOVEL_TIPO_LABEL,
   MAX_ARQUIVOS_RENDA,
   MOBILIA_LABEL,
-  RENDA_TIPO_LABEL,
   faltasPreAprovacao,
+  rendaTipoLabel,
+  rendaTiposDe,
   fichaParaBanco,
   itemRendaLocatario,
   pctPorTaxa,
@@ -186,6 +187,9 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
   const rendaItem = caucao ? itemRendaLocatario(ctx.config.documentos, fi.locatarioPessoa) : null;
   const exigeRenda = caucao && !d.preRendaDispensada && rendaItem !== null;
   const anexosRenda = rendaItem ? d.documentos.filter((x) => x.item === rendaItem) : [];
+  const pj = fi.locatarioPessoa === "pj";
+  // PF↔PJ: um tipo que não vale para a pessoa atual (ex.: holerites em PJ) conta como não escolhido.
+  const rendaTipoValido = !!rendaTipo && rendaTiposDe(fi.locatarioPessoa).includes(rendaTipo);
   const candidato = {
     cpf: f.cpf.trim(),
     nome: f.nome,
@@ -227,7 +231,12 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
     fiador: fiadorBanco,
     observacao: fi.garantiaOutra,
     imovelTipo,
-    comprovanteRenda: { exigido: exigeRenda, tipo: rendaTipo, arquivos: anexosRenda.length },
+    comprovanteRenda: {
+      exigido: exigeRenda,
+      tipo: rendaTipo,
+      arquivos: anexosRenda.length,
+      pessoa: fi.locatarioPessoa,
+    },
   });
   const linksOk = preLinksProntos(links, garantia);
   const taxas = Object.keys(ctx.config.tabelaTaxa)
@@ -490,7 +499,11 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
       {caucao && rendaItem && (
         <Card data-testid="locacao-pre-comprovante-renda">
           <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
-            <CardTitle className="text-base">Comprovante de renda do locatário</CardTitle>
+            <CardTitle className="text-base">
+              {pj
+                ? "Comprovante de renda da empresa locatária"
+                : "Comprovante de renda do locatário"}
+            </CardTitle>
             <Etiqueta>
               {exigeRenda ? "Obrigatório na caução" : "Opcional (enviada antes da mudança)"}
             </Etiqueta>
@@ -501,11 +514,11 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
               aria-label="Tipo do comprovante de renda"
               className="grid grid-cols-1 gap-2 sm:grid-cols-2"
             >
-              {(Object.keys(RENDA_TIPO_LABEL) as RendaTipo[]).map((t) => (
+              {rendaTiposDe(fi.locatarioPessoa).map((t) => (
                 <Radio
                   key={t}
                   ativo={rendaTipo === t}
-                  label={RENDA_TIPO_LABEL[t]}
+                  label={rendaTipoLabel(t, fi.locatarioPessoa)}
                   disabled={!editavel || busy || trocando}
                   onClick={() => setRendaTipo(t)}
                 />
@@ -549,8 +562,14 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
                   id="pre-renda-arquivo"
                   type="file"
                   accept=".pdf,.jpg,.jpeg,.png,.webp"
-                  disabled={!editavel || busy || !rendaTipo}
-                  title={!rendaTipo ? "Escolha antes: holerites ou extratos" : undefined}
+                  disabled={!editavel || busy || !rendaTipoValido}
+                  title={
+                    !rendaTipoValido
+                      ? pj
+                        ? "Escolha antes: extratos ou balanço/DRE"
+                        : "Escolha antes: holerites ou extratos"
+                      : undefined
+                  }
                   onChange={(e) => {
                     anexarRenda(e.target.files?.[0]);
                     e.target.value = "";
@@ -562,8 +581,8 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
                 </p>
               )}
               <p className="text-xs text-muted-foreground">
-                Escolha o tipo e anexe de 1 a 3 arquivos (os 3 meses podem vir num PDF só). Os
-                arquivos já valem para o item &quot;{rendaItem}&quot; da Documentação.
+                Escolha o tipo e anexe de 1 a 3 arquivos (podem vir num PDF só). Os arquivos já
+                valem para o item &quot;{rendaItem}&quot; da Documentação.
               </p>
             </div>
           </CardContent>

@@ -10,6 +10,7 @@ import { supabase } from "@/integrations/supabase/client";
 import {
   GARANTIA_LABEL,
   RENDA_TIPO_LABEL,
+  RENDA_TIPO_LABEL_PJ,
   reaisParaTela,
   type Garantia,
   type RendaTipo,
@@ -44,7 +45,9 @@ const valorRecebido = (k: string, v: string) =>
   k === "renda"
     ? `R$ ${reaisParaTela(v)}`
     : k === "renda_tipo"
-      ? (RENDA_TIPO_LABEL[v as RendaTipo] ?? v)
+      ? ((RENDA_TIPO_LABEL as Record<string, string>)[v] ??
+        (RENDA_TIPO_LABEL_PJ as Record<string, string>)[v] ??
+        v)
       : v;
 export const partesPre = (g: string): PartePre[] =>
   g === "fiador" ? ["locatario", "fiador"] : ["locatario"];

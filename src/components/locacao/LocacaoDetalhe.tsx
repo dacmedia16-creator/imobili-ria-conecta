@@ -28,7 +28,7 @@ import {
   MINUTA_LABEL,
   MOBILIA_LABEL,
   PAPEL_LABEL,
-  RENDA_TIPO_LABEL,
+  rendaTipoLabel,
   SERVICOS,
   brl,
   itemRendaLocatario,
@@ -465,8 +465,14 @@ function DecisaoGestora({ d, ctx, busy, rodar }: P) {
           className="space-y-1 rounded-md border p-2 text-sm"
           data-testid="locacao-gestora-renda"
         >
-          <b>Comprovante de renda do locatário:</b>{" "}
-          {d.preRendaTipo ? RENDA_TIPO_LABEL[d.preRendaTipo] : "tipo não informado"}
+          <b>
+            {d.ficha.locatarioPessoa === "pj"
+              ? "Comprovante de renda da empresa locatária:"
+              : "Comprovante de renda do locatário:"}
+          </b>{" "}
+          {d.preRendaTipo
+            ? rendaTipoLabel(d.preRendaTipo, d.ficha.locatarioPessoa)
+            : "tipo não informado"}
           {anexosRenda.length ? (
             <div className="flex flex-wrap gap-2 pt-1">
               {anexosRenda.map((x) => (

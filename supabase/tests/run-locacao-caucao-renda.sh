@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Caução: comprovante de renda do locatário na pré-análise (migration 20270206120000, t_e5abad95) numa ÚNICA transação
+# Caução: comprovante de renda do locatário na pré-análise (migration 20270208120000, t_e5abad95) numa ÚNICA transação
 # revertida (homologação ou clone, NUNCA produção). Aplica as bases da Locação que faltarem, põe as 11 funções com o
 # texto de produção (o mesmo do rollback), cria 3 locações "de antes" (enviada à gestora, na Documentação e nunca
 # enviada), tira a impressão digital, aplica a migration, roda a suíte nova e, como regressão, a suíte da pré-aprovação
@@ -12,7 +12,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 PGCONN="${PGCONN:?defina PGCONN (homologação ou clone, nunca produção)}"
 case "$PGCONN" in *xvvymgurpchhlmbpjbgc*) echo "PRODUCAO RECUSADA"; exit 1;; esac
-V=20270206120000
+V=20270208120000
 MIG="${MIG:-$ROOT/supabase/migrations/${V}_locacao_caucao_comprovante_renda.sql}"
 RB="$ROOT/supabase/rollback/${V}_locacao_caucao_comprovante_renda.sql"
 strip() { grep -v -E '^(BEGIN|COMMIT|ROLLBACK);\s*$' "$1"; }

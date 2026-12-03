@@ -1,11 +1,14 @@
 // Caução: comprovante de renda do locatário na pré-análise (3 últimos holerites OU 3 últimos extratos), pedido de
-// Denis em 03/12/2026 (t_e5abad95). Regras puras do front + conferência de que a migration 20270206120000 e o rollback
+// Denis em 03/12/2026 (t_e5abad95). Regras puras do front + conferência de que a migration 20270208120000 e o rollback
 // seguem as mesmas regras. A suíte do banco é supabase/tests/locacao-caucao-renda.sql (run-locacao-caucao-renda.sh).
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   MSG_COMPROVANTE_RENDA,
+  MSG_COMPROVANTE_RENDA_PJ,
   RENDA_TIPO_LABEL,
+  RENDA_TIPO_LABEL_PJ,
+  rendaTiposDe,
   faltaComprovanteRenda,
   faltasPreAprovacao,
   itemRendaLocatario,
@@ -13,11 +16,11 @@ import {
 } from "./locacao";
 
 const MIG = readFileSync(
-  "supabase/migrations/20270206120000_locacao_caucao_comprovante_renda.sql",
+  "supabase/migrations/20270208120000_locacao_caucao_comprovante_renda.sql",
   "utf8",
 );
 const RB = readFileSync(
-  "supabase/rollback/20270206120000_locacao_caucao_comprovante_renda.sql",
+  "supabase/rollback/20270208120000_locacao_caucao_comprovante_renda.sql",
   "utf8",
 );
 const PRE = readFileSync("supabase/migrations/20261124130000_locacao_pre_aprovacao.sql", "utf8");
@@ -82,20 +85,68 @@ describe("caução: comprovante de renda do locatário na pré-análise", () => 
     expect(itemRendaLocatario({ locatario: ["Holerites / renda do locatário"] }, "pf")).toBe(
       "Holerites / renda do locatário",
     );
-    // PJ: só se a lista da empresa tiver item de renda; senão não há bloco (holerite não se aplica).
+    // PJ (decisão de Denis 03/12): sempre há item, independentemente da lista da empresa.
+    // Lista padrão PJ: o item de faturamento/extrato da empresa.
     expect(
-      itemRendaLocatario({ locatario_pj: ["Cartão CNPJ da empresa locatária"] }, "pj"),
-    ).toBeNull();
+      itemRendaLocatario(
+        {
+          locatario_pj: [
+            "Cartão CNPJ da empresa locatária",
+            "Faturamento 12 meses ou extrato bancário da empresa locatária",
+          ],
+        },
+        "pj",
+      ),
+    ).toBe("Faturamento 12 meses ou extrato bancário da empresa locatária");
+    // Lista PJ sem item de renda/extrato/faturamento/balanço: item fixo da empresa.
+    expect(itemRendaLocatario({ locatario_pj: ["Cartão CNPJ da empresa locatária"] }, "pj")).toBe(
+      "Comprovante de renda da empresa locatária",
+    );
     expect(
       itemRendaLocatario(
         { locatario_pj: [], locatario: ["Comprovante de renda do locatário"] },
         "pj",
       ),
     ).toBe("Comprovante de renda do locatário");
-    // PJ com a lista vazia usa a do PF, mas sem o item garantido (igual ao banco).
+    expect(itemRendaLocatario({ locatario_pj: [], locatario: ["RG/CNH do locatário"] }, "pj")).toBe(
+      "Comprovante de renda da empresa locatária",
+    );
+  });
+
+  it("PJ: extratos da empresa OU balanço/DRE, com aviso próprio", () => {
+    expect(MSG_COMPROVANTE_RENDA_PJ).toBe(
+      "comprovante de renda da empresa (extratos ou balanço/DRE)",
+    );
+    expect(RENDA_TIPO_LABEL_PJ).toEqual({
+      extratos: "3 últimos extratos bancários da empresa",
+      balanco_dre: "Balanço/DRE",
+    });
+    expect(rendaTiposDe("pf")).toEqual(["holerites", "extratos"]);
+    expect(rendaTiposDe("pj")).toEqual(["extratos", "balanco_dre"]);
+    // Holerite não vale para PJ; balanço não vale para PF.
     expect(
-      itemRendaLocatario({ locatario_pj: [], locatario: ["RG/CNH do locatário"] }, "pj"),
-    ).toBeNull();
+      faltaComprovanteRenda({ exigido: true, tipo: "holerites", arquivos: 1, pessoa: "pj" }),
+    ).toBe(true);
+    expect(
+      faltaComprovanteRenda({ exigido: true, tipo: "balanco_dre", arquivos: 1, pessoa: "pf" }),
+    ).toBe(true);
+    expect(
+      faltaComprovanteRenda({ exigido: true, tipo: "balanco_dre", arquivos: 1, pessoa: "pj" }),
+    ).toBe(false);
+    expect(
+      faltaComprovanteRenda({ exigido: true, tipo: "extratos", arquivos: 0, pessoa: "pj" }),
+    ).toBe(true);
+    expect(
+      faltasPreAprovacao({
+        ...base,
+        comprovanteRenda: { exigido: true, tipo: null, arquivos: 0, pessoa: "pj" },
+      }),
+    ).toEqual([MSG_COMPROVANTE_RENDA_PJ]);
+    expect(lerLocacao({ pre_renda_tipo: "balanco_dre" }).preRendaTipo).toBe("balanco_dre");
+    // Banco usa os mesmos textos e aceita o tipo novo.
+    expect(MIG).toContain(`'${MSG_COMPROVANTE_RENDA_PJ}'`);
+    expect(MIG).toMatch(/CHECK \(pre_renda_tipo IN \('holerites', 'extratos', 'balanco_dre'\)\)/);
+    expect(MIG).toContain("'Comprovante de renda da empresa locatária'");
   });
 
   it("falta: escolher o tipo E anexar pelo menos 1 arquivo; só quando exigido", () => {
@@ -149,7 +200,7 @@ describe("caução: comprovante de renda do locatário na pré-análise", () => 
   it("migration: locações já enviadas à gestora ficam dispensadas (não travam)", () => {
     expect(MIG).toMatch(/ADD COLUMN pre_renda_dispensada boolean NOT NULL DEFAULT false/);
     expect(MIG).toMatch(
-      /ADD COLUMN pre_renda_tipo text CONSTRAINT locacoes_pre_renda_tipo_check CHECK \(pre_renda_tipo IN \('holerites', 'extratos'\)\)/,
+      /ADD COLUMN pre_renda_tipo text CONSTRAINT locacoes_pre_renda_tipo_check CHECK \(pre_renda_tipo IN \('holerites', 'extratos', 'balanco_dre'\)\)/,
     );
     expect(MIG).toContain("e.descricao = 'Pré-análise enviada à gestora'");
     expect(MIG).toMatch(/SET pre_renda_dispensada = true\s+WHERE etapa <> 'pre_analise' OR EXISTS/);
@@ -163,6 +214,8 @@ describe("caução: comprovante de renda do locatário na pré-análise", () => 
       />= 3 THEN\s+RAISE EXCEPTION 'Limite de 3 arquivos do comprovante de renda\.'/,
     );
     expect(MIG).toContain("'/pre-' || _k.parte || '/'");
+    // Revisão: corretor + link nunca passam de 3 arquivos ativos no item.
+    expect(MIG).toContain("LIMIT greatest(0, 3 - public.locacao_pre_renda_ativos(_l))");
     expect(MIG).toMatch(
       /REVOKE ALL ON FUNCTION public\.locacao_pre_item_renda\(public\.locacoes\), public\.locacao_pre_exige_renda\(public\.locacoes\)\s+FROM PUBLIC, anon, authenticated;/,
     );
@@ -202,6 +255,7 @@ describe("caução: comprovante de renda do locatário na pré-análise", () => 
     }
     expect(RB).toContain("DROP FUNCTION public.locacao_pre_exige_renda(public.locacoes)");
     expect(RB).toContain("DROP FUNCTION public.locacao_pre_item_renda(public.locacoes)");
+    expect(RB).toContain("DROP FUNCTION public.locacao_pre_renda_ativos(public.locacoes)");
     expect(RB).toContain("DROP COLUMN pre_renda_tipo");
     expect(RB).toContain("DROP COLUMN pre_renda_dispensada");
     // Documentos já anexados continuam na Documentação (não apaga arquivo nem documento).

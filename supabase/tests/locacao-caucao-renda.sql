@@ -1,4 +1,4 @@
--- Suíte da migration 20270206120000 (caução: comprovante de renda do locatário na pré-análise, t_e5abad95). Roda
+-- Suíte da migration 20270208120000 (caução: comprovante de renda do locatário na pré-análise, t_e5abad95). Roda
 -- DENTRO de transação revertida (run-locacao-caucao-renda.sh), na homologação, só com dados fictícios.
 -- Homologação: A = Agência A (…-0001), B = Agência B (2a…b0). c2 = QA A Corretor Dois (dono), ges = QA A Corretor Tres
 -- (papel gestora), b1 = QA B Corretor Um. As locações OLD1/OLD2/NEW0 são criadas pelo runner ANTES da migration.
@@ -52,7 +52,7 @@ INSERT INTO ids VALUES ('orgA', '00000000-0000-4000-8000-000000000001'), ('orgB'
   ('b1', '23e65aaf-2614-463e-baec-cf562bb94244'),
   ('OLD1', '7e000000-0000-4000-8000-0000000000a1'), ('OLD2', '7e000000-0000-4000-8000-0000000000a2'),
   ('NEW0', '7e000000-0000-4000-8000-0000000000a3');
-INSERT INTO ids SELECT k, gen_random_uuid() FROM unnest(ARRAY['CAU','CAU3','SEG','FIA','CLI','CLI3','CLI4','CLIS','PJ']) k;
+INSERT INTO ids SELECT k, gen_random_uuid() FROM unnest(ARRAY['CAU','CAU3','SEG','FIA','CLI','CLI3','CLI4','CLI5','CLIS','PJ','PJL']) k;
 INSERT INTO public.organization_modules (organization_id, module, enabled) VALUES (pg_temp.id('orgA'), 'locacao', true),
   (pg_temp.id('orgB'), 'locacao', true)
 ON CONFLICT (organization_id, module) DO UPDATE SET enabled = true;
@@ -60,7 +60,7 @@ INSERT INTO public.locacao_papeis (organization_id, user_id, papel) VALUES (pg_t
 ON CONFLICT DO NOTHING;
 INSERT INTO public.locacoes(id, organization_id, corretor_id, garantia, imovel_tipo)
   SELECT pg_temp.id(k), pg_temp.id('orgA'), pg_temp.id('c2'), 'seguro_fianca', 'casa'
-    FROM unnest(ARRAY['CAU','CAU3','SEG','FIA','CLI','CLI3','CLI4','CLIS','PJ']) k;
+    FROM unnest(ARRAY['CAU','CAU3','SEG','FIA','CLI','CLI3','CLI4','CLI5','CLIS','PJ','PJL']) k;
 DO $$ DECLARE _i text := 'Comprovante de renda do locatário'; BEGIN PERFORM set_config('t.item', _i, false); END $$;
 
 -- 0) Estrutura e permissões --------------------------------------------------------------------------------------
@@ -191,10 +191,10 @@ SELECT pg_temp.ok(pg_temp.err(format('SELECT public.locacao_documento_ver(%L)', 
 
 -- 6) Locatário anexa pelo link da pré-análise ------------------------------------------------------------------------
 SELECT pg_temp.as_user(pg_temp.id('c2')::text);
-SELECT public.locacao_salvar_pre(pg_temp.id(k), pg_temp.pre('caucao') - 'candidato') FROM unnest(ARRAY['CLI', 'CLI3', 'CLI4']) k;
+SELECT public.locacao_salvar_pre(pg_temp.id(k), pg_temp.pre('caucao') - 'candidato') FROM unnest(ARRAY['CLI', 'CLI3', 'CLI4', 'CLI5']) k;
 SELECT public.locacao_salvar_pre(pg_temp.id('CLIS'), pg_temp.pre('seguro_fianca') - 'candidato');
-SELECT public.locacao_pre_links_modo(pg_temp.id(k), 'cliente') FROM unnest(ARRAY['CLI', 'CLI3', 'CLI4', 'CLIS']) k;
-INSERT INTO toks SELECT k, public.locacao_pre_links_emitir(pg_temp.id(k), 'locatario')->>'token' FROM unnest(ARRAY['CLI', 'CLI3', 'CLI4', 'CLIS']) k;
+SELECT public.locacao_pre_links_modo(pg_temp.id(k), 'cliente') FROM unnest(ARRAY['CLI', 'CLI3', 'CLI4', 'CLI5', 'CLIS']) k;
+INSERT INTO toks SELECT k, public.locacao_pre_links_emitir(pg_temp.id(k), 'locatario')->>'token' FROM unnest(ARRAY['CLI', 'CLI3', 'CLI4', 'CLI5', 'CLIS']) k;
 -- CLI4: o corretor completa o comprovante pela tela dele; o link deixa de pedir.
 SELECT public.locacao_salvar_pre(pg_temp.id('CLI4'), '{"pre_renda_tipo":"extratos"}');
 SELECT pg_temp.subir('c4', 'CLI4', current_setting('t.item'));
@@ -252,6 +252,37 @@ SELECT public.locacao_pre_link_registrar(pg_temp.t('CLI3'), pg_temp.ip('1'), pat
 SELECT pg_temp.ok(jsonb_array_length(public.locacao_pre_link_ler(pg_temp.t('CLI3'), pg_temp.ip('1'))->'arquivos') = 3
   AND NOT (public.locacao_pre_link_preparar(pg_temp.t('CLI3'), pg_temp.ip('1'), 'pdf')->>'ok')::boolean,
   'link: no máximo 3 arquivos');
+-- Revisão (rodada 1): o item de renda nunca passa de 3 arquivos ativos somando corretor + link.
+SELECT pg_temp.ok(NOT (public.locacao_pre_link_preparar(pg_temp.t('CLI4'), pg_temp.ip('1'), 'pdf')->>'ok')::boolean,
+  'link: corretor já completou, o link não aceita mais arquivo');
+-- CLI5: o locatário registra 2 pelo link; depois o corretor anexa 2 (sem escolher o tipo) → ativos 2 + link 2.
+INSERT INTO up SELECT 'l5' || n, public.locacao_pre_link_preparar(pg_temp.t('CLI5'), pg_temp.ip('1'), 'pdf')->>'path' FROM generate_series(1, 2) n;
+RESET ROLE;
+SELECT pg_temp.objeto(path) FROM up WHERE k LIKE 'l5%';
+SET LOCAL ROLE service_role;
+SELECT public.locacao_pre_link_registrar(pg_temp.t('CLI5'), pg_temp.ip('1'), path, k || '.pdf') FROM up WHERE k LIKE 'l5%';
+SELECT public.locacao_pre_link_salvar(pg_temp.t('CLI5'), pg_temp.ip('1'),
+  '{"cpf":"529.982.247-25","nome":"Cliente Cinco Fictício","nascimento":"1992-02-02","telefone":"(15) 98888-0005","email":"c5@exemplo.invalid","renda":"6100.00","renda_tipo":"holerites"}');
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.as_user(pg_temp.id('c2')::text);
+SELECT pg_temp.subir('c5a', 'CLI5', current_setting('t.item'));
+SELECT pg_temp.subir('c5b', 'CLI5', current_setting('t.item'));
+RESET ROLE;
+SELECT pg_temp.objeto(pg_temp.p('c5a')); SELECT pg_temp.objeto(pg_temp.p('c5b'));
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.as_user(pg_temp.id('c2')::text);
+SELECT public.locacao_documento_registrar(pg_temp.id('CLI5'), current_setting('t.item'), pg_temp.p('c5a'), 'h1-corretor.pdf');
+SELECT public.locacao_documento_registrar(pg_temp.id('CLI5'), current_setting('t.item'), pg_temp.p('c5b'), 'h2-corretor.pdf');
+RESET ROLE;
+SET LOCAL ROLE service_role;
+SELECT pg_temp.ok(NOT (public.locacao_pre_link_preparar(pg_temp.t('CLI5'), pg_temp.ip('1'), 'pdf')->>'ok')::boolean,
+  'link: ativos do corretor + arquivos do link já somam 3 ou mais, não aceita outro');
+SELECT pg_temp.ok((public.locacao_pre_link_enviar(pg_temp.t('CLI5'), pg_temp.ip('1'))->>'ok')::boolean, 'link CLI5 envia');
+RESET ROLE;
+SELECT pg_temp.ok(pg_temp.ndocs('CLI5', current_setting('t.item')) = 3,
+  'link enviado: item de renda fica com 3 arquivos (2 do corretor + 1 do link), nunca 4');
+SET LOCAL ROLE service_role;
 RESET ROLE;
 SELECT pg_temp.ok((SELECT pre_renda_tipo = 'extratos' FROM pg_temp.loc('CLI'))
   AND pg_temp.ndocs('CLI', current_setting('t.item')) = 1
@@ -267,13 +298,61 @@ SELECT pg_temp.ok((SELECT l->'arquivos'->0->>'item' = 'Comprovante de renda' AND
   'corretor vê no painel do link o tipo e o arquivo recebido');
 SELECT pg_temp.ok(public.locacao_enviar_pre(pg_temp.id('CLI'))->>'etapa' = 'aprovacao', 'corretor confere e envia à gestora');
 
--- 7) Locatário PJ sem item de renda na lista da empresa: sem bloco e sem trava -------------------------------------------
-SELECT public.locacao_salvar_pre(pg_temp.id('PJ'), pg_temp.pre('caucao') || jsonb_build_object('ficha',
-  '{"cep":"18035-120","locatario_pessoa":"pj"}'::jsonb));
+-- 7) Locatário PJ (decisão de Denis 03/12): exige extratos da empresa OU balanço/DRE, qualquer que seja a lista ----------
+SELECT public.locacao_salvar_pre(pg_temp.id(k), pg_temp.pre('caucao') || jsonb_build_object('ficha',
+  '{"cep":"18035-120","locatario_pessoa":"pj"}'::jsonb)) FROM unnest(ARRAY['PJ', 'PJL']) k;
 RESET ROLE;
-SELECT pg_temp.ok(public.locacao_pre_item_renda(pg_temp.loc('PJ')) IS NULL AND NOT public.locacao_pre_exige_renda(pg_temp.loc('PJ'))
+DO $$ BEGIN PERFORM set_config('t.itempj', public.locacao_pre_item_renda(pg_temp.loc('PJ')), false); END $$;
+SELECT pg_temp.ok(current_setting('t.itempj') <> '' AND public.locacao_pre_exige_renda(pg_temp.loc('PJ'))
   AND public.locacao_pre_item_renda(pg_temp.loc('SEG')) = current_setting('t.item'),
-  'PJ sem item de renda na lista: não exige; PF usa o item garantido');
+  'PJ na caução: sempre há item de renda da empresa e a exigência vale; PF segue com o item garantido');
+-- Lista PJ sem item de renda: item fixo da empresa.
+INSERT INTO public.locacao_config (organization_id, documentos)
+VALUES (pg_temp.id('orgA'), public.locacao_docs_padrao() || '{"locatario_pj":["Cartão CNPJ da empresa locatária"]}'::jsonb)
+ON CONFLICT (organization_id) DO UPDATE SET documentos = jsonb_set(coalesce(public.locacao_config.documentos, '{}'::jsonb),
+  '{locatario_pj}', '["Cartão CNPJ da empresa locatária"]'::jsonb);
+SELECT pg_temp.ok(public.locacao_pre_item_renda(pg_temp.loc('PJ')) = 'Comprovante de renda da empresa locatária',
+  'PJ com lista sem item de renda: usa "Comprovante de renda da empresa locatária"');
+DO $$ BEGIN PERFORM set_config('t.itempj', public.locacao_pre_item_renda(pg_temp.loc('PJ')), false); END $$;
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.as_user(pg_temp.id('c2')::text);
+SELECT pg_temp.ok(pg_temp.err(format('SELECT public.locacao_enviar_pre(%L)', pg_temp.id('PJ')))
+  LIKE '%comprovante de renda da empresa (extratos ou balanço/DRE)%', 'PJ sem comprovante: não envia, aviso da empresa');
+SELECT public.locacao_salvar_pre(pg_temp.id('PJ'), '{"pre_renda_tipo":"holerites"}');
+SELECT pg_temp.subir('pj1', 'PJ', current_setting('t.itempj'));
+RESET ROLE;
+SELECT pg_temp.objeto(pg_temp.p('pj1'));
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.as_user(pg_temp.id('c2')::text);
+SELECT public.locacao_documento_registrar(pg_temp.id('PJ'), current_setting('t.itempj'), pg_temp.p('pj1'), 'balanco.pdf');
+SELECT pg_temp.ok(pg_temp.err(format('SELECT public.locacao_enviar_pre(%L)', pg_temp.id('PJ')))
+  LIKE '%comprovante de renda da empresa%', 'PJ com "holerites": não vale para empresa, continua travado');
+SELECT public.locacao_salvar_pre(pg_temp.id('PJ'), '{"pre_renda_tipo":"balanco_dre"}');
+SELECT pg_temp.ok(public.locacao_enviar_pre(pg_temp.id('PJ'))->>'etapa' = 'aprovacao', 'PJ com Balanço/DRE + 1 arquivo: envia');
+SELECT pg_temp.ok(pg_temp.err(format('SELECT public.locacao_salvar_pre(%L, ''{"pre_renda_tipo":"boleto"}'')', pg_temp.id('PJL')))
+  LIKE '22023%', 'tipo fora da lista recusado');
+-- PJ pelo link do locatário.
+SELECT public.locacao_pre_links_modo(pg_temp.id('PJL'), 'cliente');
+INSERT INTO toks SELECT 'PJL', public.locacao_pre_links_emitir(pg_temp.id('PJL'), 'locatario')->>'token';
+RESET ROLE;
+SET LOCAL ROLE service_role;
+SELECT pg_temp.ok((public.locacao_pre_link_ler(pg_temp.t('PJL'), pg_temp.ip('1'))->>'locatario_pj')::boolean
+  AND (public.locacao_pre_link_ler(pg_temp.t('PJL'), pg_temp.ip('1'))->>'pede_comprovante_renda')::boolean,
+  'link PJ: pede comprovante e indica empresa');
+INSERT INTO up SELECT 'pjl1', public.locacao_pre_link_preparar(pg_temp.t('PJL'), pg_temp.ip('1'), 'pdf')->>'path';
+RESET ROLE;
+SELECT pg_temp.objeto(pg_temp.p('pjl1'));
+SET LOCAL ROLE service_role;
+SELECT public.locacao_pre_link_registrar(pg_temp.t('PJL'), pg_temp.ip('1'), pg_temp.p('pjl1'), 'extratos-empresa.pdf');
+SELECT public.locacao_pre_link_salvar(pg_temp.t('PJL'), pg_temp.ip('1'),
+  '{"cpf":"529.982.247-25","nome":"Responsável Fictício","nascimento":"1985-03-03","telefone":"(15) 98888-0009","email":"pj@exemplo.invalid","renda":"20000.00","renda_tipo":"holerites"}');
+SELECT pg_temp.ok(public.locacao_pre_link_enviar(pg_temp.t('PJL'), pg_temp.ip('1'))->'faltando'
+  = '["comprovante de renda da empresa (extratos ou balanço/DRE)"]', 'link PJ: "holerites" não vale, aviso da empresa');
+SELECT public.locacao_pre_link_salvar(pg_temp.t('PJL'), pg_temp.ip('1'), '{"renda_tipo":"extratos"}');
+SELECT pg_temp.ok((public.locacao_pre_link_enviar(pg_temp.t('PJL'), pg_temp.ip('1'))->>'ok')::boolean, 'link PJ: extratos da empresa + arquivo, envia');
+RESET ROLE;
+SELECT pg_temp.ok((SELECT pre_renda_tipo = 'extratos' FROM pg_temp.loc('PJL')) AND pg_temp.ndocs('PJL', current_setting('t.itempj')) = 1,
+  'link PJ: tipo e arquivo chegam ao item de renda da empresa na Documentação');
 
 SELECT 'TOTAL=' || count(*) || ' ok=' || count(*) FILTER (WHERE ok) || ' falhas=' || count(*) FILTER (WHERE NOT ok) FROM r;
 SELECT 'FALHA ' || msg FROM r WHERE NOT ok;

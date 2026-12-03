@@ -38,6 +38,8 @@ export type PreLinkResult = {
   anexo_matricula?: boolean;
   /** t_e5abad95: caução — o locatário escolhe holerites/extratos e anexa de 1 a 3 arquivos. */
   pede_comprovante_renda?: boolean;
+  /** Locatário PJ: opções da empresa (extratos ou balanço/DRE). */
+  locatario_pj?: boolean;
   arquivos?: string[];
   faltando?: string[];
   path?: string;
