@@ -28,6 +28,7 @@ const SITE_DESCRIPTION = IS_HOMOLOG
 const SHARE_DESCRIPTION = IS_HOMOLOG
   ? "Ambiente interno de demonstração do ADM MAX."
   : SITE_DESCRIPTION;
+const OG_IMAGE_URL = `${APP_ORIGIN}/unihub-previa-link-1200x630.png`;
 
 function NotFoundComponent() {
   return (
@@ -102,9 +103,21 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient; auth
       // Domínio principal vem de dominios.ts (t_a69e9d11); os antigos redirecionam para ele.
       { property: "og:url", content: IS_HOMOLOG ? HOMOLOG_URL : APP_ORIGIN },
       { property: "og:locale", content: "pt_BR" },
-      { name: "twitter:card", content: "summary" },
+      // Logo novo do UniHub (t_692b3d97, aprovado por Denis em 03/12/2026). URL absoluta: WhatsApp,
+      // Facebook e X não aceitam caminho relativo. Nome de arquivo novo = cache-busting.
+      ...(!IS_HOMOLOG
+        ? [
+            { property: "og:image", content: OG_IMAGE_URL },
+            { property: "og:image:type", content: "image/png" },
+            { property: "og:image:width", content: "1200" },
+            { property: "og:image:height", content: "630" },
+            { property: "og:image:alt", content: "UniHub — Plataforma Integrada" },
+          ]
+        : []),
+      { name: "twitter:card", content: IS_HOMOLOG ? "summary" : "summary_large_image" },
       { name: "twitter:title", content: SITE_TITLE },
       { name: "twitter:description", content: SHARE_DESCRIPTION },
+      ...(!IS_HOMOLOG ? [{ name: "twitter:image", content: OG_IMAGE_URL }] : []),
       ...(IS_HOMOLOG ? [{ name: "robots", content: "noindex, nofollow, noarchive" }] : []),
       { name: "theme-color", content: "#0b1330" },
       { name: "mobile-web-app-capable", content: "yes" },
@@ -121,8 +134,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient; auth
       },
       ...(!IS_HOMOLOG
         ? [
-            { rel: "icon", type: "image/png", href: "/favicon-32.png" },
-            { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
+            { rel: "icon", href: "/favicon.ico", sizes: "32x32" },
+            { rel: "icon", type: "image/svg+xml", href: "/unihub-favicon.svg" },
+            { rel: "icon", type: "image/png", sizes: "32x32", href: "/unihub-favicon-32.png" },
+            { rel: "apple-touch-icon", sizes: "180x180", href: "/unihub-apple-touch-icon-180.png" },
             { rel: "manifest", href: "/manifest.webmanifest" },
           ]
         : []),
