@@ -28,8 +28,11 @@ import {
   MINUTA_LABEL,
   MOBILIA_LABEL,
   PAPEL_LABEL,
+  rendaTipoLabel,
   SERVICOS,
   brl,
+  itemRendaLocatario,
+  textosCaucaoRenda,
   calcularComissao,
   dataBr,
   dataPagamento,
@@ -184,8 +187,14 @@ export function LocacaoDetalhe({ id }: { id: string }) {
         aConfirmar={<AConfirmar />}
         aviso={
           <Aviso tom="blue">
-            Ficha de abertura preenchida pelo <b>corretor</b>. Nesta etapa{" "}
-            <b>não se pede documento</b>: só os dados para a gestora aprovar ou não.
+            Ficha de abertura preenchida pelo <b>corretor</b>.{" "}
+            {d.garantia === "caucao" && !d.preRendaDispensada ? (
+              textosCaucaoRenda(d.ficha.locatarioPessoa).etapa
+            ) : (
+              <>
+                Nesta etapa <b>não se pede documento</b>: só os dados para a gestora aprovar ou não.
+              </>
+            )}
           </Aviso>
         }
       />
@@ -410,6 +419,12 @@ type P = {
 function DecisaoGestora({ d, ctx, busy, rodar }: P) {
   const [motivo, setMotivo] = useState("");
   const pre = d.etapa === "aprovacao";
+  // t_e5abad95: caução — comprovante de renda anexado na pré-análise (a gestora abre aqui mesmo).
+  const rendaItem =
+    pre && d.garantia === "caucao"
+      ? itemRendaLocatario(ctx.config.documentos, d.ficha.locatarioPessoa)
+      : null;
+  const anexosRenda = rendaItem ? d.documentos.filter((x) => x.item === rendaItem) : [];
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-1 gap-3 text-sm md:grid-cols-2">
@@ -457,6 +472,41 @@ function DecisaoGestora({ d, ctx, busy, rodar }: P) {
               </>
             )}
           </div>
+        </div>
+      )}
+      {rendaItem && (
+        <div
+          className="space-y-1 rounded-md border p-2 text-sm"
+          data-testid="locacao-gestora-renda"
+        >
+          <b>
+            {d.ficha.locatarioPessoa === "pj"
+              ? "Comprovante de renda da empresa locatária:"
+              : "Comprovante de renda do locatário:"}
+          </b>{" "}
+          {d.preRendaTipo
+            ? rendaTipoLabel(d.preRendaTipo, d.ficha.locatarioPessoa)
+            : "tipo não informado"}
+          {anexosRenda.length ? (
+            <div className="flex flex-wrap gap-2 pt-1">
+              {anexosRenda.map((x) => (
+                <span
+                  key={x.id}
+                  className="inline-flex max-w-full items-center gap-1 rounded-md border bg-muted/30 pl-2 text-xs"
+                  data-testid="locacao-gestora-renda-anexo"
+                >
+                  <span className="max-w-[14rem] truncate" title={x.nomeArquivo}>
+                    {x.nomeArquivo}
+                  </span>
+                  <LocacaoArquivoAcoes tipo="documento" id={x.id} nome={x.nomeArquivo} />
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Nenhum arquivo (pré-análise enviada antes da exigência do comprovante).
+            </p>
+          )}
         </div>
       )}
       {!pre && (

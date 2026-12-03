@@ -7,7 +7,14 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { errorMessage } from "@/lib/errors";
 import { supabase } from "@/integrations/supabase/client";
-import { GARANTIA_LABEL, reaisParaTela, type Garantia } from "@/lib/locacao";
+import {
+  GARANTIA_LABEL,
+  RENDA_TIPO_LABEL,
+  RENDA_TIPO_LABEL_PJ,
+  reaisParaTela,
+  type Garantia,
+  type RendaTipo,
+} from "@/lib/locacao";
 import { emitirLinkPreLocacao } from "@/lib/locacao-pre-links.functions";
 import { Opcao, PILL, dataHora } from "@/components/locacao/LocacaoLinks";
 
@@ -32,7 +39,16 @@ const ROTULO: Record<string, string> = {
   email: "E-mail",
   renda: "Renda mensal",
   matricula: "Nº da matrícula",
+  renda_tipo: "Comprovante de renda",
 };
+const valorRecebido = (k: string, v: string) =>
+  k === "renda"
+    ? `R$ ${reaisParaTela(v)}`
+    : k === "renda_tipo"
+      ? ((RENDA_TIPO_LABEL as Record<string, string>)[v] ??
+        (RENDA_TIPO_LABEL_PJ as Record<string, string>)[v] ??
+        v)
+      : v;
 export const partesPre = (g: string): PartePre[] =>
   g === "fiador" ? ["locatario", "fiador"] : ["locatario"];
 
@@ -253,14 +269,21 @@ export function LocacaoPreLinks({
                           {preenchidos.map(([k, v]) => (
                             <div key={k}>
                               <dt className="text-muted-foreground">{ROTULO[k] ?? k}</dt>
-                              <dd className="font-medium">
-                                {k === "renda" ? `R$ ${reaisParaTela(v)}` : v}
-                              </dd>
+                              <dd className="font-medium">{valorRecebido(k, v)}</dd>
                             </div>
                           ))}
                         </dl>
                       ) : (
                         <p>Sem dados preenchidos.</p>
+                      )}
+                      {p === "locatario" && garantia === "caucao" && (
+                        <p className="mt-2" data-testid="locacao-pre-links-renda-arquivos">
+                          Comprovante de renda anexado:{" "}
+                          {s.arquivos?.length
+                            ? s.arquivos.map((a) => a.nome).join("; ")
+                            : "nenhum arquivo"}
+                          .
+                        </p>
                       )}
                       {p === "fiador" && (
                         <p className="mt-2">

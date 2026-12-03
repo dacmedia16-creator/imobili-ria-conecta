@@ -15,9 +15,14 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   GARANTIA_LABEL,
   IMOVEL_TIPO_LABEL,
+  MAX_ARQUIVOS_RENDA,
   MOBILIA_LABEL,
   faltasPreAprovacao,
+  rendaTipoLabel,
+  rendaTiposDe,
+  textosCaucaoRenda,
   fichaParaBanco,
+  itemRendaLocatario,
   pctPorTaxa,
   pedeRendaLocatario,
   reaisNumero,
@@ -29,6 +34,7 @@ import {
   type ImovelTipo,
   type LocacaoDetalhe as Detalhe,
   type Pessoa,
+  type RendaTipo,
 } from "@/lib/locacao";
 import {
   abrirDocumento,
@@ -145,6 +151,8 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
   const [trocando, setTrocando] = useState(false);
   // t_8f09d406 item 2: tipo do imóvel (escolhido ao abrir; pode trocar na pré-análise). Grava na hora.
   const [imovelTipo, setImovelTipo] = useState<ImovelTipo | null>(d.imovelTipo);
+  // t_e5abad95: caução — comprovante de renda do locatário (holerites OU extratos + 1 a 3 arquivos).
+  const [rendaTipo, setRendaTipo] = useState<RendaTipo | null>(d.preRendaTipo);
 
   useEffect(() => {
     if (!editavel) return;
@@ -175,6 +183,14 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
 
   const garantia = f.garantia as Garantia;
   const fiador = garantia === "fiador";
+  const caucao = garantia === "caucao";
+  // Espelho de locacao_pre_item_renda / locacao_pre_exige_renda (locações enviadas antes da mudança: dispensadas).
+  const rendaItem = caucao ? itemRendaLocatario(ctx.config.documentos, fi.locatarioPessoa) : null;
+  const exigeRenda = caucao && !d.preRendaDispensada && rendaItem !== null;
+  const anexosRenda = rendaItem ? d.documentos.filter((x) => x.item === rendaItem) : [];
+  const pj = fi.locatarioPessoa === "pj";
+  // PF↔PJ: um tipo que não vale para a pessoa atual (ex.: holerites em PJ) conta como não escolhido.
+  const rendaTipoValido = !!rendaTipo && rendaTiposDe(fi.locatarioPessoa).includes(rendaTipo);
   const candidato = {
     cpf: f.cpf.trim(),
     nome: f.nome,
@@ -203,6 +219,7 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
     parceria: f.parceria,
     captador_id: f.captadorId || null,
     ficha: fichaParaBanco(fichaAtual),
+    ...(caucao ? { pre_renda_tipo: rendaTipo } : {}),
   });
   const faltas = faltasPreAprovacao({
     garantia,
@@ -215,6 +232,12 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
     fiador: fiadorBanco,
     observacao: fi.garantiaOutra,
     imovelTipo,
+    comprovanteRenda: {
+      exigido: exigeRenda,
+      tipo: rendaTipo,
+      arquivos: anexosRenda.length,
+      pessoa: fi.locatarioPessoa,
+    },
   });
   const linksOk = preLinksProntos(links, garantia);
   const taxas = Object.keys(ctx.config.tabelaTaxa)
@@ -257,6 +280,14 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
         toast.error(errorMessage(err, "Não foi possível trocar o tipo do imóvel."));
       })
       .finally(() => setTrocando(false));
+  };
+
+  const anexarRenda = (arquivo?: File) => {
+    if (!arquivo || !rendaItem) return;
+    void rodar(async () => {
+      await salvarPreAnalise(d.id, dados());
+      await anexarDocumento(d.id, rendaItem, arquivo);
+    }, "Comprovante de renda anexado");
   };
 
   const anexarMatricula = (arquivo?: File) => {
@@ -305,7 +336,11 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
     <div className="space-y-3" data-testid="locacao-ficha">
       <p className="text-sm text-muted-foreground" data-testid="locacao-pre-subtitulo">
         Pré-aprovação · <b>{GARANTIA_LABEL[garantia]}</b> ·{" "}
-        {fiador ? "campos se ajustam à garantia." : "somente dados, sem anexos obrigatórios."}
+        {fiador
+          ? "campos se ajustam à garantia."
+          : exigeRenda
+            ? textosCaucaoRenda(fi.locatarioPessoa).subtitulo
+            : "somente dados, sem anexos obrigatórios."}
       </p>
 
       <LocacaoPreLinks
@@ -462,6 +497,99 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
         </CardContent>
       </Card>
 
+      {caucao && rendaItem && (
+        <Card data-testid="locacao-pre-comprovante-renda">
+          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
+            <CardTitle className="text-base">
+              {pj
+                ? "Comprovante de renda da empresa locatária"
+                : "Comprovante de renda do locatário"}
+            </CardTitle>
+            <Etiqueta>
+              {exigeRenda ? "Obrigatório na caução" : "Opcional (enviada antes da mudança)"}
+            </Etiqueta>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div
+              role="radiogroup"
+              aria-label="Tipo do comprovante de renda"
+              className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+            >
+              {rendaTiposDe(fi.locatarioPessoa).map((t) => (
+                <Radio
+                  key={t}
+                  ativo={rendaTipo === t}
+                  label={rendaTipoLabel(t, fi.locatarioPessoa)}
+                  disabled={!editavel || busy || trocando}
+                  onClick={() => setRendaTipo(t)}
+                />
+              ))}
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="pre-renda-arquivo">
+                Arquivos ({anexosRenda.length} de {MAX_ARQUIVOS_RENDA}) · PDF ou imagem
+              </Label>
+              {anexosRenda.map((a) => (
+                <div key={a.id} className="flex items-center gap-2 text-sm">
+                  <Paperclip className="h-4 w-4 text-muted-foreground" />
+                  <button
+                    type="button"
+                    className="truncate text-primary underline-offset-2 hover:underline"
+                    onClick={() =>
+                      void abrirDocumento(a.id).catch((e) =>
+                        toast.error(errorMessage(e, "Não foi possível abrir.")),
+                      )
+                    }
+                  >
+                    {a.nomeArquivo}
+                  </button>
+                  <LocacaoArquivoAcoes tipo="documento" id={a.id} nome={a.nomeArquivo} />
+                  {editavel && (
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className="h-7 w-7"
+                      aria-label="Remover arquivo do comprovante de renda"
+                      disabled={busy}
+                      onClick={() => void rodar(() => removerDocumento(a.id), "Arquivo removido")}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  )}
+                </div>
+              ))}
+              {anexosRenda.length < MAX_ARQUIVOS_RENDA ? (
+                <Input
+                  id="pre-renda-arquivo"
+                  type="file"
+                  accept=".pdf,.jpg,.jpeg,.png,.webp"
+                  disabled={!editavel || busy || !rendaTipoValido}
+                  title={
+                    !rendaTipoValido
+                      ? pj
+                        ? "Escolha antes: extratos ou balanço/DRE"
+                        : "Escolha antes: holerites ou extratos"
+                      : undefined
+                  }
+                  onChange={(e) => {
+                    anexarRenda(e.target.files?.[0]);
+                    e.target.value = "";
+                  }}
+                />
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  Limite de {MAX_ARQUIVOS_RENDA} arquivos atingido.
+                </p>
+              )}
+              <p className="text-xs text-muted-foreground">
+                Escolha o tipo e anexe de 1 a 3 arquivos (podem vir num PDF só). Os arquivos já
+                valem para o item &quot;{rendaItem}&quot; da Documentação.
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {fiador && (
         <Card data-testid="locacao-pre-fiador">
           <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
@@ -573,7 +701,9 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
       >
         {fiador
           ? "Fiador: informe o número da matrícula. O arquivo da matrícula é opcional nesta etapa."
-          : `${GARANTIA_LABEL[garantia]}: somente esses dados são obrigatórios agora. Nenhum documento é exigido para enviar a pré-aprovação.`}
+          : exigeRenda
+            ? textosCaucaoRenda(fi.locatarioPessoa).aviso
+            : `${GARANTIA_LABEL[garantia]}: somente esses dados são obrigatórios agora. Nenhum documento é exigido para enviar a pré-aprovação.`}
       </div>
 
       <details className="rounded-xl border bg-background" data-testid="locacao-ficha-complementar">

@@ -36,6 +36,10 @@ export type PreLinkResult = {
   garantia?: string;
   pede_renda?: boolean;
   anexo_matricula?: boolean;
+  /** t_e5abad95: caução — o locatário escolhe holerites/extratos e anexa de 1 a 3 arquivos. */
+  pede_comprovante_renda?: boolean;
+  /** Locatário PJ: opções da empresa (extratos ou balanço/DRE). */
+  locatario_pj?: boolean;
   arquivos?: string[];
   faltando?: string[];
   path?: string;
@@ -96,7 +100,8 @@ export const prepararArquivoLinkPreLocacao = createServerFn({ method: "POST" })
     if (
       !prep.ok ||
       typeof prep.path !== "string" ||
-      !/^[0-9a-f-]{36}\/[0-9a-f-]{36}\/pre-fiador\/[0-9a-f-]{36}\.(pdf|jpg|jpeg|png|webp)$/.test(
+      // Matrícula do fiador (pre-fiador/) ou comprovante de renda da caução (pre-locatario/, t_e5abad95).
+      !/^[0-9a-f-]{36}\/[0-9a-f-]{36}\/pre-(fiador|locatario)\/[0-9a-f-]{36}\.(pdf|jpg|jpeg|png|webp)$/.test(
         prep.path,
       )
     )
