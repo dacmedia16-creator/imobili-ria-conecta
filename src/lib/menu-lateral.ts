@@ -111,6 +111,9 @@ export type MenuContexto = {
   /** Dono da plataforma dentro de uma imobiliária ("Entrar como", faixa laranja): esconde os
    * itens da plataforma; a volta é pelo "Sair" da faixa (card t_722085c6). Ausente = fora. */
   inPlatformContext?: boolean;
+  /** Da Locação (gestora/contratos/vistoria) sem papel de venda (t_7f6ba4f8): esconde "Vendas" e
+   * "Vendas por região". Calculado por escondeVendasDoMenu (papel-locacao.ts). Ausente = mostra. */
+  ocultarVendas?: boolean;
 };
 
 export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
@@ -123,6 +126,10 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
   const crmVisible = leadsVisible && ctx.crmVisible === true;
   const locacaoVisible = ctx.locacaoVisible === true;
   const platformItems = platformAdmin && ctx.inPlatformContext !== true;
+  // Admin/Administrador principal nunca perde Vendas (escondeVendasDoMenu já exige só papéis sem venda;
+  // a checagem repetida aqui é a trava caso o contexto venha montado errado).
+  const ocultarVendas =
+    ctx.ocultarVendas === true && !roles.includes("admin") && !roles.includes("super_admin");
   const hasAny = (rs: string[]) => rs.some((r) => roles.includes(r));
 
   // Papel Fotógrafo (t_0666d3f0, Denis 05/11/2026: "é só fotógrafo"): só a área de fotos e a conta.
@@ -161,7 +168,8 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
     {
       label: "Vendas",
       items: [
-        { to: "/vendas", label: "Vendas", icon: Handshake, show: true },
+        // Some só para quem é da Locação e não trabalha com venda (t_7f6ba4f8); a rota não muda.
+        { to: "/vendas", label: "Vendas", icon: Handshake, show: !ocultarVendas },
         {
           to: "/oportunidades",
           label: "Oportunidades",
@@ -347,7 +355,8 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
           label: "Vendas por região",
           icon: MapPinned,
           // Todos os perfis (Denis, 08/10/2026); o banco limita o detalhe ao que cada um já vê.
-          show: podeAcessarVendasPorRegiao(roles),
+          // Exceto quem é da Locação e não trabalha com venda (t_7f6ba4f8); a rota não muda.
+          show: podeAcessarVendasPorRegiao(roles) && !ocultarVendas,
         },
         {
           to: "/ocorrencias-concluidas",
