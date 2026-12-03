@@ -26,6 +26,13 @@ import { LocacaoConsultarImovel } from "@/components/locacao/LocacaoConsultarImo
 import { LocacaoFinanceiro } from "@/components/locacao/LocacaoFinanceiro";
 import { LocacaoRegras } from "@/components/locacao/LocacaoRegras";
 import { LocacaoModelosContrato } from "@/components/locacao/LocacaoModelosContrato";
+import { Input } from "@/components/ui/input";
+import {
+  ETAPAS_ESTEIRA,
+  VEZ_OPCOES,
+  filtrarEsteira,
+  resumoEsteiraLocacao,
+} from "@/lib/locacao-esteira";
 import { errorMessage } from "@/lib/errors";
 import {
   ETAPAS,
@@ -78,6 +85,7 @@ type Aba =
   | "pos"
   | "comissao"
   | "financeiro"
+  | "esteira"
   | "visao"
   | "regras"
   | "modelos";
@@ -252,6 +260,11 @@ function LocacoesPage() {
           )}
           {ctx.veComissao && <TabsTrigger value="comissao">Comissão</TabsTrigger>}
           {veFinanceiro && <TabsTrigger value="financeiro">Financeiro</TabsTrigger>}
+          {!soFinanceiro && (
+            <TabsTrigger value="esteira" data-testid="locacao-aba-esteira">
+              Esteira ({resumoEsteiraLocacao(ativas).total.quantidade})
+            </TabsTrigger>
+          )}
           {!soFinanceiro && <TabsTrigger value="visao">Visão geral</TabsTrigger>}
           {ctx.gerencia && <TabsTrigger value="regras">Regras e papéis</TabsTrigger>}
           {(ctx.gerencia || vePapel("contratos")) && (
@@ -284,6 +297,10 @@ function LocacoesPage() {
           <Comissao itens={ativas.filter((l) => l.etapa === "comissao" && l.chaveEm)} ctx={ctx} />
         </TabsContent>
         <TabsContent value="financeiro">{veFinanceiro && <LocacaoFinanceiro />}</TabsContent>
+        {/* t_6e44104e: Esteira = acompanhamento de tudo o que o banco devolve; as abas por papel são a fila de trabalho. */}
+        <TabsContent value="esteira">
+          {!soFinanceiro && <Esteira itens={ativas} ctx={ctx} />}
+        </TabsContent>
         <TabsContent value="visao">
           <Visao itens={ativas} ctx={ctx} />
         </TabsContent>
@@ -515,9 +532,7 @@ function Comissao({ itens, ctx }: { itens: Locacao[]; ctx: ContextoLocacao }) {
                   <th>
                     Coord. <AConfirmar />
                   </th>
-                  <th>
-                    Parceiro (½ aluguel)
-                  </th>
+                  <th>Parceiro (½ aluguel)</th>
                   <th>
                     Pagamento <AConfirmar />
                   </th>
@@ -631,9 +646,7 @@ function Comissao({ itens, ctx }: { itens: Locacao[]; ctx: ContextoLocacao }) {
                 </tr>
                 {s.v.parceria && (
                   <tr>
-                    <td>
-                      Parceiro (metade de 1 aluguel)
-                    </td>
+                    <td>Parceiro (metade de 1 aluguel)</td>
                     <td>{brl(s.r.parceiro)}</td>
                   </tr>
                 )}
@@ -658,6 +671,143 @@ function Comissao({ itens, ctx }: { itens: Locacao[]; ctx: ContextoLocacao }) {
           </CardContent>
         </Card>
       )}
+    </div>
+  );
+}
+
+const brl0 = (v: number) =>
+  v.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
+
+/**
+ * Esteira da locação (t_6e44104e, Denis 03/12): igual à esteira da venda. Mostra exatamente o que
+ * locacao_lista devolveu (locacao_pode_ver decide: corretor = as suas; gestor/TL = equipe; papéis,
+ * gerência e financeiro = organização). Aqui só se filtra por etapa, vez e busca.
+ */
+function Esteira({ itens, ctx }: { itens: Locacao[]; ctx: ContextoLocacao }) {
+  const navigate = useNavigate();
+  const [chip, setChip] = useState("todas");
+  const [vez, setVez] = useState("todas");
+  const [busca, setBusca] = useState("");
+  const { total, porEtapa } = resumoEsteiraLocacao(itens);
+  const linhas = filtrarEsteira(itens, { chip, vez, busca });
+  const label = (e: string) => ETAPAS_ESTEIRA.find((x) => x.key === e)?.label ?? e;
+  const paradas = filtrarEsteira(itens, { chip: "todas", vez: "todas", busca: "" }).filter(
+    (l) => diasParado(l.etapaDesde) > 5,
+  ).length;
+  return (
+    <div className="space-y-3" data-testid="locacao-esteira">
+      <p className="text-sm">
+        <b>
+          {total.quantidade} {total.quantidade === 1 ? "locação na esteira" : "locações na esteira"}
+        </b>
+        {` · ${brl0(total.aluguel)} de aluguel em andamento`}
+        {paradas > 0 && (
+          <span className="font-semibold text-destructive">
+            {` · ${paradas} parada${paradas === 1 ? "" : "s"} há mais de 5 dias`}
+          </span>
+        )}
+      </p>
+      <div className="flex flex-wrap gap-2" data-testid="locacao-esteira-chips">
+        {[
+          { etapa: "todas", quantidade: total.quantidade, aluguel: total.aluguel },
+          ...porEtapa,
+        ].map((e) => (
+          <Button
+            key={e.etapa}
+            type="button"
+            size="sm"
+            variant={chip === e.etapa ? "default" : "outline"}
+            className="h-auto rounded-full px-3 py-1 text-xs"
+            onClick={() => setChip(e.etapa)}
+          >
+            {e.etapa === "todas" ? "Todas" : `${label(e.etapa)} · ${e.quantidade}`}
+            <span className="ml-1 opacity-70">{brl0(e.aluguel)}</span>
+          </Button>
+        ))}
+      </div>
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <Input
+          placeholder="Buscar por código, candidato, imóvel ou corretor"
+          value={busca}
+          onChange={(e) => setBusca(e.target.value)}
+          className="sm:max-w-sm"
+          data-testid="locacao-esteira-busca"
+        />
+        <label className="flex items-center gap-2 text-sm">
+          Vez de quem:
+          <select
+            className="h-9 rounded-md border bg-background px-2"
+            value={vez}
+            onChange={(e) => setVez(e.target.value)}
+            data-testid="locacao-esteira-vez"
+          >
+            <option value="todas">Todos</option>
+            {VEZ_OPCOES.map((o) => (
+              <option key={o.papel} value={o.papel}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {!linhas.length ? (
+        <EmptyState icon={KeyRound}>Nenhuma locação na esteira com esses filtros.</EmptyState>
+      ) : (
+        <Card>
+          <CardContent className="overflow-x-auto pt-4">
+            <table className="w-full min-w-[880px] text-sm" data-testid="locacao-esteira-lista">
+              <thead>
+                <tr className="text-left text-xs text-muted-foreground">
+                  <th className="py-1">Locação</th>
+                  <th>Candidato</th>
+                  <th>Imóvel</th>
+                  <th>Etapa</th>
+                  <th>Vez de</th>
+                  <th>Corretor</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {linhas.map((l) => (
+                  <tr
+                    key={l.id}
+                    className="cursor-pointer border-t align-top hover:bg-muted/50"
+                    onClick={() => void navigate({ to: "/locacoes/$id", params: { id: l.id } })}
+                  >
+                    <td className="py-2">
+                      <Link
+                        to="/locacoes/$id"
+                        params={{ id: l.id }}
+                        className="font-medium text-primary underline"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {l.codigo}
+                      </Link>
+                    </td>
+                    <td>{l.candidato.nome || <i className="text-muted-foreground">(nova)</i>}</td>
+                    <td className="max-w-[220px] text-xs">
+                      {enderecoCompleto(l.endereco, l.complemento) || "—"}
+                    </td>
+                    <td>
+                      <EtapaPill l={l} />
+                    </td>
+                    <td className="text-xs">{responsavelAtual(l, ctx.pessoas)}</td>
+                    <td className="text-xs">{l.corretorNome}</td>
+                    <td>
+                      <Parado l={l} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </CardContent>
+        </Card>
+      )}
+      <p className="text-xs text-muted-foreground">
+        Acompanhamento de todas as locações em andamento que você pode ver (antes da Comissão),
+        começando pelas paradas há mais tempo. As abas de cada papel continuam sendo a fila de
+        trabalho.
+      </p>
     </div>
   );
 }
