@@ -47,6 +47,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { VinculosXmlPanel } from "@/components/feedback/VinculosXmlPanel";
 import { TrafegoPagoCard } from "@/components/feedback/TrafegoPagoCard";
 import { VisitasPresenciaisCard } from "@/components/feedback/VisitasPresenciaisCard";
+import { HistoricoLeiturasCard } from "@/components/feedback/HistoricoLeiturasCard";
 import { resumirVisitas, type VisitaFeedbackRow } from "@/lib/owner-feedback-visitas";
 import {
   defaultReportPeriod,
@@ -723,6 +724,8 @@ function Review({
           )}
         </CardContent>
       </Card>
+
+      <HistoricoLeiturasCard code={listing.code} />
 
       {visitas && <VisitasPresenciaisCard resumo={visitas} periodo={periodo} />}
 
