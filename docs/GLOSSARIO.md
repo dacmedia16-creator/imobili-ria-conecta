@@ -66,7 +66,7 @@ Quando o código e este glossário divergirem, vale o código; corrija o glossá
 - Código: tabela `team_co_leaders`.
 - Evite: "vice-líder", "co-TL".
 
-**Equipe** — Grupo de corretores com um TL; pode ter sub-equipes.
+**Equipe** — Grupo de corretores com um TL; pode ter sub-equipes. O Administrador pode criá-la **sem líder** ("Sem líder definido") e definir o TL depois; o gestor não. (Denis, 02/12)
 - Código: `teams`, `team_members`.
 - Evite: "time" em texto de tela (o código usa "time" só internamente).
 

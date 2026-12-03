@@ -10,7 +10,7 @@ export async function fetchLedMemberIds(userId: string): Promise<Set<string>> {
     supabase.from("teams").select("id, lider_id, parent_team_id"),
     supabase.from("team_co_leaders").select("team_id").eq("user_id", userId),
   ]);
-  const byId: Record<string, { lider_id: string; parent_team_id: string | null }> = {};
+  const byId: Record<string, { lider_id: string | null; parent_team_id: string | null }> = {};
   (teams ?? []).forEach((t) => {
     byId[t.id] = t;
   });
