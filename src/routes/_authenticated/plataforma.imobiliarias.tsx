@@ -6,6 +6,7 @@ import {
   Building2,
   CheckCircle2,
   CircleSlash,
+  FlaskConical,
   Copy,
   LogIn,
   MoreHorizontal,
@@ -39,9 +40,10 @@ import { errorMessage } from "@/lib/errors";
 import {
   createPlatformOrganization,
   invitePlatformOrganizationAdmin,
-  listPlatformOrganizations,
+  getPlatformOrganizationsPanel,
   setPlatformOrganizationModule,
   setPlatformOrganizationStatus,
+  setPlatformOrganizationTest,
   updatePlatformOrganization,
 } from "@/lib/platform-organizations.functions";
 import { Switch } from "@/components/ui/switch";
@@ -61,6 +63,8 @@ import {
   STEP_LABEL,
   type OrganizationSummary,
   type Step,
+  type TotaisPlataforma,
+  totaisPlataforma,
 } from "@/lib/platform-organizations";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -329,7 +333,8 @@ function OrgCardSkeleton() {
 type StatusFilter = "todas" | "ativa" | "suspensa";
 
 function PlatformOrganizations() {
-  const listFn = useServerFn(listPlatformOrganizations);
+  const listFn = useServerFn(getPlatformOrganizationsPanel);
+  const testFn = useServerFn(setPlatformOrganizationTest);
   const createFn = useServerFn(createPlatformOrganization);
   const updateFn = useServerFn(updatePlatformOrganization);
   const statusFn = useServerFn(setPlatformOrganizationStatus);
@@ -338,6 +343,7 @@ function PlatformOrganizations() {
   const inviteFn = useServerFn(invitePlatformOrganizationAdmin);
 
   const [orgs, setOrgs] = useState<OrganizationSummary[] | null>(null);
+  const [totaisServidor, setTotaisServidor] = useState<TotaisPlataforma | null>(null);
   // A demonstração mostra A/B sem apagar os registros E2E e seus logs de auditoria.
   const [showTestOrganizations, setShowTestOrganizations] = useState(false);
   const visibleOrgs =
@@ -356,7 +362,9 @@ function PlatformOrganizations() {
   const reload = useCallback(async () => {
     setLoadError(null);
     try {
-      setOrgs(await listFn());
+      const r = await listFn();
+      setOrgs(r.organizacoes);
+      setTotaisServidor(r.totais);
     } catch (e) {
       setLoadError(errorMessage(e, "Não foi possível carregar as imobiliárias"));
     }
@@ -387,15 +395,10 @@ function PlatformOrganizations() {
     }
   };
 
-  const totals = (visibleOrgs ?? []).reduce(
-    (acc, o) => ({
-      ativas: acc.ativas + (o.status === "ativa" ? 1 : 0),
-      suspensas: acc.suspensas + (o.status === "ativa" ? 0 : 1),
-      membros: acc.membros + o.membros,
-      semAdmin: acc.semAdmin + (o.administradores === 0 ? 1 : 0),
-    }),
-    { ativas: 0, suspensas: 0, membros: 0, semAdmin: 0 },
-  );
+  // t_222ac343: imobiliárias de teste ficam fora dos 4 cards (regra única em totaisPlataforma). O servidor
+  // conta pessoas distintas; a exibição filtrada da homologação recalcula só sobre o que está visível.
+  const totals =
+    visibleOrgs === orgs && totaisServidor ? totaisServidor : totaisPlataforma(visibleOrgs ?? []);
 
   // Busca e filtro são só de exibição: a lista carregada do servidor não muda.
   const [query, setQuery] = useState("");
@@ -536,6 +539,22 @@ function PlatformOrganizations() {
     }
   };
 
+  // Só contagem/etiqueta: não muda acesso, login, módulos nem dados da imobiliária (t_222ac343).
+  const toggleTest = async (o: OrganizationSummary) => {
+    const next = !o.eh_teste;
+    try {
+      await testFn({ data: { organizationId: o.id, teste: next } });
+      toast.success(
+        next
+          ? `${o.nome} marcada como teste (fora dos números)`
+          : `${o.nome} volta a contar nos números`,
+      );
+      await reload();
+    } catch (err) {
+      toast.error(errorMessage(err, "Não foi possível alterar a marcação de teste"));
+    }
+  };
+
   const toggleModule = async (o: OrganizationSummary, m: OrganizationModule, enabled: boolean) => {
     const label = ORGANIZATION_MODULE_LABELS[m];
     if (!enabled && !window.confirm(`Desligar ${label} em ${o.nome}? Os dados ficam guardados.`))
@@ -653,8 +672,8 @@ function PlatformOrganizations() {
           />
           <KpiCard
             label="Usuários ativos"
-            value={totals.membros}
-            hint="Somando todas as imobiliárias"
+            value={totals.usuarios}
+            hint="Pessoas nas imobiliárias reais (cada uma conta uma vez)"
             icon={Users}
             tone="blue"
           />
@@ -665,6 +684,14 @@ function PlatformOrganizations() {
             icon={ShieldCheck}
             tone="amber"
           />
+          {totals.teste > 0 && (
+            <p className="col-span-2 flex items-center gap-1.5 text-xs text-muted-foreground lg:col-span-4">
+              <FlaskConical className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              {totals.teste === 1
+                ? "1 imobiliária de teste fica fora destes números (continua na lista abaixo)."
+                : `${totals.teste} imobiliárias de teste ficam fora destes números (continuam na lista abaixo).`}
+            </p>
+          )}
         </dl>
       ) : (
         !loadError && (
@@ -839,6 +866,15 @@ function PlatformOrganizations() {
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1">
                     <StatusPill status={o.status} />
+                    {o.eh_teste && (
+                      <Badge
+                        variant="outline"
+                        className="gap-1 border-violet-400/60 text-[10px] font-normal text-violet-700 dark:text-violet-300"
+                        title="Imobiliária de teste: fica fora dos números do painel"
+                      >
+                        <FlaskConical className="h-3 w-3" aria-hidden /> Teste
+                      </Badge>
+                    )}
                     {o.legacy_default && (
                       <Badge variant="outline" className="text-[10px] font-normal">
                         Agência original
@@ -972,6 +1008,10 @@ function PlatformOrganizations() {
                       <DropdownMenuSeparator />
                       <DropdownMenuItem disabled={!ativa} onSelect={() => openInvite(o)}>
                         <UserPlus className="mr-2 h-4 w-4" /> Convidar administrador
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => void toggleTest(o)}>
+                        <FlaskConical className="mr-2 h-4 w-4" />
+                        {o.eh_teste ? "Desmarcar como teste" : "Marcar como teste"}
                       </DropdownMenuItem>
                       {!o.legacy_default && (
                         <>

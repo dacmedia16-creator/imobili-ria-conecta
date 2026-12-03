@@ -26,6 +26,8 @@ import {
   type OrganizationForm,
   type OrganizationRow,
   type OrganizationSummary,
+  type PainelOrganizacoes,
+  totaisPlataforma,
   type Step,
   type StepKey,
 } from "./platform-organizations";
@@ -34,7 +36,7 @@ export const LOGO_BUCKET = "organization-logos";
 export type FirstAdminRole = "super_admin" | "admin";
 
 const ORG_COLUMNS =
-  "id, slug, nome, status, legacy_default, cnpj, cor_primaria, cor_secundaria, logo_path, created_at";
+  "id, slug, nome, status, legacy_default, cnpj, cor_primaria, cor_secundaria, logo_path, created_at, eh_teste";
 
 /** Falha fechada: só quem está em platform_admins passa. */
 export async function assertPlatformAdmin(admin: SupabaseClient, callerId: string) {
@@ -59,12 +61,25 @@ export async function listOrganizations(
   admin: SupabaseClient,
   callerId: string,
 ): Promise<OrganizationSummary[]> {
+  return (await carregarOrganizacoes(admin, callerId)).organizacoes;
+}
+
+/** Lista + totais do Painel da Plataforma (t_222ac343): os totais deixam de fora as imobiliárias de teste. */
+export async function painelOrganizacoes(
+  admin: SupabaseClient,
+  callerId: string,
+): Promise<PainelOrganizacoes> {
+  const { organizacoes, vinculos } = await carregarOrganizacoes(admin, callerId);
+  return { organizacoes, totais: totaisPlataforma(organizacoes, vinculos) };
+}
+
+async function carregarOrganizacoes(admin: SupabaseClient, callerId: string) {
   await assertPlatformAdmin(admin, callerId);
   const { data, error } = await admin.from("organizations").select(ORG_COLUMNS).order("nome");
   if (error) throw new Error(error.message);
   const orgs = (data ?? []) as OrganizationRow[];
   const [members, roles, modules] = await Promise.all([
-    admin.from("organization_members").select("organization_id").eq("ativo", true),
+    admin.from("organization_members").select("organization_id, user_id").eq("ativo", true),
     admin.from("user_roles").select("organization_id, role").in("role", ["admin", "super_admin"]),
     admin.from("organization_modules").select("organization_id, module, enabled"),
   ]);
@@ -82,13 +97,36 @@ export async function listOrganizations(
     ) as Record<OrganizationModule, boolean>;
   const count = (rows: { organization_id: string }[] | null, id: string) =>
     (rows ?? []).filter((r) => r.organization_id === id).length;
-  return orgs.map((o) => ({
+  const organizacoes = orgs.map((o) => ({
     ...o,
+    eh_teste: o.eh_teste === true,
     logoUrl: logoPublicUrl(admin, o.logo_path),
     membros: count(members.data, o.id),
     administradores: count(roles.data, o.id),
     modulos: modulesOf(o.id),
   }));
+  // shortcut: lê os vínculos numa página só (limite padrão do PostgREST, 1000 linhas; hoje ~500), como já fazia.
+  const vinculos = (members.data ?? []) as { organization_id: string; user_id: string }[];
+  return { organizacoes, vinculos };
+}
+
+/** Marca/desmarca imobiliária de teste (só contagem/etiqueta); o banco confere platform_admins de novo. */
+export async function setOrganizationTest(
+  user: SupabaseClient,
+  admin: SupabaseClient,
+  callerId: string,
+  organizationId: string,
+  teste: boolean,
+) {
+  await assertPlatformAdmin(admin, callerId);
+  try {
+    await rpcOrThrow(user, "platform_set_organization_test", {
+      _org: organizationId,
+      _teste: teste,
+    });
+  } catch (e) {
+    throw new Error(friendlyOrgError(e instanceof Error ? e.message : String(e)));
+  }
 }
 
 type StepRunner = {
