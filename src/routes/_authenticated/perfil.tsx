@@ -56,6 +56,7 @@ import { listMyPositioningRegions } from "@/lib/positioning-db";
 import { CRECI_SO_ZEROS_AVISO, creciReal, creciSoZeros } from "@/lib/exclusive-captures-ocr";
 import { AvisosExclusividadePreferencias } from "@/components/perfil/AvisosExclusividadePreferencias";
 import { mensagemErro } from "@/lib/errors";
+import { idsValidos } from "@/lib/equipe-lider";
 
 const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
 
@@ -589,7 +590,8 @@ function MeuAcesso() {
       .select("user_id")
       .in("team_id", teamIdsForCoLideres);
     (coLideres ?? []).forEach((c) => liderIds.push(c.user_id));
-    const uniqueIds = Array.from(new Set(liderIds));
+    // Equipe sem líder (t_182cb2f2): lider_id null não entra na busca de perfis.
+    const uniqueIds = idsValidos(liderIds);
     const { data: profs } = await supabase
       .from("profiles")
       .select("id, nome, email")

@@ -3153,7 +3153,7 @@ export type Database = {
           cor: string;
           created_at: string;
           id: string;
-          lider_id: string;
+          lider_id: string | null;
           nome: string;
           organization_id: string;
           parent_team_id: string | null;
@@ -3163,7 +3163,7 @@ export type Database = {
           cor?: string;
           created_at?: string;
           id?: string;
-          lider_id: string;
+          lider_id?: string | null;
           nome?: string;
           organization_id?: string;
           parent_team_id?: string | null;
@@ -3173,7 +3173,7 @@ export type Database = {
           cor?: string;
           created_at?: string;
           id?: string;
-          lider_id?: string;
+          lider_id?: string | null;
           nome?: string;
           organization_id?: string;
           parent_team_id?: string | null;
