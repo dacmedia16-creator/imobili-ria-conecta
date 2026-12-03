@@ -13,6 +13,31 @@ export function ehSoLocacao(roles: readonly string[]): boolean {
   return roles.includes("locacao") && roles.every((r) => r === "locacao" || r === "fotografo");
 }
 
+// Menu sem "Vendas" e "Vendas por região" para quem é da Locação e não trabalha com venda
+// (card t_7f6ba4f8, Denis 03/12/2026: "quem tem papel na locação (gestora, contratos, vistoria) e não
+// trabalha com venda"). Só visibilidade no menu: a rota e o banco não mudam (a RLS de sales já limita
+// quem é só staff às vendas em que é o próprio corretor).
+export const PAPEIS_LOCACAO_OPERACAO = ["gestora", "contratos", "vistoria"] as const;
+/** Papéis de agência que não são de venda: com só estes, a pessoa "não trabalha com venda". */
+export const PAPEIS_SEM_VENDA = ["staff", "locacao", "fotografo"] as const;
+
+/** Os papéis de agência não incluem nenhum papel de venda (corretor, TL, gestor, financeiro, admin...). */
+export function semPapelDeVenda(roles: readonly string[]): boolean {
+  return roles.every((r) => (PAPEIS_SEM_VENDA as readonly string[]).includes(r));
+}
+
+/**
+ * Esconde "Vendas" e "Vendas por região" do menu: tem papel gestora, contratos ou vistoria na Locação
+ * E só papéis de agência sem venda. Admin/Administrador principal nunca entram (não estão em PAPEIS_SEM_VENDA).
+ */
+export function escondeVendasDoMenu(
+  roles: readonly string[],
+  papeisLocacao: readonly string[] | null | undefined,
+): boolean {
+  if (!papeisLocacao || roles.length === 0 || !semPapelDeVenda(roles)) return false;
+  return papeisLocacao.some((p) => (PAPEIS_LOCACAO_OPERACAO as readonly string[]).includes(p));
+}
+
 /** Telas que o só-Locação abre (com as subpáginas). Qualquer outra rota leva para o Início. */
 export const ROTAS_LOCACAO = [
   "/dashboard",

@@ -68,7 +68,8 @@ import { opportunitiesEnabled } from "@/lib/oportunidades-module";
 import { leadsEnabled } from "@/lib/leads-db";
 import { souDonoReativo } from "@/lib/leads-reativo-db";
 import { crmEnabled } from "@/lib/crm-db";
-import { locacaoEnabled } from "@/lib/locacao-db";
+import { locacaoEnabled, papeisLocacaoDoUsuario } from "@/lib/locacao-db";
+import { escondeVendasDoMenu, semPapelDeVenda } from "@/lib/papel-locacao";
 import { meuPlanoEnabled } from "@/lib/meu-plano-2027/modulo";
 import { telaDaRota } from "@/lib/ajuda-max-locacao";
 import { AjudaMaxLocacao } from "@/components/locacao/AjudaMaxLocacao";
@@ -609,6 +610,24 @@ export function AppShell({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contextExpiresAt]);
 
+  // t_7f6ba4f8: quem é da Locação (gestora/contratos/vistoria) e não tem papel de venda não vê "Vendas"
+  // nem "Vendas por região". Só consulta os papéis da Locação quando o módulo está ligado e a pessoa
+  // não tem papel de venda; qualquer falha deixa o menu completo.
+  const [ocultarVendas, setOcultarVendas] = useState(false);
+  const chaveRoles = roles.join(",");
+  useEffect(() => {
+    let alive = true;
+    setOcultarVendas(false);
+    if (!userId || !locacaoVisible || roles.length === 0 || !semPapelDeVenda(roles)) return;
+    void papeisLocacaoDoUsuario().then((papeis) => {
+      if (alive) setOcultarVendas(escondeVendasDoMenu(roles, papeis));
+    });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, contextOrgId, locacaoVisible, chaveRoles]);
+
   const topBar = Boolean(impersonation || platformContext);
   const endImpersonationFn = useServerFn(endOperationalImpersonation);
 
@@ -644,6 +663,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     locacaoVisible,
     meuPlanoVisible,
     inPlatformContext: Boolean(platformContext),
+    ocultarVendas,
   });
   const atalhosSistemas = atalhosSistemasMenu(sistemasOn);
   const unread = useUnreadNotifications();

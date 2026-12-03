@@ -38,6 +38,18 @@ export async function guardLocacaoRoute() {
 }
 
 export const contextoLocacao = () => rpc<unknown>("locacao_contexto");
+
+/** Papéis internos da Locação de quem está logado (t_7f6ba4f8, só para o menu). Falha = null (menu completo). */
+export async function papeisLocacaoDoUsuario(): Promise<string[] | null> {
+  try {
+    const raw = (await contextoLocacao()) as { papeis?: unknown } | null;
+    return Array.isArray(raw?.papeis)
+      ? raw.papeis.filter((p): p is string => typeof p === "string")
+      : null;
+  } catch {
+    return null;
+  }
+}
 export const listarLocacoes = () => rpc<unknown[]>("locacao_lista");
 export const detalheLocacao = (id: string) => rpc<unknown>("locacao_detalhe", { _id: id });
 /** "Consultar imóvel" (t_241e03a9): status + corretor por código/endereço, só da imobiliária atual. */
