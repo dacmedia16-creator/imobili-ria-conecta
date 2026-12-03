@@ -49,20 +49,72 @@ export const CHAVES_DA_UNIDADE_SESSAO = [
   "adm-max:vendas-list-restore",
 ];
 
+const FILA_PLANO = /^meu-plano-\d{4}:fila(-admin)?:(.+)$/;
+
+/**
+ * Campos que a própria tela grava sozinha ao ABRIR o Meu Plano, sem edição da pessoa:
+ * - "ui.*": onde a pessoa parou ("ui.ult"/"ui.pag");
+ * - "ms.*": cópia das metas calculadas para o team leader (recalculada ao abrir o plano).
+ * Se o envio falhou e ficaram na fila, não podem travar a troca (falso positivo de t_ec131334).
+ * Mesma regra de MeuPlanoCartao ("comecou" ignora ui./ms.).
+ */
+const PREFIXOS_AUTOMATICOS = ["ui.", "ms."] as const;
+export const campoAutomaticoDoPlano = (k: string) =>
+  PREFIXOS_AUTOMATICOS.some((p) => k.startsWith(p));
+const soCampoAutomatico = (fila: Record<string, unknown>) =>
+  Object.keys(fila).every(campoAutomaticoDoPlano);
+
+function lerFilaPlano(local: Storage, k: string): Record<string, unknown> | null {
+  const raw = local.getItem(k);
+  if (!raw) return null;
+  try {
+    const x = JSON.parse(raw) as unknown;
+    return x && typeof x === "object" ? (x as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Fila do Meu Plano ainda não enviada ao banco: trocar agora gravaria na unidade nova.
- * Vale para qualquer fila neste navegador (a do próprio plano e a de quem edita o plano de outra
- * pessoa, que usa o id da pessoa editada na chave).
+ * Conta só alteração de verdade (campos automáticos "ui.*"/"ms.*" não contam). Com `uid`, a fila do PRÓPRIO plano
+ * só conta se for desta pessoa (fila de outro login neste navegador não é gravada por esta sessão).
+ * A fila de quem edita o plano de outra pessoa usa o id da pessoa editada na chave: sempre conta.
  */
-export function pendenciaAntesDeTrocar(local: Storage | null): string | null {
+export function pendenciaAntesDeTrocar(local: Storage | null, uid?: string): string | null {
   if (!local) return null;
   for (let i = 0; i < local.length; i++) {
     const k = local.key(i) ?? "";
-    if (/^meu-plano-\d{4}:fila(-admin)?:/.test(k) && local.getItem(k)) {
-      return "Há alterações do Meu Plano ainda não salvas. Aguarde salvar antes de trocar de unidade.";
-    }
+    const m = FILA_PLANO.exec(k);
+    if (!m) continue;
+    const admin = !!m[1];
+    if (!admin && uid && m[2] !== uid) continue;
+    const fila = lerFilaPlano(local, k);
+    if (!fila || Object.keys(fila).length === 0 || soCampoAutomatico(fila)) continue;
+    return "Há alterações do Meu Plano ainda não salvas. Aguarde salvar antes de trocar de unidade.";
   }
   return null;
+}
+
+/** Tira da fila do próprio plano os campos automáticos ui.* e ms.* (eram da unidade anterior). */
+export function limparMarcadoresDoPlano(local: Storage | null, uid: string) {
+  if (!local) return;
+  const chaves: string[] = [];
+  for (let i = 0; i < local.length; i++) {
+    const m = FILA_PLANO.exec(local.key(i) ?? "");
+    if (m && !m[1] && m[2] === uid) chaves.push(m[0]);
+  }
+  for (const k of chaves) {
+    const fila = lerFilaPlano(local, k);
+    if (!fila) continue;
+    for (const c of Object.keys(fila)) if (campoAutomaticoDoPlano(c)) delete fila[c];
+    try {
+      if (Object.keys(fila).length) local.setItem(k, JSON.stringify(fila));
+      else local.removeItem(k);
+    } catch {
+      /* navegador sem armazenamento: nada a limpar */
+    }
+  }
 }
 
 /**
@@ -139,7 +191,7 @@ export async function trocarUnidade(uid: string, orgId: string, deps: TrocaDeps 
   const rpc = deps.rpc ?? rpcPadrao;
   const sessao = deps.sessao !== undefined ? deps.sessao : storage("sessionStorage");
   const local = deps.local !== undefined ? deps.local : storage("localStorage");
-  const pend = pendenciaAntesDeTrocar(local);
+  const pend = pendenciaAntesDeTrocar(local, uid);
   if (pend) throw new Error(pend);
   const { data, error } = await rpc("trocar_unidade", { _org: orgId });
   if (error) throw new Error(error.message || TROCA_FALHOU);
@@ -147,6 +199,7 @@ export async function trocarUnidade(uid: string, orgId: string, deps: TrocaDeps 
     data && typeof data === "object" ? (data as Record<string, unknown>).organization_id : null;
   if (confirmada !== orgId) throw new Error(TROCA_FALHOU);
   limparEstadoDaUnidade(sessao);
+  limparMarcadoresDoPlano(local, uid);
   limparCacheUnidades();
   avisarOutrasAbas(local, orgId);
   (deps.recarregar ?? ((url: string) => window.location.assign(url)))("/dashboard");
