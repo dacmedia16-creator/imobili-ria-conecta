@@ -134,8 +134,9 @@ SELECT pg_temp.ok(pg_temp.prev('envio') = '7500.00|2027-01-10|PIX|7500|2027-02-1
 SELECT pg_temp.ok(pg_temp.erro('edicao') IS NULL, '(b) edição aceita [' || coalesce(pg_temp.erro('edicao'), '-') || ']');
 SELECT pg_temp.ok(pg_temp.prev('edicao') = '7500.00|2027-01-10|PIX|7500|2027-02-10|TED',
   '(b) edição de comissão/parceria não apaga as parcelas da Ocorrência [' || coalesce(pg_temp.prev('edicao'), '-') || ']');
-SELECT pg_temp.ok((pg_temp.occ('edicao')).valor_comissao = 18000 AND (pg_temp.occ('edicao')).percentual_comissao = 6,
-  '(b) comissão continua sincronizada para a Ocorrência (R$ 18.000 / 6%)');
+-- t_25ae4815 (Denis 03/12, "1a"): a Ocorrência é a fonte; a comissão dela (R$ 15.000 / 5%) não é sobrescrita.
+SELECT pg_temp.ok((pg_temp.occ('edicao')).valor_comissao = 15000 AND (pg_temp.occ('edicao')).percentual_comissao = 5,
+  '(b) comissão da Ocorrência preservada (R$ 15.000 / 5%), venda não sobrescreve (t_25ae4815)');
 SELECT pg_temp.ok((SELECT count(*) = 1 AND min(valor) = 1800 FROM public.occurrence_partners
                     WHERE occurrence_id = (pg_temp.occ('edicao')).id AND from_sale),
   '(b) parceria continua sincronizada para a Ocorrência');
@@ -144,7 +145,7 @@ SELECT pg_temp.ok(pg_temp.erro('vazia') IS NULL AND pg_temp.erro('vazia:envio') 
   '(c) edição e envio aceitos [' || coalesce(pg_temp.erro('vazia'), '-') || ' / ' || coalesce(pg_temp.erro('vazia:envio'), '-') || ']');
 SELECT pg_temp.ok(pg_temp.prev('vazia') = '15000.00|2027-03-10|Boleto',
   '(c) Ocorrência sem parcelas herda a previsão do Resumo [' || coalesce(pg_temp.prev('vazia'), '-') || ']');
-SELECT pg_temp.ok((pg_temp.occ('vazia')).valor_anunciado = 310000, '(c) demais campos continuam sincronizados');
+SELECT pg_temp.ok((pg_temp.occ('vazia')).valor_anunciado = 300000, '(c) anunciado já preenchido na Ocorrência é preservado (t_25ae4815)');
 SELECT pg_temp.ok(pg_temp.st('vazia') = 'ocorrencia_analise_financeiro', '(c) venda foi ao Financeiro com a previsão herdada');
 -- (d)
 SELECT pg_temp.ok(coalesce(pg_temp.erro('trava'), '') LIKE '23514%Previsão de recebimento não informada%',
@@ -152,11 +153,11 @@ SELECT pg_temp.ok(coalesce(pg_temp.erro('trava'), '') LIKE '23514%Previsão de r
 SELECT pg_temp.ok(pg_temp.st('trava') = 'ocorrencia_pendente', '(d) venda continua em ocorrencia_pendente');
 -- Extras: os outros status que sincronizam também preservam; parcela parcial conta como "não vazia".
 SELECT pg_temp.ok(pg_temp.erro('devolvida') IS NULL AND pg_temp.prev('devolvida') = '15000.00|2027-01-10|PIX'
-  AND (pg_temp.occ('devolvida')).valor_anunciado = 290000 AND (pg_temp.occ('devolvida')).valor_comissao = 14500,
-  'devolvida ao gestor: edição preserva a parcela e sincroniza anunciado/comissão [' || coalesce(pg_temp.prev('devolvida'), '-') || ']');
+  AND (pg_temp.occ('devolvida')).valor_anunciado = 300000 AND (pg_temp.occ('devolvida')).valor_comissao = 15000,
+  'devolvida ao gestor: edição preserva a parcela, o anunciado e a comissão da Ocorrência [' || coalesce(pg_temp.prev('devolvida'), '-') || ']');
 SELECT pg_temp.ok(pg_temp.erro('assinatura') IS NULL AND pg_temp.prev('assinatura') = '15000.00|2027-01-10|PIX'
-  AND (pg_temp.occ('assinatura')).valor_anunciado = 290000,
-  'aguardando_assinatura: edição preserva a parcela e sincroniza o anunciado [' || coalesce(pg_temp.prev('assinatura'), '-') || ']');
+  AND (pg_temp.occ('assinatura')).valor_anunciado = 300000,
+  'aguardando_assinatura: edição preserva a parcela e o anunciado da Ocorrência [' || coalesce(pg_temp.prev('assinatura'), '-') || ']');
 SELECT pg_temp.ok(pg_temp.erro('so_forma') IS NULL AND pg_temp.prev('so_forma') = 'PIX',
   'Ocorrência com só a forma preenchida não é sobrescrita pelo Resumo [' || coalesce(pg_temp.prev('so_forma'), '-') || ']');
 

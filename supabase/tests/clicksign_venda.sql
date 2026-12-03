@@ -35,7 +35,12 @@ ALTER TABLE public.sales DISABLE TRIGGER trg_bloquear_pagamento_inconsistente,
   DISABLE TRIGGER trg_bloquear_avanco_com_previsao_incompleta, DISABLE TRIGGER trg_bloquear_avanco_sem_endereco,
   DISABLE TRIGGER trg_bloquear_participante_sem_cadastro, DISABLE TRIGGER trg_bloquear_valor_negociado_inconsistente,
   DISABLE TRIGGER trg_validar_distribuicao_aprovar_gestor, DISABLE TRIGGER trg_sales_sync_antes_financeiro,
-  DISABLE TRIGGER trg_sales_sync_antes_financeiro_status, DISABLE TRIGGER enforce_matricula_descricao;
+  DISABLE TRIGGER enforce_matricula_descricao;
+-- t_25ae4815: o gatilho de status mudou de nome na 20270205120000 (trg_a_...); desliga o que existir.
+DO $sync$ BEGIN EXECUTE format('ALTER TABLE public.sales DISABLE TRIGGER %I', coalesce(
+  (SELECT tgname FROM pg_trigger WHERE tgrelid = 'public.sales'::regclass
+    AND tgname IN ('trg_a_sales_sync_antes_financeiro_status', 'trg_sales_sync_antes_financeiro_status') LIMIT 1),
+  'trg_a_sales_sync_antes_financeiro_status')); END $sync$;
 
 -- Tudo roda numa transação só (now() constante): os horários de documento e envelope passam a usar o
 -- relógio real, como aconteceria em requisições separadas.

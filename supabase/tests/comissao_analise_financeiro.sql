@@ -176,12 +176,14 @@ SELECT pg_temp.ok((pg_temp.occ('so_previsao')).prev_recebimento_valor = 5400
   AND (pg_temp.occ('so_previsao')).valor_comissao = 5400,
   'análise sem mudança de comissão: ocorrência intacta (correções do Financeiro preservadas)');
 
--- 5) Etapa anterior (ocorrência pendente) continua com a sincronização completa de antes.
+-- 5) Etapa anterior (ocorrência pendente): desde t_25ae4815 (Denis 03/12, "1a") a Ocorrência é a fonte; a
+--    venda só preenche campo vazio. Comissão e previsão já preenchidas na Ocorrência ficam; a divisão continua
+--    vindo da venda (captador R$ 3.240 = 60% de R$ 5.400 da Ocorrência).
 UPDATE public.sales SET percentual_comissao = 6, valor_total_comissao = 10800, previsao_recebimento_valor = 10800
   WHERE id = pg_temp.s('pendente');
-SELECT pg_temp.ok((pg_temp.occ('pendente')).valor_comissao = 10800 AND (pg_temp.occ('pendente')).prev_recebimento_valor = 10800
-  AND (pg_temp.capt('pendente')).percentual = 30,
-  'ocorrencia_pendente: sincronização completa igual a antes');
+SELECT pg_temp.ok((pg_temp.occ('pendente')).valor_comissao = 5400 AND (pg_temp.occ('pendente')).percentual_comissao = 3
+  AND (pg_temp.occ('pendente')).prev_recebimento_valor = 5400 AND (pg_temp.capt('pendente')).percentual = 60,
+  'ocorrencia_pendente: comissão e previsão da Ocorrência preservadas (só campo vazio herda da venda)');
 
 -- 6) Lançamento fica de fora (regra própria).
 SELECT pg_temp.err(format(
