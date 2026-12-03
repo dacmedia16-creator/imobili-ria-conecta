@@ -315,7 +315,9 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
   const sujo = Object.keys(mudou).length > 0;
   const origem: Record<string, OrigemCampo> = { ...base.origem };
   for (const k of Object.keys(mudou)) origem[k] = mudou[k] ? { o: "manual" } : { o: "vazio" };
-  const faltasDados = faltasContrato(d.tipo, d.garantia, form);
+  const faltasDados = faltasContrato(d.tipo, d.garantia, form, {
+    fiadorPj: d.ficha.fiadorPessoa === "pj",
+  });
   const invalidos = CAMPOS_CONTRATO.filter((c) => !valorOk(c.k, (form[c.k] ?? "").trim()));
 
   // Checklist por parte vem do banco (PF/PJ conforme a ficha). Sem "partes" (banco antigo): lista por garantia.

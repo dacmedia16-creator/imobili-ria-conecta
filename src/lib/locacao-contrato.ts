@@ -156,15 +156,27 @@ export function casado(estadoCivil: string | null | undefined): boolean {
 const digitos = (v: string | undefined) => (v ?? "").replace(/\D/g, "");
 const vazio = (v: string | undefined) => (v ?? "").trim() === "";
 
+/**
+ * Item da lista de documentos que só vale para quem é casado ou vive em união estável ("(se casado)" no nome).
+ * Espelho de public.locacao_doc_conjugal (t_2e01a599).
+ */
+export function docConjugal(item: string): boolean {
+  return /\(\s*se\s+casad/i.test(item);
+}
+
 /** O que falta para enviar à Conferência. Espelho de public.locacao_contrato_faltando (mesma ordem e texto). */
 export function faltasContrato(
   tipo: string,
   garantia: string,
   v: Record<string, string | undefined>,
+  opts: { fiadorPj?: boolean } = {},
 ): string[] {
   // t_8f09d406: nas demais garantias (e no comercial) só prazo, vencimento e moradores travam.
   if (!exigeDadosContrato(tipo, garantia)) {
     const f: string[] = [];
+    // t_2e01a599: com fiador PF o estado civil dele é obrigatório em qualquer tipo (decide se pede a certidão).
+    if (garantia === "fiador" && !opts.fiadorPj && vazio(v.fia_estado_civil))
+      f.push("estado civil do fiador");
     if (vazio(v.prazo_meses)) f.push("prazo (meses)");
     if (vazio(v.dia_vencimento)) f.push("dia de vencimento");
     if (vazio(v.moradores)) f.push("moradores");

@@ -6,7 +6,13 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { camposDaParte, TOKEN_LINK_RE, type ParteLink } from "@/lib/locacao-links";
+import {
+  camposDaParte,
+  itensDoLink,
+  TOKEN_LINK_RE,
+  type ItemLink,
+  type ParteLink,
+} from "@/lib/locacao-links";
 import { ESTADOS_CIVIS, valorOk } from "@/lib/locacao-contrato";
 import { extensaoDoc, TAMANHO_MAX_DOC } from "@/lib/locacao";
 import { supabase } from "@/integrations/supabase/client";
@@ -25,9 +31,15 @@ type Dados = {
   pessoa: string;
   status: string;
   dados: Record<string, string>;
-  itens: { item: string; enviado: boolean }[];
+  itens: ItemLink[];
   expira_em: string;
 };
+const PREFIXO: Record<ParteLink, string> = {
+  proprietario: "prop",
+  locatario: "loc",
+  fiador: "fia",
+};
+const MSG_ESTADO_CIVIL = "Falta o estado civil do fiador. Escolha uma opção antes de enviar.";
 const nomes: Record<ParteLink, string> = {
   proprietario: "Proprietário",
   locatario: "Locatário",
@@ -131,12 +143,23 @@ function Page() {
       toast.success("Documento recebido");
     });
   };
+  // t_2e01a599: fiador PF não envia sem estado civil (o banco confere de novo em locacao_link_enviar).
+  const faltaEstadoCivil =
+    !!dados &&
+    dados.parte === "fiador" &&
+    dados.pessoa !== "pj" &&
+    !(form.fia_estado_civil ?? "").trim();
   const enviar = () => {
+    if (faltaEstadoCivil) {
+      toast.error(MSG_ESTADO_CIVIL);
+      return;
+    }
     if (!window.confirm("Depois de enviar, você não poderá mais editar. Enviar ao corretor?"))
       return;
     void agir(async () => {
       await salvar(false);
       const r = await enviarLinkLocacao({ data: { token } });
+      if (!r.ok && r.erro === "estado_civil") throw new Error(MSG_ESTADO_CIVIL);
       if (!r.ok) throw new Error("Link indisponível.");
       await atualizar();
       toast.success("Enviado ao corretor");
@@ -218,27 +241,30 @@ function Page() {
                   </section>
                   <section className="space-y-3">
                     <h2 className="text-lg font-bold">Seus documentos</h2>
-                    {dados.itens.map((x) => (
-                      <div key={x.item} className="rounded-lg border border-blue-100 p-3 text-sm">
-                        <p className="font-semibold text-slate-800">
-                          {x.enviado ? "✓ " : ""}
-                          {x.item}
-                        </p>
-                        <label className="mt-1 inline-block cursor-pointer font-semibold text-[#003DA5]">
-                          {x.enviado ? "+ Anexar outro" : "+ Anexar PDF ou imagem"}
-                          <input
-                            className="sr-only"
-                            type="file"
-                            accept=".pdf,.jpg,.jpeg,.png,.webp"
-                            disabled={busy}
-                            onChange={(e) => {
-                              upload(x.item, e.target.files?.[0]);
-                              e.target.value = "";
-                            }}
-                          />
-                        </label>
-                      </div>
-                    ))}
+                    {/* t_2e01a599: certidão de casamento só com casado(a)/união estável escolhido acima. */}
+                    {itensDoLink(dados.itens, form[`${PREFIXO[dados.parte]}_estado_civil`]).map(
+                      (x) => (
+                        <div key={x.item} className="rounded-lg border border-blue-100 p-3 text-sm">
+                          <p className="font-semibold text-slate-800">
+                            {x.enviado ? "✓ " : ""}
+                            {x.item}
+                          </p>
+                          <label className="mt-1 inline-block cursor-pointer font-semibold text-[#003DA5]">
+                            {x.enviado ? "+ Anexar outro" : "+ Anexar PDF ou imagem"}
+                            <input
+                              className="sr-only"
+                              type="file"
+                              accept=".pdf,.jpg,.jpeg,.png,.webp"
+                              disabled={busy}
+                              onChange={(e) => {
+                                upload(x.item, e.target.files?.[0]);
+                                e.target.value = "";
+                              }}
+                            />
+                          </label>
+                        </div>
+                      ),
+                    )}
                   </section>
                   <div className="grid grid-cols-2 gap-2">
                     <Button variant="outline" disabled={busy} onClick={() => void agir(salvar)}>
@@ -248,6 +274,15 @@ function Page() {
                       Enviar ao corretor
                     </Button>
                   </div>
+                  {faltaEstadoCivil && (
+                    <p
+                      role="status"
+                      className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900"
+                      data-testid="link-falta-estado-civil"
+                    >
+                      🔒 Falta preencher: estado civil do fiador.
+                    </p>
+                  )}
                   <p className="text-xs text-slate-500">
                     Após enviar, somente o corretor poderá corrigir ou emitir outro link.
                   </p>
