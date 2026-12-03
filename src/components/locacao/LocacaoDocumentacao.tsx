@@ -140,7 +140,7 @@ function SeloOrigem({ o }: { o: OrigemCampo }) {
   );
 }
 
-/** Formulário dos dados do contrato. Também usado só para leitura pela gestora na Conferência. */
+/** Formulário dos dados do contrato. Também usado só para leitura pelo setor de contratos na Conferência. */
 export function DadosContrato({
   d,
   editavel,
@@ -524,8 +524,12 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
               {prazoPadraoMeses(d.tipo)} meses) e pode ser alterado.
             </>,
           )}
-        {/* Ficha completa só para o corretor da locação, gerência e gestora (o banco confere de novo). */}
-        {(d.corretorId === ctx.usuarioId || ctx.gerencia || ctx.papeis.includes("gestora")) && (
+        {/* Ficha completa só para o corretor da locação, gerência, gestora e setor de contratos (o banco confere de
+            novo em locacao_morador_pode; contratos entrou em t_fbd19cab porque confere a documentação). */}
+        {(d.corretorId === ctx.usuarioId ||
+          ctx.gerencia ||
+          ctx.papeis.includes("gestora") ||
+          ctx.papeis.includes("contratos")) && (
           <div className="mb-3">
             <LocacaoMoradores
               id={d.id}
@@ -567,8 +571,8 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
             aviso(
               "red",
               <>
-                🔒 <b>Trava:</b> faltam {d.faltando.length} documento(s). Não é possível enviar à
-                gestora com pendência.
+                🔒 <b>Trava:</b> faltam {d.faltando.length} documento(s). Não é possível enviar ao
+                setor de contratos com pendência.
               </>,
             )}
           {faltasDados.length > 0 &&
@@ -579,13 +583,19 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
               </>,
             )}
           {aguardandoPartes &&
-            aviso("amber", "Aguarde o envio de todas as partes antes de confirmar à gestora.")}
+            aviso(
+              "amber",
+              "Aguarde o envio de todas as partes antes de confirmar ao setor de contratos.",
+            )}
           {!d.faltando.length &&
             !faltasDados.length &&
             !aguardandoPartes &&
             aviso(
               "green",
-              <>Tudo anexado e preenchido. Confira os dados e confirme o envio à gestora.</>,
+              <>
+                Tudo anexado e preenchido. Confira os dados e confirme o envio ao setor de
+                contratos.
+              </>,
             )}
         </div>
       )}
@@ -607,7 +617,7 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
               }, "Documentação enviada para conferência")
             }
           >
-            <Send className="mr-1 h-4 w-4" /> Enviar documentação à gestora
+            <Send className="mr-1 h-4 w-4" /> Enviar documentação ao setor de contratos
             {aguardandoPartes ? " · aguardando partes" : ""}
           </Button>
         </div>
@@ -616,7 +626,7 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
   );
 }
 
-/** Resumo para a gestora na Conferência: os mesmos campos, só leitura, com a origem de cada um. */
+/** Resumo para o setor de contratos na Conferência: os mesmos campos, só leitura, com a origem de cada um. */
 export function ContratoConferencia({ d }: { d: Detalhe }) {
   const { valores, origem } = lerContrato(d.contrato.valores, d.contrato.origem);
   return (

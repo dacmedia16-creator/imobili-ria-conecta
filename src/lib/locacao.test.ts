@@ -48,7 +48,7 @@ describe("esteira da locação (maquete aprovada 09/11)", () => {
       "corretor",
       "gestora",
       "corretor",
-      "gestora",
+      "contratos", // Conferência: da gestora para o setor de contratos em 03/12 (t_fbd19cab)
       "contratos",
       "contratos",
       "vistoria",

@@ -22,7 +22,8 @@ export const ETAPAS: { key: EtapaLocacao; label: string; papel: PapelLocacao }[]
   { key: "pre_analise", label: "Pré-análise", papel: "corretor" },
   { key: "aprovacao", label: "Aprovação gestora", papel: "gestora" },
   { key: "documentacao", label: "Documentação", papel: "corretor" },
-  { key: "conferencia", label: "Conferência gestora", papel: "gestora" },
+  // t_fbd19cab (Denis, 03/12): a Conferência passa da gestora para o setor de contratos (Larissa).
+  { key: "conferencia", label: "Conferência contratos", papel: "contratos" },
   { key: "minuta", label: "Minuta (contratos)", papel: "contratos" },
   { key: "assinatura", label: "Assinatura", papel: "contratos" },
   { key: "pos_assinatura", label: "Pós-assinatura", papel: "vistoria" },
@@ -81,6 +82,35 @@ export const SERVICOS: { key: "cpfl" | "saae" | "gas"; label: string }[] = [
 
 export function etapaIndex(e: EtapaLocacao): number {
   return ETAPAS.findIndex((x) => x.key === e);
+}
+
+/** Etapas em que alguém aprova ou devolve (locacao_gestora_decidir). */
+export type EtapaDecisao = "aprovacao" | "conferencia";
+
+/**
+ * Papel que decide cada etapa de decisão: aprovação = gestora; conferência = setor de contratos (t_fbd19cab).
+ * Espelho de public.locacao_papel_decisao (migration 20270207120000; o teste confere).
+ */
+export function papelQueDecide(e: EtapaDecisao): "gestora" | "contratos" {
+  return e === "aprovacao" ? "gestora" : "contratos";
+}
+
+/** Quem tem estes papéis pode aprovar/devolver nesta etapa? (Admin já chega com todos os papéis no contexto.) */
+export function podeDecidirEtapa(e: EtapaLocacao, papeis: readonly string[]): boolean {
+  if (e !== "aprovacao" && e !== "conferencia") return false;
+  return papeis.includes(papelQueDecide(e));
+}
+
+/** Motivo para reprovar/devolver: obrigatório, mínimo 5 caracteres (mesma regra do banco). */
+export function motivoDecisaoValido(motivo: string): boolean {
+  return motivo.trim().length >= 5;
+}
+
+/** Rótulo do aviso de locação devolvida, conforme a etapa para onde voltou. */
+export function textoDevolvida(etapa: EtapaLocacao): string {
+  return etapa === "documentacao"
+    ? "Devolvida pelo setor de contratos:"
+    : "Devolvida pela gestora:";
 }
 
 export function etapaLabel(e: EtapaLocacao): string {
