@@ -74,6 +74,7 @@ SELECT mu_t.id(s), mu_t.id(u) FROM (VALUES ('SP', 'P'), ('SA1', 'ADM1'), ('SAF',
 INSERT INTO mu_t.snap SELECT 'unica', g.nome || '|' || g.admins_liberam || '|' ||
   (SELECT string_agg(o.id::text, ',' ORDER BY o.id) FROM public.organizations o WHERE o.group_id = g.id)
   FROM public.organization_groups g WHERE g.id = mu_t.id('GU');
+INSERT INTO mu_t.snap SELECT 'n_grupos', count(*)::text FROM public.organization_groups;
 INSERT INTO mu_t.snap SELECT 'pessoas_reais', md5(string_agg(row_to_json(m)::text, ',' ORDER BY organization_id, user_id))
   FROM public.organization_members m WHERE m.user_id NOT IN (SELECT v FROM mu_t.ids);
 
@@ -95,7 +96,7 @@ SELECT mu_t.anon();
 SELECT mu_t.erro('G1j: anônimo NÃO chama nada de grupo', $q$SELECT public.platform_groups_painel()$q$, '42501');
 SELECT mu_t.sair();
 SELECT mu_t.ck('G1k: nada mudou nos grupos com as tentativas barradas',
- $q$(SELECT count(*) FROM public.organization_groups) = 1 AND (SELECT v FROM mu_t.snap WHERE k = 'unica') =
+ $q$(SELECT count(*)::text FROM public.organization_groups) = (SELECT v FROM mu_t.snap WHERE k = 'n_grupos') AND (SELECT v FROM mu_t.snap WHERE k = 'unica') =
    (SELECT g.nome || '|' || g.admins_liberam || '|' || (SELECT string_agg(o.id::text, ',' ORDER BY o.id) FROM public.organizations o WHERE o.group_id = g.id)
       FROM public.organization_groups g WHERE g.id = mu_t.id('GU'))$q$);
 
@@ -132,8 +133,11 @@ SELECT mu_t.sair();
 SELECT mu_t.login('ADMF', 'SAF');
 SELECT mu_t.erro('G3d: admin da FORA NÃO libera (admins_liberam = false)', $q$SELECT public.grant_second_unit(mu_t.id('X'), mu_t.id('OUTRA'), ARRAY['corretor']::public.app_role[])$q$, '42501');
 SELECT mu_t.sair();
-SELECT mu_t.erro('G3e: mesmo direto no banco (sem a RPC), 2º vínculo entre grupos diferentes é barrado',
- $q$INSERT INTO public.organization_members (organization_id, user_id, ativo, origem) VALUES (mu_t.id('III'), mu_t.id('X'), true, 'segunda_unidade')$q$, '*');
+-- G3e: mesmo simulando a liberação auditada (mu.liberacao=1, papel dono), a regra de GRUPO barra no gatilho.
+SELECT set_config('mu.liberacao', '1', true);
+SELECT mu_t.ck('G3e: direto no banco com a liberação simulada, 2º vínculo entre grupos diferentes é barrado pela regra de grupo',
+ $q$mu_t.faz($x$INSERT INTO public.organization_members (organization_id, user_id, ativo, origem) VALUES (mu_t.id('III'), mu_t.id('X'), true, 'segunda_unidade')$x$) LIKE 'erro:42501:So unidades do mesmo grupo%'$q$);
+SELECT set_config('mu.liberacao', '', true);
 SELECT mu_t.ck('G3f: X ficou só com FORA + OUTRA ativas', $q$(SELECT array_agg(organization_id ORDER BY organization_id) FROM public.organization_members WHERE user_id = mu_t.id('X') AND ativo) = ARRAY[mu_t.id('FORA'), mu_t.id('OUTRA')]$q$);
 SELECT mu_t.login('X', 'SX');
 SELECT mu_t.ck('G3g: X vê as 2 unidades no seletor', $q$(SELECT count(*) FROM public.minhas_unidades()) = 2$q$);
@@ -186,6 +190,8 @@ SELECT mu_t.sair();
 SELECT mu_t.ck('T-R5: auditoria RENOMEAR única, com ator, nome anterior e novo',
  $q$(SELECT count(*) FROM public.organization_group_audit WHERE acao = 'RENOMEAR' AND group_id = (SELECT v FROM mu_t.g WHERE k = 'NOVO')
       AND ator_user_id = mu_t.id('P') AND nome_anterior = 'Grupo Teste Novo' AND nome_novo = 'Grupo Renomeado') = 1$q$);
+SELECT mu_t.ck('T-R5b: histórico guarda o nome do grupo da época (SAIR da OUTRA mostra o nome antigo)',
+ $q$(SELECT nome_novo FROM public.organization_group_audit WHERE acao = 'SAIR' AND organization_id = mu_t.id('OUTRA')) = 'Grupo Teste Novo'$q$);
 SELECT mu_t.erro('T-R6: auditoria de grupos não pode ser apagada', $q$DELETE FROM public.organization_group_audit WHERE group_id = (SELECT v FROM mu_t.g WHERE k = 'NOVO')$q$, '42501');
 SELECT mu_t.erro('T-R7: auditoria de grupos não pode ser alterada', $q$UPDATE public.organization_group_audit SET nome_novo = 'x' WHERE group_id = (SELECT v FROM mu_t.g WHERE k = 'NOVO')$q$, '42501');
 

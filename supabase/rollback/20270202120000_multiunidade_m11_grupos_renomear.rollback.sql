@@ -1,8 +1,8 @@
 -- ADM MAX — Multiunidade M11 (DESFAZER) — t_f96ddf5a.
--- Volta platform_group_create / platform_group_set_org às definições da M1 (texto idêntico ao da M1), remove
--- platform_group_rename e as colunas de nome da auditoria. A auditoria não pode ser apagada (gatilho da M1):
--- se já houver linhas RENOMEAR, a checagem antiga volta como NOT VALID (vale para linhas novas) e o histórico
--- de renomeações perde só o texto do nome (a linha com ação/ator/data fica).
+-- Volta platform_group_create / platform_group_set_org às definições da M1 (texto idêntico ao da M1) e remove
+-- platform_group_rename / platform_groups_painel. A auditoria não pode ser apagada (gatilho da M1): se já houver
+-- linhas RENOMEAR, a checagem antiga volta como NOT VALID (vale só para linhas novas); as colunas de nome só são
+-- removidas se estiverem vazias, para nunca perder histórico.
 
 BEGIN;
 DROP FUNCTION IF EXISTS public.platform_groups_painel();
@@ -63,6 +63,15 @@ BEGIN
       CHECK (acao IN ('CRIAR_GRUPO', 'ENTRAR', 'SAIR'));
   END IF;
 END $r$;
-ALTER TABLE public.organization_group_audit DROP COLUMN IF EXISTS nome_novo;
-ALTER TABLE public.organization_group_audit DROP COLUMN IF EXISTS nome_anterior;
+-- Auditoria nunca perde informação: as colunas de nome só saem se estiverem vazias (caso do ensaio/sem uso).
+-- Se já houver nomes gravados, ficam (a M1 não as usa; o fingerprint difere só por essas 2 colunas).
+DO $c$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.organization_group_audit WHERE nome_novo IS NOT NULL OR nome_anterior IS NOT NULL) THEN
+    ALTER TABLE public.organization_group_audit DROP COLUMN IF EXISTS nome_novo;
+    ALTER TABLE public.organization_group_audit DROP COLUMN IF EXISTS nome_anterior;
+  ELSE
+    RAISE NOTICE 'Auditoria tem nomes gravados: colunas nome_novo/nome_anterior mantidas para nao perder historico';
+  END IF;
+END $c$;
 COMMIT;

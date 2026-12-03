@@ -80,19 +80,23 @@ BEGIN
     RAISE EXCEPTION 'Imobiliaria ja esta em outro grupo: retire-a de la antes' USING ERRCODE = '23505';
   END IF;
   UPDATE public.organizations SET group_id = _group WHERE id = _org;
+  -- nome_novo guarda o nome do grupo na hora do evento (o histórico não muda se o grupo for renomeado depois).
   IF _ant IS NOT NULL THEN
-    INSERT INTO public.organization_group_audit (group_id, organization_id, acao, ator_user_id) VALUES (_ant, _org, 'SAIR', _ator);
+    INSERT INTO public.organization_group_audit (group_id, organization_id, acao, ator_user_id, nome_novo)
+    SELECT _ant, _org, 'SAIR', _ator, g.nome FROM public.organization_groups g WHERE g.id = _ant;
   END IF;
   IF _group IS NOT NULL THEN
-    INSERT INTO public.organization_group_audit (group_id, organization_id, acao, ator_user_id) VALUES (_group, _org, 'ENTRAR', _ator);
+    INSERT INTO public.organization_group_audit (group_id, organization_id, acao, ator_user_id, nome_novo)
+    SELECT _group, _org, 'ENTRAR', _ator, g.nome FROM public.organization_groups g WHERE g.id = _group;
   END IF;
 END $function$;
 REVOKE ALL ON FUNCTION public.platform_group_set_org(uuid,uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.platform_group_set_org(uuid,uuid) TO authenticated;
 
 -- Leitura da tela "Grupos de imobiliárias" (só o dono da plataforma; as tabelas seguem fechadas para authenticated).
--- `dependentes` = pessoas com vínculo ATIVO nesta imobiliária e em outra do mesmo grupo: é exatamente o que o
--- gatilho mu_org_group_guard barra ao retirar. Nada é removido automaticamente; o dono decide revogando antes.
+-- `dependentes` = pessoas com vínculo ATIVO nesta imobiliária e em QUALQUER outra: é exatamente a condição com
+-- que o gatilho mu_org_group_guard (M1) barra a retirada (group_id novo nulo). Nada é removido automaticamente;
+-- o dono decide revogando antes.
 CREATE OR REPLACE FUNCTION public.platform_groups_painel()
  RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO ''
 AS $function$
@@ -104,9 +108,7 @@ BEGIN
   WITH dep AS (
     SELECT a.organization_id AS org, count(DISTINCT a.user_id) AS n
       FROM public.organization_members a
-      JOIN public.organizations oa ON oa.id = a.organization_id AND oa.group_id IS NOT NULL
       JOIN public.organization_members b ON b.user_id = a.user_id AND b.organization_id <> a.organization_id AND b.ativo
-      JOIN public.organizations ob ON ob.id = b.organization_id AND ob.group_id = oa.group_id
      WHERE a.ativo
      GROUP BY a.organization_id),
   orgs AS (
@@ -121,7 +123,9 @@ BEGIN
     'sem_grupo', coalesce((SELECT jsonb_agg(jsonb_build_object('id', o.id, 'nome', o.nome, 'status', o.status) ORDER BY o.nome)
         FROM orgs o WHERE o.group_id IS NULL), '[]'::jsonb),
     'auditoria', coalesce((SELECT jsonb_agg(x ORDER BY x->>'em' DESC) FROM (
-        SELECT jsonb_build_object('acao', a.acao, 'grupo', g.nome, 'imobiliaria', o.nome,
+        SELECT jsonb_build_object('acao', a.acao,
+                 'grupo', CASE WHEN a.acao IN ('ENTRAR', 'SAIR') THEN coalesce(a.nome_novo, g.nome) ELSE g.nome END,
+                 'imobiliaria', o.nome,
                  'quem', CASE WHEN a.ator_user_id IS NULL THEN 'Sistema (migração)'
                               ELSE coalesce(p.nome, 'Desconhecido') END,
                  'em', a.em, 'nome_anterior', a.nome_anterior, 'nome_novo', a.nome_novo) AS x
