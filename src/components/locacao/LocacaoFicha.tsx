@@ -399,6 +399,21 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
               </p>
             )}
           </div>
+          {/* t_161120ca: o ID do imóvel vira o nome da locação (igual à venda); fica à vista, não no "complementar". */}
+          <div className="space-y-1 sm:col-span-3" data-testid="locacao-pre-imovel-id">
+            <Label htmlFor="fi-imovel">ID do imóvel</Label>
+            <Input
+              id="fi-imovel"
+              disabled={!editavel}
+              maxLength={40}
+              placeholder="Ex.: código do anúncio"
+              value={fi.imovelId}
+              onChange={(e) => setFicha("imovelId", e.target.value)}
+            />
+            <p className="text-xs text-muted-foreground">
+              É o nome da locação nas listas. Sem ID, aparece o código interno ({d.codigoInterno}).
+            </p>
+          </div>
           <div className="space-y-1">
             <Label htmlFor="fi-cep">CEP</Label>
             <Input
@@ -571,16 +586,6 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
               <CardTitle className="text-sm">Imóvel e valores</CardTitle>
             </CardHeader>
             <CardContent className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <Label htmlFor="fi-imovel">ID do imóvel</Label>
-                <Input
-                  id="fi-imovel"
-                  disabled={!editavel}
-                  maxLength={40}
-                  value={fi.imovelId}
-                  onChange={(e) => setFicha("imovelId", e.target.value)}
-                />
-              </div>
               {campo("metragem", "Metragem (m²)", { inputMode: "decimal" })}
               <div className="space-y-1">
                 <Label htmlFor="fi-mobilia">Mobília</Label>
