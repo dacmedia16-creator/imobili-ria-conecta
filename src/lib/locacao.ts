@@ -260,6 +260,23 @@ export const RENDA_TIPO_LABEL_PJ: Record<"extratos" | "balanco_dre", string> = {
   extratos: "3 últimos extratos bancários da empresa",
   balanco_dre: "Balanço/DRE",
 };
+/** Textos da tela na caução com comprovante exigido (subtítulo, aviso da garantia e aviso da etapa), PF ou PJ. */
+export function textosCaucaoRenda(pessoa: "pf" | "pj"): {
+  subtitulo: string;
+  aviso: string;
+  etapa: string;
+} {
+  const pj = pessoa === "pj";
+  const quem = pj ? "da empresa locatária" : "do locatário";
+  const opcoes = pj
+    ? "3 últimos extratos bancários da empresa ou Balanço/DRE"
+    : "3 últimos holerites ou 3 últimos extratos bancários";
+  return {
+    subtitulo: `dados + comprovante de renda ${quem}.`,
+    aviso: `Caução: além dos dados, anexe o comprovante de renda ${pj ? "da empresa" : "do locatário"} (${opcoes}). Os demais documentos ficam para a Documentação.`,
+    etapa: `Na caução, além dos dados, pede-se só o comprovante de renda ${pj ? "da empresa" : "do locatário"} (${opcoes}); os demais documentos ficam para a Documentação.`,
+  };
+}
 /** Tipos aceitos para a pessoa do locatário (mesma regra de locacao_pre_renda_tipo_ok). */
 export const rendaTiposDe = (pessoa: "pf" | "pj"): RendaTipo[] =>
   pessoa === "pj" ? ["extratos", "balanco_dre"] : ["holerites", "extratos"];

@@ -32,6 +32,7 @@ import {
   SERVICOS,
   brl,
   itemRendaLocatario,
+  textosCaucaoRenda,
   calcularComissao,
   dataBr,
   dataPagamento,
@@ -186,8 +187,14 @@ export function LocacaoDetalhe({ id }: { id: string }) {
         aConfirmar={<AConfirmar />}
         aviso={
           <Aviso tom="blue">
-            Ficha de abertura preenchida pelo <b>corretor</b>. Nesta etapa{" "}
-            <b>não se pede documento</b>: só os dados para a gestora aprovar ou não.
+            Ficha de abertura preenchida pelo <b>corretor</b>.{" "}
+            {d.garantia === "caucao" && !d.preRendaDispensada ? (
+              textosCaucaoRenda(d.ficha.locatarioPessoa).etapa
+            ) : (
+              <>
+                Nesta etapa <b>não se pede documento</b>: só os dados para a gestora aprovar ou não.
+              </>
+            )}
           </Aviso>
         }
       />

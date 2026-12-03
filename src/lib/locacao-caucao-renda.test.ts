@@ -9,6 +9,7 @@ import {
   RENDA_TIPO_LABEL,
   RENDA_TIPO_LABEL_PJ,
   rendaTiposDe,
+  textosCaucaoRenda,
   faltaComprovanteRenda,
   faltasPreAprovacao,
   itemRendaLocatario,
@@ -147,6 +148,24 @@ describe("caução: comprovante de renda do locatário na pré-análise", () => 
     expect(MIG).toContain(`'${MSG_COMPROVANTE_RENDA_PJ}'`);
     expect(MIG).toMatch(/CHECK \(pre_renda_tipo IN \('holerites', 'extratos', 'balanco_dre'\)\)/);
     expect(MIG).toContain("'Comprovante de renda da empresa locatária'");
+  });
+
+  it("textos da tela na caução: PF fala de holerites/extratos, PJ de extratos da empresa ou Balanço/DRE", () => {
+    const pf = textosCaucaoRenda("pf");
+    const pj = textosCaucaoRenda("pj");
+    expect(pf.subtitulo).toBe("dados + comprovante de renda do locatário.");
+    expect(pj.subtitulo).toBe("dados + comprovante de renda da empresa locatária.");
+    expect(pf.aviso).toContain("3 últimos holerites ou 3 últimos extratos bancários");
+    expect(pj.aviso).toContain("3 últimos extratos bancários da empresa ou Balanço/DRE");
+    expect(pj.aviso).not.toMatch(/holerite/i);
+    for (const t of [pf, pj]) expect(t.etapa).not.toMatch(/não se pede documento/i);
+    expect(pf.etapa).toContain("comprovante de renda do locatário");
+    expect(pj.etapa).toContain("comprovante de renda da empresa");
+    const ficha = readFileSync("src/components/locacao/LocacaoFicha.tsx", "utf8");
+    const det = readFileSync("src/components/locacao/LocacaoDetalhe.tsx", "utf8");
+    expect(ficha).not.toContain("3 últimos holerites ou 3 últimos extratos");
+    expect(ficha).toContain("textosCaucaoRenda");
+    expect(det).toContain("textosCaucaoRenda");
   });
 
   it("falta: escolher o tipo E anexar pelo menos 1 arquivo; só quando exigido", () => {

@@ -20,6 +20,7 @@ import {
   faltasPreAprovacao,
   rendaTipoLabel,
   rendaTiposDe,
+  textosCaucaoRenda,
   fichaParaBanco,
   itemRendaLocatario,
   pctPorTaxa,
@@ -338,7 +339,7 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
         {fiador
           ? "campos se ajustam à garantia."
           : exigeRenda
-            ? "dados + comprovante de renda do locatário."
+            ? textosCaucaoRenda(fi.locatarioPessoa).subtitulo
             : "somente dados, sem anexos obrigatórios."}
       </p>
 
@@ -701,7 +702,7 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
         {fiador
           ? "Fiador: informe o número da matrícula. O arquivo da matrícula é opcional nesta etapa."
           : exigeRenda
-            ? "Caução: além dos dados, anexe o comprovante de renda do locatário (3 últimos holerites ou 3 últimos extratos bancários). Os demais documentos ficam para a Documentação."
+            ? textosCaucaoRenda(fi.locatarioPessoa).aviso
             : `${GARANTIA_LABEL[garantia]}: somente esses dados são obrigatórios agora. Nenhum documento é exigido para enviar a pré-aprovação.`}
       </div>
 
