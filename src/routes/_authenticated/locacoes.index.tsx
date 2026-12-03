@@ -33,6 +33,7 @@ import {
   filtrarEsteira,
   resumoEsteiraLocacao,
 } from "@/lib/locacao-esteira";
+import { abaInicialLocacao, veAbaModelosLocacao, veAbaRegrasLocacao } from "@/lib/locacao-abas";
 import { errorMessage } from "@/lib/errors";
 import {
   ETAPAS,
@@ -118,15 +119,6 @@ function LocacoesPage() {
     void ajudaMaxLocacaoEnabled().then(setAjudaMax);
   }, []);
 
-  const abaPadrao: Aba = useMemo(() => {
-    if (!ctx) return "minhas";
-    if (ctx.papeis.includes("gestora")) return "gestora";
-    if (ctx.papeis.includes("contratos")) return "contratos";
-    if (ctx.papeis.includes("vistoria")) return "pos";
-    if (ctx.papeis.includes("financeiro") && !ctx.gerencia) return "financeiro";
-    return "minhas";
-  }, [ctx]);
-
   if (erro) {
     return (
       <div className="space-y-3">
@@ -167,7 +159,8 @@ function LocacoesPage() {
   const veFinanceiro = ctx.papeis.includes("financeiro");
   const soFinanceiro =
     veFinanceiro && ctx.papeis.length === 1 && !ctx.gerencia && minhas.length === 0;
-  const atual = soFinanceiro ? "financeiro" : (aba ?? abaPadrao);
+  // t_5cf46658: a tela abre na Esteira (só Financeiro abre em Financeiro, pois não vê a Esteira).
+  const atual = soFinanceiro ? "financeiro" : (aba ?? abaInicialLocacao(soFinanceiro));
 
   return (
     <div className="space-y-4">
@@ -264,8 +257,8 @@ function LocacoesPage() {
             </TabsTrigger>
           )}
           {!soFinanceiro && <TabsTrigger value="visao">Visão geral</TabsTrigger>}
-          {ctx.gerencia && <TabsTrigger value="regras">Regras e papéis</TabsTrigger>}
-          {(ctx.gerencia || vePapel("contratos")) && (
+          {veAbaRegrasLocacao(ctx) && <TabsTrigger value="regras">Regras e papéis</TabsTrigger>}
+          {veAbaModelosLocacao(ctx) && (
             <TabsTrigger value="modelos">Modelos de contrato</TabsTrigger>
           )}
         </TabsList>
@@ -304,10 +297,12 @@ function LocacoesPage() {
           <Visao itens={ativas} ctx={ctx} />
         </TabsContent>
         <TabsContent value="regras">
-          {ctx.gerencia && <LocacaoRegras config={ctx.config} onSalvo={() => void carregar()} />}
+          {veAbaRegrasLocacao(ctx) && (
+            <LocacaoRegras config={ctx.config} onSalvo={() => void carregar()} />
+          )}
         </TabsContent>
         <TabsContent value="modelos">
-          {(ctx.gerencia || vePapel("contratos")) && <LocacaoModelosContrato />}
+          {veAbaModelosLocacao(ctx) && <LocacaoModelosContrato />}
         </TabsContent>
       </Tabs>
     </div>
