@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { Mail, RotateCw, Send, XCircle } from "lucide-react";
+import { ChevronDown, Mail, RotateCw, Send, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { errorMessage } from "@/lib/errors";
@@ -54,6 +55,8 @@ export function OrgInvitesPanel() {
   const [email, setEmail] = useState("");
   const [erro, setErro] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  // Lista começa fechada para não ocupar espaço; abre/fecha no título (t_7262fca1).
+  const [listaAberta, setListaAberta] = useState(false);
 
   const reload = useCallback(async () => {
     try {
@@ -69,10 +72,7 @@ export function OrgInvitesPanel() {
 
   const avisoEnvio = (r: { emailSent: boolean; emailError: string | null }, alvo: string) => {
     if (r.emailSent) toast.success(`Convite enviado para ${alvo}`);
-    else
-      toast.warning(
-        "Convite criado, mas o e-mail não saiu. Use “Reenviar” em alguns minutos.",
-      );
+    else toast.warning("Convite criado, mas o e-mail não saiu. Use “Reenviar” em alguns minutos.");
   };
 
   const enviar = async (e: React.FormEvent) => {
@@ -151,55 +151,73 @@ export function OrgInvitesPanel() {
           <p className="text-sm text-muted-foreground">Nenhum convite enviado ainda.</p>
         )}
         {items && items.length > 0 && (
-          <ul className="divide-y rounded-lg border" aria-label="Convites enviados">
-            {items.map((i) => {
-              const aberto = i.situacao === "enviado" || i.situacao === "expirado";
-              return (
-                <li
-                  key={i.id}
-                  className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="min-w-0">
-                    <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
-                      <span className="break-all">{i.email}</span>
-                      <Badge variant="secondary" className={TONE[i.situacao]}>
-                        {INVITE_STATUS_LABEL[i.situacao]}
-                      </Badge>
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      Enviado em {data(i.created_at)} ·{" "}
-                      {i.situacao === "aceito"
-                        ? `Aceito em ${data(i.accepted_at)}${i.organizacao ? ` — ${i.organizacao}` : ""}`
-                        : `Vale até ${data(i.expires_at)}`}
-                      {i.send_error && i.situacao === "enviado" ? " · e-mail não saiu" : ""}
-                    </p>
-                  </div>
-                  {aberto && (
-                    <div className="flex gap-2">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={busy === i.id}
-                        onClick={() => void acao(i, "reenviar")}
-                      >
-                        <RotateCw className="mr-1 h-4 w-4" aria-hidden /> Reenviar
-                      </Button>
-                      {i.situacao === "enviado" && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={busy === i.id}
-                          onClick={() => void acao(i, "cancelar")}
-                        >
-                          <XCircle className="mr-1 h-4 w-4" aria-hidden /> Cancelar
-                        </Button>
+          <Collapsible open={listaAberta} onOpenChange={setListaAberta}>
+            <CollapsibleTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                className="w-full justify-between px-2 text-sm font-medium"
+                data-testid="convites-lista-toggle"
+              >
+                Convites enviados ({items.length})
+                <ChevronDown
+                  className={`h-4 w-4 transition-transform ${listaAberta ? "rotate-180" : ""}`}
+                  aria-hidden
+                />
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="pt-2">
+              <ul className="divide-y rounded-lg border" aria-label="Convites enviados">
+                {items.map((i) => {
+                  const aberto = i.situacao === "enviado" || i.situacao === "expirado";
+                  return (
+                    <li
+                      key={i.id}
+                      className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="min-w-0">
+                        <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                          <span className="break-all">{i.email}</span>
+                          <Badge variant="secondary" className={TONE[i.situacao]}>
+                            {INVITE_STATUS_LABEL[i.situacao]}
+                          </Badge>
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          Enviado em {data(i.created_at)} ·{" "}
+                          {i.situacao === "aceito"
+                            ? `Aceito em ${data(i.accepted_at)}${i.organizacao ? ` — ${i.organizacao}` : ""}`
+                            : `Vale até ${data(i.expires_at)}`}
+                          {i.send_error && i.situacao === "enviado" ? " · e-mail não saiu" : ""}
+                        </p>
+                      </div>
+                      {aberto && (
+                        <div className="flex gap-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={busy === i.id}
+                            onClick={() => void acao(i, "reenviar")}
+                          >
+                            <RotateCw className="mr-1 h-4 w-4" aria-hidden /> Reenviar
+                          </Button>
+                          {i.situacao === "enviado" && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={busy === i.id}
+                              onClick={() => void acao(i, "cancelar")}
+                            >
+                              <XCircle className="mr-1 h-4 w-4" aria-hidden /> Cancelar
+                            </Button>
+                          )}
+                        </div>
                       )}
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+                    </li>
+                  );
+                })}
+              </ul>
+            </CollapsibleContent>
+          </Collapsible>
         )}
       </CardContent>
     </Card>
