@@ -27,6 +27,8 @@ export type ImovelConsultado = {
   etapa: EtapaLocacao | null;
   corretor: string | null;
   processosAtivos: number;
+  /** t_2e01a599: códigos LOC-0000 dos processos ativos (diferencia locações do mesmo imóvel). */
+  codigos: string[];
 };
 
 const txt = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
@@ -51,6 +53,9 @@ export function lerConsulta(raw: unknown): ImovelConsultado[] {
         processosAtivos: Number.isFinite(Number(o.processos_ativos))
           ? Number(o.processos_ativos)
           : 0,
+        codigos: Array.isArray(o.codigos)
+          ? o.codigos.filter((c): c is string => typeof c === "string" && /^LOC-\d{4,}$/.test(c))
+          : [],
       };
     });
 }

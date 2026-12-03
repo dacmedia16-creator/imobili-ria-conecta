@@ -61,6 +61,7 @@ import {
   type ContextoLocacao,
   type EtapaLocacao,
   type ImovelTipo,
+  subcodigoLocacao,
   type Locacao,
 } from "@/lib/locacao";
 import {
@@ -309,6 +310,16 @@ function LocacoesPage() {
   );
 }
 
+/** t_2e01a599 (Denis 03/12): LOC-0000 sempre, menor, abaixo do ID do imóvel (diferencia locações do mesmo imóvel). */
+function SubCodigo({ l }: { l: Locacao }) {
+  const sub = subcodigoLocacao(l);
+  return sub ? (
+    <div className="text-[11px] font-normal text-muted-foreground" data-testid="locacao-subcodigo">
+      {sub}
+    </div>
+  ) : null;
+}
+
 function Parado({ l }: { l: Locacao }) {
   const d = diasParado(l.etapaDesde);
   return <Pill tom={tomParado(d)}>parado {textoParado(d)}</Pill>;
@@ -355,6 +366,7 @@ function Tabela({ itens, ctx, vazio }: { itens: Locacao[]; ctx: ContextoLocacao;
                   >
                     {l.codigo}
                   </Link>
+                  <SubCodigo l={l} />
                 </td>
                 <td>{l.candidato.nome || <i className="text-muted-foreground">(nova)</i>}</td>
                 <td className="max-w-[240px] text-xs">
@@ -425,6 +437,7 @@ function Fila({ titulo, itens, pos }: { titulo: string; itens: Locacao[]; pos?: 
                     >
                       {l.codigo}
                     </Link>
+                    <SubCodigo l={l} />
                   </td>
                   <td>{l.candidato.nome}</td>
                   <td className="text-xs">
@@ -544,6 +557,7 @@ function Comissao({ itens, ctx }: { itens: Locacao[]; ctx: ContextoLocacao }) {
                     >
                       <td className="py-2">
                         <b>{l.codigo}</b>
+                        <SubCodigo l={l} />
                         <div className="text-xs text-muted-foreground">{l.candidato.nome}</div>
                       </td>
                       <td className="text-xs">
@@ -777,6 +791,7 @@ function Esteira({ itens, ctx }: { itens: Locacao[]; ctx: ContextoLocacao }) {
                       >
                         {l.codigo}
                       </Link>
+                      <SubCodigo l={l} />
                     </td>
                     <td>{l.candidato.nome || <i className="text-muted-foreground">(nova)</i>}</td>
                     <td className="max-w-[220px] text-xs">

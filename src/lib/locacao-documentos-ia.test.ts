@@ -157,7 +157,9 @@ describe("campos do contrato (marcadores do modelo residencial com fiador)", () 
     const tres = ["prazo (meses)", "dia de vencimento", "moradores"];
     expect(faltasContrato("residencial", "caucao", {})).toEqual(tres);
     expect(faltasContrato("residencial", "seguro_fianca", {})).toEqual(tres);
-    expect(faltasContrato("comercial", "fiador", {})).toEqual(tres);
+    // t_2e01a599: com fiador PF o estado civil dele também trava no comercial.
+    expect(faltasContrato("comercial", "fiador", {})).toEqual(["estado civil do fiador", ...tres]);
+    expect(faltasContrato("comercial", "fiador", {}, { fiadorPj: true })).toEqual(tres);
     expect(
       faltasContrato("residencial", "caucao", {
         prazo_meses: "30",

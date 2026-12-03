@@ -489,6 +489,16 @@ export function fichaParaBanco(f: FichaLocacao): Record<string, unknown> {
   };
 }
 
+/**
+ * Código interno mostrado menor, abaixo do nome, na lista e na Esteira (t_2e01a599, Denis 03/12): diferencia
+ * locações do mesmo imóvel. Sem ID do imóvel o nome já é o LOC, então não repete (null).
+ */
+export function subcodigoLocacao(l: Pick<Locacao, "codigo" | "codigoInterno">): string | null {
+  return l.codigoInterno && l.codigoInterno !== "LOC" && l.codigoInterno !== l.codigo
+    ? l.codigoInterno
+    : null;
+}
+
 /** Item opcional da lista de documentos: o nome termina em "(opcional)". Aparece no checklist, não trava. */
 export function itemOpcional(item: string): boolean {
   return /\(opcional\)\s*$/i.test(item);
