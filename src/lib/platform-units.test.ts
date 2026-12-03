@@ -359,6 +359,10 @@ describe("tela: liberação", () => {
       .filter((c) => (c as HTMLInputElement).checked);
     expect(marcados).toHaveLength(0);
     expect(within(caixa).getAllByRole("checkbox")).toHaveLength(PAPEIS_ESCOLHA.length);
+    // t_ec131334: a escolha de papéis recebe o foco (e é rolada para a vista), senão some em tela baixa.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(caixa).getAllByRole("checkbox")[0]),
+    );
     const confirmar = screen
       .getByText("Confirmar liberação")
       .closest("button") as HTMLButtonElement;

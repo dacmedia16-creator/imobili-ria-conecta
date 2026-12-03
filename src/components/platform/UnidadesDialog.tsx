@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -79,6 +79,16 @@ export function UnidadesDialog({
   useEffect(() => {
     void carregar();
   }, [carregar]);
+
+  // t_ec131334: a escolha de papéis abre no fim do diálogo; em tela baixa ela nascia fora da área visível e
+  // parecia que "nada abriu" (só o fundo escuro). Rola até ela e põe o foco no 1º papel.
+  const caixaPapeis = useRef<HTMLFieldSetElement | null>(null);
+  useEffect(() => {
+    const el = caixaPapeis.current;
+    if (!destino || !el) return;
+    el.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    el.querySelector<HTMLInputElement>("input[type=checkbox]")?.focus({ preventScroll: true });
+  }, [destino]);
 
   const escolher = (org: string | null) => {
     setDestino(org);
@@ -190,7 +200,11 @@ export function UnidadesDialog({
             </ul>
 
             {destino && (
-              <fieldset className="rounded-md border border-amber-300 bg-amber-50 p-3 dark:bg-amber-950/30">
+              <fieldset
+                ref={caixaPapeis}
+                data-testid="escolha-papeis"
+                className="rounded-md border border-amber-300 bg-amber-50 p-3 dark:bg-amber-950/30"
+              >
                 <legend className="px-1 text-sm font-semibold">
                   Papéis em {nomeDestino} (obrigatório)
                 </legend>

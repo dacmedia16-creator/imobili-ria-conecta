@@ -219,4 +219,32 @@ describe("troca: falha fechada", () => {
     );
     expect(banco.chamadas).toHaveLength(0);
   });
+
+  it("só abrir o Meu Plano (marcador ui.* na fila, sem edição) NÃO trava a troca — t_ec131334", async () => {
+    window.localStorage.clear();
+    // Abrir o plano grava sozinho onde a pessoa parou (ui.ult/ui.pag). Se esse envio falhou, ficava preso na
+    // fila do aparelho e travava a troca de unidade para sempre, sem a pessoa ter editado nada.
+    window.localStorage.setItem("meu-plano-2027:fila:u1", '{"ui.ult":"p11","ui.pag":"3"}');
+    expect(pendenciaAntesDeTrocar(window.localStorage, "u1")).toBeNull();
+    const banco = bancoFalso(A);
+    const recarregar = vi.fn();
+    await trocarUnidade("u1", B, { rpc: banco.rpc, recarregar });
+    expect(recarregar).toHaveBeenCalledWith("/dashboard");
+    // O marcador era da unidade anterior: some, para não ser gravado no plano da unidade nova.
+    expect(window.localStorage.getItem("meu-plano-2027:fila:u1")).toBeNull();
+  });
+
+  it("fila do próprio plano de OUTRO login neste navegador não trava a troca; edição real continua travando", () => {
+    window.localStorage.clear();
+    window.localStorage.setItem("meu-plano-2027:fila:outro-login", '{"p11.meta":"10"}');
+    expect(pendenciaAntesDeTrocar(window.localStorage, "u1")).toBeNull();
+    window.localStorage.setItem("meu-plano-2027:fila:u1", '{"ui.ult":"p11","p11.meta":"10"}');
+    expect(pendenciaAntesDeTrocar(window.localStorage, "u1")).toMatch(/Meu Plano/);
+    window.localStorage.clear();
+    window.localStorage.setItem("meu-plano-2027:fila-admin:outra-pessoa", '{"ui.ult":"p11"}');
+    expect(pendenciaAntesDeTrocar(window.localStorage, "u1")).toBeNull();
+    window.localStorage.setItem("meu-plano-2027:fila-admin:outra-pessoa", '{"p11.meta":"10"}');
+    expect(pendenciaAntesDeTrocar(window.localStorage, "u1")).toMatch(/Meu Plano/);
+    window.localStorage.clear();
+  });
 });
