@@ -9,6 +9,7 @@ import {
   Lightbulb,
   Plus,
   Users,
+  Workflow,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -33,7 +34,13 @@ import {
   filtrarEsteira,
   resumoEsteiraLocacao,
 } from "@/lib/locacao-esteira";
-import { abaInicialLocacao, veAbaModelosLocacao, veAbaRegrasLocacao } from "@/lib/locacao-abas";
+import {
+  abaAtualLocacao,
+  abaLocacao,
+  type AbaLocacao,
+  veAbaModelosLocacao,
+  veAbaRegrasLocacao,
+} from "@/lib/locacao-abas";
 import { errorMessage } from "@/lib/errors";
 import {
   ETAPAS,
@@ -76,28 +83,20 @@ import {
 // "locacao"; o banco decide o que cada papel vê e faz.
 export const Route = createFileRoute("/_authenticated/locacoes/")({
   head: () => ({ meta: [{ title: "Locação" }] }),
+  // t_a130c38d: aba no endereço; o menu lateral abre /locacoes sem ?aba= e cai sempre na aba inicial.
+  validateSearch: (s: Record<string, unknown>): { aba?: AbaLocacao } => ({
+    aba: abaLocacao(s.aba),
+  }),
   beforeLoad: guardLocacaoRoute,
   component: LocacoesPage,
 });
-
-type Aba =
-  | "minhas"
-  | "gestora"
-  | "contratos"
-  | "pos"
-  | "comissao"
-  | "financeiro"
-  | "esteira"
-  | "visao"
-  | "regras"
-  | "modelos";
 
 function LocacoesPage() {
   const navigate = useNavigate();
   const [lista, setLista] = useState<Locacao[] | null>(null);
   const [ctx, setCtx] = useState<ContextoLocacao | null>(null);
   const [erro, setErro] = useState<string | null>(null);
-  const [aba, setAba] = useState<Aba | null>(null);
+  const { aba } = Route.useSearch();
   const [criando, setCriando] = useState(false);
   const [escolhendoTipo, setEscolhendoTipo] = useState(false);
   // t_8f09d406 item 5: filtro por equipe gravada na abertura ("" = todas).
@@ -161,7 +160,8 @@ function LocacoesPage() {
   const soFinanceiro =
     veFinanceiro && ctx.papeis.length === 1 && !ctx.gerencia && minhas.length === 0;
   // t_5cf46658: a tela abre na Esteira (só Financeiro abre em Financeiro, pois não vê a Esteira).
-  const atual = soFinanceiro ? "financeiro" : (aba ?? abaInicialLocacao(soFinanceiro));
+  // t_a130c38d: ?aba= só abre aba que a pessoa vê na barra; senão, aba inicial.
+  const atual = abaAtualLocacao(aba, { ...ctx, soFinanceiro });
 
   return (
     <div className="space-y-4">
@@ -232,8 +232,24 @@ function LocacoesPage() {
         </div>
       )}
       {!soFinanceiro && <LocacaoConsultarImovel />}
-      <Tabs value={atual} onValueChange={(v) => setAba(v as Aba)}>
+      <Tabs
+        value={atual}
+        onValueChange={(v) =>
+          void navigate({ to: ".", search: { aba: abaLocacao(v) }, replace: true })
+        }
+      >
         <TabsList className="flex h-auto flex-wrap">
+          {/* t_e690333a (Denis 03/12): Esteira é a primeira aba e fica em destaque mesmo sem estar selecionada. */}
+          {!soFinanceiro && (
+            <TabsTrigger
+              value="esteira"
+              data-testid="locacao-aba-esteira"
+              className="gap-1.5 font-semibold text-primary data-[state=active]:text-primary"
+            >
+              <Workflow className="h-4 w-4" aria-hidden="true" />
+              Esteira ({resumoEsteiraLocacao(ativas).total.quantidade})
+            </TabsTrigger>
+          )}
           {!soFinanceiro && (
             <TabsTrigger value="minhas">Minhas locações ({minhas.length})</TabsTrigger>
           )}
@@ -252,11 +268,6 @@ function LocacoesPage() {
           )}
           {ctx.veComissao && <TabsTrigger value="comissao">Comissão</TabsTrigger>}
           {veFinanceiro && <TabsTrigger value="financeiro">Financeiro</TabsTrigger>}
-          {!soFinanceiro && (
-            <TabsTrigger value="esteira" data-testid="locacao-aba-esteira">
-              Esteira ({resumoEsteiraLocacao(ativas).total.quantidade})
-            </TabsTrigger>
-          )}
           {!soFinanceiro && <TabsTrigger value="visao">Visão geral</TabsTrigger>}
           {veAbaRegrasLocacao(ctx) && <TabsTrigger value="regras">Regras e papéis</TabsTrigger>}
           {veAbaModelosLocacao(ctx) && (
