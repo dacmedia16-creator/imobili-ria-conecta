@@ -54,6 +54,43 @@ describe("aba inicial da Locação", () => {
   it("a tela usa a aba inicial nova e a Esteira só some para quem é só Financeiro", () => {
     expect(tela).toContain("abaInicialLocacao(soFinanceiro)");
     expect(tela).not.toContain("const abaPadrao");
-    expect(tela).toMatch(/\{!soFinanceiro && \(\s*<TabsTrigger value="esteira"/);
+    expect(tela).toMatch(/\{!soFinanceiro && \(\s*<TabsTrigger\s+value="esteira"/);
+  });
+});
+
+// t_e690333a (Denis 03/12): "colocar a esteira como primeira opção em destaque".
+describe("Esteira primeira e em destaque na barra de abas", () => {
+  const barra = tela.slice(tela.indexOf("<TabsList"), tela.indexOf("</TabsList>"));
+  const ordem = [...barra.matchAll(/<TabsTrigger\s+value="([a-z]+)"/g)].map((m) => m[1]);
+
+  it("Esteira é a primeira aba, antes de Minhas locações", () => {
+    expect(ordem[0]).toBe("esteira");
+    expect(ordem[1]).toBe("minhas");
+  });
+
+  it("a ordem das demais abas não muda", () => {
+    expect(ordem).toEqual([
+      "esteira",
+      "minhas",
+      "gestora",
+      "contratos",
+      "pos",
+      "comissao",
+      "financeiro",
+      "visao",
+      "regras",
+      "modelos",
+    ]);
+  });
+
+  it("aparece só uma vez e continua escondida para quem é só Financeiro", () => {
+    expect(ordem.filter((v) => v === "esteira")).toHaveLength(1);
+    expect(barra).toMatch(/\{!soFinanceiro && \(\s*<TabsTrigger\s+value="esteira"/);
+  });
+
+  it("fica em destaque (negrito, cor primária e ícone) mesmo sem estar selecionada", () => {
+    const esteira = barra.slice(barra.indexOf('value="esteira"'), barra.indexOf("</TabsTrigger>"));
+    expect(esteira).toMatch(/className="[^"]*\bfont-semibold\b[^"]*\btext-primary\b/);
+    expect(esteira).toContain("<Workflow");
   });
 });

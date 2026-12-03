@@ -9,6 +9,7 @@ import {
   Lightbulb,
   Plus,
   Users,
+  Workflow,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -234,6 +235,17 @@ function LocacoesPage() {
       {!soFinanceiro && <LocacaoConsultarImovel />}
       <Tabs value={atual} onValueChange={(v) => setAba(v as Aba)}>
         <TabsList className="flex h-auto flex-wrap">
+          {/* t_e690333a (Denis 03/12): Esteira é a primeira aba e fica em destaque mesmo sem estar selecionada. */}
+          {!soFinanceiro && (
+            <TabsTrigger
+              value="esteira"
+              data-testid="locacao-aba-esteira"
+              className="gap-1.5 font-semibold text-primary data-[state=active]:text-primary"
+            >
+              <Workflow className="h-4 w-4" aria-hidden="true" />
+              Esteira ({resumoEsteiraLocacao(ativas).total.quantidade})
+            </TabsTrigger>
+          )}
           {!soFinanceiro && (
             <TabsTrigger value="minhas">Minhas locações ({minhas.length})</TabsTrigger>
           )}
@@ -252,11 +264,6 @@ function LocacoesPage() {
           )}
           {ctx.veComissao && <TabsTrigger value="comissao">Comissão</TabsTrigger>}
           {veFinanceiro && <TabsTrigger value="financeiro">Financeiro</TabsTrigger>}
-          {!soFinanceiro && (
-            <TabsTrigger value="esteira" data-testid="locacao-aba-esteira">
-              Esteira ({resumoEsteiraLocacao(ativas).total.quantidade})
-            </TabsTrigger>
-          )}
           {!soFinanceiro && <TabsTrigger value="visao">Visão geral</TabsTrigger>}
           {veAbaRegrasLocacao(ctx) && <TabsTrigger value="regras">Regras e papéis</TabsTrigger>}
           {veAbaModelosLocacao(ctx) && (
