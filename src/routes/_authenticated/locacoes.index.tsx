@@ -35,7 +35,7 @@ import {
   resumoEsteiraLocacao,
 } from "@/lib/locacao-esteira";
 import {
-  abaInicialLocacao,
+  abaAtualLocacao,
   abaLocacao,
   type AbaLocacao,
   veAbaModelosLocacao,
@@ -160,7 +160,8 @@ function LocacoesPage() {
   const soFinanceiro =
     veFinanceiro && ctx.papeis.length === 1 && !ctx.gerencia && minhas.length === 0;
   // t_5cf46658: a tela abre na Esteira (só Financeiro abre em Financeiro, pois não vê a Esteira).
-  const atual = soFinanceiro ? "financeiro" : (aba ?? abaInicialLocacao(soFinanceiro));
+  // t_a130c38d: ?aba= só abre aba que a pessoa vê na barra; senão, aba inicial.
+  const atual = abaAtualLocacao(aba, { ...ctx, soFinanceiro });
 
   return (
     <div className="space-y-4">

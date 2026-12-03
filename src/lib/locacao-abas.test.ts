@@ -2,12 +2,32 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   ABAS_LOCACAO,
+  abaAtualLocacao,
   abaInicialLocacao,
   abaLocacao,
+  veAbaLocacao,
   veAbaModelosLocacao,
   veAbaRegrasLocacao,
+  type VisaoAbasLocacao,
 } from "./locacao-abas";
 import type { PapelExtra } from "./locacao";
+
+const visao = (o: Partial<VisaoAbasLocacao> = {}): VisaoAbasLocacao => ({
+  admin: false,
+  gerencia: false,
+  veComissao: false,
+  papeis: [],
+  soFinanceiro: false,
+  ...o,
+});
+const ADMIN = visao({
+  admin: true,
+  gerencia: true,
+  veComissao: true,
+  papeis: ["gestora", "contratos", "vistoria", "financeiro"],
+});
+const CORRETOR = visao();
+const SO_FIN = visao({ papeis: ["financeiro"], soFinanceiro: true });
 
 // t_5cf46658 (Denis 03/12): "Regras e papéis" só admin; "Modelos de contrato" admin ou papel contratos;
 // a tela abre na Esteira.
@@ -58,7 +78,7 @@ describe("aba inicial da Locação", () => {
   });
 
   it("a tela usa a aba inicial nova e a Esteira só some para quem é só Financeiro", () => {
-    expect(tela).toContain("abaInicialLocacao(soFinanceiro)");
+    expect(tela).toContain("abaAtualLocacao(aba, { ...ctx, soFinanceiro })");
     expect(tela).not.toContain("const abaPadrao");
     expect(tela).toMatch(/\{!soFinanceiro && \(\s*<TabsTrigger\s+value="esteira"/);
   });
@@ -119,12 +139,12 @@ describe("menu lateral Locação volta para a aba inicial", () => {
   });
 
   it("fluxo: em Contratos (?aba=contratos), clicar em Locação (sem ?aba=) volta para a Esteira", () => {
-    const atual = (search: Record<string, unknown>, soFinanceiro: boolean) =>
-      soFinanceiro ? "financeiro" : (abaLocacao(search.aba) ?? abaInicialLocacao(soFinanceiro));
-    expect(atual({ aba: "contratos" }, false)).toBe("contratos");
-    expect(atual({}, false)).toBe("esteira");
-    expect(atual({ aba: "contratos" }, true)).toBe("financeiro");
-    expect(atual({}, true)).toBe("financeiro");
+    const atual = (search: Record<string, unknown>, v: VisaoAbasLocacao) =>
+      abaAtualLocacao(abaLocacao(search.aba), v);
+    expect(atual({ aba: "contratos" }, ADMIN)).toBe("contratos");
+    expect(atual({}, ADMIN)).toBe("esteira");
+    expect(atual({ aba: "contratos" }, SO_FIN)).toBe("financeiro");
+    expect(atual({}, SO_FIN)).toBe("financeiro");
   });
 
   it("a tela lê a aba do endereço (não de estado local) e grava ao trocar de aba", () => {
@@ -137,14 +157,73 @@ describe("menu lateral Locação volta para a aba inicial", () => {
     expect(s).toContain(
       'onValueChange={(v) => void navigate({ to: ".", search: { aba: abaLocacao(v) }, replace: true }) }',
     );
-    expect(tela).toContain(
-      'const atual = soFinanceiro ? "financeiro" : (aba ?? abaInicialLocacao(soFinanceiro));',
-    );
+    expect(tela).toContain("const atual = abaAtualLocacao(aba, { ...ctx, soFinanceiro });");
   });
 
   it("o item Locação do menu lateral não leva ?aba= (cai na aba inicial)", () => {
     const itens = [...menu.matchAll(/\{[^{}]*to: "\/locacoes"[^{}]*\}/g)].map((m) => m[0]);
     expect(itens.length).toBeGreaterThan(0);
     for (const i of itens) expect(i).not.toMatch(/search:/);
+  });
+});
+
+// t_a130c38d (revisão): ?aba= não pode abrir aba que a pessoa não vê na barra. Mesmas regras de antes.
+describe("?aba= respeita quem vê cada aba", () => {
+  const abre = (aba: string, v: VisaoAbasLocacao) => abaAtualLocacao(abaLocacao(aba), v);
+
+  it("corretor sem veComissao com ?aba=comissao cai na Esteira", () => {
+    expect(abre("comissao", CORRETOR)).toBe("esteira");
+    expect(abre("comissao", visao({ veComissao: true }))).toBe("comissao");
+  });
+
+  it("?aba=contratos/gestora/pos sem o papel e sem gerência cai na Esteira", () => {
+    for (const a of ["contratos", "gestora", "pos"]) expect(abre(a, CORRETOR)).toBe("esteira");
+    expect(abre("contratos", visao({ papeis: ["contratos"] }))).toBe("contratos");
+    expect(abre("gestora", visao({ papeis: ["gestora"] }))).toBe("gestora");
+    expect(abre("pos", visao({ papeis: ["vistoria"] }))).toBe("pos");
+    expect(abre("contratos", visao({ papeis: ["gestora"] }))).toBe("esteira");
+    // gerência vê as filas por papel (regra de antes)
+    for (const a of ["contratos", "gestora", "pos"])
+      expect(abre(a, visao({ gerencia: true }))).toBe(a);
+  });
+
+  it("?aba=regras para quem não é admin cai na Esteira (inclusive gerência e contratos)", () => {
+    expect(abre("regras", CORRETOR)).toBe("esteira");
+    expect(abre("regras", visao({ gerencia: true }))).toBe("esteira");
+    expect(abre("regras", visao({ papeis: ["contratos"] }))).toBe("esteira");
+    expect(abre("regras", ADMIN)).toBe("regras");
+  });
+
+  it("?aba=modelos só para admin ou papel contratos", () => {
+    expect(abre("modelos", CORRETOR)).toBe("esteira");
+    expect(abre("modelos", visao({ gerencia: true }))).toBe("esteira");
+    expect(abre("modelos", visao({ papeis: ["contratos"] }))).toBe("modelos");
+  });
+
+  it("?aba=financeiro só com o papel financeiro", () => {
+    expect(abre("financeiro", CORRETOR)).toBe("esteira");
+    expect(abre("financeiro", visao({ gerencia: true }))).toBe("esteira");
+    expect(abre("financeiro", visao({ papeis: ["financeiro", "gestora"] }))).toBe("financeiro");
+  });
+
+  it("admin abre qualquer aba pelo endereço", () => {
+    for (const a of ABAS_LOCACAO) expect(abre(a, ADMIN)).toBe(a);
+  });
+
+  it("só-Financeiro fica em Financeiro com qualquer ?aba=", () => {
+    for (const a of [...ABAS_LOCACAO, "xyz", ""]) expect(abre(a, SO_FIN)).toBe("financeiro");
+    for (const a of ["esteira", "minhas", "visao"])
+      expect(veAbaLocacao(a as never, SO_FIN)).toBe(false);
+  });
+
+  it("veAbaLocacao bate com as condições de cada TabsTrigger da tela", () => {
+    const s = tela.replace(/\s+/g, " ");
+    expect(s).toContain('{ctx.veComissao && <TabsTrigger value="comissao">');
+    expect(s).toContain('{veFinanceiro && <TabsTrigger value="financeiro">');
+    expect(s).toContain('{vePapel("gestora") && ( <TabsTrigger value="gestora">');
+    expect(s).toContain('{vePapel("contratos") && ( <TabsTrigger value="contratos">');
+    expect(s).toContain('{vePapel("vistoria") && ( <TabsTrigger value="pos">');
+    expect(s).toContain('{!soFinanceiro && <TabsTrigger value="visao">');
+    expect(s).toContain('{veAbaRegrasLocacao(ctx) && <TabsTrigger value="regras">');
   });
 });
