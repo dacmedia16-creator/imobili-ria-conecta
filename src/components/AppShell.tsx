@@ -518,7 +518,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       ownerFeedbackEnabled().then((enabled) => {
         if (alive) setFeedbackVisible(enabled);
       }),
-      // t_b76e1142: "Conexões dos portais" só para o admin da imobiliária do piloto (erro = esconde).
+      // t_b76e1142/t_57203a51: "Conexões dos portais" só para o admin da própria imobiliária (erro = esconde).
       portalPilotAllowed().then((ok) => {
         if (alive) setPortaisVisible(ok);
       }),

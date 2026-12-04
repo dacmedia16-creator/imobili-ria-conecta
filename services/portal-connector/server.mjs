@@ -1,6 +1,7 @@
 // Ponto de entrada da janela segura. Escuta só no loopback; publicar apenas atrás de túnel HTTPS (ex.: Cloudflare
 // Tunnel) e SOMENTE com "pode publicar" do Denis. Não registra teclado, tela, cookie, ticket nem JWT.
 import { spawn } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { createConnector } from './connector.mjs';
 import { createCnmRelay } from './cnm-relay.mjs';
 import { CNM_RELAY_PORT, checkCnmNetwork, inSubnet24, windowRunArgs } from './window-args.mjs';
@@ -11,13 +12,19 @@ const appOrigin = env.ADM_MAX_ORIGIN;
 const api = env.SUPABASE_URL;
 const anonKey = env.SUPABASE_PUBLISHABLE_KEY;
 const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY;
+// PILOT_ORG_IDS: lista de UUIDs OU '*' (todas as imobiliárias; t_57203a51). Com '*' quem decide a org é o banco:
+// o ticket só nasce para o admin ativo da própria org (portal_login_issue).
 const allowedOrgs = (env.PILOT_ORG_IDS || '').split(',').map(s => s.trim()).filter(Boolean);
+// Estado que o proxy do Chaves na Mão grava (proxy-chavesnamao.mjs). Só leitura; tetos não mudam aqui.
+const cnmStateFile = env.PORTAL_CHAVESNAMAO_PROXY_STATE || '';
+const cnmState = async () => (cnmStateFile ? JSON.parse(await readFile(cnmStateFile, 'utf8')) : null);
 const network = env.PORTAL_EGRESS_NETWORK;
 const image = env.PORTAL_BROWSER_IMAGE || 'max-portal-browser:pilot';
 const port = Number(env.CONNECTOR_PORT || '8187');
 const httpsOrigin = v => { try { const u = new URL(v); return u.protocol === 'https:' && u.pathname === '/' && !u.search; } catch { return false; } };
 if (!httpsOrigin(origin) || !httpsOrigin(appOrigin) || !api?.startsWith('https://') || !anonKey || !serviceKey ||
-    allowedOrgs.length < 1 || allowedOrgs.some(o => !/^[0-9a-f-]{36}$/i.test(o)) || !network ||
+    allowedOrgs.length < 1 || (allowedOrgs.includes('*') && allowedOrgs.length > 1) ||
+    allowedOrgs.some(o => o !== '*' && !/^[0-9a-f-]{36}$/i.test(o)) || !network ||
     !Number.isInteger(port) || port < 1024 || port > 65535) {
   throw new Error('Configuração incompleta: origens HTTPS, Supabase, imobiliárias piloto, rede e porta obrigatórias');
 }
@@ -132,5 +139,5 @@ const orphans = (await run(['ps', '-q', '--filter', 'label=max.portal.connector=
   .split('\n').filter(Boolean);
 for (const id of orphans) await run(['stop', '--time', '2', id], { limit: 200, timeout: 20_000 }).catch(() => {});
 
-const { server } = createConnector({ origin: new URL(origin).origin, appOrigin: new URL(appOrigin).origin, allowedOrgs, disabledPortals }, { docker, db });
+const { server } = createConnector({ origin: new URL(origin).origin, appOrigin: new URL(appOrigin).origin, allowedOrgs, disabledPortals }, { docker, db, cnmState });
 server.listen(port, '127.0.0.1', () => console.log(`Janela segura dos portais: escutando só em 127.0.0.1:${port}`));

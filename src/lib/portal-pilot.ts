@@ -1,6 +1,8 @@
-// Trava única do piloto "Conecte seus portais" (t_b76e1142): menu "Conexões dos portais",
+// Trava única de "Conecte seus portais" (t_b76e1142): menu "Conexões dos portais",
 // rota /conexoes-portais e rota /conectar-portal usam a MESMA regra. O banco repete a checagem
-// (portal_login_issue só emite janela para admin da imobiliária legacy_default).
+// (portal_login_issue só emite janela para admin ativo da própria imobiliária, com o módulo Feedback).
+// t_57203a51 (Denis 04/12, "Pode liberar para todas"): saiu a exigência da imobiliária do piloto
+// (organizations.legacy_default). Vale para o admin de QUALQUER imobiliária, só na própria.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { redirect } from "@tanstack/react-router";
 import { supabase } from "@/integrations/supabase/client";
@@ -11,18 +13,15 @@ const db = supabase as unknown as SupabaseClient;
 export type PortalPilotFacts = {
   hasSession: boolean;
   feedbackEnabled: boolean;
-  /** organizations.legacy_default da imobiliária ATUAL (RE/MAX Única Escolha). */
-  pilotOrg: boolean;
   roles: readonly string[];
   active: boolean;
 };
 
-/** Regra pura: sessão + módulo Feedback + imobiliária do piloto + admin/super_admin ativo. */
+/** Regra pura: sessão + módulo Feedback + admin/super_admin ativo na imobiliária atual. */
 export function portalPilotDecision(f: PortalPilotFacts): boolean {
   return (
     f.hasSession &&
     f.feedbackEnabled &&
-    f.pilotOrg &&
     f.active &&
     f.roles.some((r) => r === "admin" || r === "super_admin")
   );
@@ -37,16 +36,15 @@ export async function portalPilotAllowed(): Promise<boolean> {
     const uid = session.session.user.id;
     const { data: org, error: orgError } = await db.rpc("current_org_id");
     if (orgError || typeof org !== "string" || !org) return false;
-    const [o, r, p] = await Promise.all([
-      db.from("organizations").select("legacy_default").eq("id", org).maybeSingle(),
+    // Papel só na imobiliária ATUAL: admin de uma org nunca vale em outra.
+    const [r, p] = await Promise.all([
       db.from("user_roles").select("role").eq("user_id", uid).eq("organization_id", org),
       db.from("profiles").select("ativo").eq("id", uid).maybeSingle(),
     ]);
-    if (o.error || r.error || p.error) return false;
+    if (r.error || p.error) return false;
     return portalPilotDecision({
       hasSession: true,
       feedbackEnabled: true,
-      pilotOrg: (o.data as { legacy_default?: boolean } | null)?.legacy_default === true,
       roles: ((r.data ?? []) as { role: string }[]).map((x) => x.role),
       active: (p.data as { ativo?: boolean } | null)?.ativo === true,
     });
@@ -55,7 +53,7 @@ export async function portalPilotAllowed(): Promise<boolean> {
   }
 }
 
-/** beforeLoad das rotas do piloto: quem não passa volta ao painel. */
+/** beforeLoad das rotas de conexão dos portais: quem não passa volta ao painel. */
 export async function guardPortalPilotRoute() {
   if (!(await portalPilotAllowed())) throw redirect({ to: "/dashboard" });
 }
