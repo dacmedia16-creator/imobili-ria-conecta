@@ -25,7 +25,8 @@ const disabledPortals = env.PORTAL_CHAVESNAMAO_PROXY ? {} :
 
 function run(args, { limit = 2048, timeout = 60_000 } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn('docker', args, { stdio: ['ignore', 'pipe', 'ignore'] });
+    const childEnv = { ...env, PORTAL_PROXY: env.PORTAL_CHAVESNAMAO_PROXY || '' };
+    const child = spawn('docker', args, { stdio: ['ignore', 'pipe', 'ignore'], env: childEnv });
     let out = '';
     const timer = setTimeout(() => child.kill('SIGKILL'), timeout);
     child.stdout.setEncoding('utf8');
@@ -37,7 +38,8 @@ function run(args, { limit = 2048, timeout = 60_000 } = {}) {
 const docker = {
   async start({ portal, loginUrl, sid }) {
     const name = `max-portal-${sid.slice(0, 24)}`;
-    const proxy = portal === 'chavesnamao' && env.PORTAL_CHAVESNAMAO_PROXY ? ['-e', `PORTAL_PROXY=${env.PORTAL_CHAVESNAMAO_PROXY}`] : [];
+    // "-e NOME" sem valor: o docker herda do ambiente, então usuário:senha do proxy não aparece no `ps` do host.
+    const proxy = portal === 'chavesnamao' && env.PORTAL_CHAVESNAMAO_PROXY ? ['-e', 'PORTAL_PROXY'] : [];
     await run(['run', '-d', '--rm', '--name', name, '--label', 'max.portal.connector=1',
       '--network', network, '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
       '--memory=1500m', '--memory-swap=1500m', '--pids-limit=256', '--cpus=1',
@@ -83,6 +85,21 @@ const db = {
     return rows.length === 1 ? rows[0].status : 'revoked';
   },
 };
+
+// Erro inesperado não pode derrubar o serviço e deixar navegadores logados sem dono.
+process.on('unhandledRejection', () => {});
+
+// Trava de segurança na subida: a rede das janelas PRECISA isolar um contêiner do outro (sem ICC), senão o admin
+// de uma imobiliária poderia abrir no navegador o noVNC da janela de outra. Sem isso, o serviço não sobe.
+const iccOpt = await run(['network', 'inspect', network, '--format',
+  '{{index .Options "com.docker.network.bridge.enable_icc"}}'], { limit: 200 }).catch(() => '');
+if (iccOpt !== 'false') {
+  throw new Error(`Rede ${network} sem isolamento entre contêineres (enable_icc=false). Veja docs/PORTAIS-CONECTAR-JANELA-SEGURA.md`);
+}
+// Janelas que sobraram de uma queda anterior: encerra todas (perfil temporário e sessão do portal somem juntos).
+const orphans = (await run(['ps', '-q', '--filter', 'label=max.portal.connector=1'], { limit: 20_000 }).catch(() => ''))
+  .split('\n').filter(Boolean);
+for (const id of orphans) await run(['stop', '--time', '2', id], { limit: 200, timeout: 20_000 }).catch(() => {});
 
 const { server } = createConnector({ origin: new URL(origin).origin, appOrigin: new URL(appOrigin).origin, allowedOrgs, disabledPortals }, { docker, db });
 server.listen(port, '127.0.0.1', () => console.log(`Janela segura dos portais: escutando só em 127.0.0.1:${port}`));

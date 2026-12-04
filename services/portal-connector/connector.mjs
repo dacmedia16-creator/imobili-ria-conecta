@@ -28,7 +28,7 @@ const VNC_PATH = /^\/(vnc\.html|package\.json|app\/[\w./-]+|core\/[\w./-]+|vendo
 
 export function createConnector(config, deps) {
   const { origin, appOrigin, allowedOrgs, loginTimeoutMs = 10 * 60_000, collectTimeoutMs = 35 * 60_000,
-    pollMs = 4000, disabledPortals = {} } = config;
+    pollMs = 4000, disabledPortals = {}, maxWindows = 3 } = config;
   const { docker, db, now = () => Date.now() } = deps;
   const jobs = new Map();
 
@@ -46,10 +46,11 @@ export function createConnector(config, deps) {
     req.on('error', reject);
   });
   const session = req => {
-    const sid = req.headers.cookie?.match(/(?:^|;\s*)portal_sid=([a-f0-9]{64})(?:;|$)/)?.[1];
+    const sid = req.headers.cookie?.match(/(?:^|;\s*)__Host-portal_sid=([a-f0-9]{64})(?:;|$)/)?.[1];
     return sid ? jobs.get(sid) : null;
   };
   const busyOrg = org => [...jobs.values()].some(j => j.organization_id === org && !FINAL.has(j.state));
+  const openCount = () => [...jobs.values()].filter(j => !FINAL.has(j.state)).length;
 
   async function stopContainer(job) {
     if (job.timer) { clearInterval(job.timer); job.timer = null; }
@@ -181,10 +182,14 @@ poll();})();`;
           await db.finish(ticket.id, 'failed').catch(() => {});
           return fail(res, 409, 'Já existe uma janela aberta nesta imobiliária. Termine ou encerre a anterior.');
         }
+        if (openCount() >= maxWindows) { // teto de memória do servidor (cada janela reserva até 1,5 GB)
+          await db.finish(ticket.id, 'failed').catch(() => {});
+          return fail(res, 503, 'Muitas janelas abertas agora. Tente de novo em alguns minutos.');
+        }
         let job;
         try { job = await open(ticket); } catch { return fail(res, 503, 'Janela indisponível no momento. Tente de novo em alguns minutos.'); }
         res.writeHead(303, { ...BASE_HEADERS, location: '/session',
-          'set-cookie': `portal_sid=${job.sid}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${Math.ceil((loginTimeoutMs + collectTimeoutMs) / 1000)}` });
+          'set-cookie': `__Host-portal_sid=${job.sid}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${Math.ceil((loginTimeoutMs + collectTimeoutMs) / 1000)}` });
         return res.end();
       }
       const job = session(req);
@@ -201,7 +206,7 @@ poll();})();`;
         return send(res, 202, JSON.stringify({ state: 'collecting' }), 'application/json');
       }
       if (req.method === 'GET' && job.state === 'login' && job.localPort && VNC_PATH.test(url.pathname) && !url.pathname.includes('..')) {
-        return proxyAsset(job, url, res);
+        return await proxyAsset(job, url, res); // await: erro de rede cai no catch, nunca derruba o serviço
       }
       return fail(res, 404, 'Não encontrado');
     } catch { if (!res.headersSent) fail(res); else res.destroy(); }

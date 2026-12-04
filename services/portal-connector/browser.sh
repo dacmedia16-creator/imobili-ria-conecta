@@ -1,6 +1,7 @@
 #!/bin/sh
 # Navegador isolado de UMA janela: perfil novo em tmpfs (apagado quando o contêiner para), sem senha salva,
 # tela só via noVNC do próprio contêiner. Nunca montar o Chrome/VNC compartilhado da VPS (porta 9224 do Denis).
+# Prazo rígido: o contêiner se encerra sozinho em 50 min mesmo se o serviço que o abriu cair.
 set -eu
 umask 077
 export DISPLAY=:1
@@ -12,4 +13,4 @@ chromium --no-sandbox --disable-dev-shm-usage --no-first-run --no-default-browse
   --password-store=basic --disable-sync --disable-extensions --user-data-dir=/home/portal/chrome \
   --remote-debugging-address=127.0.0.1 --remote-debugging-port=9224 $PROXY_ARG \
   --kiosk "$PORTAL_LOGIN_URL" >/dev/null 2>&1 &
-exec websockify --web=/usr/share/novnc 0.0.0.0:6080 127.0.0.1:5901 >/dev/null 2>&1
+exec timeout 50m websockify --web=/usr/share/novnc 0.0.0.0:6080 127.0.0.1:5901 >/dev/null 2>&1

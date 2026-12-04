@@ -202,6 +202,28 @@ describe("janela segura: abrir", () => {
     expect((await openForm(base)).status).toBe(409);
     expect(f.docker.start).toHaveBeenCalledTimes(1);
   });
+
+  it("teto de janelas simultâneas no servidor (memória)", async () => {
+    const f = fakes();
+    const base = await boot(f, { maxWindows: 1, allowedOrgs: [ORG, OTHER] });
+    expect((await openForm(base)).status).toBe(303);
+    f.db.claim.mockResolvedValueOnce({ id: "t7", organization_id: OTHER, portal: "zap" });
+    expect((await openForm(base)).status).toBe(503);
+    expect(f.docker.start).toHaveBeenCalledTimes(1);
+  });
+
+  it("falha da tela remota não derruba o serviço (revisão: rejeição sem tratamento)", async () => {
+    const f = fakes();
+    const base = await boot(f);
+    const cookie = cookieOf(await openForm(base));
+    // derruba o noVNC falso: o proxy de arquivos passa a receber conexão recusada
+    await f.docker.stop();
+    const r = await fetch(`${base}/vnc.html`, { headers: { cookie } });
+    expect(r.status).toBe(403);
+    // o serviço continua de pé
+    const st = await fetch(`${base}/status`, { headers: { cookie } });
+    expect(st.status).toBe(200);
+  });
 });
 
 describe("janela segura: ler na hora", () => {

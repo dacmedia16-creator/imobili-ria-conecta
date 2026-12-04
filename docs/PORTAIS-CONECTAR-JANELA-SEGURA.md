@@ -37,6 +37,12 @@ a janela é encerrada e o navegador é apagado.
   `PILOT_ORG_IDS`.
 - **Só leitura no portal:** o coletor só faz GET (no Chaves na Mão, o POST de busca da própria listagem) e nada clica.
 
+- **Navegador travado por política** (`chromium-policy.json`): sem gerenciador de senhas, sem autopreenchimento,
+  downloads, DevTools, `file://` ou `chrome://`.
+- **Sem janela órfã:** o contêiner se encerra sozinho em 50 min. Ao subir, o serviço encerra janelas que sobraram
+  de uma queda, e erro inesperado não derruba o processo. Teto de 3 janelas simultâneas (`maxWindows`).
+- **O serviço não sobe** se a rede das janelas não tiver `enable_icc=false`, para uma janela não alcançar o noVNC de outra.
+
 ### Endurecimento obrigatório antes de ativar
 - Rede própria sem comunicação entre contêineres:
   `docker network create -o com.docker.network.bridge.enable_icc=false max-portal-egress`.
