@@ -85,9 +85,11 @@ if [ -z "$SIM" ]; then
   fi
 fi
 echo "$(date -Is) VESPERA_FIM pendencias=${#PRECISA[@]}${SIM:+ SIMULACAO=$SIM}" >> "$LOG"
-# Produção: não imprimir aviso ao Denis. O job do ADM MAX usa a fila por imobiliária.
-# Simulação conserva a saída para regressão, sem gravar e sem enviar WhatsApp.
-if [ "${#PRECISA[@]}" -gt 0 ] && [ -n "$SIM" ]; then
+# Produção E simulação imprimem: a saída do cron 40c134504722 continua sendo o aviso à equipe MAX
+# (proxy/Chrome fora do ar, falha de checagem, teto do proxy pago e sessões caídas). Enquanto a reconexão
+# for feita pela equipe MAX no Chrome 9224, o aviso por imobiliária (registrar → fila ADM MAX) é ADICIONAL.
+# Teste: src/lib/portal-monitor-vespera.test.ts.
+if [ "${#PRECISA[@]}" -gt 0 ]; then
   DIAS=(domingo segunda terça quarta quinta sexta sábado)
   QUANDO="${DIAS[$(TZ=America/Sao_Paulo date -d "$ATE" +%w)]} $(TZ=America/Sao_Paulo date -d "$ATE" '+%d/%m às %Hh')"
   [ -n "$SIM" ] && echo "🧪 TESTE — mensagem simulada, nenhuma sessão real caiu. Pode ignorar."

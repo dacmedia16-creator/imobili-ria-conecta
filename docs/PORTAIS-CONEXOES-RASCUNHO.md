@@ -14,6 +14,14 @@ Checagem real da véspera e/ou resultado da coleta → `portal_connection_report
 
 Mensagens reais reconhecidas como sessão caída: "sessão ... caiu" (Zap), "HTTP 401" (Imovelweb), "sessão não encontrada / login expirado" (Cliquei Mudei). Timeout, rede e proxy **não** marcam desconectado. Qualquer erro no gatilho vira WARNING e não impede a coleta de ser gravada.
 
+## Rodada 2 da revisão
+
+- A véspera (`vespera-portais.sh`) **continua imprimindo em produção**. A saída do cron `40c134504722` segue como aviso à equipe MAX: proxy ou Chrome 9224 fora do ar, falha ao checar, teto do proxy pago e sessões caídas. Isso continua até a imobiliária conseguir reconectar sozinha. O aviso por imobiliária é adicional. Teste: `src/lib/portal-monitor-vespera.test.ts`, que ensaia o modo real numa pasta temporária com comandos falsos (falhou antes, passa depois).
+- Texto ao admin (WhatsApp e diálogo Reconectar): "a equipe MAX já foi avisada e cuida da reconexão; fale com o suporte MAX". Ele não manda o cliente entrar pelo próprio navegador, porque a coleta lê as sessões do Chrome 9224 da VPS. Quando o fluxo "Conecte seus portais" (t_c149cd68) for aprovado, o botão passa a levar para lá.
+- Rota final desta entrega: tela `/conexoes-portais`. O fluxo de t_c149cd68 pode usar `/feedback/conectar?portal=…`, e o botão Reconectar daqui passará a navegar para essa rota quando ela existir.
+- Horário: o aviso pós-coleta pode sair por volta das 06h–08h BRT. Antes de ligar `PORTAL_ALERTS_WHATSAPP`, conferir se a regra ZionTalk vigente tem janela de horário. Se tiver, segurar o envio até o horário permitido.
+- Credencial: `portal-connection-status.py` usa o token da Management API do coletor, aceitável no piloto. A melhoria recomendada é uma RPC com service_role, de privilégio menor.
+
 ## Testes
 
 - Vitest: `src/lib/portal-connections*.test.ts(x)`. A regressão `portal-connections-migration.test.ts` falhou antes da correção (2 de 4) e passa depois.

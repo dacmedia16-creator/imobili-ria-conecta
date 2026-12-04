@@ -124,13 +124,13 @@ export function PortalConnectionsPage() {
         >
           <h2 className="font-semibold">Como reconectar {PORTAL_NAMES[help]}</h2>
           <p>
-            Abra o site oficial do portal no seu navegador e entre com a conta da imobiliária.
-            Confira se os anúncios aparecem. A próxima verificação automática atualizará esta
+            A equipe MAX já foi avisada e cuida da reconexão deste portal. Se tiver dúvida, fale com
+            o suporte MAX. Quando a conexão voltar, a próxima verificação automática atualizará esta
             página.
           </p>
           <p className="flex items-center gap-2">
-            <TriangleAlert className="h-4 w-4 shrink-0" />
-            Não digite sua senha nesta tela. Este botão não abre um login remoto.
+            <TriangleAlert className="h-4 w-4 shrink-0" />O ADM MAX nunca pede sua senha. Este botão
+            não abre um login remoto.
           </p>
           <Button variant="outline" onClick={() => setHelp(null)}>
             Entendi

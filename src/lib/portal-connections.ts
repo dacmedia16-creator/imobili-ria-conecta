@@ -79,7 +79,7 @@ export async function sendPortalAlert(p: {
   const phone = normalizePhone(p.phone);
   if (!phone || !/^55\d{10,11}$/.test(phone)) return "invalid_phone";
   const text = paraWhatsapp(
-    `*Conexao de portal interrompida*\n\n${PORTAL_NAMES[p.portal]} precisa de uma nova entrada. O Feedback ao proprietario pode sair sem os numeros deste portal. Entre no portal pelo seu navegador; o ADM MAX nao pede sua senha.\n\nVeja: ${p.appUrl || "https://admmax.com.br"}/conexoes-portais`,
+    `*Conexao de portal interrompida*\n\n${PORTAL_NAMES[p.portal]} precisa de uma nova entrada. O Feedback ao proprietario pode sair sem os numeros deste portal. A equipe MAX ja foi avisada e cuida da reconexao. Se precisar, fale com o suporte MAX. O ADM MAX nunca pede sua senha.\n\nVeja: ${p.appUrl || "https://admmax.com.br"}/conexoes-portais`,
   );
   try {
     const response = await p.fetchImpl("https://app.ziontalk.com/api/send_message/", {

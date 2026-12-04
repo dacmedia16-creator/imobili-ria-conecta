@@ -73,4 +73,15 @@ describe("portais na interface", () => {
     expect(state.query).toHaveBeenCalledWith("portal_connections");
     expect(document.querySelector('input[type="password"]')).toBeNull();
   });
+  it("Reconectar explica que a equipe MAX cuida da reconexão, sem mandar usar o navegador", async () => {
+    state.admin = true;
+    state.data = [];
+    render(<PortalConnectionsPage />);
+    const botao = await screen.findAllByRole("button", { name: "Reconectar" });
+    botao[0].click();
+    const dialogo = await screen.findByRole("dialog");
+    expect(dialogo.textContent).toContain("A equipe MAX já foi avisada");
+    expect(dialogo.textContent?.toLowerCase()).not.toContain("navegador");
+    expect(dialogo.textContent).not.toContain("site oficial");
+  });
 });

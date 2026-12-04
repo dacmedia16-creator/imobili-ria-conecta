@@ -48,6 +48,10 @@ describe("queda de portal: o aviso não depende da entrega vazia do cron antigo"
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("https://app.ziontalk.com/api/send_message/");
     expect(String(init.body)).toContain("mobile_phone=5511999999999");
+    // A coleta usa o Chrome da VPS: não mandar o admin "entrar pelo navegador" (não reconecta nada).
+    const msg = new URLSearchParams(String(init.body)).get("msg") ?? "";
+    expect(msg).toContain("equipe MAX ja foi avisada");
+    expect(msg.toLowerCase()).not.toContain("navegador");
   });
 
   it("validade informada define o vence em horas sem inventar prazo de sessão", () => {
