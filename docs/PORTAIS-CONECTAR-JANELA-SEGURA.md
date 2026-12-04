@@ -38,7 +38,16 @@ a janela é encerrada e o navegador é apagado.
 - **Só leitura no portal:** o coletor só faz GET (no Chaves na Mão, o POST de busca da própria listagem) e nada clica.
 
 - **Navegador travado por política** (`chromium-policy.json`): sem gerenciador de senhas, sem autopreenchimento,
-  downloads, DevTools, `file://` ou `chrome://`.
+  downloads, `file://`, `chrome://` ou `devtools://`. **Não usar `DeveloperToolsAvailability: 2`**: esse valor também
+  bloqueia o CDP interno do leitor (`403 Target is not inspectable`), e foi a causa da falha "Não foi possível ler os
+  anúncios" de 04/12 (t_a7246c97). Com o valor 1, o `--kiosk` (sem menu e sem atalho) e `devtools://*` bloqueado, a
+  pessoa continua sem DevTools.
+- **Motivo da falha:** cada falha grava um código fixo em `portal_login_tickets.failure_reason` (ex.: `cdp_bloqueado`,
+  `sessao_nao_encontrada`, `portal_recusou`, `dados_incompletos`, `prazo_login`) e escreve uma linha no journal
+  (`journalctl -u max-portal-connector`): `janela falhou ticket=<8 caracteres> portal=<portal> motivo=<código>`.
+  Nunca entram senha, cookie, ticket ou JWT. Migration `20261204060000`, rollback em `supabase/rollback/`.
+- **Conectar de novo:** se o admin clicar em Conectar com uma janela ainda aberta, o banco revoga a anterior e o serviço
+  a fecha na hora, em vez de recusar a nova com "Já existe uma janela aberta".
 - **Sem janela órfã:** o contêiner se encerra sozinho em 50 min. Ao subir, o serviço encerra janelas que sobraram
   de uma queda, e erro inesperado não derruba o processo. Teto de 3 janelas simultâneas (`maxWindows`).
 - **O serviço não sobe** se a rede das janelas não tiver `enable_icc=false`, para uma janela não alcançar o noVNC de outra.
