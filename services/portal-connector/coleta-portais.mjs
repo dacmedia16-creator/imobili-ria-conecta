@@ -1,0 +1,242 @@
+// Coleta SOMENTE LEITURA das métricas por anúncio de venda; CDP definido pela sessão isolada.
+// Uso: node coleta-portais.mjs imovelweb|cliqueimudei|zap|chavesnamao [saida.json] [--max N]
+// Nunca imprime cabeçalhos de sessão nem tokens. Só leitura (GET; no Chaves na Mão, POST de busca da listagem).
+import { writeFileSync } from 'node:fs';
+const [, , portal, out = `/tmp/${process.argv[2]}-${new Date().toISOString().slice(0, 10)}.json`] = process.argv;
+const maxIdx = process.argv.indexOf('--max'); const MAX = maxIdx > 0 ? Number(process.argv[maxIdx + 1]) : Infinity;
+const CDP = process.env.PORTAIS_CDP || 'http://127.0.0.1:9224';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function openTab(url, cdp = CDP) {
+  const t = await (await fetch(`${cdp}/json/new?about:blank`, { method: 'PUT' })).json();
+  const ws = new WebSocket(t.webSocketDebuggerUrl);
+  let id = 0; const pend = {}; const listeners = [];
+  ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id && pend[m.id]) return pend[m.id](m); listeners.forEach(f => f(m)); };
+  await new Promise(r => (ws.onopen = r));
+  const send = (method, params = {}) => new Promise(r => { const i = ++id; pend[i] = r; ws.send(JSON.stringify({ id: i, method, params })); });
+  const evalJs = async expr => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.result?.exceptionDetails) throw new Error('js: ' + JSON.stringify(r.result.exceptionDetails).slice(0, 300)); return r.result?.result?.value; };
+  const close = async () => { try { ws.close(); } catch {} await fetch(`${cdp}/json/close/${t.id}`).catch(() => {}); };
+  return { send, evalJs, close, on: f => listeners.push(f), url };
+}
+
+async function imovelweb() {
+  const tab = await openTab();
+  let hdr = null;
+  tab.on(m => {
+    if (hdr) return;
+    const isReq = m.method === 'Network.requestWillBeSent' && m.params.request.url.includes('/avisos-api/');
+    const isExtra = m.method === 'Network.requestWillBeSentExtraInfo';
+    if (!isReq && !isExtra) return;
+    const h0 = isReq ? m.params.request.headers : m.params.headers;
+    const h = Object.fromEntries(Object.entries(h0 || {}).map(([k, v]) => [k.toLowerCase(), v]));
+    if (h.sessionid && (isReq || h['x-panel-portal'])) {
+      const skip = new Set(['cookie', 'host', 'content-length', 'connection', 'accept-encoding', 'origin', 'referer', 'user-agent']);
+      hdr = Object.fromEntries(Object.entries(h).filter(([k]) => !k.startsWith(':') && !k.startsWith('sec-') && !skip.has(k)));
+      hdr.accept = 'application/json';
+    }
+  });
+  await tab.send('Network.enable');
+  const refresh = async () => {
+    hdr = null;
+    await tab.send('Page.navigate', { url: 'https://www.imovelweb.com.br/panel/avisos' });
+    for (let i = 0; i < 60 && !hdr; i++) await sleep(500);
+    if (!hdr) return false;
+    await sleep(3000);
+    await tab.evalJs(`window.__H=${JSON.stringify(hdr)};1`); hdr = null; // cabeçalho fica só dentro da página
+    return true;
+  };
+  if (!(await refresh())) { await tab.close(); throw new Error('Imovelweb: sessão não encontrada (login expirado?)'); }
+  // Busca com nova tentativa: 403 costuma ser sessão/limite temporário -> espera, renova a sessão e tenta de novo.
+  const getJson = async (url) => {
+    for (let a = 0; a < 4; a++) {
+      const r = JSON.parse(await tab.evalJs(`(async()=>{const r=await fetch(${JSON.stringify(url)},{headers:window.__H});
+        return JSON.stringify(r.status===200?{ok:await r.json()}:{err:r.status});})()`));
+      if (r.ok) return r;
+      if (a < 3) { await sleep(20000 * (a + 1)); await refresh(); continue; }
+      return r;
+    }
+  };
+  const items = []; let page = 1; let total = null;
+  while (true) {
+    const g = await getJson(`/avisos-api/panel/api/v2/postings?page=${page}&limit=50&searchParameters=sort:modifiedNewer&onlineFirst=true`);
+    const r = g.err ? { err: g.err } : { total: g.ok.total ?? g.ok.totalElements ?? null, p: g.ok.postings.map(p => ({ id: p.postingId, code: p.internalCode, st: p.stateAndDates?.[0]?.status, ops: (p.pricesOperationTypes || []).map(o => String(o.operationType)) })) };
+    if (r.err) { await tab.close(); throw new Error('Imovelweb lista HTTP ' + r.err + ' na pagina ' + page + ' (ja lidos ' + items.length + ')'); }
+    total ??= r.total;
+    const on = r.p.filter(p => p.st === 'ONLINE');
+    items.push(...on);
+    if (on.length < r.p.length || r.p.length === 0 || items.length >= MAX) break; // onlineFirst: acabaram os ativos
+    page++; await sleep(600);
+  }
+  const opsCount = {}; items.forEach(p => p.ops.forEach(o => (opsCount[o] = (opsCount[o] || 0) + 1)));
+  const sale = items.filter(p => p.ops.includes('1')); // 1 = venda (2 = aluguel)
+  const res = [];
+  for (const p of sale.slice(0, MAX)) {
+    const g = await getJson(`/avisos-api/panel/api/v2/postings/getpostingviewsstats?postingId=${encodeURIComponent(p.id)}`);
+    const s = g.err ? { err: g.err } : g.ok;
+    res.push(s.err ? { code: p.code, external_id: String(p.id), error: 'HTTP ' + s.err }
+      : { code: p.code, external_id: String(p.id), impressions: s.impressions ?? null, views: s.views ?? null, contacts: s.leadUsers ?? null, from: s.from ?? null, to: s.to ?? null });
+    await sleep(800);
+  }
+  await tab.evalJs('delete window.__H;1'); await tab.close();
+  return { portal: 'imovelweb', window: 'last_30d', scope: 'venda', online_all: items.length, ops_count: opsCount, online: sale.length, items: res };
+}
+
+async function cliqueimudei() {
+  const tab = await openTab();
+  await tab.send('Page.navigate', { url: 'https://app.leads4sales.com.br/admin' });
+  await sleep(8000);
+  const ok = await tab.evalJs(`(()=>{for(const k of Object.keys(localStorage)){const v=localStorage.getItem(k);const m=v&&v.match(/eyJ[\\w-]+\\.[\\w-]+\\.[\\w-]+/);if(m){window.__T=m[0];return true}}return false})()`);
+  if (!ok) { await tab.close(); throw new Error('Cliquei Mudei: sessão não encontrada (login expirado?)'); }
+  const res = []; let page = 1; let online = 0; let allCount = 0;
+  while (res.length < MAX) {
+    const r = JSON.parse(await tab.evalJs(`(async()=>{const r=await fetch('https://api.leads4sales.com.br/api/realty/list?limit=100&page=${page}&q=&status=online&order=createdAt&transaction=all',{headers:{Authorization:'Bearer '+window.__T}});
+      if(r.status!==200) return JSON.stringify({err:r.status});const j=await r.json();
+      return JSON.stringify({pt:j.page_total,count:j.count,p:(j.list||[]).map(x=>({id:x.id,code:x.code,hits:x.hits,leads:x.leads_count,sale:x.is_for_sale===true||x.is_for_sale==='true'||x.is_for_sale===1}))});})()`));
+    if (r.err) { await tab.close(); throw new Error('Cliquei Mudei lista HTTP ' + r.err); }
+    online = r.count ?? online;
+    for (const x of r.p) { allCount++; if (x.sale) res.push({ code: x.code, external_id: String(x.id), views: x.hits ?? null, contacts: x.leads ?? null }); }
+    if (!r.p.length || (r.pt && page >= r.pt)) break;
+    page++; await sleep(600);
+  }
+  // A lista vem com hits/leads vazios: buscar os números no count-leads, em blocos de 50.
+  for (let i = 0; i < res.length; i += 50) {
+    const chunk = res.slice(i, i + 50);
+    const q = chunk.map(x => 'ids=' + encodeURIComponent(x.external_id)).join('&');
+    const r = JSON.parse(await tab.evalJs(`(async()=>{const r=await fetch('https://api.leads4sales.com.br/api/realty/count-leads?${q}',{headers:{Authorization:'Bearer '+window.__T}});
+      return JSON.stringify(r.status===200?await r.json():{err:r.status});})()`));
+    if (r.err) { chunk.forEach(x => { x.views = null; x.contacts = null; x.error = 'HTTP ' + r.err; }); continue; }
+    const by = new Map(Object.values(r).map(v => [String(v.id), v]));
+    for (const x of chunk) {
+      const v = by.get(x.external_id);
+      if (!v) { x.views = null; x.contacts = null; x.error = 'sem dado'; continue; }
+      const num = z => (z === '' || z == null || isNaN(Number(z)) ? null : Number(z));
+      x.views = num(v.hits); x.contacts = num(v.leads_count);
+    }
+    await sleep(600);
+  }
+  await tab.evalJs('delete window.__T;1'); await tab.close();
+  return { portal: 'cliqueimudei', window: 'unknown', scope: 'venda', online_all: online, online: res.length, items: res.slice(0, MAX) };
+}
+
+
+async function zap() {
+  const tab = await openTab();
+  let cap = null;
+  tab.on(m => {
+    if (cap || m.method !== 'Network.requestWillBeSent') return;
+    const q = m.params.request;
+    if (q.method !== 'POST' || !q.url.startsWith('https://gandalf-api.grupozap.com/')) return;
+    try {
+      const b = JSON.parse(q.postData || '{}');
+      if (b.operationName === 'listings' && b.variables?.pageSize) {
+        const skip = new Set(['cookie', 'host', 'content-length', 'connection', 'accept-encoding', 'origin', 'referer', 'user-agent']);
+        const h = Object.fromEntries(Object.entries(q.headers).filter(([k]) => !k.startsWith(':') && !k.toLowerCase().startsWith('sec-') && !skip.has(k.toLowerCase())));
+        cap = { h, body: b };
+      }
+    } catch {}
+  });
+  await tab.send('Network.enable');
+  await tab.send('Page.navigate', { url: 'https://canalpro.grupozap.com/ZAP_OLX/0/listings' });
+  for (let i = 0; i < 60 && !cap; i++) await sleep(500);
+  if (!cap) { await tab.close(); throw new Error('Grupo ZAP: sessão não encontrada (login expirado?)'); }
+  await sleep(3000);
+  await tab.evalJs(`window.__H=${JSON.stringify(cap.h)};window.__B=${JSON.stringify(cap.body)};1`); cap = null; // cabeçalho fica só dentro da página
+  const res = []; let page = 1; let totalPages = 1; let total = null;
+  do {
+    let r;
+    for (let a = 0; a < 4; a++) {
+      r = JSON.parse(await tab.evalJs(`(async()=>{const b=Object.assign({},window.__B,{variables:Object.assign({},window.__B.variables,{pageSize:100,pageNumber:${page}})});
+        const r=await fetch('https://gandalf-api.grupozap.com/',{method:'POST',headers:window.__H,body:JSON.stringify(b)});
+        if(r.status!==200) return JSON.stringify({err:r.status});const j=await r.json();const L=j?.data?.listings;
+        if(!L) return JSON.stringify({err:'sem dados '+JSON.stringify(j?.errors||'').slice(0,120)});
+        return JSON.stringify({tp:L.totalPages,tr:L.totalResults,p:L.listListing.map(x=>({code:x.externalId,id:x.id,st:x.status,l:x.leads,bt:(x.pricingInfos||[]).map(i=>i.businessType)}))});})()`));
+      if (!r.err) break;
+      await sleep(20000 * (a + 1));
+    }
+    if (r.err) { await tab.close(); throw new Error('Grupo ZAP lista ' + r.err + ' na pagina ' + page + ' (ja lidos ' + res.length + ')'); }
+    totalPages = r.tp || 1; total = r.tr ?? total;
+    for (const x of r.p) {
+      const l = x.l || {};
+      const n = v => (v == null || isNaN(Number(v)) ? null : Number(v));
+      const contacts = ['contactForm', 'phoneView', 'clickWhatsapp', 'clickSchedule', 'clickProposal'].map(k => n(l[k]));
+      res.push({ code: x.code, external_id: String(x.id), status: x.st, business: x.bt, views: n(l.views),
+        contacts: contacts.every(v => v === null) ? null : contacts.reduce((a, b) => a + (b || 0), 0),
+        contacts_detail: { form: n(l.contactForm), phone: n(l.phoneView), whatsapp: n(l.clickWhatsapp), schedule: n(l.clickSchedule), proposal: n(l.clickProposal) } });
+    }
+    page++; await sleep(800);
+  } while (page <= totalPages && res.length < MAX);
+  await tab.evalJs('delete window.__H;delete window.__B;1'); await tab.close();
+  const activeAll = res.filter(x => x.status === 'ACTIVE');
+  const active = activeAll.filter(x => (x.business || []).includes('SALE'));
+  const bt = {}; activeAll.forEach(x => (x.business || []).forEach(b => (bt[b] = (bt[b] || 0) + 1)));
+  return { portal: 'zap', window: 'cumulative', scope: 'venda', total, online_all: activeAll.length, business_count: bt, online: active.length, items: active.slice(0, MAX) };
+}
+
+// Chaves na Mão: usa o Chrome SEPARADO com proxy BR (CDP 9224, perfil chrome-chavesnamao), porque o Cloudflare bloqueia o IP da VPS.
+// O painel não tem API JSON: a listagem vem do mesmo POST de busca que a própria página faz (HTML dos cartões dentro de um JSON).
+// Só leitura: nenhum clique; nenhum formulário de ação é enviado.
+// Métricas por cartão (sem período informado -> window 'unknown'):
+//   impressions = Exibições (aparições na busca), views = Cliques (aberturas do anúncio),
+//   contacts = Propostas + Perguntas + Lead Telefone + Visita + Simular Finan. + Lead WhatsApp
+//   (essa soma bate com "Contatos gerados" da página Estatísticas).
+const CDP_CNM = CDP; // mesmo navegador ISOLADO da sessão; nunca o Chrome compartilhado da VPS.
+async function chavesnamao() {
+  const alive = await fetch(`${CDP_CNM}/json/version`).then(r => r.ok).catch(() => false);
+  if (!alive) throw new Error('Chaves na Mão: Chrome do CDP 9224 não responde (reabrir o Chrome com proxy BR)');
+  const tab = await openTab(undefined, CDP_CNM);
+  const loginErr = 'Chaves na Mão: sessão não encontrada (login expirado?) - Denis precisa entrar no Chrome 9224 pelo noVNC';
+  await tab.send('Page.navigate', { url: 'https://www.chavesnamao.com.br/minhaconta/meusanuncios/' });
+  await sleep(10000);
+  const st = JSON.parse(await tab.evalJs(`JSON.stringify({p:location.pathname,out:/Sair da Conta/.test(document.body.innerText),f:!!document.getElementById('frm_meus_anuncios_busca'),pw:!!document.querySelector('input[type=password]')})`));
+  if (st.pw || /entrar|login/i.test(st.p) || !st.out) { await tab.close(); throw new Error(loginErr); }
+  if (!st.f) { await tab.close(); throw new Error('Chaves na Mão: tela de anúncios mudou (formulário de busca não encontrado)'); }
+  const res = []; let page = 1; let totalSale = null; let qtdAtivo = null;
+  while (res.length < MAX) {
+    let r;
+    for (let a = 0; a < 3; a++) {
+      r = JSON.parse(await tab.evalJs(`(async()=>{
+        const b=new URLSearchParams({status:'ativo',exportar:'0',txt:'',finalidade:'V',ordem:'',data_inicial:'',data_final:''});
+        const r=await fetch('/minhaconta/meusanuncios/index/${page}',{method:'POST',body:b,headers:{'X-Requested-With':'XMLHttpRequest'}});
+        if(r.status!==200) return JSON.stringify({err:r.status});
+        let j; try{ j=await r.json(); }catch(e){ return JSON.stringify({login:/entrar|senha/i.test(r.url)||true}); }
+        const d=new DOMParser().parseFromString(j.listaAnuncios||'','text/html');
+        const num=s=>{const n=Number(String(s||'').replace(/\\D/g,''));return s==null||String(s).trim()===''?null:n;};
+        const p=[...d.querySelectorAll('.galeria-moderna[data-anuncio-id]')].map(g=>{
+          const c=g.closest('li.row')||g.parentElement; const s={};
+          c.querySelectorAll('.stat-card').forEach(k=>{const l=k.querySelector('.stat-label'),v=k.querySelector('.stat-value');if(l&&v)s[l.textContent.trim().toLowerCase()]=num(v.textContent);});
+          const ref=(c.querySelector('.referencia-info')?.textContent||'').match(/Ref\\.\\s*(\\S+)/);
+          const at=(c.querySelector('.status-badge')?.textContent||'').trim();
+          return {id:g.dataset.anuncioId,code:ref?ref[1]:null,st:at,s};});
+        return JSON.stringify({tf:j.totalByFilter??null,qa:j.qtdAtivo??null,p});})()`));
+      if (!r.err) break;
+      await sleep(15000 * (a + 1));
+    }
+    if (r.login) { await tab.close(); throw new Error(loginErr); }
+    if (r.err) { await tab.close(); throw new Error('Chaves na Mão lista HTTP ' + r.err + ' na pagina ' + page + ' (ja lidos ' + res.length + ')'); }
+    totalSale ??= r.tf != null ? Number(r.tf) : null; qtdAtivo ??= r.qa != null ? Number(r.qa) : null;
+    for (const x of r.p) {
+      const s = x.s; const g = k => (k in s ? s[k] : null);
+      const det = { proposal: g('propostas'), question: g('perguntas'), phone: g('lead telefone'), schedule: g('visita'), financing: g('simular finan.'), whatsapp: g('lead whatsapp') };
+      const vals = Object.values(det);
+      res.push({ code: x.code, external_id: String(x.id), status: x.st, impressions: g('exibições'), views: g('cliques'),
+        contacts: vals.every(v => v === null) ? null : vals.reduce((a, b) => a + (b || 0), 0), contacts_detail: det,
+        ...(x.code ? {} : { error: 'sem código de referência' }) });
+    }
+    if (!r.p.length || (totalSale != null && res.length >= totalSale)) break;
+    page++; await sleep(1500);
+  }
+  await tab.close();
+  return { portal: 'chavesnamao', window: 'unknown', scope: 'venda', online_all: qtdAtivo, online: totalSale ?? res.length, items: res.slice(0, MAX) };
+}
+
+const fn = { imovelweb, cliqueimudei, zap, chavesnamao }[portal];
+if (!fn) { console.error('portal inválido'); process.exit(2); }
+const t0 = Date.now();
+try {
+  const r = await fn();
+  r.collected_at = new Date().toISOString();
+  writeFileSync(out, JSON.stringify(r), { mode: 0o600 });
+  const err = r.items.filter(x => x.error).length;
+  console.log(`OK ${portal} ativos_todos=${r.online_all ?? '?'} venda=${r.online} coletados=${r.items.length} erros=${err} tempo=${Math.round((Date.now() - t0) / 1000)}s -> ${out}`);
+  process.exit(0);
+} catch (e) { console.log(`FALHA ${portal}: ${e.message}`); process.exit(1); }

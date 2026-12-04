@@ -23,6 +23,7 @@ import { Route as AuthenticatedAjudaRouteImport } from './routes/_authenticated/
 import { Route as AuthenticatedComissaoCoordenadorRouteImport } from './routes/_authenticated/comissao-coordenador'
 import { Route as AuthenticatedComissoesAReceberRouteImport } from './routes/_authenticated/comissoes-a-receber'
 import { Route as AuthenticatedComparativoComissaoRouteImport } from './routes/_authenticated/comparativo-comissao'
+import { Route as AuthenticatedConectarPortalRouteImport } from './routes/_authenticated/conectar-portal'
 import { Route as AuthenticatedCrmRouteImport } from './routes/_authenticated/crm'
 import { Route as AuthenticatedDashboardRouteImport } from './routes/_authenticated/dashboard'
 import { Route as AuthenticatedDepoimentoRouteImport } from './routes/_authenticated/depoimento'
@@ -166,6 +167,12 @@ const AuthenticatedComparativoComissaoRoute =
   AuthenticatedComparativoComissaoRouteImport.update({
     id: '/comparativo-comissao',
     path: '/comparativo-comissao',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedConectarPortalRoute =
+  AuthenticatedConectarPortalRouteImport.update({
+    id: '/conectar-portal',
+    path: '/conectar-portal',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedCrmRoute = AuthenticatedCrmRouteImport.update({
@@ -579,6 +586,7 @@ export interface FileRoutesByFullPath {
   '/comissao-coordenador': typeof AuthenticatedComissaoCoordenadorRoute
   '/comissoes-a-receber': typeof AuthenticatedComissoesAReceberRoute
   '/comparativo-comissao': typeof AuthenticatedComparativoComissaoRoute
+  '/conectar-portal': typeof AuthenticatedConectarPortalRoute
   '/crm': typeof AuthenticatedCrmRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/depoimento': typeof AuthenticatedDepoimentoRoute
@@ -665,6 +673,7 @@ export interface FileRoutesByTo {
   '/comissao-coordenador': typeof AuthenticatedComissaoCoordenadorRoute
   '/comissoes-a-receber': typeof AuthenticatedComissoesAReceberRoute
   '/comparativo-comissao': typeof AuthenticatedComparativoComissaoRoute
+  '/conectar-portal': typeof AuthenticatedConectarPortalRoute
   '/crm': typeof AuthenticatedCrmRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/depoimento': typeof AuthenticatedDepoimentoRoute
@@ -753,6 +762,7 @@ export interface FileRoutesById {
   '/_authenticated/comissao-coordenador': typeof AuthenticatedComissaoCoordenadorRoute
   '/_authenticated/comissoes-a-receber': typeof AuthenticatedComissoesAReceberRoute
   '/_authenticated/comparativo-comissao': typeof AuthenticatedComparativoComissaoRoute
+  '/_authenticated/conectar-portal': typeof AuthenticatedConectarPortalRoute
   '/_authenticated/crm': typeof AuthenticatedCrmRoute
   '/_authenticated/dashboard': typeof AuthenticatedDashboardRoute
   '/_authenticated/depoimento': typeof AuthenticatedDepoimentoRoute
@@ -841,6 +851,7 @@ export interface FileRouteTypes {
     | '/comissao-coordenador'
     | '/comissoes-a-receber'
     | '/comparativo-comissao'
+    | '/conectar-portal'
     | '/crm'
     | '/dashboard'
     | '/depoimento'
@@ -927,6 +938,7 @@ export interface FileRouteTypes {
     | '/comissao-coordenador'
     | '/comissoes-a-receber'
     | '/comparativo-comissao'
+    | '/conectar-portal'
     | '/crm'
     | '/dashboard'
     | '/depoimento'
@@ -1014,6 +1026,7 @@ export interface FileRouteTypes {
     | '/_authenticated/comissao-coordenador'
     | '/_authenticated/comissoes-a-receber'
     | '/_authenticated/comparativo-comissao'
+    | '/_authenticated/conectar-portal'
     | '/_authenticated/crm'
     | '/_authenticated/dashboard'
     | '/_authenticated/depoimento'
@@ -1213,6 +1226,13 @@ declare module '@tanstack/react-router' {
       path: '/comparativo-comissao'
       fullPath: '/comparativo-comissao'
       preLoaderRoute: typeof AuthenticatedComparativoComissaoRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/conectar-portal': {
+      id: '/_authenticated/conectar-portal'
+      path: '/conectar-portal'
+      fullPath: '/conectar-portal'
+      preLoaderRoute: typeof AuthenticatedConectarPortalRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/crm': {
@@ -1721,6 +1741,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedComissaoCoordenadorRoute: typeof AuthenticatedComissaoCoordenadorRoute
   AuthenticatedComissoesAReceberRoute: typeof AuthenticatedComissoesAReceberRoute
   AuthenticatedComparativoComissaoRoute: typeof AuthenticatedComparativoComissaoRoute
+  AuthenticatedConectarPortalRoute: typeof AuthenticatedConectarPortalRoute
   AuthenticatedCrmRoute: typeof AuthenticatedCrmRoute
   AuthenticatedDashboardRoute: typeof AuthenticatedDashboardRoute
   AuthenticatedDepoimentoRoute: typeof AuthenticatedDepoimentoRoute
@@ -1784,6 +1805,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedComissaoCoordenadorRoute: AuthenticatedComissaoCoordenadorRoute,
   AuthenticatedComissoesAReceberRoute: AuthenticatedComissoesAReceberRoute,
   AuthenticatedComparativoComissaoRoute: AuthenticatedComparativoComissaoRoute,
+  AuthenticatedConectarPortalRoute: AuthenticatedConectarPortalRoute,
   AuthenticatedCrmRoute: AuthenticatedCrmRoute,
   AuthenticatedDashboardRoute: AuthenticatedDashboardRoute,
   AuthenticatedDepoimentoRoute: AuthenticatedDepoimentoRoute,
