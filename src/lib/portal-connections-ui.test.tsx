@@ -44,6 +44,7 @@ vi.mock("@/lib/auth", () => ({
 }));
 import { PortalConnectionsPage } from "../routes/_authenticated/conexoes-portais";
 import { PortalConnectionBanner } from "../components/feedback/PortalConnectionBanner";
+import { PORTAL_WINDOW_UNAVAILABLE } from "./portal-connector";
 
 const hoje = new Date().toISOString();
 afterEach(() => {
@@ -101,7 +102,7 @@ describe("portais na interface", () => {
   it("Reconectar leva à janela segura do portal certo (/conectar-portal?portal=…)", async () => {
     state.admin = true;
     render(<PortalConnectionsPage />);
-    for (const portal of ["zap", "imovelweb", "cliqueimudei"]) {
+    for (const portal of ["zap", "imovelweb", "cliqueimudei", "chavesnamao"]) {
       const link = await screen.findByTestId(`reconectar-${portal}`);
       expect(link.tagName).toBe("A");
       expect(link.getAttribute("href")).toBe(`/conectar-portal?portal=${portal}`);
@@ -109,16 +110,16 @@ describe("portais na interface", () => {
     }
   });
 
-  it("Chaves na Mão (sem proxy publicado) mostra aviso de indisponível e não abre a janela", async () => {
+  it("Chaves na Mão (proxy publicado, #502) abre a janela e não mostra aviso de indisponível", async () => {
     state.admin = true;
     render(<PortalConnectionsPage />);
-    const botao = await screen.findByTestId("reconectar-chavesnamao");
-    expect(botao.tagName).toBe("BUTTON");
-    expect(botao.getAttribute("href")).toBeNull();
-    botao.click();
-    const aviso = await screen.findByRole("status");
-    expect(aviso.textContent).toContain("ainda não está disponível");
-    expect(document.querySelector('a[href*="portal=chavesnamao"]')).toBeNull();
+    const link = await screen.findByTestId("reconectar-chavesnamao");
+    expect(link.tagName).toBe("A");
+    expect(link.getAttribute("href")).toBe("/conectar-portal?portal=chavesnamao");
+    link.click();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(document.body.textContent).not.toContain("ainda não está disponível");
+    expect(PORTAL_WINDOW_UNAVAILABLE).toEqual({});
   });
 
   it("erro ao ler coletas mostra aviso de falha (fechado), sem números inventados", async () => {
