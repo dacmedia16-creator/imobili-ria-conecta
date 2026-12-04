@@ -178,12 +178,17 @@ $$;
 -- Alguma cláusula travada (texto da seguradora/Loft) do modelo vigente foi alterada ou retirada?
 CREATE OR REPLACE FUNCTION public.locacao_texto_trava_alterada(_l public.locacoes, _chave text, _c jsonb) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
-  SELECT EXISTS (SELECT 1 FROM jsonb_array_elements((public.locacao_modelo_atual(_l.organization_id, _chave)).paragrafos) p
-    WHERE p->>'trava' = 'true'
-      AND (p->>'dest' IS NULL OR p->>'dest' = _l.tipo)
-      AND (p->>'cond' IS NULL OR (p->>'cond' = 'isencao_multa'
-           AND (SELECT mo.campos->>'isencao_multa_meses' FROM public.locacao_montagem mo WHERE mo.locacao_id = _l.id) = '12'))
-      AND NOT (btrim(p->>'t') = ANY (public.locacao_texto_paragrafos(_c))))
+  -- Conta as cópias: o mesmo texto travado pode aparecer mais de uma vez no modelo (ex.: Porto); cada cópia tem de
+  -- continuar no texto (comparar só pela presença deixaria a cópia intacta "cobrir" a editada).
+  SELECT EXISTS (SELECT 1 FROM (
+      SELECT btrim(p->>'t') t, count(*) n
+        FROM jsonb_array_elements((public.locacao_modelo_atual(_l.organization_id, _chave)).paragrafos) p
+       WHERE p->>'trava' = 'true'
+         AND (p->>'dest' IS NULL OR p->>'dest' = _l.tipo)
+         AND (p->>'cond' IS NULL OR (p->>'cond' = 'isencao_multa'
+              AND (SELECT mo.campos->>'isencao_multa_meses' FROM public.locacao_montagem mo WHERE mo.locacao_id = _l.id) = '12'))
+       GROUP BY 1) m
+    WHERE m.n > (SELECT count(*) FROM unnest(public.locacao_texto_paragrafos(_c)) x(t) WHERE x.t = m.t))
 $$;
 
 -- Modelo informado pelo navegador tem de servir à garantia/modalidade atual e estar na versão vigente.

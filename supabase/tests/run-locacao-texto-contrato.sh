@@ -62,7 +62,7 @@ BASES=(
   "col:locacoes.sem_administracao|20261217120000_locacao_sem_administracao"
   "public.locacao_intermediacoes|20261217130000_locacao_intermediacao_financeiro"
   "fn:public.locacao_codigo(bigint,jsonb)|20270206120000_locacao_codigo_imovel"
-  "fn:public.locacao_papel_decisao(public.locacoes)|20270207120000_locacao_conferencia_contratos"
+  "fn:public.locacao_papel_decisao(text)|20270207120000_locacao_conferencia_contratos"
   "col:locacoes.pre_renda_tipo|20270208120000_locacao_caucao_comprovante_renda"
 )
 # Regressão dos modelos (minuta gerada pelo modelo, anexo manual, apólice) com um prefixo nas linhas.

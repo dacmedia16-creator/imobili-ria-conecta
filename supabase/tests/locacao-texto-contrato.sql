@@ -12,6 +12,9 @@ CREATE FUNCTION pg_temp.arquivo(_k text, _path text) RETURNS text LANGUAGE sql S
     jsonb_build_object('mimetype', 'application/pdf'));
   SELECT _path $$;
 CREATE FUNCTION pg_temp.p(_k text) RETURNS text LANGUAGE sql AS $$ SELECT path FROM mp WHERE k = _k $$;
+-- Chama a regra interna (sem GRANT a authenticated) como dono, para a assertiva da cláusula travada repetida.
+CREATE FUNCTION pg_temp.trava(_l uuid, _chave text, _c jsonb) RETURNS boolean LANGUAGE sql SECURITY DEFINER AS $$
+  SELECT public.locacao_texto_trava_alterada(l, _chave, _c) FROM public.locacoes l WHERE l.id = _l $$;
 CREATE FUNCTION pg_temp.ev(_l uuid, _like text) RETURNS boolean LANGUAGE sql SECURITY DEFINER AS $$
   SELECT EXISTS (SELECT 1 FROM public.locacao_eventos WHERE locacao_id = _l AND descricao LIKE _like) $$;
 -- Documento válido do modelo `_chave`: parágrafos do modelo (campos [X] preenchidos com valor fictício, travados
@@ -161,6 +164,13 @@ SELECT public.locacao_texto_rascunho_salvar(pg_temp.id('L'), pg_temp.troca(pg_te
     'Cláusula 1º - Valor {{aluguel}} a definir.'), 3, 'seguro_porto', 0, 'aaaa1111', '{}');
 SELECT pg_temp.ok(pg_temp.err(format('SELECT public.locacao_texto_guardar(%L, 4, %L, ''c.pdf'', ''aaaa1111'', ''{}'')',
     pg_temp.id('L'), pg_temp.p('g1'))) LIKE '22023%Campos sem preencher: {{aluguel}}%', 'campo {{...}} pendente: recusa com a lista');
+-- Cláusula travada REPETIDA no modelo (Porto tem "A PORTO SEGURO ... (LMG)." duas vezes): editar só uma cópia marca.
+SELECT pg_temp.ok(pg_temp.trava(pg_temp.id('L'),
+    'seguro_porto', (SELECT pg_temp.troca(pg_temp.j('d'), (SELECT (n - 1)::int FROM jsonb_array_elements(pg_temp.j('d')->'paragrafos')
+      WITH ORDINALITY x(e, n) WHERE e->>'trava' = 'true' AND (SELECT count(*) FROM jsonb_array_elements(pg_temp.j('d')->'paragrafos') y
+        WHERE y->'trechos'->0->>'t' = e->'trechos'->0->>'t') > 1 ORDER BY n DESC LIMIT 1), 'Só uma cópia mudada (fictício).'))),
+  'cláusula travada repetida: editar só uma das cópias marca alteração');
+SELECT pg_temp.ok(NOT pg_temp.trava(pg_temp.id('L'), 'seguro_porto', pg_temp.j('d')), 'texto do modelo sem edição: nenhuma cláusula travada alterada');
 -- Cláusula travada (texto da seguradora) alterada.
 SELECT pg_temp.ok((public.locacao_texto_rascunho_salvar(pg_temp.id('L'), pg_temp.troca(pg_temp.j('d'), pg_temp.i_trava(pg_temp.j('d')),
     'Texto da seguradora mudado (fictício).'), 4, 'seguro_porto', 0, 'aaaa1111', '{}')->>'campos_travados_alterados')::boolean,

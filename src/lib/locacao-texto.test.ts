@@ -409,6 +409,18 @@ describe("cláusula travada (item 21)", () => {
     const apagado: DocTexto = { ...d, paragrafos: d.paragrafos.filter((_, j) => j !== i) };
     expect(travadasAlteradas(apagado, modelo)).toBe(true);
   });
+  it("cláusula travada REPETIDA no modelo: editar só uma das cópias também marca (roteiro §8.2 item 14)", () => {
+    // O modelo Porto tem a mesma cláusula travada duas vezes ("A PORTO SEGURO ... (LMG)."). Comparar só pelo
+    // conjunto de textos deixava a outra cópia "provar" que nada mudou.
+    const textos = docParaParagrafos(d);
+    const j = d.paragrafos.findIndex((p, k) => p.trava && textos.indexOf(textos[k]) !== k);
+    expect(j).toBeGreaterThan(-1);
+    const editado = trocar(d, j, `${textos[j]} (ajuste numa das cópias)`);
+    expect(travadasAlteradas(editado, modelo)).toBe(true);
+    expect(exigeConfirmacaoTrava(editado, modelo, false)).toMatch(/confirme/);
+    const semUma: DocTexto = { ...d, paragrafos: d.paragrafos.filter((_, k) => k !== j) };
+    expect(travadasAlteradas(semUma, modelo)).toBe(true);
+  });
   it("negritar uma cláusula travada sem mudar o texto não conta como alteração", () => {
     const i = d.paragrafos.findIndex((p) => p.trava);
     const t = docParaParagrafos(d)[i];

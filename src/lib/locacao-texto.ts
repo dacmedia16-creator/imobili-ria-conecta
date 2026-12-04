@@ -292,8 +292,21 @@ export function travadasAlteradas(
   doc: DocTexto,
   modelo: Pick<ModeloContrato, "paragrafos">,
 ): boolean {
-  const presentes = new Set(doc.paragrafos.map((p) => textoDoParagrafo(p).trim()));
-  return modelo.paragrafos.some((p) => p.trava && !presentes.has(p.t.trim()));
+  // Conta as cópias: o mesmo texto travado pode aparecer mais de uma vez no modelo (ex.: Porto) e cada cópia
+  // tem de continuar no texto; um conjunto deixaria a cópia intacta "cobrir" a editada.
+  const presentes = new Map<string, number>();
+  for (const p of doc.paragrafos) {
+    const t = textoDoParagrafo(p).trim();
+    presentes.set(t, (presentes.get(t) ?? 0) + 1);
+  }
+  return modelo.paragrafos.some((p) => {
+    if (!p.trava) return false;
+    const t = p.t.trim();
+    const n = presentes.get(t) ?? 0;
+    if (n === 0) return true;
+    presentes.set(t, n - 1);
+    return false;
+  });
 }
 
 /** Guardar com cláusula travada alterada só depois da confirmação explícita. */
