@@ -56,6 +56,9 @@ q1() { echo "$1" | $PSQL -X -At -q 2>/dev/null | tail -1; }
   echo "\\echo [migration ok]"
   echo "SAVEPOINT suite;"
   strip "$HERE/locacao-troca-garantia.sql"
+  strip "$HERE/locacao-troca-roteiro.sql"
+  echo "SELECT CASE WHEN ok THEN 'ok   ' ELSE 'FALHA ' END || msg FROM r;"
+  echo "SELECT 'TOTAL=' || count(*) || ' ok=' || count(*) FILTER (WHERE ok) || ' falhas=' || count(*) FILTER (WHERE NOT ok) FROM r;"
   echo "RESET ROLE;"
   echo "ROLLBACK TO SAVEPOINT suite;"
   if [ "$MIG" != /dev/null ]; then strip "$RB"; fi

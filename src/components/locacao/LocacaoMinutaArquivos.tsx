@@ -116,9 +116,11 @@ export function MinutaArquivos({
                 {v.nomeArquivo} · {ORIGEM_LABEL[v.origem]} · {quando(v.enviadoEm)}
                 {v.enviadoPorNome ? ` · ${v.enviadoPorNome}` : ""}
               </span>
-              {/* t_4110c949: versão gerada antes de uma troca de garantia fica no histórico e não vale mais. */}
-              {etiquetaMinutaAnterior(v.garantiaNaGeracao, d.garantia) && (
-                <Pill tom="amber">{etiquetaMinutaAnterior(v.garantiaNaGeracao, d.garantia)}</Pill>
+              {/* t_4110c949: versão gerada antes de uma troca de garantia/modelo fica no histórico e não vale mais. */}
+              {etiquetaMinutaAnterior(v, d.garantia) && (
+                <span data-testid="locacao-minuta-anterior">
+                  <Pill tom="amber">{etiquetaMinutaAnterior(v, d.garantia)}</Pill>
+                </span>
               )}
               <LocacaoArquivoAcoes tipo="minuta" id={v.id} nome={v.nomeArquivo} />
             </li>

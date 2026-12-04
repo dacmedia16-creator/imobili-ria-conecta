@@ -24,6 +24,8 @@ DROP FUNCTION IF EXISTS public.locacao_troca_atual(public.locacoes);
 DROP FUNCTION IF EXISTS public.locacao_troca_campos_grupo(text, text);
 DROP FUNCTION IF EXISTS public.locacao_troca_rotulo(text, text, text);
 DROP FUNCTION IF EXISTS public.locacao_troca_modelo(text, text, text);
+DROP FUNCTION IF EXISTS public.locacao_troca_minuta_combinacao(uuid, integer);
+DROP FUNCTION IF EXISTS public.locacao_troca_anexo_vale(text, text, text, text);
 DROP FUNCTION IF EXISTS public.locacao_troca_seguradora_rotulo(text);
 
 -- Funções redefinidas: texto anterior (CREATE OR REPLACE mantém dono e permissões).

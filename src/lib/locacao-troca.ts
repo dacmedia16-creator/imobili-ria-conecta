@@ -206,10 +206,13 @@ export function camposAposTroca(
 ): { campos: Record<string, string>; arquivados: Record<string, string> } {
   const sai = new Set(camposDaGarantia(de));
   const nova = new Set(camposDaGarantia(para));
+  // Mudou o modelo dentro da mesma garantia (Porto → Pottencial, caução dinheiro → imóvel): todos os campos do
+  // modelo antigo saem (nº da apólice, dados do caucionante…). Espelho de locacao_troca_plano.
+  const mudouModelo = modeloDaCombinacao(de) !== modeloDaCombinacao(para);
   const arquivados: Record<string, string> = {};
   const fica: Record<string, string> = {};
   for (const [k, v] of Object.entries(campos)) {
-    if (sai.has(k) && !nova.has(k)) arquivados[k] = v;
+    if (sai.has(k) && (!nova.has(k) || mudouModelo)) arquivados[k] = v;
     else fica[k] = v;
   }
   for (const [k, v] of Object.entries(arquivadosDaGarantiaNova)) {
@@ -279,14 +282,35 @@ export type EntradaImpacto = {
   pessoas?: { locatario?: "pf" | "pj"; proprietario?: "pf" | "pj"; fiador?: "pf" | "pj" };
   /** Arquivos enviados (item + se está arquivado de troca anterior). */
   entregues: { item: string; arquivado: boolean }[];
-  anexos: { tipo: "apolice" | "loft_termos" | string; arquivado: boolean }[];
+  /** modelo: modelo em que o anexo valia (arquivado: o da troca que o arquivou; ativo: omitir = modelo atual). */
+  anexos: {
+    tipo: "apolice" | "loft_termos" | string;
+    arquivado: boolean;
+    modelo?: string | null;
+  }[];
   linksAtivos: ParteLink[];
   minutas: number[];
   campos: Record<string, string>;
 };
 
-const anexoVale = (tipo: string, g: Garantia) =>
-  (tipo === "apolice" && g === "seguro_fianca") || (tipo === "loft_termos" && g === "loft");
+/**
+ * Anexo vale depois da troca? Apólice: seguro-fiança E o mesmo modelo (seguradora) em que foi anexada — Porto →
+ * Pottencial arquiva a apólice Porto e a entrega das chaves volta a pedir apólice. Termos da Loft: garantia Loft.
+ * Espelho de locacao_troca_anexo_vale.
+ */
+export function anexoVale(
+  tipo: string,
+  modeloDoAnexo: string | null | undefined,
+  para: Pick<Combinacao, "garantia" | "seguradora" | "cauTipo">,
+): boolean {
+  if (tipo === "apolice")
+    return (
+      para.garantia === "seguro_fianca" &&
+      (modeloDoAnexo ?? null) ===
+        modeloDaCombinacao({ ...para, tipo: "residencial", semAdministracao: false })
+    );
+  return tipo === "loft_termos" && para.garantia === "loft";
+}
 
 /** Resumo do que a troca faz, antes de gravar (maquete §A2). Espelho de locacao_troca_plano + locacao_trocar_garantia. */
 export function impactoDaTroca(e: EntradaImpacto): Impacto {
@@ -304,15 +328,12 @@ export function impactoDaTroca(e: EntradaImpacto): Impacto {
   const docsReativar = [
     ...new Set(e.entregues.filter((x) => x.arquivado && ckN.includes(x.item)).map((x) => x.item)),
   ];
-  const anexosArquivar = e.anexos
-    .filter((a) => !a.arquivado && !anexoVale(a.tipo, e.para.garantia))
-    .map((a) => a.tipo);
-  const anexosReativar = e.anexos
-    .filter((a) => a.arquivado && anexoVale(a.tipo, e.para.garantia))
-    .map((a) => a.tipo);
-  const apoliceValendo = e.anexos.some(
-    (a) => a.tipo === "apolice" && (a.arquivado ? anexoVale("apolice", e.para.garantia) : true),
-  );
+  const modeloDe = modeloDaCombinacao(e.de);
+  const vale = (a: EntradaImpacto["anexos"][number]) =>
+    anexoVale(a.tipo, a.arquivado ? (a.modelo ?? null) : (a.modelo ?? modeloDe), e.para);
+  const anexosArquivar = e.anexos.filter((a) => !a.arquivado && !vale(a)).map((a) => a.tipo);
+  const anexosReativar = e.anexos.filter((a) => a.arquivado && vale(a)).map((a) => a.tipo);
+  const apoliceValendo = e.anexos.some((a) => a.tipo === "apolice" && vale(a));
   const devolvida = faltam.length > 0;
   const etapaDepois: EtapaLocacao = devolvida
     ? "documentacao"
@@ -449,9 +470,11 @@ export function lerPrevia(raw: unknown): Impacto {
     item: s(obj(x).item),
     arquivado: obj(x).arquivado === true,
   }));
+  // vale_depois vem do banco (locacao_troca_anexo_vale, que conhece o modelo de cada apólice arquivada).
   const anexos = arr(o.anexos).map((x) => ({
     tipo: s(obj(x).tipo),
     arquivado: obj(x).arquivado === true,
+    vale: obj(x).vale_depois === true,
   }));
   const links = strs(o.links_ativos) as ParteLink[];
   const faltam = strs(o.faltam);
@@ -461,9 +484,7 @@ export function lerPrevia(raw: unknown): Impacto {
   const avisos: string[] = [];
   if (de.tipo !== para.tipo) avisos.push(MSG_TIPO_ADAPTADO);
   if (!modeloPara) avisos.push(MSG_SEM_MODELO);
-  const apoliceValendo = anexos.some(
-    (a) => a.tipo === "apolice" && (!a.arquivado || anexoVale("apolice", para.garantia)),
-  );
+  const apoliceValendo = anexos.some((a) => a.tipo === "apolice" && a.vale);
   return {
     de,
     para,
@@ -481,12 +502,8 @@ export function lerPrevia(raw: unknown): Impacto {
     docsReativar: [
       ...new Set(entregues.filter((x) => x.arquivado && ckN.includes(x.item)).map((x) => x.item)),
     ],
-    anexosArquivar: anexos
-      .filter((a) => !a.arquivado && !anexoVale(a.tipo, para.garantia))
-      .map((a) => a.tipo),
-    anexosReativar: anexos
-      .filter((a) => a.arquivado && anexoVale(a.tipo, para.garantia))
-      .map((a) => a.tipo),
+    anexosArquivar: anexos.filter((a) => !a.arquivado && !a.vale).map((a) => a.tipo),
+    anexosReativar: anexos.filter((a) => a.arquivado && a.vale).map((a) => a.tipo),
     linksInvalidar: para.garantia !== "fiador" && links.includes("fiador") ? ["fiador"] : [],
     linksOferecer: para.garantia === "fiador" && de.garantia !== "fiador" ? ["fiador"] : [],
     apolicePendente: para.garantia === "seguro_fianca" && !apoliceValendo,
@@ -621,14 +638,19 @@ export function lerTrocas(raw: unknown): EstadoTrocas {
   };
 }
 
-/** Etiqueta da versão da minuta gerada com outra garantia (T7). */
+/**
+ * Etiqueta da versão da minuta gerada antes de uma troca (T7/§3.2). Fonte principal: `combinacaoAnterior`, a
+ * combinação gravada na troca que pôs a versão no histórico (cobre troca só de seguradora, de tipo de caução, de tipo
+ * ou de administração). Reserva: garantia da geração diferente da atual.
+ */
 export function etiquetaMinutaAnterior(
-  garantiaNaGeracao: string | null | undefined,
+  v: { combinacaoAnterior?: string | null; garantiaNaGeracao?: string | null },
   garantiaAtual: Garantia,
 ): string | null {
-  if (!garantiaNaGeracao || garantiaNaGeracao === garantiaAtual) return null;
-  const g = GARANTIA_LABEL[garantiaNaGeracao as Garantia] ?? garantiaNaGeracao;
-  return `gerada com a garantia anterior (${g})`;
+  if (v.combinacaoAnterior) return `gerada com a garantia anterior (${v.combinacaoAnterior})`;
+  const g0 = v.garantiaNaGeracao;
+  if (!g0 || g0 === garantiaAtual) return null;
+  return `gerada com a garantia anterior (${GARANTIA_LABEL[g0 as Garantia] ?? g0})`;
 }
 
 /** Dados enviados à RPC de troca (só o que mudou de forma relevante + motivo/confirmação). */

@@ -356,6 +356,8 @@ export type MinutaVersao = {
   enviadoPorNome: string | null;
   /** t_4110c949: garantia da locação quando a versão foi guardada (null = antes da troca de garantia existir). */
   garantiaNaGeracao?: string | null;
+  /** t_4110c949: combinação (ex.: "Seguro-fiança (Porto)") de quando foi gerada, se uma troca já a pôs no histórico. */
+  combinacaoAnterior?: string | null;
 };
 export type Aguardando = "proprietario" | "locatario" | "corretor" | "seguradora";
 export const AGUARDANDO_LABEL: Record<Aguardando, string> = {
@@ -725,6 +727,7 @@ export function lerDetalhe(raw: unknown): LocacaoDetalhe {
           enviadoEm: s(x.enviado_em),
           enviadoPorNome: sn(x.enviado_por_nome),
           garantiaNaGeracao: sn(x.garantia_na_geracao),
+          combinacaoAnterior: sn(x.combinacao_anterior),
         };
       })
       .filter((v) => v.id && v.versao > 0)

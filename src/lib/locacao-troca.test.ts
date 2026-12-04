@@ -7,6 +7,7 @@ import {
   MSG_ENVIO_REGISTRADO,
   MSG_SEM_MODELO,
   MSG_TIPO_ADAPTADO,
+  anexoVale,
   camposAposTroca,
   camposDaGarantia,
   chaveModeloDaCombinacao,
@@ -222,7 +223,8 @@ describe("5) trocas de modelo dentro da garantia, tipo e administração", () =>
     );
     expect(i.faltam).toEqual([]);
     expect(i.etapaDepois).toBe("minuta");
-    expect(i.camposArquivar).toEqual(["d_cau_valor"]);
+    // Modelo mudou (dinheiro → imóvel): todo o grupo do dinheiro sai; o tipo novo é gravado pela troca.
+    expect(i.camposArquivar).toEqual(["d_cau_tipo", "d_cau_valor"]);
     expect(i.modeloPara).toBe("caucao_imovel");
   });
   it("Porto → Pottencial: nada muda nos documentos; v1 vira histórico", () => {
@@ -233,6 +235,54 @@ describe("5) trocas de modelo dentro da garantia, tipo e administração", () =>
     expect(i.docsArquivar).toEqual([]);
     expect(i.modeloPara).toBe("seguro_pottencial");
     expect(i.minutasHistorico).toEqual([1]);
+  });
+  it("Porto → Pottencial: apólice Porto arquivada e apólice pendente (devolução 1, regressão)", () => {
+    const i = impactoDaTroca(
+      base({
+        para: { ...seguroPorto, seguradora: "pottencial" },
+        anexos: [{ tipo: "apolice", arquivado: false }],
+        campos: { d_seg_seguradora: "porto", d_seg_apolice: "AP-1" },
+      }),
+    );
+    expect(i.anexosArquivar).toEqual(["apolice"]);
+    expect(i.apolicePendente).toBe(true);
+    expect(i.camposArquivar).toEqual(["d_seg_apolice", "d_seg_seguradora"]);
+    expect(linhasImpacto(i)).toContain("Apólice pendente: anexe a apólice do seguro-fiança.");
+  });
+  it("voltando Pottencial → Porto: a apólice Porto reativa; a Pottencial é arquivada", () => {
+    const pot = { ...seguroPorto, seguradora: "pottencial" as const };
+    const i = impactoDaTroca(
+      base({
+        de: pot,
+        para: seguroPorto,
+        anexos: [
+          { tipo: "apolice", arquivado: true, modelo: "seguro_porto" },
+          { tipo: "apolice", arquivado: false },
+        ],
+      }),
+    );
+    expect(i.anexosReativar).toEqual(["apolice"]);
+    expect(i.anexosArquivar).toEqual(["apolice"]);
+    expect(i.apolicePendente).toBe(false);
+    // Apólice arquivada de OUTRA seguradora não volta a valer.
+    const j = impactoDaTroca(
+      base({
+        de: pot,
+        para: { ...seguroPorto, seguradora: "tokio" },
+        anexos: [{ tipo: "apolice", arquivado: true, modelo: "seguro_porto" }],
+      }),
+    );
+    expect(j.anexosReativar).toEqual([]);
+    expect(j.apolicePendente).toBe(true);
+  });
+  it("anexoVale espelha locacao_troca_anexo_vale", () => {
+    expect(anexoVale("apolice", "seguro_porto", seguroPorto)).toBe(true);
+    expect(anexoVale("apolice", "seguro_porto", { ...seguroPorto, seguradora: "pottencial" })).toBe(
+      false,
+    );
+    expect(anexoVale("apolice", "seguro_porto", fiador)).toBe(false);
+    expect(anexoVale("loft_termos", null, { garantia: "loft" })).toBe(true);
+    expect(MIG).toMatch(/_modelo_do_anexo IS NOT DISTINCT FROM _modelo/);
   });
   it("residencial → comercial: aviso de texto residencial adaptado", () => {
     const i = impactoDaTroca(base({ para: { ...seguroPorto, tipo: "comercial" } }));
@@ -278,13 +328,23 @@ describe("6) campos arquivados", () => {
       d_loc_nome: "Locatário",
     });
   });
-  it("trocar só a seguradora mantém o grupo e grava a nova", () => {
-    const r = camposAposTroca({ d_seg_seguradora: "porto", d_seg_apolice: "AP" }, seguroPorto, {
-      ...seguroPorto,
-      seguradora: "almada",
-    });
-    expect(r.arquivados).toEqual({});
-    expect(r.campos).toEqual({ d_seg_seguradora: "almada", d_seg_apolice: "AP" });
+  it("trocar só a seguradora arquiva o nº da apólice antiga e grava a seguradora nova (devolução 1)", () => {
+    const r = camposAposTroca(
+      { d_seg_seguradora: "porto", d_seg_apolice: "AP", d_prop_nome: "L" },
+      seguroPorto,
+      { ...seguroPorto, seguradora: "almada" },
+    );
+    expect(r.arquivados).toEqual({ d_seg_seguradora: "porto", d_seg_apolice: "AP" });
+    expect(r.campos).toEqual({ d_seg_seguradora: "almada", d_prop_nome: "L" });
+  });
+  it("voltar à seguradora anterior traz o nº da apólice dela da cópia", () => {
+    const r = camposAposTroca(
+      { d_seg_seguradora: "pottencial" },
+      { ...seguroPorto, seguradora: "pottencial" },
+      seguroPorto,
+      { d_seg_seguradora: "porto", d_seg_apolice: "AP-1" },
+    );
+    expect(r.campos).toEqual({ d_seg_seguradora: "porto", d_seg_apolice: "AP-1" });
   });
   it("grupos espelham CAMPOS_GARANTIA e o SQL (locacao_troca_campos_grupo)", () => {
     expect(camposDaGarantia(fiador)).toContain("d_fia_matricula");
@@ -301,7 +361,7 @@ describe("7) voltar à garantia original reativa os arquivados", () => {
         de: fiador,
         para: seguroPorto,
         entregues: [...entregue(DOCS.locatario), ...entregue(DOCS.fiador)],
-        anexos: [{ tipo: "apolice", arquivado: true }],
+        anexos: [{ tipo: "apolice", arquivado: true, modelo: "seguro_porto" }],
       }),
     );
     expect(i.anexosReativar).toEqual(["apolice"]);
@@ -564,14 +624,48 @@ describe("leitura das RPCs e etiqueta da minuta", () => {
     expect(e.trocas).toEqual([]);
     expect(lerTrocas(null).pedidoAberto).toBeNull();
   });
-  it("etiqueta 'gerada com a garantia anterior' só quando a garantia mudou", () => {
-    expect(etiquetaMinutaAnterior("seguro_fianca", "fiador")).toBe(
+  it("etiqueta 'gerada com a garantia anterior': garantia diferente (reserva)", () => {
+    expect(etiquetaMinutaAnterior({ garantiaNaGeracao: "seguro_fianca" }, "fiador")).toBe(
       "gerada com a garantia anterior (Seguro-fiança)",
     );
-    expect(etiquetaMinutaAnterior("fiador", "fiador")).toBeNull();
-    expect(etiquetaMinutaAnterior(null, "fiador")).toBeNull();
+    expect(etiquetaMinutaAnterior({ garantiaNaGeracao: "fiador" }, "fiador")).toBeNull();
+    expect(etiquetaMinutaAnterior({ garantiaNaGeracao: null }, "fiador")).toBeNull();
     const d = lerDetalhe({ minutas: [{ id: "m", versao: 1, garantia_na_geracao: "caucao" }] });
     expect(d.minutas[0].garantiaNaGeracao).toBe("caucao");
+  });
+  it("etiqueta também na troca só de modelo, mesma garantia (devolução 2, regressão)", () => {
+    // Porto → Pottencial: garantia continua seguro_fianca; a etiqueta vem da combinação gravada na troca.
+    expect(
+      etiquetaMinutaAnterior(
+        { garantiaNaGeracao: "seguro_fianca", combinacaoAnterior: "Seguro-fiança (Porto)" },
+        "seguro_fianca",
+      ),
+    ).toBe("gerada com a garantia anterior (Seguro-fiança (Porto))");
+    // Caução dinheiro → imóvel.
+    expect(
+      etiquetaMinutaAnterior(
+        { garantiaNaGeracao: "caucao", combinacaoAnterior: "Caução (dinheiro)" },
+        "caucao",
+      ),
+    ).toBe("gerada com a garantia anterior (Caução (dinheiro))");
+    const d = lerDetalhe({
+      minutas: [
+        { id: "m2", versao: 2, garantia_na_geracao: "caucao", combinacao_anterior: null },
+        {
+          id: "m1",
+          versao: 1,
+          garantia_na_geracao: "caucao",
+          combinacao_anterior: "Caução (dinheiro)",
+        },
+      ],
+    });
+    expect(d.minutas.map((v) => etiquetaMinutaAnterior(v, "caucao"))).toEqual([
+      null,
+      "gerada com a garantia anterior (Caução (dinheiro))",
+    ]);
+    expect(MIG).toMatch(
+      /'combinacao_anterior', public\.locacao_troca_minuta_combinacao\(_l\.id, v\.versao\)/,
+    );
   });
   it("rótulos e checklist espelham o banco", () => {
     expect(rotuloCombinacao({ garantia: "caucao", cauTipo: "imovel" })).toBe("Caução (imóvel)");

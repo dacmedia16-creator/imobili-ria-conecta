@@ -159,6 +159,27 @@ LANGUAGE sql IMMUTABLE SET search_path TO '' AS $$
     ELSE ARRAY[]::text[] END) k ORDER BY 1)
 $$;
 
+-- Combinação com que uma versão da minuta foi gerada, se uma troca já a pôs no histórico (etiqueta "gerada com a
+-- garantia anterior"). NULL = versão posterior à última troca. Ex.: "Seguro-fiança (Porto)", "Caução (dinheiro), residencial".
+CREATE FUNCTION public.locacao_troca_minuta_combinacao(_loc uuid, _versao integer) RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
+  SELECT public.locacao_troca_rotulo(t.de_garantia, t.de_seguradora, t.de_cau_tipo)
+      || CASE WHEN t.de_tipo <> t.para_tipo THEN ', ' || t.de_tipo ELSE '' END
+      || CASE WHEN t.de_sem_adm <> t.para_sem_adm
+           THEN CASE WHEN t.de_sem_adm THEN ', só intermediação' ELSE ', com administração' END ELSE '' END
+    FROM public.locacao_garantia_trocas t
+   WHERE t.locacao_id = _loc AND _versao = ANY (t.minutas_historico)
+   ORDER BY t.feito_em LIMIT 1
+$$;
+
+-- Anexo continua valendo depois da troca? Apólice: garantia seguro-fiança E o mesmo modelo (seguradora) de quando foi
+-- anexada. Termos da Loft: garantia Loft. Outros tipos: não. Espelho de anexoVale em src/lib/locacao-troca.ts.
+CREATE FUNCTION public.locacao_troca_anexo_vale(_tipo text, _modelo_do_anexo text, _garantia text, _modelo text)
+RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path TO '' AS $$
+  SELECT coalesce((_tipo = 'apolice' AND _garantia = 'seguro_fianca' AND _modelo_do_anexo IS NOT DISTINCT FROM _modelo)
+    OR (_tipo = 'loft_termos' AND _garantia = 'loft'), false)
+$$;
+
 -- Situação atual: garantia, tipo, administração e modelo (seguradora/caução lidos como a Montagem lê: o campo salvo
 -- na Montagem vale; sem ele, os dados do contrato).
 CREATE FUNCTION public.locacao_troca_atual(_l public.locacoes) RETURNS jsonb
@@ -253,9 +274,12 @@ BEGIN
      AND NOT EXISTS (SELECT 1 FROM public.locacao_documentos d WHERE d.locacao_id = _l.id AND d.item = t.i AND d.removido_em IS NULL);
   SELECT m.campos INTO _c FROM public.locacao_montagem m WHERE m.locacao_id = _l.id;
   _c := coalesce(_c, '{}'::jsonb);
+  -- Sai o que é só da garantia antiga. Mudando o MODELO dentro da mesma garantia (Porto → Pottencial, caução
+  -- dinheiro → imóvel), todos os campos do modelo antigo saem também (nº de apólice, dados do caucionante…): a
+  -- seguradora/caução nova é gravada pela troca e o resto é preenchido de novo (devolução do revisor, 1ª rodada).
   SELECT coalesce(array_agg(k ORDER BY k), ARRAY[]::text[]) INTO _arq_campos
     FROM unnest(public.locacao_troca_campos_grupo(_l.garantia, _de->>'modelo')) k
-   WHERE _c ? k AND NOT k = ANY (public.locacao_troca_campos_grupo(_g, _mod));
+   WHERE _c ? k AND (NOT k = ANY (public.locacao_troca_campos_grupo(_g, _mod)) OR _de->>'modelo' IS DISTINCT FROM _mod);
   IF cardinality(_faltam) > 0 THEN _etapa := 'documentacao'; _dev := true;
   ELSIF _l.etapa = 'assinatura' THEN _etapa := 'minuta';
   ELSE _etapa := _l.etapa; END IF;
@@ -269,8 +293,12 @@ BEGIN
     'entregues', (SELECT coalesce(jsonb_agg(jsonb_build_object('item', d.item, 'arquivado', d.arquivado_troca_id IS NOT NULL)
         ORDER BY d.enviado_em), '[]'::jsonb)
       FROM public.locacao_documentos d WHERE d.locacao_id = _l.id AND d.removido_em IS NULL),
-    'anexos', (SELECT coalesce(jsonb_agg(jsonb_build_object('tipo', a.tipo, 'arquivado', a.arquivado_troca_id IS NOT NULL)
-        ORDER BY a.enviado_em), '[]'::jsonb) FROM public.locacao_anexos a WHERE a.locacao_id = _l.id),
+    -- vale_depois: o anexo vale depois da troca (apólice só no mesmo modelo/seguradora; arquivado: modelo da troca que o arquivou).
+    'anexos', (SELECT coalesce(jsonb_agg(jsonb_build_object('tipo', a.tipo, 'arquivado', a.arquivado_troca_id IS NOT NULL,
+        'vale_depois', public.locacao_troca_anexo_vale(a.tipo,
+          CASE WHEN a.arquivado_troca_id IS NOT NULL THEN t.de_modelo ELSE _de->>'modelo' END, _g, _mod))
+        ORDER BY a.enviado_em), '[]'::jsonb) FROM public.locacao_anexos a
+        LEFT JOIN public.locacao_garantia_trocas t ON t.id = a.arquivado_troca_id WHERE a.locacao_id = _l.id),
     'links_ativos', (SELECT coalesce(jsonb_agg(DISTINCT x.parte), '[]'::jsonb) FROM (
         SELECT k.parte FROM public.locacao_links k WHERE k.locacao_id = _l.id AND k.expira_em > now()
         UNION ALL SELECT k.parte FROM public.locacao_pre_links k WHERE k.locacao_id = _l.id AND k.expira_em > now()) x),
@@ -385,15 +413,18 @@ BEGIN
                 AND d.item = ANY (_ck_a) AND NOT d.item = ANY (_ck_n)
               RETURNING d.id)
   SELECT coalesce(array_agg(id), ARRAY[]::uuid[]) INTO _docs FROM u;
-  -- Apólice (seguro-fiança) e termos da Loft: valem só para a garantia deles.
+  -- Apólice (seguro-fiança): vale só para o MODELO (seguradora) em que foi anexada; termos da Loft: só para Loft.
+  -- Porto → Pottencial arquiva a apólice Porto (a entrega das chaves volta a pedir apólice); voltando para Porto, ela
+  -- reativa. O modelo de um anexo arquivado é o de_modelo da troca que o arquivou.
   WITH u AS (UPDATE public.locacao_anexos a SET arquivado_troca_id = NULL
-              WHERE a.locacao_id = _l.id AND a.arquivado_troca_id IS NOT NULL
-                AND ((a.tipo = 'apolice' AND _l.garantia = 'seguro_fianca') OR (a.tipo = 'loft_termos' AND _l.garantia = 'loft'))
+               FROM public.locacao_garantia_trocas t
+              WHERE t.id = a.arquivado_troca_id AND a.locacao_id = _l.id
+                AND public.locacao_troca_anexo_vale(a.tipo, t.de_modelo, _l.garantia, _para->>'modelo')
               RETURNING a.id)
   SELECT coalesce(array_agg(id), ARRAY[]::uuid[]) INTO _anx_r FROM u;
   WITH u AS (UPDATE public.locacao_anexos a SET arquivado_troca_id = _tr
-              WHERE a.locacao_id = _l.id AND a.arquivado_troca_id IS NULL
-                AND NOT ((a.tipo = 'apolice' AND _l.garantia = 'seguro_fianca') OR (a.tipo = 'loft_termos' AND _l.garantia = 'loft'))
+              WHERE a.locacao_id = _l.id AND a.arquivado_troca_id IS NULL AND NOT a.id = ANY (_anx_r)
+                AND NOT public.locacao_troca_anexo_vale(a.tipo, _de->>'modelo', _l.garantia, _para->>'modelo')
               RETURNING a.id)
   SELECT coalesce(array_agg(id), ARRAY[]::uuid[]) INTO _anx FROM u;
   -- Links do cliente da parte que deixou de existir: expiram agora (nunca DELETE; dados já enviados ficam).
@@ -609,7 +640,8 @@ BEGIN
         'numero', a.numero, 'enviado_em', a.enviado_em, 'troca_id', a.arquivado_troca_id) ORDER BY a.enviado_em), '[]'::jsonb)
       FROM public.locacao_anexos a WHERE a.locacao_id = _l.id AND a.arquivado_troca_id IS NOT NULL),
     'minutas', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', v.id, 'versao', v.versao,
-        'garantia_na_geracao', v.garantia_na_geracao) ORDER BY v.versao DESC), '[]'::jsonb)
+        'garantia_na_geracao', v.garantia_na_geracao,
+        'combinacao_anterior', public.locacao_troca_minuta_combinacao(_l.id, v.versao)) ORDER BY v.versao DESC), '[]'::jsonb)
       FROM public.locacao_minutas v WHERE v.locacao_id = _l.id),
     'versao_minima', (_l.minuta->>'troca_versao_minima')::integer);
 END $$;
@@ -642,7 +674,8 @@ REVOKE ALL ON FUNCTION public.locacao_trg_minuta_garantia(), public.locacao_trg_
   public.locacao_troca_rotulo(text, text, text), public.locacao_troca_campos_grupo(text, text),
   public.locacao_troca_atual(public.locacoes), public.locacao_troca_exige(public.locacoes),
   public.locacao_troca_plano(public.locacoes, jsonb), public.locacao_aviso_contratos(public.locacoes, text, text, text),
-  public.locacao_troca_pedido_pega(uuid)
+  public.locacao_troca_pedido_pega(uuid), public.locacao_troca_anexo_vale(text, text, text, text),
+  public.locacao_troca_minuta_combinacao(uuid, integer)
   FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.locacao_trocar_garantia_previa(uuid, jsonb), public.locacao_trocar_garantia(uuid, jsonb, uuid),
   public.locacao_troca_pedir(uuid, jsonb), public.locacao_troca_pedido_cancelar(uuid),
@@ -790,7 +823,10 @@ BEGIN
       'faltando', to_jsonb(public.locacao_contrato_faltando(_l))),
     'minutas', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', v.id, 'versao', v.versao, 'origem', v.origem,
         'nome_arquivo', v.nome_arquivo, 'enviado_em', v.enviado_em, 'enviado_por_nome', pr.nome,
-        'modelo_chave', v.modelo_chave, 'modelo_versao', v.modelo_versao, 'garantia_na_geracao', v.garantia_na_geracao)
+        'modelo_chave', v.modelo_chave, 'modelo_versao', v.modelo_versao, 'garantia_na_geracao', v.garantia_na_geracao,
+        -- Versão guardada antes de uma troca: combinação de quando foi gerada (1ª troca que a pôs no histórico). Vale
+        -- também para troca só de modelo (Porto → Pottencial, caução dinheiro → imóvel), tipo ou administração.
+        'combinacao_anterior', public.locacao_troca_minuta_combinacao(_l.id, v.versao))
         ORDER BY v.versao DESC), '[]')
         FROM public.locacao_minutas v LEFT JOIN public.profiles pr ON pr.id = v.enviado_por WHERE v.locacao_id = _l.id),
     'anexos', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', x.id, 'tipo', x.tipo, 'nome_arquivo', x.nome_arquivo,

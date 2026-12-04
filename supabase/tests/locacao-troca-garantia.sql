@@ -442,5 +442,68 @@ SELECT pg_temp.ok((SELECT bool_and(NOT (e->>'ativo')::boolean) FROM jsonb_array_
 SELECT pg_temp.ok((SELECT bool_and((e->>'ativo')::boolean) FROM jsonb_array_elements(pg_temp.j('res2')) e WHERE e->>'evento' = 'troca_recusada'),
   'aviso ao corretor continua ativo = true (regressão)');
 
-SELECT CASE WHEN ok THEN 'ok   ' ELSE 'FALHA ' END || msg FROM r;
-SELECT 'TOTAL=' || count(*) || ' ok=' || count(*) FILTER (WHERE ok) || ' falhas=' || count(*) FILTER (WHERE NOT ok) FROM r;
+-- 9) Troca SÓ de modelo (devolução do revisor, 1ª rodada) ------------------------------------------------------------
+-- 9a) Porto → Pottencial: a apólice Porto e o número dela deixam de valer; a entrega das chaves volta a pedir apólice.
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.as_user('con1');
+SELECT pg_temp.put('t9', public.locacao_trocar_garantia(pg_temp.id('L1'),
+  '{"garantia":"seguro_fianca","seguradora":"pottencial","motivo":"seguradora diferente","entendi":true}'));
+RESET ROLE;
+SELECT pg_temp.ok(pg_temp.anx_arq((pg_temp.j('L1_apo')#>>'{}')::uuid), 'Porto → Pottencial: apólice Porto arquivada (não apagada)');
+SELECT pg_temp.ok(NOT public.locacao_tem_apolice(pg_temp.id('L1')), 'Porto → Pottencial: sem apólice valendo (trava das chaves volta)');
+SELECT pg_temp.ok(pg_temp.campos('L1')->>'d_seg_seguradora' = 'pottencial' AND NOT (pg_temp.campos('L1') ? 'd_seg_apolice'),
+  'Porto → Pottencial: nº da apólice Porto sai da Montagem; seguradora nova gravada');
+SELECT pg_temp.ok((SELECT campos_arquivados->>'d_seg_apolice' = 'AP-1' AND anexos_arquivados = ARRAY[(pg_temp.j('L1_apo')#>>'{}')::uuid]
+    FROM public.locacao_garantia_trocas WHERE id = (pg_temp.j('t9')->>'troca_id')::uuid),
+  'Porto → Pottencial: nº e apólice antigos guardados no histórico da troca');
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.as_user('con1');
+SELECT pg_temp.ok((public.locacao_detalhe(pg_temp.id('L1'))->>'apolice_pendente')::boolean, 'detalhe mostra apólice pendente');
+SELECT pg_temp.put('prev9', public.locacao_trocar_garantia_previa(pg_temp.id('L1'), '{"garantia":"seguro_fianca","seguradora":"porto"}'));
+SELECT pg_temp.ok((SELECT bool_and((e->>'vale_depois')::boolean) FROM jsonb_array_elements(pg_temp.j('prev9')->'anexos') e
+  WHERE e->>'tipo' = 'apolice'), 'prévia da volta para Porto: a apólice Porto volta a valer');
+-- 9b) Apólice Pottencial anexada; voltar para Porto reativa a Porto e arquiva a Pottencial (R6 por modelo).
+RESET ROLE;
+SELECT pg_temp.put('L1_apo2', to_jsonb(pg_temp.apolice('L1')));
+UPDATE public.locacao_anexos SET numero = 'AP-POT' WHERE id = (pg_temp.j('L1_apo2')#>>'{}')::uuid;
+SELECT pg_temp.ok(public.locacao_tem_apolice(pg_temp.id('L1')), 'com a apólice Pottencial: apólice valendo');
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.as_user('con1');
+SELECT pg_temp.put('t9b', public.locacao_trocar_garantia(pg_temp.id('L1'),
+  '{"garantia":"seguro_fianca","seguradora":"porto","motivo":"voltou para a Porto","entendi":true}'));
+RESET ROLE;
+SELECT pg_temp.ok(NOT pg_temp.anx_arq((pg_temp.j('L1_apo')#>>'{}')::uuid) AND pg_temp.anx_arq((pg_temp.j('L1_apo2')#>>'{}')::uuid)
+  AND public.locacao_tem_apolice(pg_temp.id('L1')), 'volta para Porto: apólice Porto reativada, Pottencial arquivada');
+SELECT pg_temp.ok(pg_temp.campos('L1')->>'d_seg_seguradora' = 'porto' AND pg_temp.campos('L1')->>'d_seg_apolice' = 'AP-1',
+  'volta para Porto: nº da apólice Porto volta da cópia');
+SELECT pg_temp.ok(split_part(pg_temp.linhas('L1'), '/', 2) = '2' AND split_part(pg_temp.linhas('L1'), '/', 4) = '1',
+  'nada apagado: as 2 apólices e a minuta v1 continuam (' || pg_temp.linhas('L1') || ')');
+-- 9c) Etiqueta da minuta anterior também em troca só de modelo/tipo (L3: Porto residencial → Tokio comercial).
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.as_user('con2');
+SELECT pg_temp.put('det3', public.locacao_detalhe(pg_temp.id('L3')));
+SELECT pg_temp.ok((SELECT e->>'combinacao_anterior' FROM jsonb_array_elements(pg_temp.j('det3')->'minutas') e WHERE (e->>'versao')::int = 1)
+  = 'Seguro-fiança (Porto), residencial', 'v1 (Porto → Tokio, mesma garantia): etiqueta da combinação anterior');
+SELECT pg_temp.ok((SELECT e->>'combinacao_anterior' FROM jsonb_array_elements(pg_temp.j('det3')->'minutas') e WHERE (e->>'versao')::int = 2)
+  = 'Seguro-fiança (Tokio Marine), com administração', 'v2 (só administração mudou depois): etiqueta da combinação anterior');
+-- 9d) Caução dinheiro → imóvel: campos da caução em dinheiro saem; minuta v1 ganha a etiqueta.
+RESET ROLE;
+SELECT pg_temp.etapa('L6', 'minuta');
+INSERT INTO public.locacao_montagem (locacao_id, organization_id, campos)
+VALUES (pg_temp.id('L6'), pg_temp.id('orgA'), '{"d_cau_tipo":"dinheiro","d_cau_valor":"6000","d_prop_nome":"Locador Ficticio"}');
+SELECT pg_temp.minuta('L6', 1);
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.as_user('con1');
+SELECT pg_temp.put('t6', public.locacao_trocar_garantia(pg_temp.id('L6'),
+  '{"garantia":"caucao","cau_tipo":"imovel","motivo":"proprietário pediu","entendi":true}'));
+RESET ROLE;
+SELECT pg_temp.ok(pg_temp.campos('L6')->>'d_cau_tipo' = 'imovel' AND NOT (pg_temp.campos('L6') ? 'd_cau_valor')
+  AND pg_temp.campos('L6')->>'d_prop_nome' = 'Locador Ficticio', 'caução dinheiro → imóvel: valor em dinheiro sai; comuns ficam');
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.as_user('con1');
+SELECT pg_temp.ok((SELECT e->>'combinacao_anterior' FROM jsonb_array_elements(public.locacao_detalhe(pg_temp.id('L6'))->'minutas') e
+  WHERE (e->>'versao')::int = 1) = 'Caução (dinheiro)', 'caução dinheiro → imóvel: v1 com etiqueta da combinação anterior');
+SELECT pg_temp.ok((SELECT e->>'combinacao_anterior' FROM jsonb_array_elements(public.locacao_trocas_ler(pg_temp.id('L6'))->'minutas') e
+  WHERE (e->>'versao')::int = 1) = 'Caução (dinheiro)', 'histórico de trocas devolve a mesma etiqueta');
+RESET ROLE;
+
