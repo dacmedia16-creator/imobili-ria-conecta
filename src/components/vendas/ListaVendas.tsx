@@ -17,6 +17,7 @@ import { AgingBadge } from "@/components/AgingBadge";
 import { FinanciadaBadge } from "@/components/FinanciadaBadge";
 import {
   VEZ_DE_AGIR_LABEL,
+  midiaComDetalhe,
   vezDeAgir,
   type AgingLimites,
   type SaleStatus,
@@ -111,6 +112,7 @@ export function ListaVendas<T extends LinhaListaVendas>({
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <LinkVenda s={s} className="truncate" aoClicar={aoClicarLink} />
+                  <MidiaDaVenda s={s} />
                   <div className="truncate text-sm text-muted-foreground">
                     {nomesCorretores(s, profileName)}
                     {mostrarLider && nomesLideres(s, profileName, liderIdByCorretor) && (
@@ -205,6 +207,7 @@ export function ListaVendas<T extends LinhaListaVendas>({
                 >
                   <TableCell>
                     <LinkVenda s={s} aoClicar={aoClicarLink} />
+                    <MidiaDaVenda s={s} />
                   </TableCell>
                   <TableCell className="text-muted-foreground">
                     {nomesCorretores(s, profileName)}
@@ -283,6 +286,17 @@ function LinkVenda({
       <span className="truncate">{codigo}</span>
       <ChevronRight className="h-4 w-4 shrink-0" aria-hidden />
     </Link>
+  );
+}
+
+/** Mídia da venda embaixo do código; "Outro — Feirão" quando a mídia é "Outro" (t_c15327e2). */
+function MidiaDaVenda({ s }: { s: LinhaListaVendas }) {
+  const texto = midiaComDetalhe(s.midia, s.midia_outro_detalhe);
+  if (!texto) return null;
+  return (
+    <div className="max-w-[16rem] truncate text-xs text-muted-foreground" title={texto}>
+      Mídia: {texto}
+    </div>
   );
 }
 

@@ -39,6 +39,11 @@ import {
 import {
   MIDIA_OPTIONS,
   MIDIA_OBRIGATORIA_MSG,
+  MIDIA_OUTRO,
+  MIDIA_OUTRO_DETALHE_MAX,
+  MIDIA_OUTRO_DETALHE_MSG,
+  midiaOutroDetalheFalta,
+  midiaOutroDetalheValido,
   midiaPreenchida,
   LANCAMENTO_COMISSAO_PAPEIS,
   STATUS_LABEL,
@@ -642,6 +647,7 @@ export function LancamentoDetail({
     data_assinatura: sale.data_assinatura ?? null,
     nota_fiscal_obrigatoria: !!sale.nota_fiscal_obrigatoria,
     midia: sale.midia ?? null,
+    midia_outro_detalhe: sale.midia_outro_detalhe ?? null,
     valor_anunciado: sale.valor_anunciado ?? null,
     valor_negociado: sale.valor_negociado ?? null,
     percentual_comissao: sale.percentual_comissao ?? null,
@@ -968,7 +974,7 @@ export function LancamentoDetail({
   const levarAoCampoLancamento = (campo: string, mensagem: string) => {
     const destino = destinoLancamento(campo);
     if (!destino) return;
-    if (campo === "midia") setMostrarErroMidia(true);
+    if (campo === "midia" || campo === "midia_outro") setMostrarErroMidia(true);
     irParaCampo(destino.alvoId);
     toast.error(mensagem, { description: mensagemLancamento(destino), duration: 10000 });
   };
@@ -979,6 +985,10 @@ export function LancamentoDetail({
     }
     if (!midiaPreenchida(form.midia)) {
       levarAoCampoLancamento("midia", MIDIA_OBRIGATORIA_MSG);
+      return;
+    }
+    if (midiaOutroDetalheFalta(form.midia, form.midia_outro_detalhe)) {
+      levarAoCampoLancamento("midia_outro", MIDIA_OUTRO_DETALHE_MSG);
       return;
     }
     setSending(true);
@@ -1099,7 +1109,10 @@ export function LancamentoDetail({
                 <Select
                   value={form.midia || undefined}
                   disabled={!canEdit}
-                  onValueChange={(v) => upd({ midia: v })}
+                  onValueChange={(v) =>
+                    // Saiu de "Outro": o "Qual?" deixa de valer e é limpo junto.
+                    upd(v === MIDIA_OUTRO ? { midia: v } : { midia: v, midia_outro_detalhe: null })
+                  }
                 >
                   <SelectTrigger>
                     <SelectValue placeholder="Selecione" />
@@ -1113,6 +1126,23 @@ export function LancamentoDetail({
                   </SelectContent>
                 </Select>
               </Field>
+              {form.midia === MIDIA_OUTRO && (
+                <Field
+                  id="campo-lancamento-midia-outro"
+                  label="Qual? (de onde veio o cliente)"
+                  required
+                  invalid={mostrarErroMidia && !midiaOutroDetalheValido(form.midia_outro_detalhe)}
+                  errorText="Obrigatório para enviar ao financeiro (pelo menos 3 letras)."
+                >
+                  <Input
+                    value={form.midia_outro_detalhe ?? ""}
+                    maxLength={MIDIA_OUTRO_DETALHE_MAX}
+                    disabled={!canEdit}
+                    onChange={(e) => upd({ midia_outro_detalhe: e.target.value || null })}
+                    placeholder="Ex.: Feirão, panfleto, cliente antigo"
+                  />
+                </Field>
+              )}
               <Field label="Nota fiscal obrigatória">
                 <div className="flex h-9 items-center gap-2">
                   <Switch
