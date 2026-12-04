@@ -9,7 +9,12 @@ export default defineConfig({
     // A cada 5 min: lembretes de sala e WhatsApp dos avisos da Clicksign (inclui o lembrete de
     // prazo, que o banco só libera das 9h às 20h de Brasília, 3 dias antes do vencimento).
     // leads-ia-espera (t_82c89141): resposta de espera da Nicole depois do repasse ao corretor.
-    "*/5 * * * *": ["room-reservation-reminders", "clicksign-avisos", "leads-ia-espera"],
+    "*/5 * * * *": [
+      "room-reservation-reminders",
+      "clicksign-avisos",
+      "leads-ia-espera",
+      "portal-connection-alerts",
+    ],
     // Segunda-feira 8h (São Paulo = 11h UTC): vencimentos das exclusividades.
     "0 11 * * 1": ["exclusive-expiry-alerts"],
     // Todo dia 8h05 (São Paulo = 11h05 UTC): avisos de exclusividade e reunião de 45 dias (t_c337fc12).

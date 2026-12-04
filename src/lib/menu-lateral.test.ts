@@ -116,8 +116,11 @@ describe("menu lateral agrupado", () => {
         const depois = itensVisiveis(montarMenuLateral(ctx));
         expect(new Set(depois).size).toBe(depois.length);
         expect(depois).toContain("/meus-sistemas");
-        expect([...depois.filter((to) => to !== "/meus-sistemas")].sort()).toEqual(
-          [...menuAnterior(ctx)].sort(),
+        expect(
+          [...depois.filter((to) => to !== "/meus-sistemas" && to !== "/conexoes-portais")].sort(),
+        ).toEqual([...menuAnterior(ctx)].sort());
+        expect(depois.includes("/conexoes-portais")).toBe(
+          ctx.feedbackVisible && roles.some((r) => r === "admin" || r === "super_admin"),
         );
         casos++;
       }
@@ -207,6 +210,7 @@ describe("menu lateral agrupado", () => {
       "Captações exclusivas",
       "Mapa de captações",
       "Feedback ao proprietário",
+      "Conexões dos portais",
       "Agendar fotos",
     ]);
     expect(doGrupo("Equipe")).toEqual([

@@ -5,6 +5,7 @@ import {
   Map as MapIcon,
   MapPinned,
   MessageSquareText,
+  Link2,
   Gauge,
   LayoutDashboard,
   UsersRound,
@@ -233,6 +234,12 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
           show:
             feedbackVisible &&
             hasAny(["corretor", "gestor", "team_leader", "admin", "super_admin"]),
+        },
+        {
+          to: "/conexoes-portais",
+          label: "Conexões dos portais",
+          icon: Link2,
+          show: feedbackVisible && hasAny(["admin", "super_admin"]),
         },
         // Agendar fotos (t_d86ab990): o banco recusa tudo com o módulo desligado. A agenda do
         // fotógrafo abre a partir desta tela.
