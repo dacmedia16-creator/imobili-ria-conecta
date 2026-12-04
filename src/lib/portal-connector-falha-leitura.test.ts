@@ -14,7 +14,7 @@ import {
   createConnector,
   failureReason,
   FAILURE_REASONS,
-  safeMessage,
+  safeDetails,
 } from "../../services/portal-connector/connector.mjs";
 
 const DIR = fileURLToPath(new URL("../../services/portal-connector/", import.meta.url));
@@ -195,8 +195,82 @@ describe("conector: motivo da falha no log e no ticket, sem segredo", () => {
       expect(failureReason(new Error(msg))).toBe(reason);
       expect(FAILURE_REASONS).toContain(reason);
     }
-    expect(safeMessage(new Error(`sessionid=${"x".repeat(40)} falhou`))).not.toMatch(/x{24}/);
+    expect(
+      safeDetails(
+        new Error("docker falhou (código 1): FALHA zap: Grupo ZAP lista 401 na pagina 1"),
+      ),
+    ).toBe("saida=1 http=401");
+    expect(safeDetails(new Error("sid=abc123 senha=S3.nh@ 9999"))).toBe("");
   });
+});
+
+// Valores sintéticos (nenhum real): curtos, longos, pontuados e dados pessoais que o portal poderia ecoar em j.errors.
+const SEGREDOS = [
+  "sid=Ab12",
+  "Tk9.x",
+  "S3.nh@!x",
+  "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJhLXNpbnRldGljYQ",
+  "q".repeat(40),
+  "fulano.teste@example.com",
+  "123.456.789-09",
+  "(15) 99999-0000",
+];
+describe("conector: log só com campos permitidos (sem texto livre do portal)", () => {
+  const casos: [string, string, RegExp][] = [
+    [
+      `FALHA zap: CDP_BLOQUEADO: ${SEGREDOS.join(" ")}`,
+      "cdp_bloqueado",
+      /motivo=cdp_bloqueado saida=1$/,
+    ],
+    [
+      `FALHA zap: Grupo ZAP lista 401 na pagina 1 ${JSON.stringify({ errors: SEGREDOS })}`,
+      "portal_recusou",
+      /motivo=portal_recusou saida=1 http=401$/,
+    ],
+    [
+      `FALHA zap: ${SEGREDOS.join(";")}`,
+      "coletor_sem_resposta",
+      /motivo=coletor_sem_resposta saida=1$/,
+    ],
+  ];
+  for (const [saida, motivo, linha] of casos) {
+    it(`erro do coletor com segredos sintéticos -> ${motivo}, nada do texto no log nem no ticket`, async () => {
+      const f = fakes(async () => {
+        throw new Error(`docker falhou (código 1): ${saida}`);
+      });
+      const lines: string[] = [];
+      const base = await boot(f, (l) => lines.push(l));
+      const cookie = ((await openForm(base)).headers.get("set-cookie") ?? "").split(";")[0];
+      await fetch(`${base}/collect`, { method: "POST", headers: { cookie, origin: ORIGIN } });
+      for (let i = 0; i < 100 && !f.state.finished.some((a) => a[1] === "failed"); i++)
+        await sleep(10);
+      expect(f.state.finished).toContainEqual([
+        "t1aaaaaa-0000-4000-8000-000000000001",
+        "failed",
+        motivo,
+      ]);
+      const falhas = lines.filter((l) => l.startsWith("janela falhou"));
+      expect(falhas).toHaveLength(1);
+      expect(falhas[0]).toMatch(
+        new RegExp(`^janela falhou ticket=t1aaaaaa portal=zap ${linha.source}`),
+      );
+      const tudo = lines.join("\n") + JSON.stringify(f.state.finished);
+      for (const s of [
+        ...SEGREDOS,
+        "Ab12",
+        "Tk9",
+        "S3.nh",
+        "eyJ",
+        "example.com",
+        "99999",
+        "456.789",
+        "FALHA",
+        "Grupo ZAP",
+      ])
+        expect(tudo).not.toContain(s);
+      expect(tudo).not.toMatch(/a{64}|jwt-admin|__Host-portal_sid|[0-9a-f]{64}/);
+    });
+  }
 });
 
 describe("conector: clicar em Conectar de novo não recusa a janela nova", () => {
@@ -221,6 +295,34 @@ describe("validação: cópia idêntica do mesmo anúncio não derruba a leitura
       items: [row, { ...row }, { code: "B", views: 1, contacts: 0 }],
     });
     expect(out.items.map((x: { code: string }) => x.code)).toEqual(["6306A", "B"]);
+  });
+  it("cópia com erro (HTTP 401) derruba a leitura nas duas ordens e nada é gravado", async () => {
+    const ok = { code: "6306A", external_id: "1020", views: 3, contacts: 0, impressions: 119 };
+    const ruim = { ...ok, error: "HTTP 401" };
+    for (const items of [
+      [ok, ruim],
+      [ruim, ok],
+    ]) {
+      expect(() => metricPayload({ online: 1, items })).toThrow(/Dados incompletos/);
+      const f = fakes(async () => ({ online: 1, items }));
+      const lines: string[] = [];
+      const base = await boot(f, (l) => lines.push(l));
+      const cookie = ((await openForm(base)).headers.get("set-cookie") ?? "").split(";")[0];
+      await fetch(`${base}/collect`, { method: "POST", headers: { cookie, origin: ORIGIN } });
+      for (let i = 0; i < 100 && !f.state.finished.some((a) => a[1] === "failed"); i++)
+        await sleep(10);
+      expect(f.db.ingest).not.toHaveBeenCalled();
+      expect(f.state.finished).toContainEqual([
+        "t1aaaaaa-0000-4000-8000-000000000001",
+        "failed",
+        "dados_incompletos",
+      ]);
+      expect(lines.join("\n")).not.toContain("HTTP 401");
+      running?.close();
+      cleanup?.();
+      running = null;
+      cleanup = null;
+    }
   });
   it("mesmo código com números diferentes continua recusado", () => {
     expect(() =>

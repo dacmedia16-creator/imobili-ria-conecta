@@ -44,20 +44,32 @@ export function failureReason(err) {
   if (/docker falhou|coletor/.test(m)) return 'coletor_sem_resposta';
   return 'erro_inesperado';
 }
-// Para o journal: corta e mascara qualquer sequência longa (token, cookie, JWT) que viesse numa mensagem de erro.
-export const safeMessage = (err) => String(err?.message ?? err ?? '').replace(/[A-Za-z0-9+/=_.-]{24,}/g, '[…]')
-  .replace(/\s+/g, ' ').slice(0, 160);
+// Para o journal: NUNCA texto livre (o coletor pode repassar mensagens do portal). Só campos de uma lista fechada,
+// cada um validado por formato estrito: código de saída do coletor (1–3 dígitos) e status HTTP do portal/banco (3 dígitos).
+// Revisão t_a7246c97: a máscara de sequências longas deixava passar cookie, senha e token curtos.
+export function safeDetails(err) {
+  const m = String(err?.message ?? err ?? '');
+  const out = [];
+  const exit = m.match(/docker falhou \(c[oó]digo (\d{1,3})\)/)?.[1];
+  if (exit) out.push(`saida=${exit}`);
+  const http = m.match(/(?:\blista (?:HTTP )?|\bHTTP |^banco )([1-5]\d\d)\b/)?.[1];
+  if (http) out.push(`http=${http}`);
+  return out.join(' ');
+}
 
 export function createConnector(config, deps) {
   const { origin, appOrigin, allowedOrgs, loginTimeoutMs = 10 * 60_000, collectTimeoutMs = 35 * 60_000,
     pollMs = 4000, disabledPortals = {}, maxWindows = 3 } = config;
   const { docker, db, now = () => Date.now(), log = (line) => console.log(line) } = deps;
   const jobs = new Map();
-  // Uma linha por falha: ticket (8 primeiros caracteres), portal, motivo fixo e mensagem curta. Sem cookie/JWT/ticket.
+  // Uma linha por falha, só com campos permitidos: ticket (8 primeiros caracteres), portal, motivo fixo e, quando houver,
+  // código de saída e status HTTP. Nenhum texto vindo do portal, do coletor ou do banco.
   const logFailure = (ticket, reason, err) => {
     try {
-      log(`janela falhou ticket=${String(ticket.id).slice(0, 8)} portal=${ticket.portal} motivo=${reason}` +
-        (err ? ` detalhe="${safeMessage(err)}"` : ''));
+      const reasonOk = FAILURE_REASONS.includes(reason) ? reason : 'erro_inesperado';
+      const extra = err ? safeDetails(err) : '';
+      log(`janela falhou ticket=${String(ticket.id).slice(0, 8)} portal=${ticket.portal} motivo=${reasonOk}` +
+        (extra ? ` ${extra}` : ''));
     } catch { /* log nunca derruba o fluxo */ }
   };
   const failTicket = async (ticket, reason, err) => {

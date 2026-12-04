@@ -5,7 +5,8 @@ const isoDate = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
 
 // O Imovelweb às vezes devolve o MESMO anúncio duas vezes na paginação (visto em 26/11: mesmo código, mesmo id e
 // mesmos números). Cópia idêntica é descartada; mesmo código com números diferentes continua sendo recusado.
-const sameRow = (a, b) => ['code', 'external_id', 'views', 'contacts', 'impressions', 'from', 'to']
+// A deduplicação só roda DEPOIS de validar todos os itens originais: uma cópia com erro derruba a leitura inteira.
+const sameRow = (a, b) => ['code', 'external_id', 'views', 'contacts', 'impressions', 'from', 'to', 'error']
   .every(k => (a[k] ?? null) === (b[k] ?? null));
 function dropExactDuplicates(items) {
   const seen = new Map(); const out = [];
@@ -19,13 +20,14 @@ function dropExactDuplicates(items) {
 }
 
 export function metricPayload(collected) {
-  const input = Array.isArray(collected?.items) ? dropExactDuplicates(collected.items) : collected?.items;
-  if (!Array.isArray(input) || input.length < 1 || input.length > 5000) throw new Error('Dados incompletos');
-  if (input.some(x => x.error || typeof x.code !== 'string' || x.code.length < 1 || x.code.length > 120 ||
+  const raw = collected?.items;
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > 5000) throw new Error('Dados incompletos');
+  if (raw.some(x => !x || typeof x !== 'object' || x.error || typeof x.code !== 'string' || x.code.length < 1 || x.code.length > 120 ||
       !count(x.views) || !count(x.contacts) || (x.impressions != null && !count(x.impressions)) ||
       (x.from != null && !isoDate(x.from)) || (x.to != null && !isoDate(x.to)))) {
     throw new Error('Dados incompletos');
   }
+  const input = dropExactDuplicates(raw);
   const codes = new Set(input.map(x => x.code));
   if (codes.size !== input.length) throw new Error('Anúncios duplicados');
   const total = Number(collected.online ?? input.length);
