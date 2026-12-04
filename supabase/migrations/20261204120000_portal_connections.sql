@@ -83,14 +83,23 @@ CREATE TRIGGER portal_connection_queue AFTER INSERT OR UPDATE ON public.portal_c
 -- Coleta existente atualiza a última leitura; falha de rede/proxy NÃO é sinônimo de login caído.
 CREATE FUNCTION public.portal_connection_from_run() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 BEGIN
-  IF NEW.status IN ('ok','partial') AND NEW.listings_ok > 0 THEN
-    PERFORM public.portal_connection_report(NEW.organization_id, NEW.portal, 'connected', NEW.finished_at, NULL);
-    UPDATE public.portal_connections SET last_read_at=NEW.finished_at, listings_count=NEW.listings_ok
-      WHERE organization_id=NEW.organization_id AND portal=NEW.portal
-        AND (last_read_at IS NULL OR last_read_at <= NEW.finished_at);
-  ELSIF NEW.status='failed' AND coalesce(NEW.message,'') ~* '(sessão.*caiu|login expirado|sessão não encontrada|sem sessão|sessão recusada)' THEN
-    PERFORM public.portal_connection_report(NEW.organization_id, NEW.portal, 'disconnected', NEW.finished_at, NULL);
-  END IF;
+  -- O status é acessório: qualquer erro aqui vira aviso e NUNCA impede a coleta de ser gravada.
+  BEGIN
+    IF NEW.portal NOT IN ('zap','imovelweb','cliqueimudei','chavesnamao') OR NEW.finished_at IS NULL THEN
+      RETURN NEW;
+    END IF;
+    IF NEW.status IN ('ok','partial') AND NEW.listings_ok > 0 THEN
+      PERFORM public.portal_connection_report(NEW.organization_id, NEW.portal, 'connected', NEW.finished_at, NULL);
+      UPDATE public.portal_connections SET last_read_at=NEW.finished_at, listings_count=NEW.listings_ok
+        WHERE organization_id=NEW.organization_id AND portal=NEW.portal
+          AND (last_read_at IS NULL OR last_read_at <= NEW.finished_at);
+    ELSIF NEW.status='failed' AND coalesce(NEW.message,'')
+      ~* '(sessão.*caiu|login expirado|sessão não encontrada|sem sessão|sessão recusada|HTTP 401)' THEN
+      PERFORM public.portal_connection_report(NEW.organization_id, NEW.portal, 'disconnected', NEW.finished_at, NULL);
+    END IF;
+  EXCEPTION WHEN OTHERS THEN
+    RAISE WARNING 'portal_connection_from_run ignorado: %', SQLERRM;
+  END;
   RETURN NEW;
 END $$;
 REVOKE ALL ON FUNCTION public.portal_connection_from_run() FROM PUBLIC,anon,authenticated;

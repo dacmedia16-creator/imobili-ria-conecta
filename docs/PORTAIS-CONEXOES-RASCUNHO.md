@@ -1,7 +1,29 @@
 # Portais — entrega em rascunho (sem publicação)
 
-Fluxo: checagem real da véspera e/ou resultado da coleta → `portal_connection_report` → estado por imobiliária e portal → fila por incidente → task Nitro de 5 em 5 minutos → ZionTalk para os admins ativos com WhatsApp habilitado. O status aparece apenas para administradores com o módulo Feedback ligado; corretor e proprietário não têm SELECT. O botão **Reconectar** abre apenas orientações, sem login remoto; o cartão separado “Conecte seus portais” poderá reutilizar o acionador desse botão quando for aprovado.
+## Aviso de 30/11: o que os registros mostram (só leitura)
 
-**Não rodar antes da autorização de publicação:** aplicar migration, instalar/alterar o cron da VPS, habilitar `PORTAL_ALERTS_WHATSAPP=on` ou enviar WhatsApp de teste. A task é dry-run por padrão, não consome fila e não faz fetch ao ZionTalk nesse modo. Depois da autorização: migration; deploy seguro do ADM; copiar `scripts/portal-monitor/vespera-portais.sh`, `checar-sessoes.mjs` e `portal-connection-status.py` para `/data/hermes-workspaces/max/coleta-portais/` mantendo os scripts de coleta intactos; verificar `ADM_PORTAL_ORG_ID` de cada coletor (a configuração padrão é apenas para o piloto Única Escolha); confirmar estado/status com checagem real autorizada; configurar a flag de saída apenas depois da validação de consentimento, número e canal ZionTalk. Sem coletor próprio para outras imobiliárias, as linhas permanecem desconhecidas: **não** afirmar suporte à leitura ou aviso de queda para as outras 99. Valor de expiração só existe quando a sessão informa esse dado.
+- Fato: a véspera rodou em 29/11 às 18h (`vespera-portais.log`) e detectou Zap, Imovelweb e Cliquei Mudei caídos (`pendencias=3`). O script gerou a mensagem, gravada na saída do job `40c134504722`.
+- Fato: esse job entrega em `telegram:124740981`, a conversa privada do Denis, e não no tópico nem na imobiliária. O aviso pós-coleta de 30/11 às 07h30 (`4fee29f4a870`) foi para o tópico 6238, também só para a equipe MAX.
+- Fato: o registro de entrega (`cron/deliveries.db`) marca `delivered`, mas não guarda o conteúdo (0 caracteres em todas as 841 entregas). Por isso a VPS não consegue provar que a mensagem chegou.
+- Fato: desde 15/11, todas as vésperas repetiram o mesmo pedido, com 3 ou 4 portais caídos. Hipótese: virou ruído e passou despercebido.
+- Causa corrigida aqui: o aviso dependia de um único canal (saída do cron → Telegram do Denis), sem destinatário na imobiliária e sem registro próprio. Agora a queda vira uma linha no banco por imobiliária e portal, e cada admin tem uma tentativa registrada (`accepted`, `rejected`, `unknown` ou `skipped`). A falta de conteúdo no registro de entrega do Hermes é outro sistema e fica como pendência separada.
 
-Reversão: desligar `PORTAL_ALERTS_WHATSAPP`; restaurar o cron original dos scripts versionados da VPS; reverter o PR via PR separado; após verificar que não há dependências posteriores, executar `supabase/rollback/20261204120000_portal_connections.sql`. Não usar a Management API para simular `BEGIN/ROLLBACK`: ela persistiu cada comando separadamente num teste; as tabelas de teste foram removidas e a ausência de três tabelas, três funções e dois triggers foi conferida. O SQL foi então ensaiado em PostgreSQL 17 isolado, sem rede. A política da plataforma exige autorização explícita para migrar e publicar.
+## Fluxo
+
+Checagem real da véspera e/ou resultado da coleta → `portal_connection_report` → estado por imobiliária e portal → fila por incidente → task Nitro de 5 em 5 minutos → ZionTalk para os admins ativos com WhatsApp habilitado. O status aparece só para administradores com o módulo Feedback ligado; corretor e proprietário não têm SELECT. O botão **Reconectar** só abre orientações, sem login remoto; o cartão separado "Conecte seus portais" (t_c149cd68) poderá reutilizar esse botão quando for aprovado.
+
+Mensagens reais reconhecidas como sessão caída: "sessão ... caiu" (Zap), "HTTP 401" (Imovelweb), "sessão não encontrada / login expirado" (Cliquei Mudei). Timeout, rede e proxy **não** marcam desconectado. Qualquer erro no gatilho vira WARNING e não impede a coleta de ser gravada.
+
+## Testes
+
+- Vitest: `src/lib/portal-connections*.test.ts(x)`. A regressão `portal-connections-migration.test.ts` falhou antes da correção (2 de 4) e passa depois.
+- SQL em PostgreSQL 17 isolado e sem rede, com os 76 registros reais da coleta e 190 papéis (só UUID e papel, sem nome nem telefone), migration dentro de `BEGIN … ROLLBACK`: 4 portais, 3 incidentes na fila, 13 admins ativos como destinatários, admin vê 4 linhas, corretor 0, admin de outra imobiliária 0, nenhum usuário lê a fila. Depois do ROLLBACK: 0 tabelas novas e 76 registros.
+- Prints: `e2e/portal-conexoes-prints` (mock local, dados fictícios), 14/14 PASS no desktop e no celular.
+
+## Não rodar antes da autorização de publicação
+
+Aplicar migration, instalar ou alterar o cron da VPS, habilitar `PORTAL_ALERTS_WHATSAPP=on` ou enviar WhatsApp de teste. Por padrão a task roda em dry-run: não consome a fila e não chama o ZionTalk. Depois da autorização: migration; deploy seguro; copiar `scripts/portal-monitor/*` para `/data/hermes-workspaces/max/coleta-portais/` sem mexer nos scripts de coleta; conferir `ADM_PORTAL_ORG_ID` (piloto: Única Escolha); validar consentimento, número e canal ZionTalk antes de ligar a flag. Sem coletor próprio, as outras imobiliárias ficam como "Aguardando verificação": **não** afirmar suporte de leitura ou aviso de queda para as outras 99. A validade só aparece quando a sessão informa esse dado.
+
+## Reversão
+
+Desligar `PORTAL_ALERTS_WHATSAPP`; restaurar o cron original da VPS; reverter o PR com um PR separado; depois de confirmar que não há dependências, executar `supabase/rollback/20261204120000_portal_connections.sql`. Não usar a Management API para simular `BEGIN/ROLLBACK`: num teste em 04/12 ela persistiu os comandos; isso foi revertido e conferido.
