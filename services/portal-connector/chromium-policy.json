@@ -1,0 +1,12 @@
+{
+  "PasswordManagerEnabled": false,
+  "PasswordLeakDetectionEnabled": false,
+  "AutofillAddressEnabled": false,
+  "AutofillCreditCardEnabled": false,
+  "SyncDisabled": true,
+  "BrowserSignin": 0,
+  "DownloadRestrictions": 3,
+  "DeveloperToolsAvailability": 1,
+  "URLBlocklist": ["file://*", "chrome://*", "javascript://*", "devtools://*"],
+  "URLAllowlist": ["chrome://newtab"]
+}
