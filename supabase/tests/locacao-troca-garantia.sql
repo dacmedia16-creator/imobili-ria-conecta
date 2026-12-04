@@ -402,6 +402,25 @@ SELECT pg_temp.ok(pg_temp.err(format('SELECT public.locacao_troca_pedido_recusar
 -- Pedido atendido pela troca (7b)
 SELECT pg_temp.as_user('c');
 SELECT pg_temp.put('p5', public.locacao_troca_pedir(pg_temp.id('L5'), '{"garantia":"fiador","motivo":"inquilino mudou de ideia"}'));
+-- Autorização (devolução 3, §3.5): pedido aberto (motivo, modelo, nome) só para contratos/admin e o corretor da locação.
+SELECT pg_temp.put('ler5_c', public.locacao_trocas_ler(pg_temp.id('L5')));
+SELECT pg_temp.ok(pg_temp.j('ler5_c')->'pedido_aberto'->>'motivo' = 'inquilino mudou de ideia'
+  AND (pg_temp.j('ler5_c')->'pedido_aberto'->>'meu')::boolean, 'corretor dono vê o próprio pedido aberto');
+SELECT pg_temp.as_user('ges');
+SELECT pg_temp.put('ler5_g', public.locacao_trocas_ler(pg_temp.id('L5')));
+SELECT pg_temp.ok(pg_temp.j('ler5_g')->'pedido_aberto' = 'null'::jsonb
+  AND pg_temp.j('ler5_g')::text NOT LIKE '%inquilino mudou de ideia%',
+  'gestora: pedido_aberto null (sem motivo, modelo nem nome do solicitante)');
+SELECT pg_temp.as_user('vis');
+SELECT pg_temp.put('ler5_v', public.locacao_trocas_ler(pg_temp.id('L5')));
+SELECT pg_temp.ok(pg_temp.j('ler5_v')->'pedido_aberto' = 'null'::jsonb AND pg_temp.j('ler5_v')->'trocas' = '[]'::jsonb
+  AND pg_temp.j('ler5_v')->'docs_arquivados' = '[]'::jsonb AND pg_temp.j('ler5_v')->'anexos_arquivados' = '[]'::jsonb
+  AND pg_temp.j('ler5_v')::text NOT LIKE '%inquilino mudou de ideia%',
+  'vistoria: pedido_aberto null, sem histórico de trocas nem arquivados');
+SELECT pg_temp.ok(pg_temp.err(format('SELECT public.locacao_troca_pedido_recusar(%L, %L)', pg_temp.j('p2')->>'id',
+  'tentativa de vistoria')) LIKE '42501%', 'vistoria não recusa nem descobre o estado de outro pedido (42501 antes de 22023)');
+SELECT pg_temp.ok(pg_temp.err(format('SELECT public.locacao_troca_pedido_cancelar(%L)', pg_temp.j('p2')->>'id')) LIKE '42501%',
+  'quem não pediu não cancela nem descobre o estado de outro pedido (42501 antes de 22023)');
 SELECT pg_temp.as_user('con3');
 SELECT pg_temp.put('ler5', public.locacao_trocas_ler(pg_temp.id('L5')));
 SELECT pg_temp.ok(pg_temp.j('ler5')->'pedido_aberto'->>'rotulo' = 'Seguro-fiança → Fiador', 'contratos vê a faixa do pedido aberto');

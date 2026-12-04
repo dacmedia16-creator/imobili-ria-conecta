@@ -53,3 +53,27 @@ papel contratos) recebe tudo.
   documentos/anexos com `arquivado_troca_id IS NULL`; a prévia (que devolve itens/tipos arquivados, sem nome de
   arquivo nem nº) exige papel contratos; as tabelas `locacao_documentos`/`locacao_anexos` não têm acesso direto para
   `authenticated`.
+
+## Rodada 4 — matriz de acesso das RPCs novas (correção excepcional autorizada pelo MAX Principal)
+
+Revisão de TODOS os campos devolvidos pelas RPCs novas, comparados com a spec (§3.2, §3.5, §4, decisão 9):
+
+| RPC / campo | Quem recebe | Base na spec |
+|---|---|---|
+| `locacao_trocas_ler.atual` (garantia, modelo, seguradora, tipo de caução) | quem vê a locação | mesmos dados que `locacao_detalhe` já entrega |
+| `locacao_trocas_ler.minutas` (versão, garantia na geração, etiqueta) / `versao_minima` | quem vê a locação | `locacao_detalhe` já lista as minutas |
+| `locacao_trocas_ler.trocas` (resumo: quem/quando/de→para/motivo) | contratos/admin, corretor da locação, gestora; **vistoria e demais: `[]`** | decisão 9 / §178 |
+| `trocas[].campos_arquivados` | só contratos/admin (demais: null) | §178 |
+| `locacao_trocas_ler.pedido_aberto` (motivo, modelo, nome do solicitante) | contratos/admin, corretor da locação, quem pediu; **gestora/vistoria/demais: null** | §3.5 ("Gestora/vistoria não veem") |
+| `docs_arquivados` / `anexos_arquivados` | só contratos/admin (demais: `[]`) | §178 |
+| `locacao_trocar_garantia_previa` | só contratos/admin (`locacao_troca_exige`); sem nome de arquivo nem nº de apólice | §3.2 |
+| `locacao_trocar_garantia` | só contratos/admin; devolve ids, etapa e itens faltando | §3.2 |
+| `locacao_troca_pedir` | só o corretor da locação; devolve id e nº de avisados | §3.5 |
+| `locacao_troca_pedido_cancelar` | só quem pediu; **papel conferido antes do estado** (não revela se o pedido está aberto) | §3.5 |
+| `locacao_troca_pedido_recusar` | só contratos/admin; **papel conferido antes do estado** | §3.5 |
+| `locacao_avisos_reservar` (telefone) | só `service_role` (grant inalterado) | §3.5 |
+| funções internas (`locacao_troca_*`, `locacao_aviso_contratos`, `locacao_tem_apolice`) | sem grant para `authenticated` | — |
+
+Regressões SQL novas (falhavam antes 123/127, passam depois 127/127, clone `t22-pg`, transação desfeita, FP igual):
+gestora `pedido_aberto` null; vistoria `pedido_aberto` null + sem trocas/arquivados; vistoria não recusa/descobre estado (42501);
+quem não pediu não cancela/descobre estado (42501); positivas: corretor dono vê o pedido, contratos vê a faixa.

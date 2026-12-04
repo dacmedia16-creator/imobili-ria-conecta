@@ -572,8 +572,13 @@ END $$;
 
 CREATE FUNCTION public.locacao_troca_pedido_cancelar(_pedido uuid) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
-DECLARE _p public.locacao_garantia_pedidos := public.locacao_troca_pedido_pega(_pedido); _l public.locacoes;
+DECLARE _p public.locacao_garantia_pedidos; _l public.locacoes;
 BEGIN
+  -- Papel antes do estado: quem não pediu não descobre se o pedido está aberto.
+  IF NOT EXISTS (SELECT 1 FROM public.locacao_garantia_pedidos x WHERE x.id = _pedido AND x.pedido_por = auth.uid()) THEN
+    RAISE EXCEPTION 'Só quem pediu cancela o pedido.' USING ERRCODE = '42501';
+  END IF;
+  _p := public.locacao_troca_pedido_pega(_pedido);
   IF _p.pedido_por IS DISTINCT FROM auth.uid() THEN
     RAISE EXCEPTION 'Só quem pediu cancela o pedido.' USING ERRCODE = '42501';
   END IF;
@@ -585,12 +590,14 @@ END $$;
 
 CREATE FUNCTION public.locacao_troca_pedido_recusar(_pedido uuid, _motivo text) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
-DECLARE _p public.locacao_garantia_pedidos := public.locacao_troca_pedido_pega(_pedido); _l public.locacoes;
+DECLARE _p public.locacao_garantia_pedidos; _l public.locacoes;
   _m text := btrim(coalesce(_motivo, '')); _rot text;
 BEGIN
+  -- Papel antes do estado: quem não é de contratos não descobre se o pedido está aberto.
   IF NOT public.locacao_tem_papel(auth.uid(), 'contratos') THEN
     RAISE EXCEPTION 'Só o setor de contratos recusa o pedido.' USING ERRCODE = '42501';
   END IF;
+  _p := public.locacao_troca_pedido_pega(_pedido);
   IF length(_m) < 5 OR length(_m) > 500 THEN
     RAISE EXCEPTION 'Escreva o motivo da recusa (5 a 500 caracteres).' USING ERRCODE = '22023';
   END IF;
@@ -609,30 +616,39 @@ END $$;
 -- pedido aberto, arquivados e garantia de cada minuta.
 CREATE FUNCTION public.locacao_trocas_ler(_id uuid) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO '' AS $$
-DECLARE _org uuid := public.locacao_ctx(); _l public.locacoes; _ct boolean;
+DECLARE _org uuid := public.locacao_ctx(); _l public.locacoes; _ct boolean; _cor boolean; _vh boolean;
 BEGIN
   SELECT * INTO _l FROM public.locacoes WHERE id = _id AND organization_id = _org;
   IF _l.id IS NULL OR NOT public.locacao_pode_ver(_l) THEN
     RAISE EXCEPTION 'Sem acesso a esta locação.' USING ERRCODE = '42501';
   END IF;
+  -- Matriz de acesso (spec §3.5, §4 e decisão 9):
+  --   atual/minutas/versao_minima: quem vê a locação (o mesmo que locacao_detalhe já entrega);
+  --   trocas (resumo): contratos/admin, corretor da locação e gestora; campos arquivados só contratos/admin;
+  --   pedido_aberto: contratos/admin, corretor da locação e quem pediu (gestora/vistoria/outros: null);
+  --   docs_arquivados/anexos_arquivados: só contratos/admin.
   _ct := public.locacao_tem_papel(auth.uid(), 'contratos');
+  _cor := _l.corretor_id = auth.uid();
+  _vh := _ct OR _cor OR EXISTS (SELECT 1 FROM public.locacao_papeis p WHERE p.organization_id = _l.organization_id
+                                  AND p.user_id = auth.uid() AND p.papel = 'gestora');
   RETURN jsonb_build_object(
     'atual', public.locacao_troca_atual(_l),
-    'trocas', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', t.id, 'de_garantia', t.de_garantia,
+    'trocas', CASE WHEN _vh THEN (SELECT coalesce(jsonb_agg(jsonb_build_object('id', t.id, 'de_garantia', t.de_garantia,
         'para_garantia', t.para_garantia, 'de_rotulo', public.locacao_troca_rotulo(t.de_garantia, t.de_seguradora, t.de_cau_tipo),
         'para_rotulo', public.locacao_troca_rotulo(t.para_garantia, t.para_seguradora, t.para_cau_tipo),
         'de_tipo', t.de_tipo, 'para_tipo', t.para_tipo, 'de_sem_adm', t.de_sem_adm, 'para_sem_adm', t.para_sem_adm,
         'motivo', t.motivo, 'feito_em', t.feito_em, 'feito_por_nome', pr.nome, 'etapa_antes', t.etapa_antes,
         'etapa_depois', t.etapa_depois, 'minutas_historico', to_jsonb(t.minutas_historico),
         'campos_arquivados', CASE WHEN _ct THEN t.campos_arquivados END) ORDER BY t.feito_em DESC), '[]'::jsonb)
-      FROM public.locacao_garantia_trocas t LEFT JOIN public.profiles pr ON pr.id = t.feito_por WHERE t.locacao_id = _l.id),
+      FROM public.locacao_garantia_trocas t LEFT JOIN public.profiles pr ON pr.id = t.feito_por WHERE t.locacao_id = _l.id)
+      ELSE '[]'::jsonb END,
     'pedido_aberto', (SELECT jsonb_build_object('id', p.id, 'de_garantia', p.de_garantia, 'para_garantia', p.para_garantia,
         'para_modelo', p.para_modelo, 'motivo', p.motivo, 'pedido_em', p.pedido_em, 'pedido_por_nome', pr.nome,
         'meu', p.pedido_por = auth.uid(),
         'rotulo', public.locacao_garantia_rotulo(p.de_garantia) || ' → '
           || public.locacao_troca_rotulo(p.para_garantia, p.para_modelo->>'seguradora', p.para_modelo->>'cau_tipo'))
       FROM public.locacao_garantia_pedidos p LEFT JOIN public.profiles pr ON pr.id = p.pedido_por
-     WHERE p.locacao_id = _l.id AND p.estado = 'aberto'),
+     WHERE p.locacao_id = _l.id AND p.estado = 'aberto' AND (_ct OR _cor OR p.pedido_por = auth.uid())),
     -- Conteúdo arquivado (nomes de arquivo, nº de apólice) só para contratos/admin; os demais recebem lista vazia.
     'docs_arquivados', CASE WHEN _ct THEN (SELECT coalesce(jsonb_agg(jsonb_build_object('id', d.id, 'item', d.item,
         'nome_arquivo', d.nome_arquivo, 'enviado_em', d.enviado_em, 'troca_id', d.arquivado_troca_id) ORDER BY d.enviado_em), '[]'::jsonb)
