@@ -1,0 +1,88 @@
+// Ponto de entrada da janela segura. Escuta só no loopback; publicar apenas atrás de túnel HTTPS (ex.: Cloudflare
+// Tunnel) e SOMENTE com "pode publicar" do Denis. Não registra teclado, tela, cookie, ticket nem JWT.
+import { spawn } from 'node:child_process';
+import { createConnector } from './connector.mjs';
+
+const env = process.env;
+const origin = env.CONNECTOR_PUBLIC_ORIGIN;
+const appOrigin = env.ADM_MAX_ORIGIN;
+const api = env.SUPABASE_URL;
+const anonKey = env.SUPABASE_PUBLISHABLE_KEY;
+const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY;
+const allowedOrgs = (env.PILOT_ORG_IDS || '').split(',').map(s => s.trim()).filter(Boolean);
+const network = env.PORTAL_EGRESS_NETWORK;
+const image = env.PORTAL_BROWSER_IMAGE || 'max-portal-browser:pilot';
+const port = Number(env.CONNECTOR_PORT || '8187');
+const httpsOrigin = v => { try { const u = new URL(v); return u.protocol === 'https:' && u.pathname === '/' && !u.search; } catch { return false; } };
+if (!httpsOrigin(origin) || !httpsOrigin(appOrigin) || !api?.startsWith('https://') || !anonKey || !serviceKey ||
+    allowedOrgs.length < 1 || allowedOrgs.some(o => !/^[0-9a-f-]{36}$/i.test(o)) || !network ||
+    !Number.isInteger(port) || port < 1024 || port > 65535) {
+  throw new Error('Configuração incompleta: origens HTTPS, Supabase, imobiliárias piloto, rede e porta obrigatórias');
+}
+// Chaves na Mão bloqueia o IP da VPS: sem proxy BR configurado, o portal fica indisponível na janela (custo R$ 0).
+const disabledPortals = env.PORTAL_CHAVESNAMAO_PROXY ? {} :
+  { chavesnamao: 'Chaves na Mão ainda não está disponível nesta janela (o portal bloqueia o endereço do servidor).' };
+
+function run(args, { limit = 2048, timeout = 60_000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('docker', args, { stdio: ['ignore', 'pipe', 'ignore'] });
+    let out = '';
+    const timer = setTimeout(() => child.kill('SIGKILL'), timeout);
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', c => { out += c; if (out.length > limit) child.kill('SIGKILL'); });
+    child.on('error', reject);
+    child.on('close', code => { clearTimeout(timer); code === 0 && out.length <= limit ? resolve(out.trim()) : reject(new Error('docker falhou')); });
+  });
+}
+const docker = {
+  async start({ portal, loginUrl, sid }) {
+    const name = `max-portal-${sid.slice(0, 24)}`;
+    const proxy = portal === 'chavesnamao' && env.PORTAL_CHAVESNAMAO_PROXY ? ['-e', `PORTAL_PROXY=${env.PORTAL_CHAVESNAMAO_PROXY}`] : [];
+    await run(['run', '-d', '--rm', '--name', name, '--label', 'max.portal.connector=1',
+      '--network', network, '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
+      '--memory=1500m', '--memory-swap=1500m', '--pids-limit=256', '--cpus=1',
+      '--tmpfs=/home/portal:rw,nosuid,nodev,size=256m,uid=10001,gid=10001',
+      '--tmpfs=/tmp:rw,nosuid,nodev,size=64m,uid=10001,gid=10001', '-p', '127.0.0.1::6080',
+      '-e', `PORTAL_LOGIN_URL=${loginUrl}`, ...proxy, image]);
+    try {
+      const mapped = await run(['port', name, '6080/tcp'], { limit: 200 });
+      const portNum = Number(mapped.match(/^127\.0\.0\.1:(\d+)$/m)?.[1]);
+      if (!portNum) throw new Error('porta');
+      for (let until = Date.now() + 20_000; Date.now() < until;) {
+        if (await fetch(`http://127.0.0.1:${portNum}/vnc.html`, { signal: AbortSignal.timeout(1000) }).then(r => r.ok).catch(() => false)) {
+          return { name, port: portNum };
+        }
+        await new Promise(r => setTimeout(r, 400));
+      }
+      throw new Error('vnc');
+    } catch (e) { await run(['stop', '--time', '2', name]).catch(() => {}); throw e; }
+  },
+  async collect(name, portal) {
+    const out = '/tmp/portal-result.json';
+    await run(['exec', name, 'node', '/opt/portal/coleta-portais.mjs', portal, out], { timeout: 34 * 60_000 });
+    return JSON.parse(await run(['exec', name, 'cat', out], { limit: 12_000_000, timeout: 30_000 }));
+  },
+  stop: name => run(['stop', '--time', '2', name], { limit: 200, timeout: 20_000 }),
+};
+
+async function rest(path, { method = 'GET', body, bearer } = {}) {
+  const headers = { 'content-type': 'application/json' };
+  headers.apikey = bearer ? anonKey : serviceKey;
+  if (bearer) headers.authorization = `Bearer ${bearer}`;
+  else if (!serviceKey.startsWith('sb_')) headers.authorization = `Bearer ${serviceKey}`; // chave antiga em formato JWT
+  const r = await fetch(`${api}${path}`, { method, headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(15_000) });
+  if (!r.ok) throw new Error(`banco ${r.status}`);
+  return r.status === 204 ? null : r.json();
+}
+const db = {
+  claim: (token, jwt) => rest('/rest/v1/rpc/portal_login_claim', { method: 'POST', body: { _token: token }, bearer: jwt }),
+  finish: (id, status) => rest('/rest/v1/rpc/portal_login_finish', { method: 'POST', body: { _id: id, _status: status, _updated: null } }),
+  ingest: (id, window, items, total) => rest('/rest/v1/rpc/portal_login_ingest', { method: 'POST', body: { _id: id, _window: window, _items: items, _total: total } }),
+  async ticketStatus(id) {
+    const rows = await rest(`/rest/v1/portal_login_tickets?id=eq.${encodeURIComponent(id)}&select=status`);
+    return rows.length === 1 ? rows[0].status : 'revoked';
+  },
+};
+
+const { server } = createConnector({ origin: new URL(origin).origin, appOrigin: new URL(appOrigin).origin, allowedOrgs, disabledPortals }, { docker, db });
+server.listen(port, '127.0.0.1', () => console.log(`Janela segura dos portais: escutando só em 127.0.0.1:${port}`));

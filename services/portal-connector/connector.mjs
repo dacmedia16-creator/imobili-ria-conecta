@@ -1,0 +1,226 @@
+// Janela segura "Conecte seus portais" (t_c149cd68). Lógica pura do servidor, com dependências injetadas
+// (docker e banco), para testar sem navegador real nem Supabase.
+// Garantias: nenhum log de teclado, VNC, cookie, ticket ou JWT; perfil de navegador novo por janela
+// (tmpfs, apagado ao fechar); uma janela por imobiliária; leitura disparada na hora e só leitura no portal.
+import http from 'node:http';
+import net from 'node:net';
+import { randomBytes } from 'node:crypto';
+import { metricPayload } from './metrics.mjs';
+
+export const PORTAL_LOGIN_URLS = Object.freeze({
+  zap: 'https://canalpro.grupozap.com/',
+  imovelweb: 'https://www.imovelweb.com.br/panel/avisos',
+  cliqueimudei: 'https://app.leads4sales.com.br/admin',
+  chavesnamao: 'https://www.chavesnamao.com.br/minhaconta/meusanuncios/',
+});
+const LABELS = { zap: 'Zap / Canal Pro', imovelweb: 'Imovelweb', cliqueimudei: 'Cliquei Mudei', chavesnamao: 'Chaves na Mão' };
+// Mesmo período usado pela coleta semanal (gravar-coleta.py): só Imovelweb tem janela confirmada.
+const WINDOW = { imovelweb: 'last30', zap: 'unknown', cliqueimudei: 'unknown', chavesnamao: 'unknown' };
+const FINAL = new Set(['done', 'failed', 'revoked']);
+
+const PAGE_CSP = "default-src 'none'; frame-src 'self'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; " +
+  "img-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
+// noVNC precisa de CSS, imagens, módulos e WebSocket do próprio endereço; nada externo.
+const VNC_CSP = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; " +
+  "connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+const BASE_HEADERS = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff' };
+const VNC_PATH = /^\/(vnc\.html|package\.json|app\/[\w./-]+|core\/[\w./-]+|vendor\/[\w./-]+)$/;
+
+export function createConnector(config, deps) {
+  const { origin, appOrigin, allowedOrgs, loginTimeoutMs = 10 * 60_000, collectTimeoutMs = 35 * 60_000,
+    pollMs = 4000, disabledPortals = {} } = config;
+  const { docker, db, now = () => Date.now() } = deps;
+  const jobs = new Map();
+
+  const send = (res, code, body, type = 'text/html; charset=utf-8', extra = {}) => {
+    res.writeHead(code, { ...BASE_HEADERS, 'content-security-policy': PAGE_CSP, 'x-frame-options': 'DENY',
+      'content-type': type, ...extra });
+    res.end(body);
+  };
+  const fail = (res, code = 403, msg = 'Acesso negado') => send(res, code, `<!doctype html><meta charset="utf-8"><h1>${msg}</h1>`);
+  const readForm = (req, max = 6000) => new Promise((resolve, reject) => {
+    let body = '';
+    req.setEncoding('utf8');
+    req.on('data', c => { body += c; if (body.length > max) { reject(new Error('grande')); req.destroy(); } });
+    req.on('end', () => resolve(new URLSearchParams(body)));
+    req.on('error', reject);
+  });
+  const session = req => {
+    const sid = req.headers.cookie?.match(/(?:^|;\s*)portal_sid=([a-f0-9]{64})(?:;|$)/)?.[1];
+    return sid ? jobs.get(sid) : null;
+  };
+  const busyOrg = org => [...jobs.values()].some(j => j.organization_id === org && !FINAL.has(j.state));
+
+  async function stopContainer(job) {
+    if (job.timer) { clearInterval(job.timer); job.timer = null; }
+    const name = job.container; job.container = null; job.localPort = null;
+    if (name) await docker.stop(name).catch(() => {});
+  }
+  function forget(job, ms = 5 * 60_000) { setTimeout(() => jobs.delete(job.sid), ms).unref?.(); }
+
+  async function watch(job) {
+    // Revogação pelo admin ou prazo esgotado fecham a janela (o banco é a fonte da verdade).
+    try {
+      const status = await db.ticketStatus(job.id);
+      const expired = now() > job.deadline;
+      if (status === 'revoked' || (job.state === 'login' && (status !== 'claimed' || expired)) || (job.state === 'collecting' && expired)) {
+        job.state = status === 'revoked' ? 'revoked' : 'failed';
+        await stopContainer(job);
+        if (status !== 'revoked') await db.finish(job.id, 'failed').catch(() => {});
+        forget(job);
+      }
+    } catch { /* rede instável: tenta de novo no próximo ciclo; o prazo continua valendo */ }
+  }
+
+  async function open(ticket) {
+    const sid = randomBytes(32).toString('hex');
+    const job = { sid, id: ticket.id, portal: ticket.portal, organization_id: ticket.organization_id,
+      state: 'opening', updated: 0, deadline: now() + loginTimeoutMs, container: null, localPort: null, timer: null };
+    jobs.set(sid, job);
+    try {
+      const started = await docker.start({ portal: job.portal, loginUrl: PORTAL_LOGIN_URLS[job.portal], sid });
+      job.container = started.name; job.localPort = started.port;
+      job.state = 'login';
+      job.timer = setInterval(() => void watch(job), pollMs); job.timer.unref?.();
+      return job;
+    } catch (e) {
+      job.state = 'failed';
+      await stopContainer(job);
+      await db.finish(job.id, 'failed').catch(() => {});
+      jobs.delete(sid);
+      throw e;
+    }
+  }
+
+  async function collect(job) {
+    job.state = 'collecting';
+    job.deadline = now() + collectTimeoutMs; // Imovelweb leva ~20 min (1 chamada por anúncio).
+    // Corta a tela remota: durante a leitura ninguém mexe no navegador (só leitura, nada é clicado no portal).
+    for (const s of job.sockets ?? []) s.destroy();
+    try {
+      await db.finish(job.id, 'collecting');
+      const collected = await docker.collect(job.container, job.portal);
+      const { items, total } = metricPayload(collected);
+      const result = await db.ingest(job.id, WINDOW[job.portal], items, total);
+      if (job.state !== 'collecting') return; // revogado no meio: o banco já recusou ou o vigia encerrou
+      job.updated = Number(result?.ok) || 0;
+      job.state = 'done';
+    } catch {
+      if (job.state === 'collecting') {
+        job.state = 'failed';
+        await db.finish(job.id, 'failed').catch(() => {});
+      }
+    } finally {
+      await stopContainer(job); // fecha navegador e apaga o perfil temporário (sessão do portal some junto)
+      forget(job);
+    }
+  }
+
+  function page(job) {
+    const label = LABELS[job.portal];
+    return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Conectar ${label} — ADM MAX</title><style>
+*{box-sizing:border-box}body{font:16px system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:#f5f7fc;color:#1c2738}
+header{background:#0b3d91;color:#fff;padding:14px 16px;font-weight:700}main{max-width:1040px;margin:16px auto;padding:0 12px}
+.card{background:#fff;border:1px solid #dce3ef;border-radius:14px;padding:16px;margin:12px 0}h1{font-size:1.3rem;margin:.2rem 0 .6rem}
+.steps{display:flex;gap:6px;flex-wrap:wrap;margin:0;padding:0;list-style:none;font-size:.85rem}.steps li{padding:6px 9px;background:#e5eeff;border-radius:999px}
+.steps li.on{background:#0b3d91;color:#fff}iframe{border:1px solid #b9c8e0;width:100%;height:min(68vh,760px);border-radius:10px;background:#111}
+button{border:0;border-radius:10px;background:#0b3d91;color:#fff;padding:14px 18px;font-weight:700;font-size:1rem;cursor:pointer;width:100%;max-width:460px}
+button:disabled{opacity:.55;cursor:default}.hint{color:#53657c;font-size:.92rem}#result{font-weight:700;min-height:1.4em}
+.ok{color:#0a6b2d}.err{color:#a11a1a}.lock{display:inline-block;padding:2px 8px;border-radius:6px;background:#e8f6ec;color:#0a6b2d;font-size:.8rem;font-weight:700}
+</style></head><body><header>ADM MAX · Conexões dos portais</header><main>
+<ol class="steps"><li>1. Confirmar conta</li><li class="on" id="s2">2. Entrar no portal</li><li id="s3">3. Ler anúncios</li><li id="s4">4. Pronto</li></ol>
+<div class="card"><h1>Conectar ${label} <span class="lock">janela isolada</span></h1>
+<p>Digite seu usuário e senha <strong>direto na página do portal abaixo</strong>. O ADM MAX não salva nem vê sua senha; a janela é temporária e é apagada ao terminar.</p>
+<p class="hint">Se o portal pedir código por SMS/e-mail ou captcha, resolva aqui mesmo. Use só a conta da sua imobiliária.</p>
+<iframe id="vnc" title="Janela isolada do portal" src="/vnc.html?autoconnect=true&amp;resize=scale&amp;reconnect=false&amp;show_dot=true&amp;path=websockify"></iframe>
+<p><button id="collect" type="button">Já entrei · ler visualizações e contatos agora</button></p>
+<p id="result" role="status" class="hint">Aguardando seu login. A janela fecha sozinha em até ${Math.round(loginTimeoutMs / 60000)} minutos.</p></div></main>
+<script src="/app.js" defer></script></body></html>`;
+  }
+  const appJs = `(()=>{const b=document.getElementById('collect'),r=document.getElementById('result');
+const step=n=>{for(const i of [2,3,4]){const e=document.getElementById('s'+i);if(e)e.className=i===n?'on':''}};
+const end=(ok,msg)=>{r.textContent=msg;r.className=ok?'ok':'err';const f=document.getElementById('vnc');if(f)f.remove();};
+let t=null;const poll=()=>{t=setInterval(async()=>{try{const s=await (await fetch('/status',{cache:'no-store'})).json();
+if(s.state==='done'){clearInterval(t);step(4);end(true,'Pronto, '+s.updated+' anúncios atualizados. Esta janela será fechada.');b.remove();setTimeout(()=>window.close(),6000)}
+else if(s.state==='failed'||s.state==='revoked'||s.state==='gone'){clearInterval(t);end(false,s.state==='revoked'?'Janela encerrada pelo administrador.':'Não foi possível ler os anúncios. Nenhum número anterior foi apagado. Abra uma nova janela em Conexões dos portais.');b.remove()}
+}catch{}},3000)};
+b.onclick=async()=>{b.disabled=true;step(3);r.className='hint';r.textContent='Lendo visualizações e contatos agora. Não feche esta página (pode levar alguns minutos).';
+try{const x=await fetch('/collect',{method:'POST'});if(!x.ok)throw 0;const f=document.getElementById('vnc');if(f)f.style.display='none';poll()}
+catch{step(2);r.className='err';r.textContent='Não foi possível iniciar a leitura. Confira se o login terminou e tente de novo.';b.disabled=false}};
+poll();})();`;
+
+  async function proxyAsset(job, url, res) {
+    const upstream = await fetch(`http://127.0.0.1:${job.localPort}${url.pathname}${url.search}`, { signal: AbortSignal.timeout(5000) });
+    if (!upstream.ok) return fail(res, 502, 'Janela indisponível');
+    const type = upstream.headers.get('content-type') || 'application/octet-stream';
+    res.writeHead(200, { ...BASE_HEADERS, 'content-type': type, 'content-security-policy': VNC_CSP, 'x-frame-options': 'SAMEORIGIN' });
+    res.end(Buffer.from(await upstream.arrayBuffer()));
+  }
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, 'http://local');
+      if (req.method === 'POST' && url.pathname === '/open') {
+        if (req.headers.origin !== appOrigin || req.headers['content-type']?.split(';')[0] !== 'application/x-www-form-urlencoded') return fail(res);
+        const form = await readForm(req);
+        const token = form.get('ticket'); const jwt = form.get('jwt');
+        if (!/^[0-9a-f]{64}$/.test(token || '') || !jwt || jwt.length > 5000) return fail(res);
+        // O banco confere: JWT do mesmo admin, organização atual, ticket válido, não usado e dentro de 10 min.
+        const ticket = await db.claim(token, jwt).catch(() => null);
+        if (!ticket) return fail(res, 403, 'Link expirado ou já usado. Volte ao ADM MAX e clique em Conectar de novo.');
+        if (!allowedOrgs.includes(ticket.organization_id) || !Object.hasOwn(PORTAL_LOGIN_URLS, ticket.portal)) {
+          await db.finish(ticket.id, 'failed').catch(() => {});
+          return fail(res, 403, 'Imobiliária fora do piloto');
+        }
+        if (disabledPortals[ticket.portal]) {
+          await db.finish(ticket.id, 'failed').catch(() => {});
+          return fail(res, 503, disabledPortals[ticket.portal]);
+        }
+        if (busyOrg(ticket.organization_id)) {
+          await db.finish(ticket.id, 'failed').catch(() => {});
+          return fail(res, 409, 'Já existe uma janela aberta nesta imobiliária. Termine ou encerre a anterior.');
+        }
+        let job;
+        try { job = await open(ticket); } catch { return fail(res, 503, 'Janela indisponível no momento. Tente de novo em alguns minutos.'); }
+        res.writeHead(303, { ...BASE_HEADERS, location: '/session',
+          'set-cookie': `portal_sid=${job.sid}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${Math.ceil((loginTimeoutMs + collectTimeoutMs) / 1000)}` });
+        return res.end();
+      }
+      const job = session(req);
+      if (url.pathname === '/status' && req.method === 'GET') {
+        return send(res, 200, JSON.stringify(job ? { state: job.state, updated: job.updated } : { state: 'gone', updated: 0 }), 'application/json');
+      }
+      if (!job) return fail(res);
+      if (url.pathname === '/session' && req.method === 'GET') return send(res, 200, page(job));
+      if (url.pathname === '/app.js' && req.method === 'GET') return send(res, 200, appJs, 'application/javascript; charset=utf-8');
+      if (url.pathname === '/collect' && req.method === 'POST') {
+        if (req.headers.origin !== origin || job.state !== 'login' || now() > job.deadline) return fail(res);
+        if (await db.ticketStatus(job.id).catch(() => null) !== 'claimed') return fail(res);
+        void collect(job);
+        return send(res, 202, JSON.stringify({ state: 'collecting' }), 'application/json');
+      }
+      if (req.method === 'GET' && job.state === 'login' && job.localPort && VNC_PATH.test(url.pathname) && !url.pathname.includes('..')) {
+        return proxyAsset(job, url, res);
+      }
+      return fail(res, 404, 'Não encontrado');
+    } catch { if (!res.headersSent) fail(res); else res.destroy(); }
+  });
+
+  server.on('upgrade', (req, socket, head) => {
+    const job = session(req);
+    if (!job || job.state !== 'login' || !job.localPort || req.headers.origin !== origin || req.url !== '/websockify') return socket.destroy();
+    const target = net.connect(job.localPort, '127.0.0.1', () => {
+      const lines = ['GET /websockify HTTP/1.1', `Host: 127.0.0.1:${job.localPort}`,
+        ...Object.entries(req.headers).filter(([k]) => k !== 'cookie' && k !== 'host').map(([k, v]) => `${k}: ${v}`), '', ''];
+      target.write(lines.join('\r\n'));
+      if (head.length) target.write(head);
+      socket.pipe(target).pipe(socket);
+    });
+    target.on('error', () => socket.destroy()); socket.on('error', () => target.destroy());
+    job.sockets ??= new Set(); job.sockets.add(socket);
+    socket.on('close', () => job.sockets?.delete(socket));
+  });
+
+  return { server, jobs };
+}
