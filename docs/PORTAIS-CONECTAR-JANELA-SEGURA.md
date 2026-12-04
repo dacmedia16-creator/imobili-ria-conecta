@@ -64,10 +64,40 @@ a janela é encerrada e o navegador é apagado.
 2. `docker build -t max-portal-browser:pilot services/portal-connector` e criar a rede acima.
 3. Iniciar `node services/portal-connector/server.mjs` com `CONNECTOR_PUBLIC_ORIGIN`, `ADM_MAX_ORIGIN`,
    `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SERVICE_ROLE_KEY` (variáveis de ambiente, nunca no repositório),
-   `PILOT_ORG_IDS`, `PORTAL_EGRESS_NETWORK` e, opcionalmente, `PORTAL_CHAVESNAMAO_PROXY`. Sem proxy, o Chaves na Mão
-   fica indisponível na janela.
+   `PILOT_ORG_IDS`, `PORTAL_EGRESS_NETWORK` e, opcionalmente, `PORTAL_CHAVESNAMAO_NETWORK` (ver abaixo). Sem ela, o
+   Chaves na Mão fica indisponível na janela.
 4. Túnel HTTPS e `VITE_PORTAL_CONNECTOR_ORIGIN` no build. Sem essa variável, a tela mostra "Janela segura ainda
    não ativada" e não abre nada.
+
+## Chaves na Mão pelo proxy da coleta (t_57b1a6d2)
+O Chaves na Mão bloqueia o IP da VPS. A janela dele sai pelo mesmo proxy residencial da coleta semanal
+(`proxy-chavesnamao.mjs` em `127.0.0.1:8899`, Decodo, pago por volume e já contratado). Os outros portais continuam
+saindo direto pela rede `max-portal-egress`, sem mudança.
+
+Como o contêiner chega ao `127.0.0.1:8899` sem abrir nada para a internet:
+1. **Rede própria sem internet:** `max-portal-cnm` é uma rede Docker `--internal` (`172.31.251.0/24`, sem ICC). O
+   contêiner não tem rota para fora e não publica porta. O conector fala com o noVNC pelo IP interno do contêiner,
+   que só o host alcança.
+2. **Repassador no gateway:** o próprio serviço (`cnm-relay.mjs`) escuta só em `172.31.251.1:8898`. Ele aceita
+   apenas `CONNECT <host>:443` para a mesma lista fechada do proxy (`chavesnamao.com.br`, `www`, `cdn`, `api`, `auth` e
+   `*.challenges.cloudflare.com`) e entrega ao `127.0.0.1:8899`. Qualquer outro host recebe 403 e nada sai. Essa trava
+   é necessária porque o 8899 manda direto pela VPS o que não é do Chaves na Mão.
+3. **Firewall:** `firewall-chavesnamao.sh up` cria a rede e, no `INPUT`, libera dessa rede para o host só a porta 8898
+   no gateway. O resto é descartado. Testado: sem essa regra, a janela alcançaria o SSH da VPS.
+4. **Tetos somados:** quem conta os bytes e aplica os tetos (30 MB/dia e 15 MB/execução) é o próprio proxy 8899. A
+   janela e a coleta semanal entram na mesma conta. A credencial da Decodo continua só no proxy; o contêiner recebe
+   apenas `PORTAL_PROXY=http://172.31.251.1:8898`, sem usuário nem senha.
+
+Ativar (só com "pode publicar"): `bash services/portal-connector/firewall-chavesnamao.sh up`, acrescentar
+`PORTAL_CHAVESNAMAO_NETWORK=max-portal-cnm` ao `connector.env`, copiar `cnm-relay.mjs`, `window-args.mjs`,
+`server.mjs` e `connector.mjs` para `/opt/max-portal-connector/app` e reiniciar `max-portal-connector`. Se a rede não
+for `--internal`, não tiver ICC desligado ou não for uma `/24` privada, o serviço não sobe.
+
+Desligar: tirar `PORTAL_CHAVESNAMAO_NETWORK` do `connector.env`, reiniciar o serviço e rodar
+`firewall-chavesnamao.sh down`. O Chaves na Mão volta a aparecer como indisponível na janela.
+
+Consumo medido em 04/12, abrindo a janela só até a tela de login, sem credencial: **1,73 MB** (1.810.493 bytes,
+11 conexões liberadas). Ficou parada mais 1,5 min e não consumiu nada. O desafio do Cloudflare não apareceu.
 
 A coleta semanal atual (Chrome 9224 do Denis, `coleta-semanal.sh`) **não foi alterada** e continua funcionando em
 paralelo. Se as duas gravarem no mesmo dia, vale a última. O `portal_ingest` substitui o dia inteiro daquele portal.
