@@ -1,0 +1,10 @@
+BEGIN;
+DROP TRIGGER IF EXISTS portal_connection_from_run ON public.portal_collection_runs;
+DROP FUNCTION IF EXISTS public.portal_connection_from_run();
+DROP TRIGGER IF EXISTS portal_connection_queue ON public.portal_connections;
+DROP FUNCTION IF EXISTS public.portal_connection_queue();
+DROP FUNCTION IF EXISTS public.portal_connection_report(uuid,text,text,timestamptz,timestamptz);
+DROP TABLE IF EXISTS public.portal_connection_alert_attempts;
+DROP TABLE IF EXISTS public.portal_connection_alerts;
+DROP TABLE IF EXISTS public.portal_connections;
+COMMIT;

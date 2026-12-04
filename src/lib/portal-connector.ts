@@ -14,6 +14,14 @@ export function portalFromSearch(value: unknown): PortalConnector | null {
 export function connectPortalHref(portal: PortalConnector): string {
   return `${CONNECT_PORTAL_PATH}?portal=${portal}`;
 }
+/**
+ * Portais cuja janela segura ainda não abre (t_b76e1142). Chaves na Mão bloqueia o IP do servidor;
+ * volta quando o proxy da janela (t_57b1a6d2) for publicado: aí é só tirar daqui.
+ */
+export const PORTAL_WINDOW_UNAVAILABLE: Partial<Record<PortalConnector, string>> = {
+  chavesnamao:
+    "A janela segura do Chaves na Mão ainda não está disponível. A leitura semanal deste portal continua normalmente; avisaremos quando der para reconectar por aqui.",
+};
 export function portalLabel(portal: PortalConnector): string {
   return {
     zap: "Zap / Canal Pro",

@@ -1,9 +1,9 @@
-import { createFileRoute, Link, redirect } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import { ownerFeedbackEnabled } from "@/lib/owner-feedback-module";
+import { guardPortalPilotRoute } from "@/lib/portal-pilot";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/visual/base";
@@ -22,25 +22,11 @@ import {
 // Tabela/RPCs da migration 20261204010000 (ainda fora de types.ts).
 const db = supabase as unknown as SupabaseClient;
 
-/** Só admin/super_admin ativo da imobiliária atual, com o módulo Feedback ligado. O banco repete a checagem. */
-async function guardConnectPortal() {
-  const { data } = await supabase.auth.getSession();
-  if (!data.session || !(await ownerFeedbackEnabled())) throw redirect({ to: "/dashboard" });
-  const uid = data.session.user.id;
-  const { data: org, error: orgError } = await db.rpc("current_org_id");
-  if (orgError || !org) throw redirect({ to: "/dashboard" });
-  const { data: roles, error } = await db
-    .from("user_roles")
-    .select("role")
-    .eq("user_id", uid)
-    .eq("organization_id", org);
-  if (error || !(roles ?? []).some((r) => r.role === "admin" || r.role === "super_admin"))
-    throw redirect({ to: "/dashboard" });
-}
-
+// Mesma trava do menu e de /conexoes-portais (t_b76e1142): admin ativo da imobiliária do piloto,
+// com o módulo Feedback ligado. O banco repete a checagem em portal_login_issue.
 export const Route = createFileRoute("/_authenticated/conectar-portal")({
   head: () => ({ meta: [{ title: "Conectar portal" }] }),
-  beforeLoad: guardConnectPortal,
+  beforeLoad: guardPortalPilotRoute,
   validateSearch: (raw: Record<string, unknown>): { portal?: PortalConnector } => ({
     portal: portalFromSearch(raw.portal) ?? undefined,
   }),

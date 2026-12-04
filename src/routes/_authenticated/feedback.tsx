@@ -48,6 +48,7 @@ import { VinculosXmlPanel } from "@/components/feedback/VinculosXmlPanel";
 import { TrafegoPagoCard } from "@/components/feedback/TrafegoPagoCard";
 import { VisitasPresenciaisCard } from "@/components/feedback/VisitasPresenciaisCard";
 import { HistoricoLeiturasCard } from "@/components/feedback/HistoricoLeiturasCard";
+import { PortalConnectionBanner } from "@/components/feedback/PortalConnectionBanner";
 import { resumirVisitas, type VisitaFeedbackRow } from "@/lib/owner-feedback-visitas";
 import {
   defaultReportPeriod,
@@ -259,6 +260,7 @@ function FeedbackPage() {
         title="Feedback ao proprietário"
         description="Números dos portais de cada imóvel, coletados automaticamente toda segunda. Escolha um imóvel, revise o texto e envie pelo seu WhatsApp."
       />
+      <PortalConnectionBanner admin={isAdmin} />
       <div className="flex flex-wrap gap-2">
         <input
           aria-label="Buscar pelo código do anúncio"

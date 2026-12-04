@@ -16,7 +16,7 @@ export default defineConfig(({ mode }) => {
     },
     test: {
       environment: "node",
-      include: ["src/**/*.test.ts"],
+      include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
       // Os testes de integração (*.integration.test.ts) fazem várias chamadas de rede reais ao
       // Supabase por caso — o default de 5s do vitest estoura fácil. Não atrapalha os testes
       // unitários puros: é só o teto máximo de espera, não um atraso adicionado.
