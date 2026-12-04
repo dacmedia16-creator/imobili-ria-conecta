@@ -24,6 +24,7 @@ import {
   podeEditarTexto,
   problemasParaGuardar,
   resumoMudancas,
+  textoParaGuardar,
   textoValeParaModelo,
   travadasAlteradas,
   validarDoc,
@@ -236,7 +237,37 @@ describe("concorrência (item 18)", () => {
   it("o banco recusa com a mesma mensagem", () => {
     expect(
       MIG.match(/Outra pessoa editou este texto; recarregue\./g)?.length,
-    ).toBeGreaterThanOrEqual(3);
+    ).toBeGreaterThanOrEqual(2);
+    // Rodada 2: a recusa fica centralizada na conferência da revisão da locação.
+    expect(MIG.match(/locacao_texto_confere_rev\(_l\.id, _revisao_base\)/g)?.length).toBe(3);
+  });
+});
+
+describe("rodada 2: revisão da locação, histórico real e texto do Gerar e guardar", () => {
+  it("revisão vem de um gatilho por LOCAÇÃO (max+1) e toda RPC de escrita confere a revisão da locação", () => {
+    expect(MIG).toContain("NEW.revisao := public.locacao_texto_rev(NEW.locacao_id) + 1");
+    expect(MIG).not.toMatch(/revisao\)\s*\n?\s*VALUES[^;]*,\s*1,\s*auth\.uid\(\)/);
+    for (const f of ["rascunho_salvar", "regerar", "guardar"]) {
+      const ini = MIG.indexOf(`FUNCTION public.locacao_texto_${f}(`);
+      const corpo = MIG.slice(ini, MIG.indexOf("END $$;", ini));
+      expect(corpo, f).toContain("public.locacao_texto_confere_rev(_l.id, _revisao_base)");
+    }
+  });
+  it("lerVersoes lê minutas só-PDF (anexo/gerada antiga) com o id da minuta, sem inventar texto", () => {
+    const [v] = lerVersoes([
+      { id: "m1", versao: 1, estado: "guardado", origem: "anexo", minuta_id: "m1", so_pdf: true },
+    ]);
+    expect(v).toMatchObject({ origem: "anexo", soPdf: true, minutaId: "m1", modeloChave: "" });
+  });
+  it("textoParaGuardar: texto do Gerar e guardar com hash dos dados; sem modelo ou inválido → null", () => {
+    const c = casoContrato("seguro_porto");
+    const m = modeloPadrao("seguro_porto");
+    const t = textoParaGuardar(c.paragrafos, m, { aluguel: "2800" });
+    expect(t?.hash).toBe(hashDados({ aluguel: "2800" }));
+    expect(validarDoc(t!.conteudo)).toEqual([]);
+    expect(docParaParagrafos(t!.conteudo)).toEqual(c.paragrafos.filter((p) => p.trim()));
+    expect(textoParaGuardar(c.paragrafos, null, {})).toBeNull();
+    expect(textoParaGuardar(["<script>x</script>"], m, {})).toBeNull();
   });
 });
 

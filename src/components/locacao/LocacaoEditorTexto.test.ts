@@ -9,6 +9,7 @@ import {
   paragrafosParaDoc,
   podeEditarTexto,
   type DocTexto,
+  type VersaoTexto,
 } from "@/lib/locacao-texto";
 import { casoContrato } from "@/lib/__fixtures__/locacao-contrato-casos";
 import {
@@ -170,6 +171,8 @@ describe("painel de versões (item 27)", () => {
       minutaVersao: 2,
       criadoEm: "",
       criadoPorNome: null,
+      minutaId: null,
+      soPdf: false,
     },
     {
       id: "a",
@@ -181,6 +184,8 @@ describe("painel de versões (item 27)", () => {
       minutaVersao: 1,
       criadoEm: "",
       criadoPorNome: null,
+      minutaId: null,
+      soPdf: false,
     },
     {
       id: "z",
@@ -192,12 +197,28 @@ describe("painel de versões (item 27)", () => {
       minutaVersao: null,
       criadoEm: "",
       criadoPorNome: null,
+      minutaId: null,
+      soPdf: false,
     },
   ];
-  const painel = (podeEditar: boolean) =>
+  const soPdf: VersaoTexto = {
+    id: "m3",
+    versao: 3,
+    estado: "guardado" as const,
+    origem: "anexo" as const,
+    modeloChave: "",
+    travadaAlterada: false,
+    minutaVersao: 3,
+    criadoEm: "",
+    criadoPorNome: null,
+    minutaId: "m3",
+    soPdf: true,
+  };
+  const painel = (podeEditar: boolean, extra: VersaoTexto[] = []) =>
     h(
       React.createElement(PainelVersoes, {
-        versoes,
+        versoes: [...extra, ...versoes],
+        onAbrirPdf: noop,
         modeloAtual: "fiador",
         podeEditar,
         onAbrir: noop,
@@ -216,6 +237,13 @@ describe("painel de versões (item 27)", () => {
     expect(t.match(/Comparar/g)?.length).toBe(3);
     expect(t).toContain("Voltar à versão gerada");
   });
+  it("minuta sem texto (anexo/gerada antiga): só 'Abrir PDF', sem Abrir/Comparar texto fabricado", () => {
+    const t = texto(painel(true, [soPdf]));
+    expect(t).toContain("v3 (anexada) · só o PDF · minuta v3");
+    expect(t).toContain("Abrir PDF");
+    expect(t.match(/Comparar/g)?.length).toBe(3);
+    expect(t).not.toContain("gerada com a garantia anterior · Abrir PDF");
+  });
   it("somente leitura: sem 'Voltar à versão gerada'", () => {
     expect(texto(painel(false))).not.toContain("Voltar à versão gerada");
   });
@@ -226,7 +254,7 @@ describe("guardar como minuta (item 28)", () => {
   const doc = paragrafosParaDoc(c.paragrafos, modeloPadrao("seguro_porto"));
   it("gera o PDF do texto editado, chama a gravação com origem 'editada' (RPC de texto) e dispara onGuardada", async () => {
     const gerarPdf = vi.fn(async () => new Blob(["%PDF"]));
-    const guardar = vi.fn(async () => 4);
+    const guardar = vi.fn(async () => ({ versao: 4, revisao: 9 }));
     const onGuardada = vi.fn();
     const v = await guardarComoMinuta({
       locacaoId: "loc-ficticia",
@@ -234,6 +262,7 @@ describe("guardar como minuta (item 28)", () => {
       modeloChave: "seguro_porto",
       doc,
       revisao: 3,
+      podeEditar: true,
       hashAtual: "abcdef1234",
       dadosAtuais: { aluguel: "3000.00" },
       confirmaTrava: false,
@@ -276,6 +305,7 @@ describe("guardar como minuta (item 28)", () => {
         modeloChave: "seguro_porto",
         doc: ruim,
         revisao: 1,
+        podeEditar: true,
         hashAtual: "abcdef12",
         dadosAtuais: {},
         confirmaTrava: false,
@@ -285,5 +315,27 @@ describe("guardar como minuta (item 28)", () => {
       }),
     ).rejects.toThrow(/Campos sem preencher/);
     expect(gerarPdf).not.toHaveBeenCalled();
+  });
+  it("somente leitura: guardar recusa antes de gerar PDF ou chamar o banco", async () => {
+    const gerarPdf = vi.fn(async () => new Blob(["%PDF"]));
+    const guardar = vi.fn();
+    await expect(
+      guardarComoMinuta({
+        locacaoId: "x",
+        nomePdf: "c.pdf",
+        modeloChave: "seguro_porto",
+        doc,
+        revisao: 1,
+        podeEditar: false,
+        hashAtual: "abcdef12",
+        dadosAtuais: {},
+        confirmaTrava: false,
+        conferiDados: false,
+        gerarPdf,
+        guardar,
+      }),
+    ).rejects.toThrow(/Somente leitura/);
+    expect(gerarPdf).not.toHaveBeenCalled();
+    expect(guardar).not.toHaveBeenCalled();
   });
 });

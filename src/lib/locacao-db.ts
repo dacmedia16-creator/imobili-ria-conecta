@@ -290,9 +290,9 @@ export async function guardarTextoComoMinuta(
     confirmaTrava: boolean;
     conferiDados: boolean;
   },
-): Promise<number> {
+): Promise<{ versao: number; revisao: number }> {
   const path = await enviarArquivoMinuta(locacaoId, pdf, nome);
-  const reg = await rpc<{ versao?: unknown }>("locacao_texto_guardar", {
+  const reg = await rpc<{ versao?: unknown; revisao?: unknown }>("locacao_texto_guardar", {
     _id: locacaoId,
     _revisao_base: x.revisaoBase,
     _path: path,
@@ -302,7 +302,10 @@ export async function guardarTextoComoMinuta(
     _confirma_trava: x.confirmaTrava,
     _conferi_dados: x.conferiDados,
   });
-  return typeof reg?.versao === "number" ? reg.versao : 0;
+  return {
+    versao: typeof reg?.versao === "number" ? reg.versao : 0,
+    revisao: typeof reg?.revisao === "number" ? reg.revisao : 0,
+  };
 }
 
 export async function guardarMinuta(
@@ -319,6 +322,31 @@ export async function guardarMinuta(
     _nome: nome.slice(0, 200),
     _origem: origem,
     ...(modelo ? { _modelo_chave: modelo.chave, _modelo_versao: modelo.versao } : {}),
+  });
+  return typeof reg?.versao === "number" ? reg.versao : 0;
+}
+
+/**
+ * "Gerar e guardar" sem editor (t_adc476cc): mesma minuta 'gerada' de sempre, mas o banco guarda junto o texto que
+ * gerou o PDF (e os dados usados), para o histórico de versões ter a v1 gerada REAL.
+ */
+export async function guardarMinutaGerada(
+  locacaoId: string,
+  pdf: Blob,
+  nome: string,
+  modelo: { chave: string; versao: number },
+  texto: { conteudo: unknown; hash: string; dados: Record<string, string> },
+): Promise<number> {
+  const path = await enviarArquivoMinuta(locacaoId, pdf, nome);
+  const reg = await rpc<{ versao?: unknown }>("locacao_texto_guardar_gerada", {
+    _id: locacaoId,
+    _path: path,
+    _nome: nome.slice(0, 200),
+    _modelo_chave: modelo.chave,
+    _modelo_versao: modelo.versao,
+    _conteudo: texto.conteudo,
+    _hash: texto.hash,
+    _dados: texto.dados,
   });
   return typeof reg?.versao === "number" ? reg.versao : 0;
 }

@@ -11,6 +11,7 @@ import { mensagemErro } from "@/lib/errors";
 import {
   guardarTextoComoMinuta,
   lerTextoContrato,
+  linkArquivoLocacao,
   regerarTextoContrato,
   salvarRascunhoTexto,
 } from "@/lib/locacao-db";
@@ -123,6 +124,13 @@ export function FaixaDadosDesatualizados({
   );
 }
 
+const ROTULO_ORIGEM: Record<VersaoTexto["origem"], string> = {
+  gerado: "gerada",
+  editado: "editada",
+  anexo: "anexada",
+  externa: "de outra RE/MAX",
+};
+
 const ROTULO_ESTADO: Record<VersaoTexto["estado"], string> = {
   guardado: "guardada como minuta",
   arquivado: "arquivada",
@@ -137,6 +145,7 @@ export function PainelVersoes({
   onAbrir,
   onComparar,
   onVoltarGerada,
+  onAbrirPdf,
 }: {
   versoes: VersaoTexto[];
   modeloAtual: string;
@@ -144,6 +153,8 @@ export function PainelVersoes({
   onAbrir: (v: VersaoTexto) => void;
   onComparar: (v: VersaoTexto) => void;
   onVoltarGerada: () => void;
+  /** Minuta sem texto guardado: abre o PDF (nada é recriado a partir dos dados atuais). */
+  onAbrirPdf?: (v: VersaoTexto) => void;
 }) {
   return (
     <aside className="space-y-2 rounded-md border p-3 text-sm" data-testid="texto-versoes">
@@ -169,8 +180,8 @@ export function PainelVersoes({
           {versoes.map((v) => (
             <li key={v.id} className="flex flex-wrap items-center gap-2" data-testid="texto-versao">
               <span>
-                {v.versao ? `v${v.versao}` : "rascunho anterior"} (
-                {v.origem === "gerado" ? "gerada" : "editada"}) · {ROTULO_ESTADO[v.estado]}
+                {v.versao ? `v${v.versao}` : "rascunho anterior"} ({ROTULO_ORIGEM[v.origem]}) ·{" "}
+                {v.soPdf ? "só o PDF" : ROTULO_ESTADO[v.estado]}
                 {v.minutaVersao ? ` · minuta v${v.minutaVersao}` : ""}
                 {v.criadoEm ? ` · ${quando(v.criadoEm)}` : ""}
                 {v.criadoPorNome ? ` · ${v.criadoPorNome}` : ""}
@@ -180,17 +191,28 @@ export function PainelVersoes({
                   🔒 cláusula travada alterada
                 </span>
               )}
-              {v.modeloChave !== modeloAtual && (
+              {v.modeloChave && v.modeloChave !== modeloAtual && (
                 <span className="rounded bg-muted px-1 text-xs">
                   gerada com a garantia anterior
                 </span>
               )}
-              <Button size="sm" variant="ghost" onClick={() => onAbrir(v)}>
-                Abrir
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => onComparar(v)}>
-                Comparar
-              </Button>
+              {v.soPdf ? (
+                onAbrirPdf &&
+                v.minutaId && (
+                  <Button size="sm" variant="ghost" onClick={() => onAbrirPdf(v)}>
+                    Abrir PDF
+                  </Button>
+                )
+              ) : (
+                <>
+                  <Button size="sm" variant="ghost" onClick={() => onAbrir(v)}>
+                    Abrir
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => onComparar(v)}>
+                    Comparar
+                  </Button>
+                </>
+              )}
             </li>
           ))}
         </ul>
@@ -336,6 +358,8 @@ export async function guardarComoMinuta(x: {
   modeloChave: string;
   doc: DocTexto;
   revisao: number;
+  /** Editor em modo de edição (contratos, etapa Minuta, locação ativa, tela grande). */
+  podeEditar: boolean;
   hashAtual: string;
   dadosAtuais: Record<string, string>;
   confirmaTrava: boolean;
@@ -344,10 +368,11 @@ export async function guardarComoMinuta(x: {
   guardar?: typeof guardarTextoComoMinuta;
   onGuardada?: () => void | Promise<void>;
 }): Promise<number> {
+  if (!x.podeEditar) throw new Error("Somente leitura: o texto não pode ser guardado agora.");
   const problemas = problemasParaGuardar(x.modeloChave, x.doc);
   if (problemas.length) throw new Error(problemas.join(" "));
   const pdf = await x.gerarPdf(docParaPdf(x.doc));
-  const v = await (x.guardar ?? guardarTextoComoMinuta)(x.locacaoId, pdf, x.nomePdf, {
+  const r = await (x.guardar ?? guardarTextoComoMinuta)(x.locacaoId, pdf, x.nomePdf, {
     revisaoBase: x.revisao,
     hashAtual: x.hashAtual,
     dadosAtuais: x.dadosAtuais,
@@ -355,13 +380,122 @@ export async function guardarComoMinuta(x: {
     conferiDados: x.conferiDados,
   });
   await x.onGuardada?.();
-  return v;
+  return r.versao;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Somente leitura fora da Montagem (assinatura, etapas seguintes, locação encerrada)
+
+/** Quem vê o quadro de leitura: setor de contratos ou admin, depois da etapa Minuta ou com a locação encerrada. */
+export function mostraTextoLeitura(x: {
+  contratos: boolean;
+  admin: boolean;
+  etapa: string;
+  situacao: string;
+  vendoMinutaAtual: boolean;
+}): boolean {
+  if (!x.contratos && !x.admin) return false;
+  if (x.situacao !== "ativa") return true;
+  // Na etapa Minuta atual o editor da Montagem já mostra o texto e o histórico.
+  return !(x.etapa === "minuta" && x.vendoMinutaAtual);
+}
+
+/**
+ * Texto do contrato e histórico de versões em SOMENTE LEITURA (sem Montagem, que só abre na etapa Minuta). Usa só a
+ * RPC de leitura (locacao_texto_ler); nenhuma ação de escrita aparece aqui.
+ */
+export function LocacaoTextoLeitura({ locacaoId, motivo }: { locacaoId: string; motivo: string }) {
+  const [versoes, setVersoes] = useState<VersaoTexto[] | null>(null);
+  const [erro, setErro] = useState("");
+  const [aberta, setAberta] = useState<{ v: VersaoTexto; doc: DocTexto } | null>(null);
+  useEffect(() => {
+    let vivo = true;
+    lerTextoContrato(locacaoId)
+      .then((r) => {
+        if (vivo) setVersoes(lerVersoes((r as Record<string, unknown> | null)?.versoes));
+      })
+      .catch((e) => vivo && setErro(mensagemErro(e, "Texto do contrato indisponível")));
+    return () => {
+      vivo = false;
+    };
+  }, [locacaoId]);
+  const abrir = async (v: VersaoTexto) => {
+    try {
+      const t = (await lerTextoContrato(locacaoId, v.id)) as Record<string, unknown> | null;
+      const d = lerDoc((t?.texto as Record<string, unknown> | null)?.conteudo);
+      if (!d) throw new Error("Versão sem texto legível.");
+      setAberta({ v, doc: d });
+    } catch (e) {
+      toast.error(mensagemErro(e, "Falha ao abrir a versão"));
+    }
+  };
+  const abrirPdf = async (v: VersaoTexto) => {
+    if (!v.minutaId) return;
+    try {
+      window.open(await linkArquivoLocacao("minuta", v.minutaId), "_blank", "noopener");
+    } catch (e) {
+      toast.error(mensagemErro(e, "Falha ao abrir o PDF"));
+    }
+  };
+  return (
+    <section className="space-y-3 rounded-lg border p-4" data-testid="locacao-texto-leitura">
+      <header>
+        <h3 className="font-semibold">Texto do contrato (somente leitura)</h3>
+        <p className="text-xs text-muted-foreground">{motivo}</p>
+      </header>
+      {erro ? (
+        <p role="alert" className="text-sm text-destructive">
+          {erro}
+        </p>
+      ) : !versoes ? (
+        <p className="text-sm">Carregando texto do contrato…</p>
+      ) : (
+        <>
+          <PainelVersoes
+            versoes={versoes}
+            modeloAtual={versoes.find((v) => v.modeloChave)?.modeloChave ?? ""}
+            podeEditar={false}
+            onAbrir={(v) => void abrir(v)}
+            onComparar={(v) => void abrir(v)}
+            onVoltarGerada={() => undefined}
+            onAbrirPdf={(v) => void abrirPdf(v)}
+          />
+          {aberta && (
+            <div className="space-y-2">
+              <p className="text-sm font-medium">
+                {aberta.v.versao ? `v${aberta.v.versao}` : "Rascunho anterior"} (somente leitura)
+              </p>
+              <TextoLeitura doc={aberta.doc} />
+              <Button size="sm" variant="ghost" onClick={() => setAberta(null)}>
+                Fechar
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
 }
 
 // ---------------------------------------------------------------------------------------------------------------
 // Editor completo
 
-type Base = { doc: DocTexto; revisao: number; hash: string; dados: Record<string, string> };
+/** Texto em edição + os dados em que ele se baseou (hash/dados). A revisão de concorrência fica em revisaoRef. */
+type Base = { doc: DocTexto; hash: string; dados: Record<string, string> };
+type Aberta = {
+  v: VersaoTexto;
+  doc: DocTexto;
+  hash: string;
+  dados: Record<string, string>;
+  comparar: boolean;
+};
+
+const dadosDe = (v: unknown): Record<string, string> =>
+  v && typeof v === "object" && !Array.isArray(v)
+    ? Object.fromEntries(
+        Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, String(x ?? "")]),
+      )
+    : {};
 
 export function LocacaoEditorTexto({
   locacaoId,
@@ -402,12 +536,11 @@ export function LocacaoEditorTexto({
   const [travaLiberada, setTravaLiberada] = useState(false);
   const [pedirTrava, setPedirTrava] = useState(false);
   const [pedirRegerar, setPedirRegerar] = useState(false);
-  const [aberta, setAberta] = useState<{ v: VersaoTexto; doc: DocTexto; comparar: boolean } | null>(
-    null,
-  );
+  const [aberta, setAberta] = useState<Aberta | null>(null);
   const [compararAtual, setCompararAtual] = useState(false);
   const [local, setLocal] = useState<DocTexto | null>(null);
   const [agora, setAgora] = useState(() => Date.now());
+  const [temRascunho, setTemRascunho] = useState(false);
   const pendente = useRef<number | null>(null);
   const revisaoRef = useRef(0);
   const chaveLocal = `locacao-texto:${locacaoId}:${modelo.chave}`;
@@ -419,14 +552,15 @@ export function LocacaoEditorTexto({
     const vs = lerVersoes(r?.versoes);
     setVersoes(vs);
     const rasc = (r?.rascunho ?? null) as Record<string, unknown> | null;
-    let b: Base = { doc: gerado, revisao: 0, hash: hashAtual, dados: dadosAtuais };
+    // Revisão da LOCAÇÃO (nunca reutilizada): qualquer gravação de outra aba depois desta leitura gera conflito.
+    const revisao = Number(r?.revisao) || 0;
+    let b: Base = { doc: gerado, hash: hashAtual, dados: dadosAtuais };
     const docRasc = rasc ? lerDoc(rasc.conteudo) : null;
     if (rasc && docRasc && textoValeParaModelo(String(rasc.modelo_chave ?? ""), modelo.chave)) {
       b = {
         doc: docRasc,
-        revisao: Number(rasc.revisao) || 0,
         hash: String(rasc.hash_dados ?? hashAtual),
-        dados: (rasc.dados as Record<string, string>) ?? {},
+        dados: dadosDe(rasc.dados),
       };
     } else {
       // Sem rascunho deste modelo: parte da última versão guardada deste modelo (se houver), senão do gerado.
@@ -440,13 +574,13 @@ export function LocacaoEditorTexto({
         if (d)
           b = {
             doc: d,
-            revisao: 0,
             hash: String(x?.hash_dados ?? hashAtual),
-            dados: (x?.dados as Record<string, string>) ?? {},
+            dados: dadosDe(x?.dados),
           };
       }
     }
-    revisaoRef.current = b.revisao;
+    revisaoRef.current = revisao;
+    setTemRascunho(Boolean(rasc));
     setBase(b);
     setDoc(b.doc);
     setVersaoEditor((n) => n + 1);
@@ -469,19 +603,27 @@ export function LocacaoEditorTexto({
   }, []);
 
   const salvar = useCallback(
-    async (d: DocTexto): Promise<number> => {
-      if (!base) return revisaoRef.current;
+    async (
+      d: DocTexto,
+      meta?: { hash: string; dados: Record<string, string> },
+    ): Promise<number> => {
+      if (!base || !podeEditar) return revisaoRef.current;
       setSalvando(true);
       try {
-        const r = await salvarRascunhoTexto(locacaoId, {
-          conteudo: d,
-          revisaoBase: revisaoRef.current,
-          modeloChave: modelo.chave,
-          modeloVersao: modelo.versao,
-          hash: base.hash,
-          dados: base.dados,
-        });
+        const r = await salvarRascunhoTexto(
+          locacaoId,
+          {
+            conteudo: d,
+            revisaoBase: revisaoRef.current,
+            modeloChave: modelo.chave,
+            modeloVersao: modelo.versao,
+            hash: (meta ?? base).hash,
+            dados: (meta ?? base).dados,
+          },
+          Boolean(meta),
+        );
         revisaoRef.current = r.revisao;
+        setTemRascunho(true);
         setSalvoEm(Date.now());
         try {
           sessionStorage.removeItem(chaveLocal);
@@ -498,10 +640,11 @@ export function LocacaoEditorTexto({
         setSalvando(false);
       }
     },
-    [base, locacaoId, modelo.chave, modelo.versao, chaveLocal],
+    [base, podeEditar, locacaoId, modelo.chave, modelo.versao, chaveLocal],
   );
 
   const mudou = (json: unknown) => {
+    if (!podeEditar) return;
     const d = editorParaDoc(json);
     setDoc(d);
     try {
@@ -545,7 +688,9 @@ export function LocacaoEditorTexto({
       toast.success("Texto regerado do modelo. A edição anterior ficou no histórico.");
       await carregar();
     } catch (e) {
-      toast.error(mensagemErro(e, "Falha ao voltar à versão gerada"));
+      const msg = mensagemErro(e, "Falha ao voltar à versão gerada");
+      if (msg.includes(MSG_CONCORRENCIA.slice(0, 20))) setConflito(true);
+      toast.error(msg);
     } finally {
       setBusy(false);
     }
@@ -587,6 +732,7 @@ export function LocacaoEditorTexto({
         modeloChave: modelo.chave,
         doc,
         revisao: rev,
+        podeEditar,
         hashAtual,
         dadosAtuais,
         confirmaTrava: travaAlterada && travaLiberada,
@@ -599,6 +745,7 @@ export function LocacaoEditorTexto({
     } catch (e) {
       const msg = mensagemErro(e, "Falha ao guardar a minuta");
       if (/Cláusula travada/.test(msg)) setPedirTrava(true);
+      if (msg.includes(MSG_CONCORRENCIA.slice(0, 20))) setConflito(true);
       toast.error(msg);
     } finally {
       setBusy(false);
@@ -608,18 +755,46 @@ export function LocacaoEditorTexto({
   const abrirVersao = async (v: VersaoTexto, comparar: boolean) => {
     try {
       const t = (await lerTextoContrato(locacaoId, v.id)) as Record<string, unknown> | null;
-      const d = lerDoc((t?.texto as Record<string, unknown> | null)?.conteudo);
-      if (!d) throw new Error("Versão sem texto legível.");
-      setAberta({ v, doc: d, comparar });
+      const x = (t?.texto ?? null) as Record<string, unknown> | null;
+      const d = lerDoc(x?.conteudo);
+      if (!x || !d) throw new Error("Versão sem texto legível.");
+      setAberta({
+        v,
+        doc: d,
+        hash: String(x.hash_dados ?? ""),
+        dados: dadosDe(x.dados),
+        comparar,
+      });
     } catch (e) {
       toast.error(mensagemErro(e, "Falha ao abrir a versão"));
     }
   };
-  const usarComoBase = (d: DocTexto) => {
+  const abrirPdf = async (v: VersaoTexto) => {
+    if (!v.minutaId) return;
+    try {
+      window.open(await linkArquivoLocacao("minuta", v.minutaId), "_blank", "noopener");
+    } catch (e) {
+      toast.error(mensagemErro(e, "Falha ao abrir o PDF"));
+    }
+  };
+  /** Recupera alterações locais do navegador: mesmos dados-base do texto em edição. */
+  const recuperarLocal = (d: DocTexto) => {
     setDoc(d);
     setVersaoEditor((n) => n + 1);
-    setAberta(null);
     void salvar(d).catch(() => undefined);
+  };
+  /**
+   * "Usar como base" de uma versão anterior: o texto E os dados em que ela se baseou (hash/dados) vêm juntos — se os
+   * dados atuais forem outros, a faixa aparece e guardar exige "Conferi". A revisão de concorrência continua a atual.
+   */
+  const usarComoBase = (a: Aberta) => {
+    const meta = { hash: a.hash || hashAtual, dados: a.hash ? a.dados : dadosAtuais };
+    setBase((b) => (b ? { ...b, doc: a.doc, ...meta } : b));
+    setDoc(a.doc);
+    setConferi(false);
+    setVersaoEditor((n) => n + 1);
+    setAberta(null);
+    void salvar(a.doc, meta).catch(() => undefined);
   };
 
   if (erro)
@@ -647,7 +822,7 @@ export function LocacaoEditorTexto({
                 ? "salvando…"
                 : segundos !== null
                   ? `salvo há ${segundos} s`
-                  : base.revisao
+                  : temRascunho
                     ? "rascunho salvo"
                     : "ainda não editado"}
             </span>
@@ -675,7 +850,7 @@ export function LocacaoEditorTexto({
             size="sm"
             variant="outline"
             onClick={() => {
-              usarComoBase(local);
+              recuperarLocal(local);
               setLocal(null);
             }}
           >
@@ -725,6 +900,7 @@ export function LocacaoEditorTexto({
             onAbrir={(v) => void abrirVersao(v, false)}
             onComparar={(v) => void abrirVersao(v, true)}
             onVoltarGerada={() => setPedirRegerar(true)}
+            onAbrirPdf={(v) => void abrirPdf(v)}
           />
           {aberta && (
             <div className="space-y-2">
@@ -744,7 +920,7 @@ export function LocacaoEditorTexto({
                   <TextoLeitura doc={aberta.doc} />
                   <div className="flex gap-2">
                     {podeEditar && textoValeParaModelo(aberta.v.modeloChave, modelo.chave) && (
-                      <Button size="sm" variant="outline" onClick={() => usarComoBase(aberta.doc)}>
+                      <Button size="sm" variant="outline" onClick={() => usarComoBase(aberta)}>
                         Usar como base
                       </Button>
                     )}

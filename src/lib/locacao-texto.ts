@@ -459,13 +459,19 @@ export type VersaoTexto = {
   id: string;
   versao: number | null;
   estado: "rascunho" | "guardado" | "arquivado";
-  origem: "gerado" | "editado";
+  /** gerado/editado = há texto guardado; anexo/externa = minuta feita por fora (só o PDF). */
+  origem: "gerado" | "editado" | "anexo" | "externa";
   modeloChave: string;
   travadaAlterada: boolean;
+  minutaId: string | null;
   minutaVersao: number | null;
   criadoEm: string;
   criadoPorNome: string | null;
+  /** Minuta sem texto guardado (anexada, de outra RE/MAX ou gerada antes do editor): só o PDF, nada é recriado. */
+  soPdf: boolean;
 };
+
+const ORIGENS_VERSAO: VersaoTexto["origem"][] = ["gerado", "editado", "anexo", "externa"];
 
 const strOu = (v: unknown, d = "") => (typeof v === "string" ? v : d);
 /** Lê a lista de versões vinda de public.locacao_texto_ler. */
@@ -478,12 +484,16 @@ export function lerVersoes(raw: unknown): VersaoTexto[] {
       estado: (o.estado === "guardado" || o.estado === "arquivado"
         ? o.estado
         : "rascunho") as VersaoTexto["estado"],
-      origem: (o.origem === "gerado" ? "gerado" : "editado") as VersaoTexto["origem"],
+      origem: (ORIGENS_VERSAO.includes(o.origem as VersaoTexto["origem"])
+        ? o.origem
+        : "editado") as VersaoTexto["origem"],
       modeloChave: strOu(o.modelo_chave),
       travadaAlterada: o.campos_travados_alterados === true,
+      minutaId: typeof o.minuta_id === "string" ? o.minuta_id : null,
       minutaVersao: typeof o.minuta_versao === "number" ? o.minuta_versao : null,
       criadoEm: strOu(o.criado_em),
       criadoPorNome: typeof o.criado_por_nome === "string" ? o.criado_por_nome : null,
+      soPdf: o.so_pdf === true,
     }))
     .filter((v) => v.id);
 }
@@ -502,6 +512,25 @@ export function textoValeParaModelo(
   modeloAtual: string | null,
 ): boolean {
   return Boolean(modeloDoTexto && modeloAtual && modeloDoTexto === modeloAtual);
+}
+
+/**
+ * Texto que gerou o PDF do "Gerar e guardar" (sem editor), para o histórico guardar a versão gerada REAL. Parágrafos
+ * vazios (só espaçamento) não entram. Texto que não passa na lista branca devolve null: a minuta é guardada como
+ * antes, só com o PDF (nunca bloqueia o fluxo atual).
+ */
+export function textoParaGuardar(
+  paragrafos: string[],
+  modelo: Pick<ModeloContrato, "paragrafos"> | null | undefined,
+  dados: Record<string, string>,
+): { conteudo: DocTexto; hash: string; dados: Record<string, string> } | null {
+  if (!modelo) return null;
+  const doc = paragrafosParaDoc(
+    paragrafos.filter((p) => p.trim()),
+    modelo,
+  );
+  if (validarDoc(doc).length) return null;
+  return { conteudo: doc, hash: hashDados(dados), dados };
 }
 
 /** Quem pode editar o texto: setor de contratos (ou admin), etapa Minuta, locação ativa, com modelo, tela grande. */

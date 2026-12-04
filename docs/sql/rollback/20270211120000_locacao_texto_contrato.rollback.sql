@@ -3,6 +3,7 @@
 -- locacao_minuta_textos); as minutas (PDFs) continuam: as de origem 'editada' passam a 'gerada' (mesmo modelo/versão)
 -- para caber no CHECK antigo. Nenhuma minuta, documento ou locação é apagada.
 BEGIN;
+DROP FUNCTION IF EXISTS public.locacao_texto_guardar_gerada(uuid, text, text, text, integer, jsonb, text, jsonb);
 DROP FUNCTION IF EXISTS public.locacao_texto_guardar(uuid, integer, text, text, text, jsonb, boolean, boolean);
 DROP FUNCTION IF EXISTS public.locacao_texto_regerar(uuid, jsonb, integer, text, integer, text, jsonb);
 DROP FUNCTION IF EXISTS public.locacao_texto_rascunho_salvar(uuid, jsonb, integer, text, integer, text, jsonb, boolean);
@@ -20,6 +21,9 @@ ALTER TABLE public.locacao_minutas DROP CONSTRAINT IF EXISTS locacao_minutas_ori
 ALTER TABLE public.locacao_minutas ADD CONSTRAINT locacao_minutas_origem_check CHECK (origem IN ('anexo', 'gerada', 'externa'));
 ALTER TABLE public.locacao_minutas DROP COLUMN IF EXISTS texto_id;
 DROP TABLE IF EXISTS public.locacao_minuta_textos;
+DROP FUNCTION IF EXISTS public.locacao_texto_confere_rev(uuid, integer);
+DROP FUNCTION IF EXISTS public.locacao_minuta_textos_rev_trg();
+DROP FUNCTION IF EXISTS public.locacao_texto_rev(uuid);
 
 -- locacao_minuta_registrar exatamente como em 20261217130000_locacao_intermediacao_financeiro.sql (6 parâmetros).
 CREATE OR REPLACE FUNCTION public.locacao_minuta_registrar(_id uuid, _path text, _nome text, _origem text,

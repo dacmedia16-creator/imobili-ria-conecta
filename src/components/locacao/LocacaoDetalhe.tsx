@@ -11,6 +11,7 @@ import { ListSkeleton, Pill } from "@/components/visual/base";
 import { LocacaoStepper } from "@/components/locacao/LocacaoStepper";
 import { ContratoConferencia, LocacaoDocumentacao } from "@/components/locacao/LocacaoDocumentacao";
 import { LocacaoMontarContrato } from "@/components/locacao/LocacaoMontarContrato";
+import { LocacaoTextoLeitura, mostraTextoLeitura } from "@/components/locacao/LocacaoEditorTexto";
 import { LocacaoAnexosGarantia } from "@/components/locacao/LocacaoAnexosGarantia";
 import { MinutaAndamentos, MinutaArquivos } from "@/components/locacao/LocacaoMinutaArquivos";
 import { ChecklistPartes } from "@/components/locacao/LocacaoChecklist";
@@ -382,6 +383,25 @@ export function LocacaoDetalhe({ id }: { id: string }) {
               </span>
             </div>
             {corpo}
+            {d.minutas.length > 0 &&
+              mostraTextoLeitura({
+                contratos: tenho("contratos"),
+                admin: ctx.admin,
+                etapa: d.etapa,
+                situacao: d.situacao,
+                vendoMinutaAtual: ver === atual,
+              }) && (
+                <div className="mt-3">
+                  <LocacaoTextoLeitura
+                    locacaoId={d.id}
+                    motivo={
+                      d.situacao !== "ativa"
+                        ? "Locação encerrada: somente leitura."
+                        : "Fora da etapa Minuta o texto é somente leitura (o texto assinado não muda)."
+                    }
+                  />
+                </div>
+              )}
           </div>
         </CardContent>
       </Card>

@@ -8,8 +8,13 @@
 --  * O texto vale SÓ para o contrato daquela locação: nada aqui grava em locacao_modelos.
 --  * Conteúdo = JSON estruturado por lista branca (parágrafo/título, alinhamento, negrito, cadeado) — nunca HTML.
 --  * Só o setor de contratos (ou admin) escreve, só na etapa Minuta, locação ativa, com modelo da garantia atual.
---  * Um rascunho por locação, com bloqueio otimista (revisao). Rascunho de OUTRO modelo (garantia trocada) é
---    tratado como arquivado: estado 'arquivado', nunca DELETE.
+--  * Um rascunho por locação, com bloqueio otimista por REVISÃO DA LOCAÇÃO: toda gravação em locacao_minuta_textos
+--    (criar, salvar, regerar, guardar, arquivar — inclusive por outra migration/RPC) recebe, por gatilho, o próximo
+--    número da locação (max + 1). O número nunca se repete, então uma aba antiga nunca "acerta" a revisão de um texto
+--    que nasceu depois dela. Toda RPC de escrita exige _revisao_base = revisão atual da locação.
+--  * Rascunho de OUTRO modelo (garantia trocada) é tratado como arquivado: estado 'arquivado', nunca DELETE.
+--  * "Gerar e guardar" sem editor (origem 'gerada') também guarda o texto que gerou o PDF (locacao_texto_guardar_gerada),
+--    para o histórico mostrar a v1 gerada real; minutas antigas sem texto aparecem no histórico só com o PDF.
 --  * "Guardar como minuta" registra a minuta com origem 'editada' (só por locacao_texto_guardar) e o texto vira a
 --    versão guardada de mesmo número da minuta.
 BEGIN;
@@ -41,6 +46,34 @@ CREATE UNIQUE INDEX IF NOT EXISTS locacao_minuta_textos_versao_uniq ON public.lo
   WHERE versao IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS locacao_minuta_textos_rascunho_uniq ON public.locacao_minuta_textos (locacao_id)
   WHERE estado = 'rascunho';
+CREATE INDEX IF NOT EXISTS locacao_minuta_textos_locacao_rev_idx ON public.locacao_minuta_textos (locacao_id, revisao);
+
+-- Revisão da locação: maior revisão já usada nos textos dela (0 = nenhum texto).
+CREATE OR REPLACE FUNCTION public.locacao_texto_rev(_locacao uuid) RETURNS integer
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
+  SELECT coalesce(max(t.revisao), 0) FROM public.locacao_minuta_textos t WHERE t.locacao_id = _locacao
+$$;
+-- Gatilho: toda inserção/alteração ganha a próxima revisão da locação (nunca reutilizada). A locação está travada
+-- (FOR UPDATE em locacao_pega) em todas as RPCs, então duas gravações não pegam o mesmo número.
+CREATE OR REPLACE FUNCTION public.locacao_minuta_textos_rev_trg() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
+BEGIN
+  NEW.revisao := public.locacao_texto_rev(NEW.locacao_id) + 1;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS locacao_minuta_textos_rev ON public.locacao_minuta_textos;
+CREATE TRIGGER locacao_minuta_textos_rev BEFORE INSERT OR UPDATE ON public.locacao_minuta_textos
+  FOR EACH ROW EXECUTE FUNCTION public.locacao_minuta_textos_rev_trg();
+-- Recusa a escrita de uma aba/pessoa que não viu a última gravação.
+CREATE OR REPLACE FUNCTION public.locacao_texto_confere_rev(_locacao uuid, _base integer) RETURNS integer
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO '' AS $$
+DECLARE _r integer := public.locacao_texto_rev(_locacao);
+BEGIN
+  IF _base IS DISTINCT FROM _r THEN
+    RAISE EXCEPTION 'Outra pessoa editou este texto; recarregue.' USING ERRCODE = '22023';
+  END IF;
+  RETURN _r;
+END $$;
 ALTER TABLE public.locacao_minuta_textos ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.locacao_minuta_textos FROM PUBLIC, anon, authenticated;
 GRANT ALL ON public.locacao_minuta_textos TO service_role;
@@ -168,7 +201,10 @@ BEGIN
   END IF;
 END $$;
 
--- Leitura: rascunho (com conteúdo), versões guardadas/arquivadas (resumo) e, se pedido, o conteúdo de uma versão.
+-- Leitura (contratos/admin, qualquer etapa e também com a locação encerrada — só leitura): revisão atual da locação,
+-- rascunho (com conteúdo), histórico REAL e, se pedido, o conteúdo de um texto. O histórico junta os textos guardados/
+-- arquivados com as minutas que não têm texto (anexadas, de outra RE/MAX ou geradas antes deste recurso): essas
+-- aparecem só com o PDF (so_pdf), sem inventar conteúdo a partir dos dados atuais.
 CREATE OR REPLACE FUNCTION public.locacao_texto_ler(_id uuid, _texto uuid DEFAULT NULL) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO '' AS $$
 DECLARE _org uuid := public.locacao_ctx(); _l public.locacoes; _r jsonb;
@@ -182,31 +218,44 @@ BEGIN
   END IF;
   SELECT jsonb_build_object(
     'pode_editar', _l.situacao = 'ativa' AND _l.etapa = 'minuta',
+    'revisao', public.locacao_texto_rev(_l.id),
     'rascunho', (SELECT jsonb_build_object('id', t.id, 'conteudo', t.conteudo, 'hash_dados', t.hash_dados, 'dados', t.dados,
         'revisao', t.revisao, 'modelo_chave', t.modelo_chave, 'modelo_versao', t.modelo_versao, 'origem', t.origem,
         'campos_travados_alterados', t.campos_travados_alterados, 'atualizado_em', t.atualizado_em)
       FROM public.locacao_minuta_textos t WHERE t.locacao_id = _l.id AND t.estado = 'rascunho'),
-    'versoes', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', t.id, 'versao', t.versao, 'estado', t.estado,
-        'origem', t.origem, 'modelo_chave', t.modelo_chave, 'modelo_versao', t.modelo_versao, 'hash_dados', t.hash_dados,
-        'campos_travados_alterados', t.campos_travados_alterados, 'minuta_versao', mi.versao, 'criado_em', t.criado_em,
-        'criado_por_nome', pr.nome) ORDER BY t.versao DESC NULLS LAST, t.criado_em DESC), '[]'::jsonb)
-      FROM public.locacao_minuta_textos t LEFT JOIN public.locacao_minutas mi ON mi.id = t.minuta_id
-      LEFT JOIN public.profiles pr ON pr.id = t.criado_por
-      WHERE t.locacao_id = _l.id AND t.estado <> 'rascunho'),
+    'versoes', (SELECT coalesce(jsonb_agg(s.x ORDER BY s.v DESC NULLS LAST, s.c DESC), '[]'::jsonb) FROM (
+        SELECT t.versao v, t.criado_em c, jsonb_build_object('id', t.id, 'versao', t.versao, 'estado', t.estado,
+          'origem', t.origem, 'modelo_chave', t.modelo_chave, 'modelo_versao', t.modelo_versao, 'hash_dados', t.hash_dados,
+          'campos_travados_alterados', t.campos_travados_alterados, 'minuta_id', t.minuta_id, 'minuta_versao', mi.versao,
+          'criado_em', t.criado_em, 'criado_por_nome', pr.nome, 'so_pdf', false) x
+          FROM public.locacao_minuta_textos t LEFT JOIN public.locacao_minutas mi ON mi.id = t.minuta_id
+          LEFT JOIN public.profiles pr ON pr.id = t.criado_por
+         WHERE t.locacao_id = _l.id AND t.estado <> 'rascunho'
+        UNION ALL
+        SELECT mi.versao, mi.enviado_em, jsonb_build_object('id', mi.id, 'versao', mi.versao, 'estado', 'guardado',
+          'origem', CASE mi.origem WHEN 'gerada' THEN 'gerado' WHEN 'editada' THEN 'editado' ELSE mi.origem END,
+          'modelo_chave', mi.modelo_chave, 'modelo_versao', mi.modelo_versao, 'campos_travados_alterados', false,
+          'minuta_id', mi.id, 'minuta_versao', mi.versao, 'criado_em', mi.enviado_em, 'criado_por_nome', pr.nome,
+          'so_pdf', true)
+          FROM public.locacao_minutas mi LEFT JOIN public.profiles pr ON pr.id = mi.enviado_por
+         WHERE mi.locacao_id = _l.id
+           AND NOT EXISTS (SELECT 1 FROM public.locacao_minuta_textos t WHERE t.minuta_id = mi.id)) s),
     'texto', CASE WHEN _texto IS NULL THEN NULL ELSE (SELECT jsonb_build_object('id', t.id, 'versao', t.versao,
         'conteudo', t.conteudo, 'hash_dados', t.hash_dados, 'dados', t.dados, 'modelo_chave', t.modelo_chave,
-        'modelo_versao', t.modelo_versao, 'estado', t.estado)
+        'modelo_versao', t.modelo_versao, 'estado', t.estado, 'origem', t.origem)
       FROM public.locacao_minuta_textos t WHERE t.id = _texto AND t.locacao_id = _l.id) END)
   INTO _r;
   RETURN _r;
 END $$;
 
--- Autosave do rascunho (bloqueio otimista pela revisão). Rascunho de outro modelo vira 'arquivado' (nunca DELETE).
--- hash/dados = os dados em que o texto se baseou: só mudam quando o rascunho nasce (ou com _novos_dados = true).
+-- Autosave do rascunho. _revisao_base = revisão da LOCAÇÃO lida pela aba (locacao_texto_ler.revisao ou o retorno da
+-- última gravação); qualquer outra gravação no meio (outra aba salvou, regenerou, guardou, garantia trocada) recusa.
+-- Rascunho de outro modelo vira 'arquivado' (nunca DELETE). hash/dados = os dados em que o texto se baseou: só mudam
+-- quando o rascunho nasce ou com _novos_dados = true ("Usar como base" de uma versão anterior leva os dados DELA).
 CREATE OR REPLACE FUNCTION public.locacao_texto_rascunho_salvar(_id uuid, _conteudo jsonb, _revisao_base integer,
   _modelo_chave text, _modelo_versao integer, _hash text, _dados jsonb, _novos_dados boolean DEFAULT false)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
-DECLARE _l public.locacoes := public.locacao_pega(_id); _t public.locacao_minuta_textos; _tr boolean; _rev integer;
+DECLARE _l public.locacoes := public.locacao_pega(_id); _t public.locacao_minuta_textos; _tr boolean;
 BEGIN
   PERFORM public.locacao_exige(_l, ARRAY['minuta'], 'contratos');
   PERFORM public.locacao_texto_modelo_ok(_l, _modelo_chave, _modelo_versao);
@@ -215,6 +264,7 @@ BEGIN
      OR octet_length(_dados::text) > 65536 THEN
     RAISE EXCEPTION 'Dados do texto inválidos.' USING ERRCODE = '22023';
   END IF;
+  PERFORM public.locacao_texto_confere_rev(_l.id, _revisao_base);
   _tr := public.locacao_texto_trava_alterada(_l, _modelo_chave, _conteudo);
   SELECT * INTO _t FROM public.locacao_minuta_textos WHERE locacao_id = _l.id AND estado = 'rascunho' FOR UPDATE;
   IF _t.id IS NOT NULL AND _t.modelo_chave <> _modelo_chave THEN
@@ -223,29 +273,23 @@ BEGIN
     _t := NULL;
   END IF;
   IF _t.id IS NULL THEN
-    IF coalesce(_revisao_base, -1) <> 0 THEN
-      RAISE EXCEPTION 'Outra pessoa editou este texto; recarregue.' USING ERRCODE = '22023';
-    END IF;
     INSERT INTO public.locacao_minuta_textos (organization_id, locacao_id, estado, origem, conteudo, hash_dados, dados,
-      campos_travados_alterados, modelo_chave, modelo_versao, revisao, criado_por)
+      campos_travados_alterados, modelo_chave, modelo_versao, criado_por)
     VALUES (_l.organization_id, _l.id, 'rascunho', 'editado', _conteudo, _hash, _dados, _tr, _modelo_chave, _modelo_versao,
-      1, auth.uid())
-    RETURNING revisao INTO _rev;
-    RETURN jsonb_build_object('revisao', _rev, 'campos_travados_alterados', _tr);
+      auth.uid());
+  ELSE
+    UPDATE public.locacao_minuta_textos SET conteudo = _conteudo, campos_travados_alterados = _tr, origem = 'editado',
+        modelo_versao = _modelo_versao, atualizado_em = now(),
+        hash_dados = CASE WHEN _novos_dados THEN _hash ELSE hash_dados END,
+        dados = CASE WHEN _novos_dados THEN _dados ELSE dados END
+      WHERE id = _t.id;
   END IF;
-  IF _t.revisao IS DISTINCT FROM _revisao_base THEN
-    RAISE EXCEPTION 'Outra pessoa editou este texto; recarregue.' USING ERRCODE = '22023';
-  END IF;
-  UPDATE public.locacao_minuta_textos SET conteudo = _conteudo, campos_travados_alterados = _tr, origem = 'editado',
-      modelo_versao = _modelo_versao, revisao = revisao + 1, atualizado_em = now(),
-      hash_dados = CASE WHEN _novos_dados THEN _hash ELSE hash_dados END,
-      dados = CASE WHEN _novos_dados THEN _dados ELSE dados END
-    WHERE id = _t.id RETURNING revisao INTO _rev;
-  RETURN jsonb_build_object('revisao', _rev, 'campos_travados_alterados', _tr);
+  RETURN jsonb_build_object('revisao', public.locacao_texto_rev(_l.id), 'campos_travados_alterados', _tr);
 END $$;
 
 -- "Voltar à versão gerada": o rascunho atual vai para o histórico (arquivado) e nasce um rascunho com o texto
--- regerado do modelo + dados atuais. Versões guardadas não mudam.
+-- regerado do modelo + dados atuais. Versões guardadas não mudam. Exige a revisão atual da locação (duas
+-- regenerações concorrentes: a segunda recebe "Outra pessoa editou").
 CREATE OR REPLACE FUNCTION public.locacao_texto_regerar(_id uuid, _conteudo jsonb, _revisao_base integer,
   _modelo_chave text, _modelo_versao integer, _hash text, _dados jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
@@ -258,20 +302,18 @@ BEGIN
      OR octet_length(_dados::text) > 65536 THEN
     RAISE EXCEPTION 'Dados do texto inválidos.' USING ERRCODE = '22023';
   END IF;
+  PERFORM public.locacao_texto_confere_rev(_l.id, _revisao_base);
   SELECT * INTO _t FROM public.locacao_minuta_textos WHERE locacao_id = _l.id AND estado = 'rascunho' FOR UPDATE;
   IF _t.id IS NOT NULL THEN
-    IF _t.modelo_chave = _modelo_chave AND _t.revisao IS DISTINCT FROM _revisao_base THEN
-      RAISE EXCEPTION 'Outra pessoa editou este texto; recarregue.' USING ERRCODE = '22023';
-    END IF;
     UPDATE public.locacao_minuta_textos SET estado = 'arquivado', atualizado_em = now() WHERE id = _t.id;
   END IF;
   INSERT INTO public.locacao_minuta_textos (organization_id, locacao_id, estado, origem, conteudo, hash_dados, dados,
-    campos_travados_alterados, modelo_chave, modelo_versao, revisao, criado_por)
+    campos_travados_alterados, modelo_chave, modelo_versao, criado_por)
   VALUES (_l.organization_id, _l.id, 'rascunho', 'gerado', _conteudo, _hash, _dados,
-    public.locacao_texto_trava_alterada(_l, _modelo_chave, _conteudo), _modelo_chave, _modelo_versao, 1, auth.uid());
+    public.locacao_texto_trava_alterada(_l, _modelo_chave, _conteudo), _modelo_chave, _modelo_versao, auth.uid());
   PERFORM public.locacao_evento(_l, 'contratos', 'Texto do contrato: voltou à versão gerada pelo modelo'
     || CASE WHEN _t.id IS NOT NULL THEN ' (a edição anterior ficou no histórico)' ELSE '' END);
-  RETURN jsonb_build_object('revisao', 1);
+  RETURN jsonb_build_object('revisao', public.locacao_texto_rev(_l.id));
 END $$;
 
 -- "Guardar como minuta": confere o rascunho (revisão, lista branca, blocos obrigatórios, campos pendentes, cláusula
@@ -283,8 +325,9 @@ DECLARE _l public.locacoes := public.locacao_pega(_id); _t public.locacao_minuta
   _v integer; _tr boolean;
 BEGIN
   PERFORM public.locacao_exige(_l, ARRAY['minuta'], 'contratos');
+  PERFORM public.locacao_texto_confere_rev(_l.id, _revisao_base);
   SELECT * INTO _t FROM public.locacao_minuta_textos WHERE locacao_id = _l.id AND estado = 'rascunho' FOR UPDATE;
-  IF _t.id IS NULL OR _t.revisao IS DISTINCT FROM _revisao_base THEN
+  IF _t.id IS NULL THEN
     RAISE EXCEPTION 'Outra pessoa editou este texto; recarregue.' USING ERRCODE = '22023';
   END IF;
   PERFORM public.locacao_texto_modelo_ok(_l, _t.modelo_chave, _t.modelo_versao);
@@ -323,7 +366,34 @@ BEGIN
   IF _tr THEN
     PERFORM public.locacao_evento(_l, 'contratos', 'Cláusula travada alterada no texto do contrato (v' || _v || ')');
   END IF;
-  RETURN jsonb_build_object('versao', _v, 'id', _reg->>'id', 'texto_id', _t.id, 'campos_travados_alterados', _tr);
+  RETURN jsonb_build_object('versao', _v, 'id', _reg->>'id', 'texto_id', _t.id, 'campos_travados_alterados', _tr,
+    'revisao', public.locacao_texto_rev(_l.id));
+END $$;
+
+-- "Gerar e guardar" sem editor: registra a minuta 'gerada' como hoje (locacao_minuta_registrar) e guarda junto o texto
+-- que gerou o PDF (origem 'gerado'), para o histórico ter a v1 gerada real. O rascunho em edição (se houver) não muda,
+-- mas a revisão da locação avança: uma aba com o editor aberto precisa recarregar antes de gravar.
+CREATE OR REPLACE FUNCTION public.locacao_texto_guardar_gerada(_id uuid, _path text, _nome text, _modelo_chave text,
+  _modelo_versao integer, _conteudo jsonb, _hash text, _dados jsonb)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
+DECLARE _l public.locacoes := public.locacao_pega(_id); _reg jsonb; _t uuid;
+BEGIN
+  PERFORM public.locacao_exige(_l, ARRAY['minuta'], 'contratos');
+  PERFORM public.locacao_texto_modelo_ok(_l, _modelo_chave, _modelo_versao);
+  PERFORM public.locacao_texto_validar(_conteudo);
+  IF _hash IS NULL OR _hash !~ '^[0-9a-f]{8,64}$' OR _dados IS NULL OR jsonb_typeof(_dados) <> 'object'
+     OR octet_length(_dados::text) > 65536 THEN
+    RAISE EXCEPTION 'Dados do texto inválidos.' USING ERRCODE = '22023';
+  END IF;
+  _reg := public.locacao_minuta_registrar(_l.id, _path, _nome, 'gerada', _modelo_chave, _modelo_versao);
+  INSERT INTO public.locacao_minuta_textos (organization_id, locacao_id, versao, estado, origem, conteudo, hash_dados, dados,
+    campos_travados_alterados, minuta_id, modelo_chave, modelo_versao, criado_por)
+  VALUES (_l.organization_id, _l.id, (_reg->>'versao')::integer, 'guardado', 'gerado', _conteudo, _hash, _dados,
+    public.locacao_texto_trava_alterada(_l, _modelo_chave, _conteudo), (_reg->>'id')::uuid, _modelo_chave, _modelo_versao,
+    auth.uid())
+  RETURNING id INTO _t;
+  UPDATE public.locacao_minutas SET texto_id = _t WHERE id = (_reg->>'id')::uuid;
+  RETURN _reg || jsonb_build_object('texto_id', _t, 'revisao', public.locacao_texto_rev(_l.id));
 END $$;
 
 -- locacao_minuta_registrar ganha _texto_id e a origem 'editada' (só pela locacao_texto_guardar). Resto igual à
@@ -405,14 +475,17 @@ END $$;
 -- Permissões: funções internas fechadas; RPCs só com login.
 REVOKE ALL ON FUNCTION public.locacao_texto_paragrafos(jsonb), public.locacao_texto_linhas(jsonb),
   public.locacao_texto_validar(jsonb), public.locacao_texto_blocos_faltando(text, jsonb), public.locacao_texto_marcadores(jsonb),
-  public.locacao_texto_trava_alterada(public.locacoes, text, jsonb), public.locacao_texto_modelo_ok(public.locacoes, text, integer)
+  public.locacao_texto_trava_alterada(public.locacoes, text, jsonb), public.locacao_texto_modelo_ok(public.locacoes, text, integer),
+  public.locacao_texto_rev(uuid), public.locacao_minuta_textos_rev_trg(), public.locacao_texto_confere_rev(uuid, integer)
   FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.locacao_texto_ler(uuid, uuid),
+  public.locacao_texto_guardar_gerada(uuid, text, text, text, integer, jsonb, text, jsonb),
   public.locacao_texto_rascunho_salvar(uuid, jsonb, integer, text, integer, text, jsonb, boolean),
   public.locacao_texto_regerar(uuid, jsonb, integer, text, integer, text, jsonb),
   public.locacao_texto_guardar(uuid, integer, text, text, text, jsonb, boolean, boolean),
   public.locacao_minuta_registrar(uuid, text, text, text, text, integer, uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.locacao_texto_ler(uuid, uuid),
+  public.locacao_texto_guardar_gerada(uuid, text, text, text, integer, jsonb, text, jsonb),
   public.locacao_texto_rascunho_salvar(uuid, jsonb, integer, text, integer, text, jsonb, boolean),
   public.locacao_texto_regerar(uuid, jsonb, integer, text, integer, text, jsonb),
   public.locacao_texto_guardar(uuid, integer, text, text, text, jsonb, boolean, boolean),

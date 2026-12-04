@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { loadCurrentAgencyBrand, logoForPdf } from "@/lib/agency-brand";
-import { guardarMinuta, lerMontagem, salvarMontagem } from "@/lib/locacao-db";
+import { guardarMinuta, guardarMinutaGerada, lerMontagem, salvarMontagem } from "@/lib/locacao-db";
 import {
   CAMPOS,
   CAMPOS_DOCUMENTO,
@@ -36,6 +36,7 @@ import {
   hashDados,
   paragrafosParaDoc,
   podeEditarTexto,
+  textoParaGuardar,
   type DocTexto,
 } from "@/lib/locacao-texto";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -128,6 +129,7 @@ export function LocacaoMontarContrato({
   const montarPdf = async (): Promise<{
     blob: Blob;
     modelo?: { chave: string; versao: number };
+    texto: ReturnType<typeof textoParaGuardar>;
   }> => {
     const fresh = (await lerMontagem(d.id)) as Montagem;
     const salvos = camposIniciais(d, fresh);
@@ -136,6 +138,8 @@ export function LocacaoMontarContrato({
     return {
       blob: await pdfDoTexto(paragrafos),
       ...(usado ? { modelo: { chave: usado.chave, versao: usado.versao } } : {}),
+      // O texto que gerou este PDF (e os dados usados) vai junto para o histórico de versões (t_adc476cc).
+      texto: textoParaGuardar(paragrafos, usado, dadosDoTexto(d, fresh, salvos)),
     };
   };
   // Mesmo gerador (fonte, margens, logo, cabeçalho) para o texto gerado e para o texto editado (t_adc476cc).
@@ -191,8 +195,11 @@ export function LocacaoMontarContrato({
   const guardar = async () => {
     setBusy(true);
     try {
-      const { blob, modelo: versaoModelo } = await montarPdf();
-      const v = await guardarMinuta(d.id, blob, nomePdf, "gerada", versaoModelo);
+      const { blob, modelo: versaoModelo, texto } = await montarPdf();
+      const v =
+        versaoModelo && texto
+          ? await guardarMinutaGerada(d.id, blob, nomePdf, versaoModelo, texto)
+          : await guardarMinuta(d.id, blob, nomePdf, "gerada", versaoModelo);
       toast.success(`Minuta v${v} guardada. Agora é só enviar ao corretor.`);
       await onGuardada?.();
     } catch (e) {
