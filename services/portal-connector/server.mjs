@@ -2,6 +2,8 @@
 // Tunnel) e SOMENTE com "pode publicar" do Denis. Não registra teclado, tela, cookie, ticket nem JWT.
 import { spawn } from 'node:child_process';
 import { createConnector } from './connector.mjs';
+import { createCnmRelay } from './cnm-relay.mjs';
+import { CNM_RELAY_PORT, checkCnmNetwork, inSubnet24, windowRunArgs } from './window-args.mjs';
 
 const env = process.env;
 const origin = env.CONNECTOR_PUBLIC_ORIGIN;
@@ -19,14 +21,15 @@ if (!httpsOrigin(origin) || !httpsOrigin(appOrigin) || !api?.startsWith('https:/
     !Number.isInteger(port) || port < 1024 || port > 65535) {
   throw new Error('Configuração incompleta: origens HTTPS, Supabase, imobiliárias piloto, rede e porta obrigatórias');
 }
-// Chaves na Mão bloqueia o IP da VPS: sem proxy BR configurado, o portal fica indisponível na janela (custo R$ 0).
-const disabledPortals = env.PORTAL_CHAVESNAMAO_PROXY ? {} :
+// Chaves na Mão bloqueia o IP da VPS. Com PORTAL_CHAVESNAMAO_NETWORK (rede Docker --internal), a janela dele sai só
+// pelo repassador -> proxy da coleta 127.0.0.1:8899 (t_57b1a6d2). Sem a variável, o portal fica indisponível na janela.
+const cnmNetwork = env.PORTAL_CHAVESNAMAO_NETWORK || '';
+const disabledPortals = cnmNetwork ? {} :
   { chavesnamao: 'Chaves na Mão ainda não está disponível nesta janela (o portal bloqueia o endereço do servidor).' };
 
 function run(args, { limit = 2048, timeout = 60_000 } = {}) {
   return new Promise((resolve, reject) => {
-    const childEnv = { ...env, PORTAL_PROXY: env.PORTAL_CHAVESNAMAO_PROXY || '' };
-    const child = spawn('docker', args, { stdio: ['ignore', 'pipe', 'ignore'], env: childEnv });
+    const child = spawn('docker', args, { stdio: ['ignore', 'pipe', 'ignore'], env });
     let out = '';
     const timer = setTimeout(() => child.kill('SIGKILL'), timeout);
     child.stdout.setEncoding('utf8');
@@ -45,21 +48,22 @@ function run(args, { limit = 2048, timeout = 60_000 } = {}) {
 const docker = {
   async start({ portal, loginUrl, sid }) {
     const name = `max-portal-${sid.slice(0, 24)}`;
-    // "-e NOME" sem valor: o docker herda do ambiente, então usuário:senha do proxy não aparece no `ps` do host.
-    const proxy = portal === 'chavesnamao' && env.PORTAL_CHAVESNAMAO_PROXY ? ['-e', 'PORTAL_PROXY'] : [];
-    await run(['run', '-d', '--rm', '--name', name, '--label', 'max.portal.connector=1',
-      '--network', network, '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
-      '--memory=1500m', '--memory-swap=1500m', '--pids-limit=256', '--cpus=1',
-      '--tmpfs=/home/portal:rw,nosuid,nodev,size=256m,uid=10001,gid=10001',
-      '--tmpfs=/tmp:rw,nosuid,nodev,size=64m,uid=10001,gid=10001', '-p', '127.0.0.1::6080',
-      '-e', `PORTAL_LOGIN_URL=${loginUrl}`, ...proxy, image]);
+    const viaProxy = portal === 'chavesnamao' && !!cnm;
+    await run(windowRunArgs({ name, portal, loginUrl, image, network, cnm }));
     try {
-      const mapped = await run(['port', name, '6080/tcp'], { limit: 200 });
-      const portNum = Number(mapped.match(/^127\.0\.0\.1:(\d+)$/m)?.[1]);
+      let host = '127.0.0.1'; let portNum;
+      if (viaProxy) { // rede interna: sem porta publicada; só o host alcança o IP do contêiner
+        host = (await run(['inspect', '-f', `{{(index .NetworkSettings.Networks "${cnm.network}").IPAddress}}`, name], { limit: 200 })).trim();
+        if (!inSubnet24(host, cnm.subnet)) throw new Error('ip');
+        portNum = 6080;
+      } else {
+        const mapped = await run(['port', name, '6080/tcp'], { limit: 200 });
+        portNum = Number(mapped.match(/^127\.0\.0\.1:(\d+)$/m)?.[1]);
+      }
       if (!portNum) throw new Error('porta');
       for (let until = Date.now() + 20_000; Date.now() < until;) {
-        if (await fetch(`http://127.0.0.1:${portNum}/vnc.html`, { signal: AbortSignal.timeout(1000) }).then(r => r.ok).catch(() => false)) {
-          return { name, port: portNum };
+        if (await fetch(`http://${host}:${portNum}/vnc.html`, { signal: AbortSignal.timeout(1000) }).then(r => r.ok).catch(() => false)) {
+          return { name, port: portNum, host };
         }
         await new Promise(r => setTimeout(r, 400));
       }
@@ -110,6 +114,18 @@ const iccOpt = await run(['network', 'inspect', network, '--format',
   '{{index .Options "com.docker.network.bridge.enable_icc"}}'], { limit: 200 }).catch(() => '');
 if (iccOpt !== 'false') {
   throw new Error(`Rede ${network} sem isolamento entre contêineres (enable_icc=false). Veja docs/PORTAIS-CONECTAR-JANELA-SEGURA.md`);
+}
+// Chaves na Mão (opcional): confere a rede interna e sobe o repassador no gateway dela. Se algo não bater, o serviço
+// não sobe (melhor parado do que uma janela com internet aberta). Nada escuta fora dessa rede.
+let cnm = null;
+if (cnmNetwork) {
+  const info = JSON.parse((await run(['network', 'inspect', cnmNetwork, '--format', '{{json .}}'], { limit: 20_000 }).catch(() => '{}')) || '{}');
+  const { gateway, subnet } = checkCnmNetwork(info);
+  cnm = { network: cnmNetwork, gateway, subnet };
+  const { server: relay } = createCnmRelay({ upstreamPort: Number(env.PORTAL_CHAVESNAMAO_UPSTREAM_PORT || 8899),
+    allowFrom: ip => inSubnet24(ip, subnet), log: line => console.log(line) });
+  await new Promise((resolve, reject) => { relay.once('error', reject); relay.listen(CNM_RELAY_PORT, gateway, resolve); });
+  console.log(`Repassador do Chaves na Mão: ${gateway}:${CNM_RELAY_PORT} -> 127.0.0.1:8899 (só lista fechada)`);
 }
 // Janelas que sobraram de uma queda anterior: encerra todas (perfil temporário e sessão do portal somem juntos).
 const orphans = (await run(['ps', '-q', '--filter', 'label=max.portal.connector=1'], { limit: 20_000 }).catch(() => ''))

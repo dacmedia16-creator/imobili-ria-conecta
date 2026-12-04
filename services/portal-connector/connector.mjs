@@ -99,7 +99,7 @@ export function createConnector(config, deps) {
 
   async function stopContainer(job) {
     if (job.timer) { clearInterval(job.timer); job.timer = null; }
-    const name = job.container; job.container = null; job.localPort = null;
+    const name = job.container; job.container = null; job.localPort = null; job.localHost = null;
     if (name) await docker.stop(name).catch(() => {});
   }
   function forget(job, ms = 5 * 60_000) { setTimeout(() => jobs.delete(job.sid), ms).unref?.(); }
@@ -142,7 +142,8 @@ export function createConnector(config, deps) {
     jobs.set(sid, job);
     try {
       const started = await docker.start({ portal: job.portal, loginUrl: PORTAL_LOGIN_URLS[job.portal], sid });
-      job.container = started.name; job.localPort = started.port;
+      // host: só o Chaves na Mão usa o IP do contêiner na rede interna (rede --internal não publica porta no loopback).
+      job.container = started.name; job.localPort = started.port; job.localHost = started.host || '127.0.0.1';
       job.state = 'login';
       job.timer = setInterval(() => void watch(job), pollMs); job.timer.unref?.();
       return job;
@@ -215,7 +216,7 @@ catch{step(2);r.className='err';r.textContent='Não foi possível iniciar a leit
 poll();})();`;
 
   async function proxyAsset(job, url, res) {
-    const upstream = await fetch(`http://127.0.0.1:${job.localPort}${url.pathname}${url.search}`, { signal: AbortSignal.timeout(5000) });
+    const upstream = await fetch(`http://${job.localHost}:${job.localPort}${url.pathname}${url.search}`, { signal: AbortSignal.timeout(5000) });
     if (!upstream.ok) return fail(res, 502, 'Janela indisponível');
     const type = upstream.headers.get('content-type') || 'application/octet-stream';
     res.writeHead(200, { ...BASE_HEADERS, 'content-type': type, 'content-security-policy': VNC_CSP, 'x-frame-options': 'SAMEORIGIN' });
@@ -279,8 +280,8 @@ poll();})();`;
   server.on('upgrade', (req, socket, head) => {
     const job = session(req);
     if (!job || job.state !== 'login' || !job.localPort || req.headers.origin !== origin || req.url !== '/websockify') return socket.destroy();
-    const target = net.connect(job.localPort, '127.0.0.1', () => {
-      const lines = ['GET /websockify HTTP/1.1', `Host: 127.0.0.1:${job.localPort}`,
+    const target = net.connect(job.localPort, job.localHost, () => {
+      const lines = ['GET /websockify HTTP/1.1', `Host: ${job.localHost}:${job.localPort}`,
         ...Object.entries(req.headers).filter(([k]) => k !== 'cookie' && k !== 'host').map(([k, v]) => `${k}: ${v}`), '', ''];
       target.write(lines.join('\r\n'));
       if (head.length) target.write(head);
