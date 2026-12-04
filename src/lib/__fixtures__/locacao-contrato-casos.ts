@@ -76,7 +76,10 @@ const garantiaDe = (chave: string) => {
 };
 
 /** Locação fictícia pronta para gerar o contrato do modelo padrão `chave`. */
-export function casoContrato(chave: ChaveModelo, tipo: "residencial" | "comercial" = "residencial") {
+export function casoContrato(
+  chave: ChaveModelo,
+  tipo: "residencial" | "comercial" = "residencial",
+) {
   const b = chaveBaseModelo(chave);
   const semAdministracao = chave.endsWith("_intermediacao");
   const base: LocacaoBase = {
@@ -107,7 +110,8 @@ export function casoContrato(chave: ChaveModelo, tipo: "residencial" | "comercia
   };
   const c = { ...camposIniciais(base, m), data: "2027-01-01" };
   const paragrafos = textoContrato(base, m, c);
-  return { base, m, c, paragrafos, dados: { ...dadosContrato(m, c), ...c } };
+  const dados: Record<string, string> = { ...dadosContrato(m, c), ...c };
+  return { base, m, c, paragrafos, dados };
 }
 
 /** Todos os modelos padrão (com e sem administração), residencial, + dois comerciais adaptados. */

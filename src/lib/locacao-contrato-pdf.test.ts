@@ -79,8 +79,13 @@ describe("PDF do contrato: texto não editado sai igual ao gerador de antes (ite
   }, 240000);
 
   it("texto que passa pelo editor sem edição (documento → PDF) sai igual ao texto gerado", async () => {
-    for (const caso of todosOsCasos().filter((c) => /^(fiador|seguro_porto|loft_intermediacao)$/.test(c.nome))) {
-      const doc = paragrafosParaDoc(caso.paragrafos, caso.m.modelos?.[Object.keys(caso.m.modelos)[0]] as never);
+    for (const caso of todosOsCasos().filter((c) =>
+      /^(fiador|seguro_porto|loft_intermediacao)$/.test(c.nome),
+    )) {
+      const doc = paragrafosParaDoc(
+        caso.paragrafos,
+        caso.m.modelos?.[Object.keys(caso.m.modelos)[0]] as never,
+      );
       const volta = editorParaDoc(docParaEditor(doc));
       const a = await rastrear(caso.paragrafos, { negrito, logo });
       const b = await rastrear(docParaPdf(volta), { negrito, logo });
@@ -116,16 +121,38 @@ describe("PDF do contrato: negrito em linha e formatação do editor (itens 23 e
   it("sem negrito e sem alinhamento escolhido = exatamente igual ao texto simples de hoje", async () => {
     const p = "Cláusula 3º - O LOCATÁRIO pagará as contas de consumo em dia, conforme combinado.";
     const a = await rastrear([...cab, p], { negrito });
-    const b = await rastrear([...cab, { trechos: [{ t: "Cláusula 3º - O LOCATÁRIO " }, { t: "pagará as contas de consumo em dia, conforme combinado." }] }], { negrito });
+    const b = await rastrear(
+      [
+        ...cab,
+        {
+          trechos: [
+            { t: "Cláusula 3º - O LOCATÁRIO " },
+            { t: "pagará as contas de consumo em dia, conforme combinado." },
+          ],
+        },
+      ],
+      { negrito },
+    );
     expect(b.hash).toBe(a.hash);
   });
 
   it("rótulo (Cláusula Nº -) continua em negrito e sublinhado num parágrafo com negrito do editor", async () => {
     const { lista } = await rastrear(
-      [...cab, { trechos: [{ t: "Cláusula 4º - Texto com " }, { t: "destaque", n: true }, { t: " no meio." }] }],
+      [
+        ...cab,
+        {
+          trechos: [
+            { t: "Cláusula 4º - Texto com " },
+            { t: "destaque", n: true },
+            { t: " no meio." },
+          ],
+        },
+      ],
       { negrito },
     );
-    const neg = textos(lista).find((x) => x.endsWith("|destaque"))!.split("|")[5];
+    const neg = textos(lista)
+      .find((x) => x.endsWith("|destaque"))!
+      .split("|")[5];
     expect(daFonte(lista, neg, "Cláusula")).toBe(true);
     expect(daFonte(lista, neg, "4º")).toBe(true);
     expect(lista.some((x) => x.startsWith("L|"))).toBe(true);
@@ -136,17 +163,28 @@ describe("PDF do contrato: negrito em linha e formatação do editor (itens 23 e
       [...cab, { trechos: [{ t: "Disposições finais" }], titulo: true }, "DAS GARANTIAS"],
       { negrito },
     );
-    const neg = textos(lista).find((x) => x.endsWith("|DAS GARANTIAS"))!.split("|")[5];
+    const neg = textos(lista)
+      .find((x) => x.endsWith("|DAS GARANTIAS"))!
+      .split("|")[5];
     expect(daFonte(lista, neg, "Disposições finais")).toBe(true);
     expect(lista.filter((x) => x.startsWith("L|")).length).toBe(2);
   });
 
   it("centralizado fica no meio da página; esquerda sem justificar", async () => {
     const { lista } = await rastrear(
-      [...cab, { trechos: [{ t: "Centro", n: true }], al: "centro" }, { trechos: [{ t: "Esquerda" }], al: "esquerda" }],
+      [
+        ...cab,
+        { trechos: [{ t: "Centro", n: true }], al: "centro" },
+        { trechos: [{ t: "Esquerda" }], al: "esquerda" },
+      ],
       { negrito },
     );
-    const x = (t: string) => Number(textos(lista).find((l) => l.endsWith(`|${t}`))!.split("|")[2]);
+    const x = (t: string) =>
+      Number(
+        textos(lista)
+          .find((l) => l.endsWith(`|${t}`))!
+          .split("|")[2],
+      );
     expect(x("Centro")).toBeGreaterThan(250);
     expect(x("Esquerda")).toBeCloseTo(22.4, 1);
   });
@@ -165,11 +203,26 @@ describe("PDF do contrato: negrito em linha e formatação do editor (itens 23 e
       [...cab, { trechos: [{ t: "linha um\nmeia" }, { t: "palavra", n: true }] }],
       { negrito },
     );
-    const y = (t: string) => Number(textos(lista).find((l) => l.endsWith(`|${t}`))!.split("|")[3]);
+    const y = (t: string) =>
+      Number(
+        textos(lista)
+          .find((l) => l.endsWith(`|${t}`))!
+          .split("|")[3],
+      );
     // A 1ª linha não tem formatação: segue o caminho de sempre (linha inteira de uma vez).
     expect(y("linha um")).toBeGreaterThan(y("meia"));
     expect(y("meia")).toBe(y("palavra"));
-    const xm = Number(textos(lista).find((l) => l.endsWith("|meia"))!.split("|")[2]);
-    expect(Number(textos(lista).find((l) => l.endsWith("|palavra"))!.split("|")[2])).toBeGreaterThan(xm);
+    const xm = Number(
+      textos(lista)
+        .find((l) => l.endsWith("|meia"))!
+        .split("|")[2],
+    );
+    expect(
+      Number(
+        textos(lista)
+          .find((l) => l.endsWith("|palavra"))!
+          .split("|")[2],
+      ),
+    ).toBeGreaterThan(xm);
   });
 });

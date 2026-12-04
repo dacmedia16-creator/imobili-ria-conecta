@@ -5,10 +5,7 @@
 // Quebra de linha dentro do parágrafo = "\n" no texto do trecho. O banco (migration 20270211120000,
 // public.locacao_texto_validar) repete a validação; os testes conferem os mesmos limites.
 // Vale SÓ para o contrato daquela locação: nada aqui grava no modelo (locacao_modelos).
-import {
-  BLOCOS_MODELO,
-  type ModeloContrato,
-} from "./locacao-modelos";
+import { BLOCOS_MODELO, type ModeloContrato } from "./locacao-modelos";
 import { CAMPOS, dadosContrato, type LocacaoBase, type Montagem } from "./locacao-montagem";
 
 export type Alinhamento = "esquerda" | "justificado" | "centro";
@@ -21,9 +18,7 @@ export type ParagrafoTexto = {
 };
 export type DocTexto = { v: 1; paragrafos: ParagrafoTexto[] };
 /** O que o gerador de PDF recebe: texto simples (igual a hoje) ou parágrafo formatado. */
-export type EntradaPdf =
-  | string
-  | { trechos: Trecho[]; titulo?: boolean; al?: Alinhamento };
+export type EntradaPdf = string | { trechos: Trecho[]; titulo?: boolean; al?: Alinhamento };
 
 export const LIMITES_TEXTO = { paragrafos: 400, caracteres: 6000, bytes: 300 * 1024 } as const;
 export const ALINHAMENTOS: Alinhamento[] = ["esquerda", "justificado", "centro"];
@@ -33,7 +28,10 @@ export const MSG_CONCORRENCIA = "Outra pessoa editou este texto; recarregue.";
 // Ida e volta: lista de parágrafos (textoContrato) ↔ documento
 
 /** Texto gerado (string[] de textoContrato) → documento. Marca com cadeado os parágrafos travados do modelo. */
-export function paragrafosParaDoc(ps: string[], modelo?: Pick<ModeloContrato, "paragrafos"> | null): DocTexto {
+export function paragrafosParaDoc(
+  ps: string[],
+  modelo?: Pick<ModeloContrato, "paragrafos"> | null,
+): DocTexto {
   const travas = new Set((modelo?.paragrafos ?? []).filter((p) => p.trava).map((p) => p.t));
   return {
     v: 1,
@@ -93,7 +91,13 @@ type NoEditor = {
 };
 
 const alinhamentoDoEditor = (v: unknown): Alinhamento | undefined =>
-  v === "justify" ? "justificado" : v === "center" ? "centro" : v === "left" ? "esquerda" : undefined;
+  v === "justify"
+    ? "justificado"
+    : v === "center"
+      ? "centro"
+      : v === "left"
+        ? "esquerda"
+        : undefined;
 const alinhamentoParaEditor = (a?: Alinhamento) =>
   a === "justificado" ? "justify" : a === "centro" ? "center" : a === "esquerda" ? "left" : null;
 
@@ -137,7 +141,11 @@ export function docParaEditor(doc: DocTexto) {
         x.t.split("\n").forEach((parte, i) => {
           if (i > 0) content.push({ type: "hardBreak" });
           if (parte)
-            content.push({ type: "text", text: parte, ...(x.n ? { marks: [{ type: "bold" }] } : {}) });
+            content.push({
+              type: "text",
+              text: parte,
+              ...(x.n ? { marks: [{ type: "bold" }] } : {}),
+            });
         });
       }
       return {
@@ -167,7 +175,12 @@ const soChaves = (o: Record<string, unknown>, permitidas: string[]) =>
 /** Problemas que impedem gravar o texto (lista vazia = válido). Não aceita nada fora da lista branca. */
 export function validarDoc(raw: unknown): string[] {
   const erros: string[] = [];
-  if (!objeto(raw) || raw.v !== 1 || !Array.isArray(raw.paragrafos) || !soChaves(raw, ["v", "paragrafos"]))
+  if (
+    !objeto(raw) ||
+    raw.v !== 1 ||
+    !Array.isArray(raw.paragrafos) ||
+    !soChaves(raw, ["v", "paragrafos"])
+  )
     return ["Texto em formato inválido."];
   const ps = raw.paragrafos as unknown[];
   if (ps.length === 0) return ["Texto vazio."];
@@ -227,12 +240,26 @@ const MARCA_ASSINATURA_FIADOR = /^FIADOR(?:A|ES|AS)?:$/;
 
 /** Blocos obrigatórios do modelo que sumiram do texto (rótulos para a tela). */
 export function blocosFaltando(chave: string, doc: DocTexto): string[] {
-  const linhas = doc.paragrafos.flatMap((p) => textoDoParagrafo(p).split("\n").map((l) => l.trim()));
+  const linhas = doc.paragrafos.flatMap((p) =>
+    textoDoParagrafo(p)
+      .split("\n")
+      .map((l) => l.trim()),
+  );
   const fiador = chave === "fiador" || chave === "fiador_intermediacao";
-  const exigidos = ["LOCADOR", "LOCATARIO", ...(fiador ? ["FIADOR"] : []), "OBJETO", "PRAZO", "ASSINATURAS"];
+  const exigidos = [
+    "LOCADOR",
+    "LOCATARIO",
+    ...(fiador ? ["FIADOR"] : []),
+    "OBJETO",
+    "PRAZO",
+    "ASSINATURAS",
+  ];
   const faltam: string[] = [];
   for (const b of exigidos) {
-    const marcas = [...MARCAS_BLOCO[b], ...(b === "ASSINATURAS" && fiador ? [MARCA_ASSINATURA_FIADOR] : [])];
+    const marcas = [
+      ...MARCAS_BLOCO[b],
+      ...(b === "ASSINATURAS" && fiador ? [MARCA_ASSINATURA_FIADOR] : []),
+    ];
     if (!marcas.every((re) => linhas.some((l) => re.test(l))))
       faltam.push(BLOCOS_MODELO.find((x) => x.k === b)?.label ?? b);
   }
@@ -261,7 +288,10 @@ export function problemasParaGuardar(chave: string, doc: DocTexto): string[] {
 // Cláusulas travadas (texto exigido por seguradora/Loft)
 
 /** Alguma cláusula travada do modelo foi mudada ou retirada? (o banco repete a conta ao guardar) */
-export function travadasAlteradas(doc: DocTexto, modelo: Pick<ModeloContrato, "paragrafos">): boolean {
+export function travadasAlteradas(
+  doc: DocTexto,
+  modelo: Pick<ModeloContrato, "paragrafos">,
+): boolean {
   const presentes = new Set(doc.paragrafos.map((p) => textoDoParagrafo(p).trim()));
   return modelo.paragrafos.some((p) => p.trava && !presentes.has(p.t.trim()));
 }
@@ -281,7 +311,11 @@ export function exigeConfirmacaoTrava(
 // Dados usados no texto: impressão digital e o que mudou
 
 /** Dados que alimentam o texto: dados do contrato + campos da Montagem (sem as cópias d_* e sem vazios). */
-export function dadosDoTexto(base: LocacaoBase, m: Montagem, c: Record<string, string>): Record<string, string> {
+export function dadosDoTexto(
+  base: LocacaoBase,
+  m: Montagem,
+  c: Record<string, string>,
+): Record<string, string> {
   const out: Record<string, string> = {};
   const juntar = (o: Record<string, string>) => {
     for (const [k, v] of Object.entries(o)) {
@@ -300,7 +334,11 @@ export function dadosDoTexto(base: LocacaoBase, m: Montagem, c: Record<string, s
 
 /** Texto estável (chaves em ordem) — reordenar as chaves não muda o resultado. */
 function estavel(dados: Record<string, string>): string {
-  return JSON.stringify(Object.keys(dados).sort().map((k) => [k, dados[k]]));
+  return JSON.stringify(
+    Object.keys(dados)
+      .sort()
+      .map((k) => [k, dados[k]]),
+  );
 }
 
 /** Impressão digital dos dados (cyrb53 duplo → 26 hex). Só compara; não é segurança. */
@@ -345,8 +383,7 @@ const ROTULOS_DADOS: Record<string, string> = {
   tipo: "Tipo (residencial/comercial)",
   sem_administracao: "Sem administração",
 };
-const rotuloDado = (k: string) =>
-  ROTULOS_DADOS[k] ?? CAMPOS[k]?.label ?? k.replaceAll("_", " ");
+const rotuloDado = (k: string) => ROTULOS_DADOS[k] ?? CAMPOS[k]?.label ?? k.replaceAll("_", " ");
 const dinheiro = (v: string) => {
   const n = Number(v);
   return Number.isFinite(n) && v !== ""
@@ -397,7 +434,8 @@ export function compararComGerado(gerado: DocTexto, atual: DocTexto): Comparacao
   const a = docParaParagrafos(atual);
   const setG = new Set(g);
   const setA = new Set(a);
-  const formatado = (p: ParagrafoTexto) => p.tipo === "titulo" || Boolean(p.al) || p.trechos.some((x) => x.n);
+  const formatado = (p: ParagrafoTexto) =>
+    p.tipo === "titulo" || Boolean(p.al) || p.trechos.some((x) => x.n);
   return {
     alterados: a.flatMap((t, i) => (!setG.has(t) || formatado(atual.paragrafos[i]) ? [i] : [])),
     removidos: g.filter((t) => !setA.has(t)),
@@ -408,7 +446,11 @@ export function compararComGerado(gerado: DocTexto, atual: DocTexto): Comparacao
 export function docsIguais(a: DocTexto, b: DocTexto): boolean {
   const norm = (d: DocTexto) =>
     JSON.stringify(
-      d.paragrafos.map((p) => [p.tipo, p.al ?? "", normalizarTrechos(p.trechos).map((x) => [x.t, !!x.n])]),
+      d.paragrafos.map((p) => [
+        p.tipo,
+        p.al ?? "",
+        normalizarTrechos(p.trechos).map((x) => [x.t, !!x.n]),
+      ]),
     );
   return norm(a) === norm(b);
 }
@@ -433,7 +475,9 @@ export function lerVersoes(raw: unknown): VersaoTexto[] {
     .map((o) => ({
       id: strOu(o.id),
       versao: typeof o.versao === "number" ? o.versao : null,
-      estado: (o.estado === "guardado" || o.estado === "arquivado" ? o.estado : "rascunho") as VersaoTexto["estado"],
+      estado: (o.estado === "guardado" || o.estado === "arquivado"
+        ? o.estado
+        : "rascunho") as VersaoTexto["estado"],
       origem: (o.origem === "gerado" ? "gerado" : "editado") as VersaoTexto["origem"],
       modeloChave: strOu(o.modelo_chave),
       travadaAlterada: o.campos_travados_alterados === true,
@@ -453,7 +497,10 @@ export function lerDoc(raw: unknown): DocTexto | null {
  * Rascunho/texto montado com OUTRO modelo (ex.: garantia trocada) é tratado como arquivado: o editor abre a partir
  * do modelo atual e nada é apagado.
  */
-export function textoValeParaModelo(modeloDoTexto: string | null | undefined, modeloAtual: string | null): boolean {
+export function textoValeParaModelo(
+  modeloDoTexto: string | null | undefined,
+  modeloAtual: string | null,
+): boolean {
   return Boolean(modeloDoTexto && modeloAtual && modeloDoTexto === modeloAtual);
 }
 
@@ -465,12 +512,21 @@ export function podeEditarTexto(x: {
   temModelo: boolean;
   celular?: boolean;
 }): { pode: boolean; motivo: string | null } {
-  if (!x.contratos) return { pode: false, motivo: "Só o setor de contratos edita o texto do contrato." };
+  if (!x.contratos)
+    return { pode: false, motivo: "Só o setor de contratos edita o texto do contrato." };
   if (!x.temModelo)
-    return { pode: false, motivo: "Sem modelo no sistema para esta garantia: anexe a minuta feita por fora." };
-  if (x.situacao && x.situacao !== "ativa") return { pode: false, motivo: "Locação encerrada: somente leitura." };
+    return {
+      pode: false,
+      motivo: "Sem modelo no sistema para esta garantia: anexe a minuta feita por fora.",
+    };
+  if (x.situacao && x.situacao !== "ativa")
+    return { pode: false, motivo: "Locação encerrada: somente leitura." };
   if (x.etapa !== "minuta")
-    return { pode: false, motivo: "Fora da etapa Minuta o texto é somente leitura (o texto assinado não muda)." };
-  if (x.celular) return { pode: false, motivo: "No celular o editor é só leitura. Edite numa tela maior." };
+    return {
+      pode: false,
+      motivo: "Fora da etapa Minuta o texto é somente leitura (o texto assinado não muda).",
+    };
+  if (x.celular)
+    return { pode: false, motivo: "No celular o editor é só leitura. Edite numa tela maior." };
   return { pode: true, motivo: null };
 }

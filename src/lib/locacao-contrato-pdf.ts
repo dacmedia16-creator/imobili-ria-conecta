@@ -37,8 +37,7 @@ export type Trecho = { t: string; n?: boolean };
  * título, alinhamento). Texto simples segue as regras de sempre (rótulos, títulos em CAIXA ALTA, assinaturas).
  */
 export type ParagrafoPdf =
-  | string
-  | { trechos: Trecho[]; titulo?: boolean; al?: "esquerda" | "justificado" | "centro" };
+  string | { trechos: Trecho[]; titulo?: boolean; al?: "esquerda" | "justificado" | "centro" };
 type Palavra = Trecho[];
 
 const textoEntrada = (e: ParagrafoPdf) =>
@@ -245,7 +244,13 @@ export async function gerarPdfContrato(
     if (atual.length) linhas.push(atual);
     return linhas.length ? linhas : [[]];
   };
-  const desenharRica = (ws: Palavra[], x0: number, largura: number, al: string, ultima: boolean) => {
+  const desenharRica = (
+    ws: Palavra[],
+    x0: number,
+    largura: number,
+    al: string,
+    ultima: boolean,
+  ) => {
     garantir(LINE);
     const total = ws.reduce((s, w) => s + larguraPalavra(w), 0);
     const natural = total + espaco * Math.max(0, ws.length - 1);
@@ -263,7 +268,10 @@ export async function gerarPdfContrato(
     y -= LINE;
   };
   const linhaRica = (segs: Trecho[], tituloForcado: boolean, al: string) => {
-    const plano = segs.map((s) => s.t).join("").trimEnd();
+    const plano = segs
+      .map((s) => s.t)
+      .join("")
+      .trimEnd();
     if (!plano) {
       y -= PARA / 2;
       return;
@@ -296,7 +304,8 @@ export async function gerarPdfContrato(
     const linhas = quebrarRica(palavras, W);
     const bloco = LINE * Math.max(1, linhas.length) + PARA;
     garantir(Math.min(bloco, PH - TOPN - BOTTOM - LINE));
-    if (m && /^(PARÁGRAFO |Parágrafo |Cláusula )/.test(m[0]) && al !== "centro") sublinhar(m[0].trim(), SIZE);
+    if (m && /^(PARÁGRAFO |Parágrafo |Cláusula )/.test(m[0]) && al !== "centro")
+      sublinhar(m[0].trim(), SIZE);
     linhas.forEach((ws, i) => desenharRica(ws, ML, W, al, i === linhas.length - 1));
     y -= PARA;
   };

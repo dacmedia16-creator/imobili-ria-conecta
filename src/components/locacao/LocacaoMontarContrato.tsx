@@ -30,15 +30,31 @@ import { chaveBaseModelo, modelosDaGarantia } from "@/lib/locacao-modelos";
 import { linhasPessoas, parseSexos } from "@/lib/locacao-concordancia";
 import { enderecoCompleto } from "@/lib/locacao";
 import { mensagemErro } from "@/lib/errors";
+import type { ParagrafoPdf } from "@/lib/locacao-contrato-pdf";
+import {
+  dadosDoTexto,
+  hashDados,
+  paragrafosParaDoc,
+  podeEditarTexto,
+  type DocTexto,
+} from "@/lib/locacao-texto";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { BotaoEditarTexto, LocacaoEditorTexto } from "./LocacaoEditorTexto";
 
 export function LocacaoMontarContrato({
   d,
   onGuardada,
 }: {
-  d: LocacaoBase & { id: string; docsCompleta: boolean };
+  d: LocacaoBase & { id: string; docsCompleta: boolean; etapa?: string; situacao?: string };
   /** Chamado depois de "Gerar e guardar" (a tela recarrega as versões da minuta). */
   onGuardada?: () => void | Promise<void>;
 }) {
+  const [editor, setEditor] = useState<{
+    gerado: DocTexto;
+    dados: Record<string, string>;
+    hash: string;
+  } | null>(null);
+  const celular = useIsMobile();
   const [m, setM] = useState<Montagem | null>(null);
   const [valores, setValores] = useState<Record<string, string>>({});
   const [passo, setPasso] = useState(0);
@@ -117,6 +133,13 @@ export function LocacaoMontarContrato({
     const salvos = camposIniciais(d, fresh);
     const paragrafos = textoContrato(d, fresh, salvos);
     const usado = modeloDaMontagem(d, fresh, salvos);
+    return {
+      blob: await pdfDoTexto(paragrafos),
+      ...(usado ? { modelo: { chave: usado.chave, versao: usado.versao } } : {}),
+    };
+  };
+  // Mesmo gerador (fonte, margens, logo, cabeçalho) para o texto gerado e para o texto editado (t_adc476cc).
+  const pdfDoTexto = async (paragrafos: ParagrafoPdf[]): Promise<Blob> => {
     const [fonteResposta, negritoResposta, brand] = await Promise.all([
       fetch(fonteUrl),
       fetch(negritoUrl),
@@ -128,10 +151,24 @@ export function LocacaoMontarContrato({
       negrito: negritoResposta.ok ? await negritoResposta.arrayBuffer() : undefined,
       logo,
     });
-    return {
-      blob: new Blob([new Uint8Array(bytes)], { type: "application/pdf" }),
-      ...(usado ? { modelo: { chave: usado.chave, versao: usado.versao } } : {}),
-    };
+    return new Blob([new Uint8Array(bytes)], { type: "application/pdf" });
+  };
+  // Editor do texto (t_adc476cc): só com modelo e com os dados salvos e completos.
+  const edicao = podeEditarTexto({
+    contratos: true,
+    etapa: d.etapa,
+    situacao: d.situacao,
+    temModelo: Boolean(modelo),
+    celular,
+  });
+  const abrirEditor = () => {
+    try {
+      const paragrafos = textoContrato(d, m, valores);
+      const dados = dadosDoTexto(d, m, valores);
+      setEditor({ gerado: paragrafosParaDoc(paragrafos, modelo), dados, hash: hashDados(dados) });
+    } catch (e) {
+      toast.error(mensagemErro(e, "Complete a montagem antes de editar o texto"));
+    }
   };
   const pdf = async () => {
     setBusy(true);
@@ -480,7 +517,30 @@ export function LocacaoMontarContrato({
         >
           Gerar e guardar como minuta
         </Button>
+        <BotaoEditarTexto
+          temModelo={Boolean(modelo)}
+          pode={edicao.pode}
+          motivo={dirty ? "Salve as correções antes de editar o texto." : edicao.motivo}
+          desabilitado={busy || dirty || faltas.length > 0}
+          aberto={Boolean(editor)}
+          onAbrir={abrirEditor}
+        />
       </footer>
+      {editor && modelo && (
+        <LocacaoEditorTexto
+          locacaoId={d.id}
+          nomePdf={nomePdf}
+          modelo={modelo}
+          gerado={editor.gerado}
+          hashAtual={editor.hash}
+          dadosAtuais={editor.dados}
+          podeEditar={edicao.pode}
+          motivoLeitura={edicao.motivo}
+          gerarPdf={pdfDoTexto}
+          onFechar={() => setEditor(null)}
+          onGuardada={onGuardada}
+        />
+      )}
     </section>
   );
 }
