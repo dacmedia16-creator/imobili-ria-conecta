@@ -1,0 +1,182 @@
+{
+ "fiador|completo": {
+  "paginas": 8,
+  "desenhos": 3028,
+  "hash": "2de5131846b187c1362d733c5072f8e4a7ff84f7e32dcf7fa25ff43ab6917aa4"
+ },
+ "fiador|sem-negrito-sem-logo": {
+  "paginas": 8,
+  "desenhos": 3031,
+  "hash": "5b141d7e4fdf905daaf66e23d144ded30332c64a51eebb265cada8f170afbc6d"
+ },
+ "caucao_dinheiro|completo": {
+  "paginas": 8,
+  "desenhos": 3013,
+  "hash": "ed5a536a3c8157074fd65a086cac9449d893a7e5b3408d2a129a526fb6297bfc"
+ },
+ "caucao_dinheiro|sem-negrito-sem-logo": {
+  "paginas": 8,
+  "desenhos": 3014,
+  "hash": "16c34dab29f6643064585cc93f0ed942c93ab82b1cacc3c364480dc139b93fbd"
+ },
+ "caucao_imovel|completo": {
+  "paginas": 7,
+  "desenhos": 2477,
+  "hash": "72b25090a1b02d59c02217f9331bc98dd9ba1e8cf7d095cf8a423e3904ce7951"
+ },
+ "caucao_imovel|sem-negrito-sem-logo": {
+  "paginas": 7,
+  "desenhos": 2437,
+  "hash": "0f9aef5151d22e82402d65785444d4d5789d29f59eaa58d24775c03568d42bca"
+ },
+ "seguro_porto|completo": {
+  "paginas": 8,
+  "desenhos": 3674,
+  "hash": "ec1a29ce9776da1ba36bf7f024d9bfa1083a0966231468501b436bfb58644f3e"
+ },
+ "seguro_porto|sem-negrito-sem-logo": {
+  "paginas": 8,
+  "desenhos": 3660,
+  "hash": "d034aa288f7608f55e4906916671c977fc3a1a3fac5b2dd277ca4e6046995ead"
+ },
+ "seguro_pottencial|completo": {
+  "paginas": 9,
+  "desenhos": 3938,
+  "hash": "8970929b88eae73a598f521ae171a983c02d4838c56766256b060f7c152a41a5"
+ },
+ "seguro_pottencial|sem-negrito-sem-logo": {
+  "paginas": 9,
+  "desenhos": 3940,
+  "hash": "16c03b808c1bc9c38456e5d9304b1e1e3937d7df80cfc54e4751552a22fe9498"
+ },
+ "seguro_tokio|completo": {
+  "paginas": 7,
+  "desenhos": 3076,
+  "hash": "08155f22a8de9de52d1d494ead055184f1b95540f1c64e144ff276b673c46b87"
+ },
+ "seguro_tokio|sem-negrito-sem-logo": {
+  "paginas": 7,
+  "desenhos": 3068,
+  "hash": "883434649435e5bbcb277922ad9ad3733f4e66ccee789b328dc78bc8beaf322a"
+ },
+ "seguro_almada|completo": {
+  "paginas": 7,
+  "desenhos": 2608,
+  "hash": "9ff006068bb9609e3e361a218b0b75f7f2073b09fe246afcac8d4f326d7508aa"
+ },
+ "seguro_almada|sem-negrito-sem-logo": {
+  "paginas": 7,
+  "desenhos": 2583,
+  "hash": "fa7c01b886b9848331707394cdd820faa7b32e2f6a396b87c2a608aa3b0d2a07"
+ },
+ "loft|completo": {
+  "paginas": 9,
+  "desenhos": 3682,
+  "hash": "66f72acbc997fe0f36020e2ef258263d3bf84c1b5f394d4df7c9c0543353aaf3"
+ },
+ "loft|sem-negrito-sem-logo": {
+  "paginas": 9,
+  "desenhos": 3684,
+  "hash": "36be98c2706129697842363bd4e3c88889bdacd11253149d7cb6da226d0fc0c9"
+ },
+ "fiador_intermediacao|completo": {
+  "paginas": 7,
+  "desenhos": 2827,
+  "hash": "425c517ecc6789af618a589774d1c99a414c0232a4782a96415c0b63648680ee"
+ },
+ "fiador_intermediacao|sem-negrito-sem-logo": {
+  "paginas": 7,
+  "desenhos": 2829,
+  "hash": "2cfcffc879e7d610597e2ca7bc60b856ed5fd6d05c7fe1976eb9670c1a43e407"
+ },
+ "caucao_dinheiro_intermediacao|completo": {
+  "paginas": 7,
+  "desenhos": 2789,
+  "hash": "ed1c7096fbc31c2741c51afd0c7243c4fc7e94d0b8ca1cf0884ca1aa464d8982"
+ },
+ "caucao_dinheiro_intermediacao|sem-negrito-sem-logo": {
+  "paginas": 7,
+  "desenhos": 2793,
+  "hash": "263f01afe420ce44be2db2db95eac1d2ed938f5b8b71dd5aa1537e92cfce26ce"
+ },
+ "caucao_imovel_intermediacao|completo": {
+  "paginas": 6,
+  "desenhos": 2243,
+  "hash": "eec94776955236322fa8b06a1016e8c17fb2ef4c1c1cae45a76f80da01565942"
+ },
+ "caucao_imovel_intermediacao|sem-negrito-sem-logo": {
+  "paginas": 6,
+  "desenhos": 2203,
+  "hash": "a110384dcbd7e10770626e80207bc2623172da16bbad40e8e42c08aeb137b34f"
+ },
+ "seguro_porto_intermediacao|completo": {
+  "paginas": 8,
+  "desenhos": 3471,
+  "hash": "e9a56dd15fe7f6c9ca72995487ea5ca0726fced905101cf7b71dc4bf020d1b27"
+ },
+ "seguro_porto_intermediacao|sem-negrito-sem-logo": {
+  "paginas": 8,
+  "desenhos": 3457,
+  "hash": "2a7bf72bc60fc15890119faa8d26b388429308e826f35b64479285d9ab473eb9"
+ },
+ "seguro_pottencial_intermediacao|completo": {
+  "paginas": 8,
+  "desenhos": 3520,
+  "hash": "f8d5209eb68274e225f6047c419bc183739cd57335f78f2c394b0b48e6d7935e"
+ },
+ "seguro_pottencial_intermediacao|sem-negrito-sem-logo": {
+  "paginas": 8,
+  "desenhos": 3523,
+  "hash": "5260fe4dc009b4ecccc3bf3ef295d1f1d29797fcf2a5964a1ff90db453b1df89"
+ },
+ "seguro_tokio_intermediacao|completo": {
+  "paginas": 7,
+  "desenhos": 2838,
+  "hash": "65c45ec93452d1e90b6204e6f09374f51428103dc159a41d6f60b26d440b68e8"
+ },
+ "seguro_tokio_intermediacao|sem-negrito-sem-logo": {
+  "paginas": 7,
+  "desenhos": 2830,
+  "hash": "da2220b12009f1bcbf6ef1858f6cebcf1b029b2356d55f2235e6bb2758230410"
+ },
+ "seguro_almada_intermediacao|completo": {
+  "paginas": 6,
+  "desenhos": 2130,
+  "hash": "864910e6924261cae0f92b1324e791542327435ed2886a99f7e16adb6a40c192"
+ },
+ "seguro_almada_intermediacao|sem-negrito-sem-logo": {
+  "paginas": 6,
+  "desenhos": 2105,
+  "hash": "374b8b4d5020df2c25c31dbc93d636764c6a9007ef6926b59c88eee9dd33e392"
+ },
+ "loft_intermediacao|completo": {
+  "paginas": 8,
+  "desenhos": 3120,
+  "hash": "a2df0aafff34a107eab5aefaced7c986a46e68bb22229741391501dee38457ba"
+ },
+ "loft_intermediacao|sem-negrito-sem-logo": {
+  "paginas": 8,
+  "desenhos": 3123,
+  "hash": "a88c6155ab55ac6444f0d339e68304a23049dd03b46ee939fa74b228dc4cd16c"
+ },
+ "caucao_imovel-comercial|completo": {
+  "paginas": 7,
+  "desenhos": 2477,
+  "hash": "a831492d72f7a7f61f43a39ab16a7041a73df18eab66d222ed7581667cae274d"
+ },
+ "caucao_imovel-comercial|sem-negrito-sem-logo": {
+  "paginas": 7,
+  "desenhos": 2437,
+  "hash": "94e5483d3ce1322d786b3a486068f6139f478776dfc09bc0dadb82ca672c949b"
+ },
+ "seguro_porto-comercial|completo": {
+  "paginas": 8,
+  "desenhos": 3675,
+  "hash": "787575cb2ba0f8159fe1daf30a224f9f8b22c39e3a5a3ebb3840addc57457ea6"
+ },
+ "seguro_porto-comercial|sem-negrito-sem-logo": {
+  "paginas": 8,
+  "desenhos": 3659,
+  "hash": "6966c3ad8e01b26cf158f09cc91d36a6735708bf98a8d81f2b90a7334d3007d2"
+ }
+}

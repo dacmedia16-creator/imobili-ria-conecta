@@ -29,6 +29,7 @@ const ORIGEM_LABEL: Record<MinutaVersao["origem"], string> = {
   anexo: "anexada",
   gerada: "gerada pelo modelo",
   externa: "de outra RE/MAX",
+  editada: "texto editado na tela",
 };
 
 const quando = (iso: string) =>

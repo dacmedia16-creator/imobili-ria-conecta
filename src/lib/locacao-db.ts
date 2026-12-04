@@ -251,14 +251,14 @@ export async function abrirAnexoLocacao(anexoId: string): Promise<void> {
 /**
  * Guarda um arquivo de minuta (t_f8f83f9f): servidor confere o papel e gera URL assinada → upload direto ao bucket
  * privado → registra a versão (v1, v2…). origem "gerada" = PDF do modelo ("Gerar e guardar"); "anexo" = feito por fora.
+ * (O comentário vale para guardarMinuta, mais abaixo; o envio do arquivo é comum às duas formas de guardar.)
  */
-export async function guardarMinuta(
+/** Sobe o arquivo da minuta pelo link assinado do servidor; devolve o caminho no bucket (ainda sem registro). */
+async function enviarArquivoMinuta(
   locacaoId: string,
   arquivo: Blob,
   nome: string,
-  origem: "anexo" | "gerada",
-  modelo?: { chave: string; versao: number },
-): Promise<number> {
+): Promise<string> {
   const ext = extensaoMinuta(nome);
   if (!ext) throw new Error("Envie a minuta em PDF ou Word (.doc/.docx).");
   if (arquivo.size > TAMANHO_MAX_DOC) throw new Error("Arquivo maior que 16 MB.");
@@ -268,12 +268,111 @@ export async function guardarMinuta(
     .from("locacao-documentos")
     .uploadToSignedUrl(path, token, arquivo, { contentType: MIME_MINUTA[ext] });
   if (error) throw new Error(error.message);
+  return path;
+}
+
+// Texto do contrato editável na tela (t_adc476cc; migration 20270211120000). Vale só para esta locação: nenhuma
+// destas chamadas grava no modelo (locacao_modelos).
+export type DadosTextoRpc = {
+  conteudo: unknown;
+  revisaoBase: number;
+  modeloChave: string;
+  modeloVersao: number;
+  hash: string;
+  dados: Record<string, string>;
+};
+export const lerTextoContrato = (id: string, texto: string | null = null) =>
+  rpc<unknown>("locacao_texto_ler", { _id: id, _texto: texto });
+export const salvarRascunhoTexto = (id: string, x: DadosTextoRpc, novosDados = false) =>
+  rpc<{ revisao: number; campos_travados_alterados: boolean }>("locacao_texto_rascunho_salvar", {
+    _id: id,
+    _conteudo: x.conteudo,
+    _revisao_base: x.revisaoBase,
+    _modelo_chave: x.modeloChave,
+    _modelo_versao: x.modeloVersao,
+    _hash: x.hash,
+    _dados: x.dados,
+    _novos_dados: novosDados,
+  });
+export const regerarTextoContrato = (id: string, x: DadosTextoRpc) =>
+  rpc<{ revisao: number }>("locacao_texto_regerar", {
+    _id: id,
+    _conteudo: x.conteudo,
+    _revisao_base: x.revisaoBase,
+    _modelo_chave: x.modeloChave,
+    _modelo_versao: x.modeloVersao,
+    _hash: x.hash,
+    _dados: x.dados,
+  });
+/** "Guardar como minuta" do texto editado: sobe o PDF e o banco registra a minuta com origem 'editada'. */
+export async function guardarTextoComoMinuta(
+  locacaoId: string,
+  pdf: Blob,
+  nome: string,
+  x: {
+    revisaoBase: number;
+    hashAtual: string;
+    dadosAtuais: Record<string, string>;
+    confirmaTrava: boolean;
+    conferiDados: boolean;
+  },
+): Promise<{ versao: number; revisao: number }> {
+  const path = await enviarArquivoMinuta(locacaoId, pdf, nome);
+  const reg = await rpc<{ versao?: unknown; revisao?: unknown }>("locacao_texto_guardar", {
+    _id: locacaoId,
+    _revisao_base: x.revisaoBase,
+    _path: path,
+    _nome: nome.slice(0, 200),
+    _hash_atual: x.hashAtual,
+    _dados_atuais: x.dadosAtuais,
+    _confirma_trava: x.confirmaTrava,
+    _conferi_dados: x.conferiDados,
+  });
+  return {
+    versao: typeof reg?.versao === "number" ? reg.versao : 0,
+    revisao: typeof reg?.revisao === "number" ? reg.revisao : 0,
+  };
+}
+
+export async function guardarMinuta(
+  locacaoId: string,
+  arquivo: Blob,
+  nome: string,
+  origem: "anexo" | "gerada",
+  modelo?: { chave: string; versao: number },
+): Promise<number> {
+  const path = await enviarArquivoMinuta(locacaoId, arquivo, nome);
   const reg = await rpc<{ versao?: unknown }>("locacao_minuta_registrar", {
     _id: locacaoId,
     _path: path,
     _nome: nome.slice(0, 200),
     _origem: origem,
     ...(modelo ? { _modelo_chave: modelo.chave, _modelo_versao: modelo.versao } : {}),
+  });
+  return typeof reg?.versao === "number" ? reg.versao : 0;
+}
+
+/**
+ * "Gerar e guardar" sem editor (t_adc476cc): mesma minuta 'gerada' de sempre, mas o banco guarda junto o texto que
+ * gerou o PDF (e os dados usados), para o histórico de versões ter a v1 gerada REAL.
+ */
+export async function guardarMinutaGerada(
+  locacaoId: string,
+  pdf: Blob,
+  nome: string,
+  modelo: { chave: string; versao: number },
+  texto: { conteudo: unknown; hash: string; dados: Record<string, string> },
+): Promise<number> {
+  const path = await enviarArquivoMinuta(locacaoId, pdf, nome);
+  const reg = await rpc<{ versao?: unknown }>("locacao_texto_guardar_gerada", {
+    _id: locacaoId,
+    _path: path,
+    _nome: nome.slice(0, 200),
+    _modelo_chave: modelo.chave,
+    _modelo_versao: modelo.versao,
+    _conteudo: texto.conteudo,
+    _hash: texto.hash,
+    _dados: texto.dados,
   });
   return typeof reg?.versao === "number" ? reg.versao : 0;
 }

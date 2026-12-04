@@ -350,7 +350,7 @@ export type ContratoDados = {
 export type MinutaVersao = {
   id: string;
   versao: number;
-  origem: "anexo" | "gerada" | "externa";
+  origem: "anexo" | "gerada" | "externa" | "editada";
   nomeArquivo: string;
   enviadoEm: string;
   enviadoPorNome: string | null;
@@ -720,7 +720,7 @@ export function lerDetalhe(raw: unknown): LocacaoDetalhe {
         return {
           id: s(x.id),
           versao: n(x.versao),
-          origem: (origem === "gerada" || origem === "externa"
+          origem: (origem === "gerada" || origem === "externa" || origem === "editada"
             ? origem
             : "anexo") as MinutaVersao["origem"],
           nomeArquivo: s(x.nome_arquivo) || "minuta",
