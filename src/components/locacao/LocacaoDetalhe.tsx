@@ -12,6 +12,7 @@ import { LocacaoStepper } from "@/components/locacao/LocacaoStepper";
 import { ContratoConferencia, LocacaoDocumentacao } from "@/components/locacao/LocacaoDocumentacao";
 import { LocacaoMontarContrato } from "@/components/locacao/LocacaoMontarContrato";
 import { LocacaoAnexosGarantia } from "@/components/locacao/LocacaoAnexosGarantia";
+import { LocacaoTrocarGarantia } from "@/components/locacao/LocacaoTrocarGarantia";
 import { MinutaAndamentos, MinutaArquivos } from "@/components/locacao/LocacaoMinutaArquivos";
 import { ChecklistPartes } from "@/components/locacao/LocacaoChecklist";
 import { FichaAbertura } from "@/components/locacao/LocacaoFicha";
@@ -339,6 +340,10 @@ export function LocacaoDetalhe({ id }: { id: string }) {
       </p>
       <Card>
         <CardContent className="space-y-4 pt-4">
+          {/* t_4110c949: trocar garantia/modelo (contratos) e pedir troca (corretor); o componente decide o que mostra. */}
+          {atual >= etapaIndex("documentacao") && (
+            <LocacaoTrocarGarantia d={d} ctx={ctx} onTrocada={recarregarEAvisar} />
+          )}
           {atual >= etapaIndex("minuta") && (
             <LocacaoAnexosGarantia
               d={d}

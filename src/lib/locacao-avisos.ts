@@ -11,7 +11,10 @@ export type EventoAvisoLocacao =
   // t_c3ea1b18: vistoria (lembrete na véspera, ~2 h antes e laudo registrado).
   | "vistoria_vespera"
   | "vistoria_2h"
-  | "vistoria_concluida";
+  | "vistoria_concluida"
+  // t_4110c949: pedido de troca de garantia (vai ao setor de contratos) e recusa do pedido (vai ao corretor).
+  | "troca_pedida"
+  | "troca_recusada";
 
 export const TITULO_AVISO_LOCACAO: Record<EventoAvisoLocacao, string> = {
   minuta_enviada: "Minuta para conferir",
@@ -22,6 +25,8 @@ export const TITULO_AVISO_LOCACAO: Record<EventoAvisoLocacao, string> = {
   vistoria_vespera: "Vistoria agendada",
   vistoria_2h: "Vistoria em 2 horas",
   vistoria_concluida: "Vistoria concluida",
+  troca_pedida: "Pedido de troca de garantia",
+  troca_recusada: "Pedido de troca recusado",
 };
 
 /**

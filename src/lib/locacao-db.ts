@@ -91,6 +91,32 @@ export const removerDocumento = (docId: string) =>
 export const contratosAcao = (id: string, acao: string, dados: Record<string, unknown> = {}) =>
   rpc<unknown>("locacao_contratos_acao", { _id: id, _acao: acao, _dados: dados });
 export const lerMontagem = (id: string) => rpc<unknown>("locacao_montagem_ler", { _id: id });
+/** Troca de garantia/modelo (t_4110c949): prévia só leitura, troca, pedido do corretor e histórico. */
+export const lerTrocasGarantia = (id: string) => rpc<unknown>("locacao_trocas_ler", { _id: id });
+export const previaTrocaGarantia = (id: string, dados: Record<string, unknown>) =>
+  rpc<unknown>("locacao_trocar_garantia_previa", { _id: id, _dados: dados });
+export const trocarGarantia = (
+  id: string,
+  dados: Record<string, unknown>,
+  pedidoId: string | null,
+) =>
+  rpc<{ ok: boolean; troca_id: string; etapa: string; devolvida: boolean }>(
+    "locacao_trocar_garantia",
+    {
+      _id: id,
+      _dados: dados,
+      _pedido_id: pedidoId,
+    },
+  );
+export const pedirTrocaGarantia = (id: string, dados: Record<string, unknown>) =>
+  rpc<{ ok: boolean; id: string; avisados: number }>("locacao_troca_pedir", {
+    _id: id,
+    _dados: dados,
+  });
+export const cancelarPedidoTroca = (pedidoId: string) =>
+  rpc<unknown>("locacao_troca_pedido_cancelar", { _pedido: pedidoId });
+export const recusarPedidoTroca = (pedidoId: string, motivo: string) =>
+  rpc<unknown>("locacao_troca_pedido_recusar", { _pedido: pedidoId, _motivo: motivo });
 export const salvarMontagem = (id: string, dados: Record<string, string>) =>
   rpc<{ ok: boolean }>("locacao_montagem_salvar", { _id: id, _dados: dados });
 export const corretorMinuta = (id: string, acao: string, texto: string | null = null) =>

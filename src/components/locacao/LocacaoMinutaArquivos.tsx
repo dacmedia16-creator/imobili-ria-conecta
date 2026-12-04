@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Pill } from "@/components/visual/base";
 import { errorMessage } from "@/lib/errors";
+import { etiquetaMinutaAnterior } from "@/lib/locacao-troca";
 import {
   AGUARDANDO_LABEL,
   GARANTIA_LABEL,
@@ -115,6 +116,10 @@ export function MinutaArquivos({
                 {v.nomeArquivo} · {ORIGEM_LABEL[v.origem]} · {quando(v.enviadoEm)}
                 {v.enviadoPorNome ? ` · ${v.enviadoPorNome}` : ""}
               </span>
+              {/* t_4110c949: versão gerada antes de uma troca de garantia fica no histórico e não vale mais. */}
+              {etiquetaMinutaAnterior(v.garantiaNaGeracao, d.garantia) && (
+                <Pill tom="amber">{etiquetaMinutaAnterior(v.garantiaNaGeracao, d.garantia)}</Pill>
+              )}
               <LocacaoArquivoAcoes tipo="minuta" id={v.id} nome={v.nomeArquivo} />
             </li>
           ))}
