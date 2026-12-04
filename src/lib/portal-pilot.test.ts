@@ -73,8 +73,27 @@ describe("trava do piloto Conecte seus portais", () => {
     await expect(guardPortalPilotRoute()).rejects.toEqual({ redirect: { to: "/dashboard" } });
   });
 
-  it("admin de OUTRA imobiliária: bloqueado (antes abria /conectar-portal pela URL)", async () => {
+  it("admin de OUTRA imobiliária: liberado na própria (t_57203a51, todas as imobiliárias)", async () => {
     db.org = "org-outra";
+    expect(await portalPilotAllowed()).toBe(true);
+    await expect(guardPortalPilotRoute()).resolves.toBeUndefined();
+    // Não depende mais de organizations.legacy_default: a tabela nem é consultada.
+    db.failTable = "organizations";
+    expect(await portalPilotAllowed()).toBe(true);
+  });
+
+  it("papel conferido só na imobiliária ATUAL (filtro organization_id = current_org_id)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync("src/lib/portal-pilot.ts", "utf8");
+    expect(src).toMatch(/from\("user_roles"\)[^;]*\.eq\("organization_id", org\)/);
+    const code = src.replace(/^\s*\/\/.*$/gm, "").replace(/\/\*\*[\s\S]*?\*\//g, "");
+    expect(code).not.toContain("legacy_default");
+    expect(code).not.toContain('from("organizations")');
+  });
+
+  it("corretor de outra imobiliária continua bloqueado", async () => {
+    db.org = "org-outra";
+    db.roles = ["corretor"];
     expect(await portalPilotAllowed()).toBe(false);
     await expect(guardPortalPilotRoute()).rejects.toEqual({ redirect: { to: "/dashboard" } });
   });
@@ -92,22 +111,21 @@ describe("trava do piloto Conecte seus portais", () => {
     db.org = null;
     expect(await portalPilotAllowed()).toBe(false);
     db.org = "org-unica";
-    for (const t of ["organizations", "user_roles", "profiles"]) {
+    for (const t of ["user_roles", "profiles"]) {
       db.failTable = t;
       expect(await portalPilotAllowed()).toBe(false);
     }
   });
 
-  it("regra pura exige as cinco condições juntas", () => {
+  it("regra pura exige as quatro condições juntas", () => {
     const ok = {
       hasSession: true,
       feedbackEnabled: true,
-      pilotOrg: true,
       roles: ["admin"],
       active: true,
     };
     expect(portalPilotDecision(ok)).toBe(true);
-    for (const k of ["hasSession", "feedbackEnabled", "pilotOrg", "active"] as const)
+    for (const k of ["hasSession", "feedbackEnabled", "active"] as const)
       expect(portalPilotDecision({ ...ok, [k]: false })).toBe(false);
     expect(portalPilotDecision({ ...ok, roles: ["corretor"] })).toBe(false);
   });

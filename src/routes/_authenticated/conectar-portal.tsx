@@ -22,7 +22,7 @@ import {
 // Tabela/RPCs da migration 20261204010000 (ainda fora de types.ts).
 const db = supabase as unknown as SupabaseClient;
 
-// Mesma trava do menu e de /conexoes-portais (t_b76e1142): admin ativo da imobiliária do piloto,
+// Mesma trava do menu e de /conexoes-portais (t_b76e1142; todas as imobiliárias desde t_57203a51): admin ativo,
 // com o módulo Feedback ligado. O banco repete a checagem em portal_login_issue.
 export const Route = createFileRoute("/_authenticated/conectar-portal")({
   head: () => ({ meta: [{ title: "Conectar portal" }] }),
@@ -57,7 +57,7 @@ function ConnectPortalPage() {
   const load = useCallback(async () => {
     const { data } = await db
       .from("portal_login_tickets")
-      .select("id,portal,status,issued_at,completed_at,listings_updated")
+      .select("id,portal,status,issued_at,completed_at,listings_updated,failure_reason")
       .order("issued_at", { ascending: false })
       .limit(8);
     setTickets((data ?? []) as PortalTicket[]);

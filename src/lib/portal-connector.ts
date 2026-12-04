@@ -57,12 +57,25 @@ export type PortalTicket = {
   issued_at: string;
   completed_at: string | null;
   listings_updated: number | null;
+  /** Código fixo do motivo da falha (migration 20261204060000); nunca texto do portal. */
+  failure_reason?: string | null;
 };
+/** Teto do proxy do Chaves na Mão atingido (t_57203a51). Mesmo texto da janela segura. */
+export const PORTAL_DAILY_LIMIT_LABEL = "Limite diário do Chaves na Mão atingido. Tente amanhã.";
+/** Teto por execução do proxy: só zera na próxima leitura automática, não à meia-noite. Mesmo texto da janela. */
+export const PORTAL_EXEC_LIMIT_LABEL =
+  "Limite de uso do Chaves na Mão atingido por agora. Tente de novo depois da próxima leitura automática (segunda ou quinta).";
 /** Janela ainda pode ser encerrada pelo admin (botão revogar). */
 export function ticketIsActive(t: Pick<PortalTicket, "status">): boolean {
   return t.status === "issued" || t.status === "claimed" || t.status === "collecting";
 }
-export function ticketStatusLabel(t: Pick<PortalTicket, "status" | "listings_updated">): string {
+export function ticketStatusLabel(
+  t: Pick<PortalTicket, "status" | "listings_updated" | "failure_reason">,
+): string {
+  if (t.status === "failed" && t.failure_reason === "limite_diario_proxy")
+    return PORTAL_DAILY_LIMIT_LABEL;
+  if (t.status === "failed" && t.failure_reason === "limite_execucao_proxy")
+    return PORTAL_EXEC_LIMIT_LABEL;
   switch (t.status) {
     case "issued":
       return "Link criado, aguardando abrir";

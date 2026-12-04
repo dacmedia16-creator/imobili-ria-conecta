@@ -241,7 +241,7 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
           to: "/conexoes-portais",
           label: "Conexões dos portais",
           icon: Link2,
-          // Piloto "Conecte seus portais" (t_b76e1142): só admin da imobiliária do piloto (Única),
+          // "Conecte seus portais" (t_b76e1142; todas as imobiliárias desde t_57203a51): só admin,
           // mesma trava das rotas /conexoes-portais e /conectar-portal (portal-pilot.ts).
           show: Boolean(ctx.portaisVisible) && feedbackVisible && hasAny(["admin", "super_admin"]),
         },

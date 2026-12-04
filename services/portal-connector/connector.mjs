@@ -31,7 +31,24 @@ const VNC_PATH = /^\/(vnc\.html|package\.json|app\/[\w./-]+|core\/[\w./-]+|vendo
 export const FAILURE_REASONS = Object.freeze(['cdp_bloqueado', 'sessao_nao_encontrada', 'portal_recusou',
   'dados_incompletos', 'anuncios_duplicados', 'total_invalido', 'gravacao_recusada', 'coletor_sem_resposta',
   'prazo_login', 'prazo_leitura', 'janela_nao_abriu', 'fora_do_piloto', 'portal_indisponivel', 'janela_ocupada',
-  'limite_de_janelas', 'erro_inesperado']);
+  'limite_de_janelas', 'erro_inesperado', 'limite_diario_proxy', 'limite_execucao_proxy']);
+
+// Teto do proxy do Chaves na Mão (t_57203a51). Quem conta e aplica os tetos é o proxy 8899 (proxy-chavesnamao.mjs);
+// aqui só LEMOS o estado que ele grava, para avisar antes de abrir a janela em vez de mostrar página quebrada.
+// Os tetos (30 MB/dia, 15 MB/execução) não mudam. Estado ilegível = não bloqueia (o proxy continua sendo a trava).
+export const CNM_DAILY_LIMIT_MSG = 'Limite diário do Chaves na Mão atingido. Tente amanhã.';
+// O teto por execução só zera na próxima leitura automática (véspera/coleta de segunda e quinta), não à meia-noite.
+export const CNM_EXEC_LIMIT_MSG = 'Limite de uso do Chaves na Mão atingido por agora. Tente de novo depois da próxima ' +
+  'leitura automática (segunda ou quinta).';
+const diaBR = (ms) => new Date(ms - 3 * 3600e3).toISOString().slice(0, 10);
+export function cnmQuota(state, nowMs = Date.now()) {
+  if (!state || typeof state !== 'object') return null;
+  const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : NaN);
+  const daily = state.dia === diaBR(nowMs) && n(state.bytes_dia) >= n(state.teto_dia);
+  if (daily) return { reason: 'limite_diario_proxy', message: CNM_DAILY_LIMIT_MSG };
+  if (n(state.bytes_exec) >= n(state.teto_exec)) return { reason: 'limite_execucao_proxy', message: CNM_EXEC_LIMIT_MSG };
+  return null;
+}
 export function failureReason(err) {
   const m = String(err?.message ?? err ?? '');
   if (/CDP_BLOQUEADO/.test(m)) return 'cdp_bloqueado';
@@ -60,7 +77,10 @@ export function safeDetails(err) {
 export function createConnector(config, deps) {
   const { origin, appOrigin, allowedOrgs, loginTimeoutMs = 10 * 60_000, collectTimeoutMs = 35 * 60_000,
     pollMs = 4000, disabledPortals = {}, maxWindows = 3 } = config;
-  const { docker, db, now = () => Date.now(), log = (line) => console.log(line) } = deps;
+  const { docker, db, now = () => Date.now(), log = (line) => console.log(line), cnmState = async () => null } = deps;
+  // '*' = todas as imobiliárias (t_57203a51). A org vem do ticket, que o banco só emite para o admin ativo da própria
+  // org (current_org_id) com o módulo Feedback ligado; aqui não há como escolher outra org.
+  const orgAllowed = (org) => allowedOrgs.includes('*') || allowedOrgs.includes(org);
   const jobs = new Map();
   // Uma linha por falha, só com campos permitidos: ticket (8 primeiros caracteres), portal, motivo fixo e, quando houver,
   // código de saída e status HTTP. Nenhum texto vindo do portal, do coletor ou do banco.
@@ -234,13 +254,20 @@ poll();})();`;
         // O banco confere: JWT do mesmo admin, organização atual, ticket válido, não usado e dentro de 10 min.
         const ticket = await db.claim(token, jwt).catch(() => null);
         if (!ticket) return fail(res, 403, 'Link expirado ou já usado. Volte ao ADM MAX e clique em Conectar de novo.');
-        if (!allowedOrgs.includes(ticket.organization_id) || !Object.hasOwn(PORTAL_LOGIN_URLS, ticket.portal)) {
+        if (!orgAllowed(ticket.organization_id) || !Object.hasOwn(PORTAL_LOGIN_URLS, ticket.portal)) {
           await failTicket(ticket, 'fora_do_piloto');
           return fail(res, 403, 'Imobiliária fora do piloto');
         }
         if (disabledPortals[ticket.portal]) {
           await failTicket(ticket, 'portal_indisponivel');
           return fail(res, 503, disabledPortals[ticket.portal]);
+        }
+        if (ticket.portal === 'chavesnamao') {
+          const quota = cnmQuota(await Promise.resolve().then(cnmState).catch(() => null), now());
+          if (quota) {
+            await failTicket(ticket, quota.reason);
+            return fail(res, 429, quota.message);
+          }
         }
         if (busyOrg(ticket.organization_id)) await reapOrg(ticket.organization_id); // janela substituída fecha já
         if (busyOrg(ticket.organization_id)) {
