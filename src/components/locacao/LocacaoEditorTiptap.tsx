@@ -3,70 +3,9 @@
 // fica fora do esquema, então colar do Word vira texto simples + negrito. Carregado só quando o editor abre (lazy).
 // O conteúdo entra e sai como JSON do editor; a conversão por lista branca fica em src/lib/locacao-texto.ts.
 import { useEffect, useRef } from "react";
-import { EditorContent, useEditor, useEditorState, Extension, type Editor } from "@tiptap/react";
-import StarterKit from "@tiptap/starter-kit";
-import TextAlign from "@tiptap/extension-text-align";
-import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import { Button } from "@/components/ui/button";
-
-const CHAVE_TRAVA = new PluginKey("locacao-trava");
-/** Meta de transação que libera mudanças nas cláusulas travadas (carregar texto, ou depois da confirmação). */
-export const META_CARREGAR = "locacaoCarregar";
-
-/** Atributo "trava" (cadeado) nos parágrafos/títulos e bloqueio de edição até a confirmação. */
-function extensaoTrava(opcoes: { liberado: () => boolean; aoBloquear: () => void }) {
-  return Extension.create({
-    name: "locacaoTrava",
-    addGlobalAttributes() {
-      return [
-        {
-          types: ["paragraph", "heading"],
-          attributes: {
-            trava: {
-              default: false,
-              parseHTML: (el) => el.getAttribute("data-trava") === "1",
-              renderHTML: (attrs) =>
-                attrs.trava
-                  ? {
-                      "data-trava": "1",
-                      title: "Texto da seguradora/Loft: mudar pode invalidar a garantia",
-                    }
-                  : {},
-            },
-          },
-        },
-      ];
-    },
-    addProseMirrorPlugins() {
-      return [
-        new Plugin({
-          key: CHAVE_TRAVA,
-          filterTransaction(tr, state) {
-            if (!tr.docChanged || tr.getMeta(META_CARREGAR) || opcoes.liberado()) return true;
-            let toca = false;
-            for (const step of tr.steps) {
-              step.getMap().forEach((ini, fim) => {
-                const a = Math.max(0, Math.min(ini, state.doc.content.size));
-                const b = Math.max(a, Math.min(fim, state.doc.content.size));
-                state.doc.nodesBetween(
-                  a,
-                  b === a ? Math.min(a + 1, state.doc.content.size) : b,
-                  (no) => {
-                    if (no.attrs?.trava) toca = true;
-                    return !toca;
-                  },
-                );
-              });
-              if (toca) break;
-            }
-            if (toca) opcoes.aoBloquear();
-            return !toca;
-          },
-        }),
-      ];
-    },
-  });
-}
+import { META_CARREGAR, extensoesEditorTexto } from "./locacao-editor-extensoes";
 
 export function EditorTextoTiptap({
   conteudo,
@@ -94,28 +33,10 @@ export function EditorTextoTiptap({
   const editor = useEditor({
     immediatelyRender: false,
     editable: editavel,
-    extensions: [
-      StarterKit.configure({
-        heading: { levels: [2] },
-        blockquote: false,
-        bulletList: false,
-        orderedList: false,
-        listItem: false,
-        listKeymap: false,
-        code: false,
-        codeBlock: false,
-        horizontalRule: false,
-        italic: false,
-        strike: false,
-        underline: false,
-        link: false,
-      }),
-      TextAlign.configure({
-        types: ["heading", "paragraph"],
-        alignments: ["left", "center", "justify"],
-      }),
-      extensaoTrava({ liberado: () => liberado.current, aoBloquear: () => bloquear.current() }),
-    ],
+    extensions: extensoesEditorTexto({
+      liberado: () => liberado.current,
+      aoBloquear: () => bloquear.current(),
+    }),
     content: conteudo as never,
     editorProps: {
       attributes: {
