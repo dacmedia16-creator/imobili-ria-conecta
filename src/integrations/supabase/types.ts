@@ -2610,6 +2610,7 @@ export type Database = {
           lider_vendedor_nome: string | null;
           matricula: string | null;
           midia: string | null;
+          midia_outro_detalhe: string | null;
           modalidade: string;
           negociacao_observacoes: string | null;
           nota_fiscal_obrigatoria: boolean;
@@ -2724,6 +2725,7 @@ export type Database = {
           lider_vendedor_nome?: string | null;
           matricula?: string | null;
           midia?: string | null;
+          midia_outro_detalhe?: string | null;
           modalidade?: string;
           negociacao_observacoes?: string | null;
           nota_fiscal_obrigatoria?: boolean;
@@ -2838,6 +2840,7 @@ export type Database = {
           lider_vendedor_nome?: string | null;
           matricula?: string | null;
           midia?: string | null;
+          midia_outro_detalhe?: string | null;
           modalidade?: string;
           negociacao_observacoes?: string | null;
           nota_fiscal_obrigatoria?: boolean;

@@ -22,6 +22,9 @@ export type LinhaListaVendas = {
   pagamento_banco?: string | null;
   pagamento_correspondente?: string | null;
   pagamento_oba?: boolean | null;
+  /** Mídia e o "Qual?" de "Outro" (a RPC só devolve o detalhe quando a mídia é "Outro"). */
+  midia?: string | null;
+  midia_outro_detalhe?: string | null;
 };
 
 /** Papéis que enxergam vendas de várias equipes e por isso veem a coluna Gestor/Líder. */

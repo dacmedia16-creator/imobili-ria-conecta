@@ -81,6 +81,13 @@ export function destinoDaPendencia(campo: string): DestinoCampo | null {
       };
     case "midia":
       return { etapa: "resumo", bloco: "imovel", campoLabel: "Mídia", alvoId: "campo-venda-midia" };
+    case "midia_outro":
+      return {
+        etapa: "resumo",
+        bloco: "imovel",
+        campoLabel: "Qual? (de onde veio o cliente)",
+        alvoId: "campo-venda-midia-outro",
+      };
     case "valor_negociado":
       return {
         etapa: "resumo",
@@ -210,6 +217,7 @@ export function campoDoErroBanco(
   if (!msg) return null;
   if (/Informe a Mídia na Ocorrência/i.test(msg)) return "occ_midia";
   if (/Informe a Mídia da venda/i.test(msg)) return "midia";
+  if (/Mídia "Outro": diga de onde veio o cliente/i.test(msg)) return "midia_outro";
   if (/Complete o endereço do imóvel/i.test(msg)) return "endereco";
   if (/Complete a ficha do imóvel/i.test(msg)) return "ficha";
   if (/Informe o valor negociado/i.test(msg)) return "valor_negociado";
@@ -226,6 +234,12 @@ export function destinoLancamento(campo: string): DestinoLancamento | null {
         secao: "Imóvel e negociação",
         campoLabel: "Mídia",
         alvoId: "campo-lancamento-midia",
+      };
+    case "midia_outro":
+      return {
+        secao: "Imóvel e negociação",
+        campoLabel: "Qual? (de onde veio o cliente)",
+        alvoId: "campo-lancamento-midia-outro",
       };
     case "valor_negociado":
       return {

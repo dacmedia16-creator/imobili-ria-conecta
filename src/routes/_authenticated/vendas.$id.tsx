@@ -61,6 +61,10 @@ import {
   PARCERIA_TIPOS,
   MIDIA_OPTIONS,
   MIDIA_OCORRENCIA_OBRIGATORIA_MSG,
+  MIDIA_OUTRO,
+  MIDIA_OUTRO_DETALHE_MAX,
+  midiaComDetalhe,
+  midiaOutroDetalheValido,
   midiaPreenchida,
   validarProntaParaRevisao,
   enderecoFaltando,
@@ -1150,6 +1154,7 @@ function SaleDetail() {
         "observacoes_gerais",
         "tempo_venda_dias",
         "midia",
+        "midia_outro_detalhe",
         "corretor_captador",
         "corretor_captador_id",
         "corretor_vendedor",
@@ -2280,7 +2285,7 @@ function SaleDetail() {
     if (!destino) return false;
     setReviewOpen(false);
     setApproveJuridicoOpen(false);
-    if (campo === "midia") setMostrarErroMidia(true);
+    if (campo === "midia" || campo === "midia_outro") setMostrarErroMidia(true);
     if (campo === "endereco") setMostrarErrosEndereco(true);
     if (campo === "ficha") setMostrarErrosFicha(true);
     // Sair da etapa atual pelo mesmo caminho do wizard: salva o que estiver pendente nela antes
@@ -2565,7 +2570,14 @@ function SaleDetail() {
                         >
                           <Select
                             value={formSale.midia ?? "none"}
-                            onValueChange={(v) => updResumo({ midia: v === "none" ? null : v })}
+                            onValueChange={(v) =>
+                              // Saiu de "Outro": o "Qual?" deixa de valer e é limpo junto.
+                              updResumo(
+                                v === MIDIA_OUTRO
+                                  ? { midia: v }
+                                  : { midia: v === "none" ? null : v, midia_outro_detalhe: null },
+                              )
+                            }
                             disabled={!editable}
                           >
                             <SelectTrigger
@@ -2588,6 +2600,29 @@ function SaleDetail() {
                             </SelectContent>
                           </Select>
                         </Field>
+                        {formSale.midia === MIDIA_OUTRO && (
+                          <Field
+                            id="campo-venda-midia-outro"
+                            label="Qual? (de onde veio o cliente)"
+                            required
+                            invalid={
+                              mostrarErroMidia &&
+                              !midiaOutroDetalheValido(formSale.midia_outro_detalhe)
+                            }
+                            errorText="Obrigatório para enviar a venda (pelo menos 3 letras)."
+                          >
+                            <Input
+                              id="campo-midia-outro-venda"
+                              value={formSale.midia_outro_detalhe ?? ""}
+                              maxLength={MIDIA_OUTRO_DETALHE_MAX}
+                              disabled={!editable}
+                              onChange={(e) =>
+                                updResumo({ midia_outro_detalhe: e.target.value || null })
+                              }
+                              placeholder="Ex.: Feirão, panfleto, cliente antigo"
+                            />
+                          </Field>
+                        )}
                         <Field label="Descrição do imóvel (matrícula)" colSpan={2}>
                           <DescricaoMatricula
                             saleId={sale.id}
@@ -4448,11 +4483,18 @@ function SaleDetail() {
         participantesInativos(sale, new Set(corretorOptions.map((o) => o.id)), commissionExtras),
       )
     : null;
-  const faixaMidia: "midia" | "occ_midia" | null = !vendaAberta
+  // "Outro" sem o "Qual?" só avisa enquanto a venda não saiu do rascunho (a regra não é retroativa).
+  const faltaMidiaOutro =
+    ["rascunho", "devolvida_ajuste"].includes(status) &&
+    formSale.midia === MIDIA_OUTRO &&
+    !midiaOutroDetalheValido(formSale.midia_outro_detalhe);
+  const faixaMidia: "midia" | "occ_midia" | "midia_outro" | null = !vendaAberta
     ? null
     : occSemMidia === null
       ? midiaPreenchida(formSale.midia)
-        ? null
+        ? faltaMidiaOutro
+          ? "midia_outro"
+          : null
         : "midia"
       : occSemMidia && canOccurrence
         ? "occ_midia"
@@ -4493,8 +4535,17 @@ function SaleDetail() {
         >
           <span>
             <AlertTriangle className="mr-2 inline h-4 w-4" />
-            <b>Falta preencher a Mídia{faixaMidia === "occ_midia" ? " na Ocorrência" : ""}.</b> Sem
-            ela, a venda não poderá avançar.
+            {faixaMidia === "midia_outro" ? (
+              <>
+                <b>Mídia &quot;Outro&quot;: falta dizer de onde veio o cliente (campo Qual?).</b>{" "}
+                Sem isso, a venda não poderá avançar.
+              </>
+            ) : (
+              <>
+                <b>Falta preencher a Mídia{faixaMidia === "occ_midia" ? " na Ocorrência" : ""}.</b>{" "}
+                Sem ela, a venda não poderá avançar.
+              </>
+            )}
           </span>
           <Button size="sm" onClick={() => void levarAoCampo(faixaMidia)}>
             Preencher agora
@@ -4736,7 +4787,10 @@ function SaleDetail() {
                 label="Tempo de venda"
                 value={sale.tempo_venda_dias != null ? `${sale.tempo_venda_dias} dias` : null}
               />
-              <ReviewItem label="Mídia" value={sale.midia} />
+              <ReviewItem
+                label="Mídia"
+                value={midiaComDetalhe(sale.midia, sale.midia_outro_detalhe)}
+              />
               <ReviewItem label="Descrição do imóvel (matrícula)" value={sale.imovel_observacoes} />
               <ReviewItem label="Observações gerais" value={sale.observacoes_gerais} />
             </ReviewGroup>

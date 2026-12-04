@@ -494,6 +494,36 @@ export function midiaPreenchida(midia: string | null | undefined): boolean {
   return typeof midia === "string" && midia.trim() !== "";
 }
 
+/** Mídia "Outro" exige dizer de onde veio o cliente (sales.midia_outro_detalhe, pedido de Denis
+ * 04/12, t_c15327e2). Mesma regra da trava do banco (bloquear_avanco_sem_midia): pelo menos 3
+ * caracteres sem contar espaços. Só vale ao sair do rascunho; o rascunho salva sem ele. */
+export const MIDIA_OUTRO = "Outro";
+export const MIDIA_OUTRO_DETALHE_MIN = 3;
+export const MIDIA_OUTRO_DETALHE_MAX = 120;
+export const MIDIA_OUTRO_DETALHE_MSG =
+  'Mídia "Outro": diga de onde veio o cliente no campo "Qual?" (pelo menos 3 letras) antes de enviar.';
+export function midiaOutroDetalheValido(detalhe: string | null | undefined): boolean {
+  return (
+    typeof detalhe === "string" && detalhe.replace(/\s/g, "").length >= MIDIA_OUTRO_DETALHE_MIN
+  );
+}
+/** true quando a Mídia é "Outro" e falta (ou é curto demais) o "Qual?". */
+export function midiaOutroDetalheFalta(
+  midia: string | null | undefined,
+  detalhe: string | null | undefined,
+): boolean {
+  return midia === MIDIA_OUTRO && !midiaOutroDetalheValido(detalhe);
+}
+/** Texto da Mídia para exibir: "Outro — Feirão" quando há detalhe; o detalhe é ignorado nas outras. */
+export function midiaComDetalhe(
+  midia: string | null | undefined,
+  detalhe: string | null | undefined,
+): string | null {
+  if (!midiaPreenchida(midia)) return null;
+  const d = typeof detalhe === "string" ? detalhe.trim() : "";
+  return midia === MIDIA_OUTRO && d ? `${MIDIA_OUTRO} — ${d}` : (midia as string);
+}
+
 export type Pendencia = { campo: string; mensagem: string };
 
 const numeroFinanceiro = (valor: unknown): number => {
@@ -702,6 +732,16 @@ export function validarProntaParaRevisao(
   }
   if (!midiaPreenchida(sale?.midia))
     pend.push({ campo: "midia", mensagem: "Falta informar a Mídia (de onde veio o cliente)" });
+  else if (
+    midiaOutroDetalheFalta(
+      sale?.midia,
+      (sale as { midia_outro_detalhe?: string | null } | null)?.midia_outro_detalhe,
+    )
+  )
+    pend.push({
+      campo: "midia_outro",
+      mensagem: 'Mídia "Outro": falta dizer de onde veio o cliente (campo "Qual?")',
+    });
 
   // Partes
   const vendedor = parties?.vendedor_1;
