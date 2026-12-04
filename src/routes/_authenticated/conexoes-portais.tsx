@@ -7,10 +7,13 @@ import { guardPortalConnectionsRoute } from "@/lib/portal-connections-route";
 import {
   PORTALS,
   PORTAL_NAMES,
-  portalStatusLabel,
+  summarizePortal,
   type Portal,
   type PortalConnection,
+  type PortalRun,
+  type PortalTicketRow,
 } from "@/lib/portal-connections";
+import { PORTAL_WINDOW_UNAVAILABLE } from "@/lib/portal-connector";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/visual/base";
@@ -29,41 +32,64 @@ const fmt = (value: string | null) =>
         dateStyle: "short",
         timeStyle: "short",
       })
-    : "Não informada";
+    : "Ainda não houve";
+const TONE: Record<string, string> = {
+  ok: "rounded-full bg-emerald-100 px-3 py-1 text-xs text-emerald-800",
+  warn: "rounded-full bg-amber-100 px-3 py-1 text-xs text-amber-800",
+  bad: "rounded-full bg-red-100 px-3 py-1 text-xs text-red-800",
+  none: "rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-700",
+};
 
-/** Dados somente do banco com RLS; nenhum login/senha de portal é pedido aqui. */
+/** Dados somente do banco com RLS (admin da imobiliária atual); nenhuma senha de portal passa aqui. */
 export function PortalConnectionsPage() {
   const { user, hasAny } = useAuth();
   const admin = hasAny(["admin", "super_admin"]);
-  const [rows, setRows] = useState<PortalConnection[]>([]);
+  const [runs, setRuns] = useState<PortalRun[]>([]);
+  const [tickets, setTickets] = useState<PortalTicketRow[]>([]);
+  const [conns, setConns] = useState<PortalConnection[]>([]);
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [help, setHelp] = useState<Portal | null>(null);
+  const [aviso, setAviso] = useState<Portal | null>(null);
   useEffect(() => {
     if (!admin || !user) return;
     let alive = true;
-    db.from("portal_connections")
-      .select(
-        "organization_id,portal,status,last_checked_at,last_read_at,listings_count,expires_at,disconnected_at",
-      )
-      .then(({ data, error: err }) => {
-        if (!alive) return;
-        setError(!!err);
-        if (!err) setRows((data ?? []) as PortalConnection[]);
-        setLoading(false);
-      });
+    void Promise.all([
+      db
+        .from("portal_collection_runs")
+        .select("portal,status,listings_ok,finished_at")
+        .order("finished_at", { ascending: false })
+        .limit(200),
+      db
+        .from("portal_login_tickets")
+        .select("portal,status,issued_at,completed_at,listings_updated")
+        .order("issued_at", { ascending: false })
+        .limit(50),
+      // Tabela do PR #497: opcional. Se ainda não existir no banco, a tela segue sem ela.
+      db
+        .from("portal_connections")
+        .select(
+          "organization_id,portal,status,last_checked_at,last_read_at,listings_count,expires_at,disconnected_at",
+        ),
+    ]).then(([r, t, c]) => {
+      if (!alive) return;
+      setError(Boolean(r.error || t.error));
+      if (!r.error) setRuns((r.data ?? []) as PortalRun[]);
+      if (!t.error) setTickets((t.data ?? []) as PortalTicketRow[]);
+      if (!c.error) setConns((c.data ?? []) as PortalConnection[]);
+      setLoading(false);
+    });
     return () => {
       alive = false;
     };
   }, [admin, user]);
   if (!admin) return null;
-  const byPortal = new Map(rows.map((r) => [r.portal, r]));
+  const connByPortal = new Map(conns.map((r) => [r.portal, r]));
   return (
     <div className="space-y-5 p-4 md:p-6" data-testid="portal-connections">
       <PageHeader
         icon={Link2}
         title="Conexões dos portais"
-        description="Acompanhamos as leituras dos anúncios da sua imobiliária. A senha dos portais não é informada ao ADM MAX."
+        description="Situação da leitura dos anúncios de cada portal. Para reconectar, você entra no portal numa janela segura; o ADM MAX não vê nem guarda sua senha."
       />
       <Button asChild variant="outline">
         <Link to="/feedback">Voltar ao Feedback ao proprietário</Link>
@@ -76,65 +102,59 @@ export function PortalConnectionsPage() {
       {!error && (
         <div className="grid gap-3 md:grid-cols-2">
           {PORTALS.map((portal) => {
-            const row = byPortal.get(portal);
-            const status = row ? portalStatusLabel(row) : "Aguardando verificação";
+            const s = summarizePortal(portal, runs, tickets, connByPortal.get(portal) ?? null);
+            const indisponivel = PORTAL_WINDOW_UNAVAILABLE[portal];
             return (
               <Card key={portal} data-testid={`portal-${portal}`}>
                 <CardHeader className="pb-2">
                   <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base">
                     <span>{PORTAL_NAMES[portal]}</span>
-                    <span
-                      className={
-                        row?.status === "disconnected"
-                          ? "rounded-full bg-red-100 px-3 py-1 text-xs text-red-800"
-                          : status.startsWith("Vence")
-                            ? "rounded-full bg-amber-100 px-3 py-1 text-xs text-amber-800"
-                            : "rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-700"
-                      }
-                    >
-                      {loading ? "Carregando…" : status}
+                    <span className={TONE[loading ? "none" : s.tone]} data-testid="portal-status">
+                      {loading ? "Carregando…" : s.label}
                     </span>
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-2 text-sm">
-                  <p>Última leitura: {fmt(row?.last_read_at ?? null)}</p>
-                  <p>Anúncios na última leitura: {row?.listings_count ?? "—"}</p>
-                  <p>Conexão vale até: {fmt(row?.expires_at ?? null)}</p>
-                  <p className="text-xs text-muted-foreground">
-                    Última verificação:{" "}
-                    {row?.status === "unknown" || !row
-                      ? "não confirmada"
-                      : fmt(row.last_checked_at)}
+                  <p>
+                    Última leitura com sucesso: <strong>{fmt(s.lastOkAt)}</strong>
                   </p>
-                  <Button variant="outline" size="sm" onClick={() => setHelp(portal)}>
-                    Reconectar
-                  </Button>
+                  <p>Anúncios lidos nela: {s.lastOkListings ?? "—"}</p>
+                  <p className="text-xs text-muted-foreground">
+                    Última tentativa: {fmt(s.lastAttemptAt)}
+                  </p>
+                  {indisponivel ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setAviso(portal)}
+                      data-testid={`reconectar-${portal}`}
+                    >
+                      Reconectar
+                    </Button>
+                  ) : (
+                    <Button asChild variant="outline" size="sm">
+                      <Link
+                        to="/conectar-portal"
+                        search={{ portal }}
+                        data-testid={`reconectar-${portal}`}
+                      >
+                        Reconectar
+                      </Link>
+                    </Button>
+                  )}
+                  {aviso === portal && indisponivel && (
+                    <div
+                      role="status"
+                      className="flex items-start gap-2 rounded-md bg-amber-50 p-3 text-amber-900"
+                    >
+                      <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                      <span>{indisponivel}</span>
+                    </div>
+                  )}
                 </CardContent>
               </Card>
             );
           })}
-        </div>
-      )}
-      {help && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Como reconectar ${PORTAL_NAMES[help]}`}
-          className="rounded-lg border border-blue-300 bg-blue-50 p-4 text-sm space-y-2"
-        >
-          <h2 className="font-semibold">Como reconectar {PORTAL_NAMES[help]}</h2>
-          <p>
-            A equipe MAX já foi avisada e cuida da reconexão deste portal. Se tiver dúvida, fale com
-            o suporte MAX. Quando a conexão voltar, a próxima verificação automática atualizará esta
-            página.
-          </p>
-          <p className="flex items-center gap-2">
-            <TriangleAlert className="h-4 w-4 shrink-0" />O ADM MAX nunca pede sua senha. Este botão
-            não abre um login remoto.
-          </p>
-          <Button variant="outline" onClick={() => setHelp(null)}>
-            Entendi
-          </Button>
         </div>
       )}
     </div>

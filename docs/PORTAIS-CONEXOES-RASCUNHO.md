@@ -1,5 +1,14 @@
 # Portais — entrega em rascunho (sem publicação)
 
+## t_b76e1142 (04/12): menu + Reconectar → janela segura, só admin da Única
+
+- **Trava única do piloto** (`src/lib/portal-pilot.ts`): sessão + módulo Feedback ligado + admin/super_admin ativo + imobiliária atual com `legacy_default` (RE/MAX Única Escolha). Ela é usada pelo item de menu (AppShell → `portaisVisible`), pela rota `/conexoes-portais` e pela rota `/conectar-portal`. Antes, a `/conectar-portal` abria para admin de qualquer imobiliária digitando a URL, e só o banco recusava. Agora a rota redireciona ao painel. O banco continua repetindo a checagem em `portal_login_issue`.
+- **Menu**: "Conexões dos portais" no grupo Captações, logo abaixo de "Feedback ao proprietário". Corretor, gestor e admin de outra imobiliária não veem o item.
+- **Reconectar**: link para `/conectar-portal?portal=<portal>` (Zap, Imovelweb, Cliquei Mudei). No **Chaves na Mão** o botão mostra o aviso de indisponível e não abre a janela, enquanto o proxy da janela (t_57b1a6d2) não for publicado. Para liberar depois, basta tirar `chavesnamao` de `PORTAL_WINDOW_UNAVAILABLE` (`src/lib/portal-connector.ts`).
+- **Status e última leitura com sucesso** (`summarizePortal`): vêm do que já existe em produção, `portal_collection_runs` (coleta semanal e janela "Conecte seus portais") e `portal_login_tickets` (última tentativa). `portal_connections` (migration deste PR, ainda **não aplicada**) é opcional: se a tabela não existir, a tela segue sem ela. Estados: Lido com sucesso, Última leitura falhou (mantém a data do último sucesso), Sem leitura com sucesso, Leitura antiga (mais de 8 dias), Ainda não lido, Desconectado (só com `portal_connections`).
+- **Aviso de portal caído por WhatsApp**: continua **desligado**. `PORTAL_ALERTS_WHATSAPP` não foi tocada, a task segue em dry-run e o cron da VPS não mudou.
+- Prints: `e2e/portal-conexoes-prints` agora cobre admin do piloto, corretor e admin de outra imobiliária, no desktop e no celular (34/34 PASS). O mock responde 404 em `portal_connections`, como produção hoje; `MOCK_CONNECTIONS=1` simula o banco depois da migration.
+
 ## Aviso de 30/11: o que os registros mostram (só leitura)
 
 - Fato: a véspera rodou em 29/11 às 18h (`vespera-portais.log`) e detectou Zap, Imovelweb e Cliquei Mudei caídos (`pendencias=3`). O script gerou a mensagem, gravada na saída do job `40c134504722`.

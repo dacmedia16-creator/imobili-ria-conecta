@@ -64,6 +64,7 @@ import { exclusiveEnabled } from "@/lib/exclusive-captures-db";
 import { roomReservationEnabled } from "@/lib/room-reservation-module";
 import { vouchersFotosEnabled } from "@/lib/vouchers-fotos-module";
 import { ownerFeedbackEnabled } from "@/lib/owner-feedback-module";
+import { portalPilotAllowed } from "@/lib/portal-pilot";
 import { opportunitiesEnabled } from "@/lib/oportunidades-module";
 import { leadsEnabled } from "@/lib/leads-db";
 import { souDonoReativo } from "@/lib/leads-reativo-db";
@@ -484,6 +485,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [roomVisible, setRoomVisible] = useState(false);
   const [fotosVisible, setFotosVisible] = useState(false);
   const [feedbackVisible, setFeedbackVisible] = useState(false);
+  const [portaisVisible, setPortaisVisible] = useState(false);
   const [opportunitiesVisible, setOpportunitiesVisible] = useState(false);
   const [achievementsVisible, setAchievementsVisible] = useState(false);
   const [leadsVisible, setLeadsVisible] = useState(false);
@@ -515,6 +517,10 @@ export function AppShell({ children }: { children: ReactNode }) {
       }),
       ownerFeedbackEnabled().then((enabled) => {
         if (alive) setFeedbackVisible(enabled);
+      }),
+      // t_b76e1142: "Conexões dos portais" só para o admin da imobiliária do piloto (erro = esconde).
+      portalPilotAllowed().then((ok) => {
+        if (alive) setPortaisVisible(ok);
       }),
       opportunitiesEnabled().then((enabled) => {
         if (alive) setOpportunitiesVisible(enabled);
@@ -664,6 +670,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     meuPlanoVisible,
     inPlatformContext: Boolean(platformContext),
     ocultarVendas,
+    portaisVisible,
   });
   const atalhosSistemas = atalhosSistemasMenu(sistemasOn);
   const unread = useUnreadNotifications();

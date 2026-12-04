@@ -33,6 +33,70 @@ export function portalStatusLabel(
       ? `Vence em ${hours} h`
       : "Conectado";
 }
+export type PortalRun = {
+  portal: Portal;
+  status: "ok" | "partial" | "failed";
+  listings_ok: number | null;
+  finished_at: string;
+};
+export type PortalTicketRow = {
+  portal: Portal;
+  status: string;
+  issued_at: string;
+  completed_at: string | null;
+  listings_updated: number | null;
+};
+export type PortalSummary = {
+  tone: "ok" | "warn" | "bad" | "none";
+  label: string;
+  lastOkAt: string | null;
+  lastOkListings: number | null;
+  lastAttemptAt: string | null;
+};
+/** Leitura com mais de 8 dias (a coleta é semanal) pede atenção. */
+export const STALE_READ_MS = 8 * 86_400_000;
+/**
+ * Situação de um portal (t_b76e1142) com os dados que já existem: coletas (portal_collection_runs,
+ * onde a janela "Conecte seus portais" também grava ao terminar) e janelas (portal_login_tickets).
+ * portal_connections (PR #497) é opcional: só entra se existir no banco.
+ */
+export function summarizePortal(
+  portal: Portal,
+  runs: PortalRun[],
+  tickets: PortalTicketRow[],
+  connection: Pick<PortalConnection, "status" | "expires_at"> | null = null,
+  now = new Date(),
+): PortalSummary {
+  const mine = runs
+    .filter((r) => r.portal === portal)
+    .sort((a, b) => b.finished_at.localeCompare(a.finished_at));
+  const ok = mine.find((r) => r.status === "ok" || r.status === "partial") ?? null;
+  const t = tickets
+    .filter((x) => x.portal === portal)
+    .map((x) => x.completed_at ?? x.issued_at)
+    .sort()
+    .reverse()[0];
+  const lastAttemptAt = [mine[0]?.finished_at, t].filter(Boolean).sort().reverse()[0] ?? null;
+  const base = {
+    lastOkAt: ok?.finished_at ?? null,
+    lastOkListings: ok?.listings_ok ?? null,
+    lastAttemptAt,
+  };
+  if (connection?.status === "disconnected") return { ...base, tone: "bad", label: "Desconectado" };
+  if (!ok)
+    return mine.length
+      ? { ...base, tone: "bad", label: "Sem leitura com sucesso" }
+      : { ...base, tone: "none", label: "Ainda não lido" };
+  if (mine[0].status === "failed") return { ...base, tone: "bad", label: "Última leitura falhou" };
+  if (now.getTime() - new Date(ok.finished_at).getTime() > STALE_READ_MS)
+    return { ...base, tone: "warn", label: "Leitura antiga" };
+  if (connection) {
+    const label = portalStatusLabel(connection, now);
+    if (label.startsWith("Vence") || label.startsWith("Validade"))
+      return { ...base, tone: "warn", label };
+  }
+  return { ...base, tone: "ok", label: "Lido com sucesso" };
+}
 export type PortalPerson = {
   id: string;
   organization_id: string;

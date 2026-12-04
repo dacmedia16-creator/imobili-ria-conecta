@@ -105,13 +105,14 @@ describe("menu lateral agrupado", () => {
       for (let j = i + 1; j < PAPEIS.length; j++) combos.push([PAPEIS[i], PAPEIS[j]]);
     let casos = 0;
     for (const roles of combos)
-      for (let flags = 0; flags < 16; flags++) {
+      for (let flags = 0; flags < 32; flags++) {
         const ctx: MenuContexto = {
           roles,
           exclusiveVisible: Boolean(flags & 1),
           roomVisible: Boolean(flags & 2),
           feedbackVisible: Boolean(flags & 4),
           platformAdmin: Boolean(flags & 8),
+          portaisVisible: Boolean(flags & 16),
         };
         const depois = itensVisiveis(montarMenuLateral(ctx));
         expect(new Set(depois).size).toBe(depois.length);
@@ -119,8 +120,11 @@ describe("menu lateral agrupado", () => {
         expect(
           [...depois.filter((to) => to !== "/meus-sistemas" && to !== "/conexoes-portais")].sort(),
         ).toEqual([...menuAnterior(ctx)].sort());
+        // t_b76e1142: só com a trava do piloto (admin da Única) + módulo Feedback + papel admin.
         expect(depois.includes("/conexoes-portais")).toBe(
-          ctx.feedbackVisible && roles.some((r) => r === "admin" || r === "super_admin"),
+          Boolean(ctx.portaisVisible) &&
+            ctx.feedbackVisible &&
+            roles.some((r) => r === "admin" || r === "super_admin"),
         );
         casos++;
       }
@@ -191,6 +195,7 @@ describe("menu lateral agrupado", () => {
       carreiraVisible: true,
       locacaoVisible: true,
       meuPlanoVisible: true,
+      portaisVisible: true,
     });
     const doGrupo = (l: string | undefined) =>
       grupos

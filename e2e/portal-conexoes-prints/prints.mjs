@@ -1,4 +1,4 @@
-// Prints de "Conexões dos portais" e do aviso no Feedback contra o mock local (dados fictícios).
+// Prints de "Conexões dos portais" (menu + Reconectar, t_b76e1142) contra o mock local (dados fictícios).
 // Uso: node e2e/portal-conexoes-prints/mock-supabase.mjs & vite dev (VITE_SUPABASE_URL=mock) &
 //      PLAYWRIGHT_FROM=<package.json com playwright> OUT_DIR=<pasta> node e2e/portal-conexoes-prints/prints.mjs
 import { createRequire } from "node:module";
@@ -35,6 +35,11 @@ const CORRETOR = sessionFor(
   "corretor@example.com",
   "tok-corretor",
 );
+const OUTRA = sessionFor(
+  "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+  "admin-outra@example.com",
+  "tok-outra",
+);
 const VIEWPORTS = { desktop: { width: 1366, height: 900 }, celular: { width: 390, height: 844 } };
 
 const browser = await chromium.launch({
@@ -62,59 +67,106 @@ const shot = async (page, file) => {
 
 try {
   for (const [vp, viewport] of Object.entries(VIEWPORTS)) {
+    // 1) Admin da imobiliária do piloto: item no menu -> tela -> Reconectar.
     const pa = await open(ADMIN, viewport);
-    await pa.goto(`${APP}/feedback`);
+    await pa.goto(`${APP}/dashboard`);
     await pa.waitForTimeout(7000);
-    check(
-      `${vp}: admin vê aviso no Feedback`,
-      (await pa.getByTestId("portal-admin-banner").count()) === 1,
-    );
-    await shot(pa, `${vp}-1-admin-feedback-aviso.png`);
-    await pa.goto(`${APP}/conexoes-portais`);
+    if (vp === "celular") {
+      const menu = pa.getByRole("button", { name: /menu/i }).first();
+      if (await menu.count()) await menu.click();
+      await pa.waitForTimeout(1200);
+    }
+    const item = pa.getByRole("link", { name: "Conexões dos portais" });
+    // A trava do piloto consulta o banco: espera o item (sem pausa fixa; primeira carga do vite é lenta).
+    await item
+      .first()
+      .waitFor({ state: "visible", timeout: 30000 })
+      .catch(() => {});
+    check(`${vp}: admin do piloto vê "Conexões dos portais" no menu`, (await item.count()) >= 1);
+    await shot(pa, `${vp}-1-admin-menu.png`);
+    await item.first().click();
     await pa.waitForTimeout(5000);
     check(
-      `${vp}: admin abre Conexões dos portais`,
-      (await pa.getByTestId("portal-connections").count()) === 1,
+      `${vp}: clique no menu abre /conexoes-portais`,
+      pa.url().endsWith("/conexoes-portais"),
+      pa.url(),
     );
+    check(`${vp}: tela aberta`, (await pa.getByTestId("portal-connections").count()) === 1);
+    const zapTxt = await pa.getByTestId("portal-zap").innerText();
     check(
-      `${vp}: 4 portais listados`,
-      (await pa
-        .locator(
-          '[data-testid^="portal-"][data-testid$="zap"],[data-testid="portal-imovelweb"],[data-testid="portal-cliqueimudei"],[data-testid="portal-chavesnamao"]',
-        )
-        .count()) === 4,
+      `${vp}: Zap com status e última leitura com sucesso`,
+      /Lido com sucesso/.test(zapTxt) && /787/.test(zapTxt),
+      zapTxt.replace(/\n/g, " | "),
     );
+    const cqTxt = await pa.getByTestId("portal-cliqueimudei").innerText();
+    check(
+      `${vp}: Cliquei Mudei mostra a falha e mantém o último sucesso`,
+      /Última leitura falhou/.test(cqTxt) && /687/.test(cqTxt),
+    );
+    for (const p of ["zap", "imovelweb", "cliqueimudei"]) {
+      const href = await pa.getByTestId(`reconectar-${p}`).getAttribute("href");
+      check(
+        `${vp}: Reconectar ${p} -> /conectar-portal?portal=${p}`,
+        href === `/conectar-portal?portal=${p}`,
+        String(href),
+      );
+    }
     await shot(pa, `${vp}-2-admin-conexoes.png`);
-    await pa.getByTestId("portal-zap").getByRole("button", { name: "Reconectar" }).click();
+    await pa.getByTestId("reconectar-chavesnamao").click();
     await pa.waitForTimeout(800);
     check(
-      `${vp}: Reconectar só explica`,
-      (await pa.getByRole("dialog").count()) === 1 &&
-        (await pa.locator('input[type="password"]').count()) === 0,
+      `${vp}: Chaves na Mão mostra aviso de indisponível e fica na tela`,
+      (await pa.getByTestId("portal-chavesnamao").getByRole("status").count()) === 1 &&
+        pa.url().endsWith("/conexoes-portais"),
     );
-    await shot(pa, `${vp}-3-admin-reconectar-explica.png`);
+    await pa.getByTestId("portal-chavesnamao").scrollIntoViewIfNeeded();
+    await shot(pa, `${vp}-3-admin-chavesnamao-indisponivel.png`);
+    await pa.getByTestId("reconectar-zap").click();
+    await pa.waitForTimeout(5000);
+    check(
+      `${vp}: clique em Reconectar Zap abre /conectar-portal?portal=zap`,
+      pa.url().endsWith("/conectar-portal?portal=zap") &&
+        (await pa.getByTestId("conectar-portal").count()) === 1,
+      pa.url(),
+    );
+    check(
+      `${vp}: nenhuma caixa de senha no ADM`,
+      (await pa.locator('input[type="password"]').count()) === 0,
+    );
+    await shot(pa, `${vp}-4-admin-conectar-portal-zap.png`);
     await pa.context().close();
 
-    const pc = await open(CORRETOR, viewport);
-    await pc.goto(`${APP}/feedback`);
-    await pc.waitForTimeout(7000);
-    check(
-      `${vp}: corretor NÃO vê aviso`,
-      (await pc.getByTestId("portal-admin-banner").count()) === 0,
-    );
-    check(
-      `${vp}: corretor NÃO vê item no menu`,
-      (await pc.getByRole("link", { name: "Conexões dos portais" }).count()) === 0,
-    );
-    await shot(pc, `${vp}-4-corretor-feedback-sem-aviso.png`);
-    await pc.goto(`${APP}/conexoes-portais`);
-    await pc.waitForTimeout(5000);
-    check(
-      `${vp}: corretor é barrado na rota`,
-      (await pc.getByTestId("portal-connections").count()) === 0,
-      pc.url(),
-    );
-    await pc.context().close();
+    // 2) Corretor e 3) admin de OUTRA imobiliária: sem item no menu e barrados nas duas rotas.
+    for (const [quem, sess] of [
+      ["corretor", CORRETOR],
+      ["outra-org", OUTRA],
+    ]) {
+      const pc = await open(sess, viewport);
+      await pc.goto(`${APP}/dashboard`);
+      await pc.waitForTimeout(7000);
+      if (vp === "celular") {
+        const menu = pc.getByRole("button", { name: /menu/i }).first();
+        if (await menu.count()) await menu.click();
+        await pc.waitForTimeout(1200);
+      }
+      check(
+        `${vp}: ${quem} NÃO vê item no menu`,
+        (await pc.getByRole("link", { name: "Conexões dos portais" }).count()) === 0,
+      );
+      await shot(pc, `${vp}-5-${quem}-menu-sem-item.png`);
+      for (const rota of ["/conexoes-portais", "/conectar-portal?portal=zap"]) {
+        await pc.goto(`${APP}${rota}`);
+        await pc.waitForTimeout(5000);
+        check(
+          `${vp}: ${quem} é barrado em ${rota}`,
+          (await pc.getByTestId("portal-connections").count()) === 0 &&
+            (await pc.getByTestId("conectar-portal").count()) === 0 &&
+            !pc.url().includes(rota.split("?")[0]),
+          pc.url(),
+        );
+      }
+      await pc.context().close();
+    }
   }
 } finally {
   await browser.close();

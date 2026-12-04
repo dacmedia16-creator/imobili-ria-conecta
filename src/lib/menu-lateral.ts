@@ -115,6 +115,8 @@ export type MenuContexto = {
   /** Da Locação (gestora/contratos/vistoria) sem papel de venda (t_7f6ba4f8): esconde "Vendas" e
    * "Vendas por região". Calculado por escondeVendasDoMenu (papel-locacao.ts). Ausente = mostra. */
   ocultarVendas?: boolean;
+  /** Piloto "Conecte seus portais" (t_b76e1142): portalPilotAllowed() = true (ausente = não). */
+  portaisVisible?: boolean;
 };
 
 export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
@@ -239,7 +241,9 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
           to: "/conexoes-portais",
           label: "Conexões dos portais",
           icon: Link2,
-          show: feedbackVisible && hasAny(["admin", "super_admin"]),
+          // Piloto "Conecte seus portais" (t_b76e1142): só admin da imobiliária do piloto (Única),
+          // mesma trava das rotas /conexoes-portais e /conectar-portal (portal-pilot.ts).
+          show: Boolean(ctx.portaisVisible) && feedbackVisible && hasAny(["admin", "super_admin"]),
         },
         // Agendar fotos (t_d86ab990): o banco recusa tudo com o módulo desligado. A agenda do
         // fotógrafo abre a partir desta tela.
