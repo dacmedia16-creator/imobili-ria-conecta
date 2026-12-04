@@ -37,3 +37,19 @@ do banco igual antes/depois do rollback; controle negativo `MIG=/dev/null` falha
 Regressões da 1ª devolução do revisor (mesma suíte, contra a migration do head anterior `a47ad988`):
 `TOTAL=96 ok=85 falhas=11` — falham, entre outras, "Porto → Pottencial: sem apólice valendo (trava das chaves
 volta)" e "v1 (Porto → Tokio, mesma garantia): etiqueta da combinação anterior". Com a correção: 96/96.
+
+## 3ª rodada (devolução 2 do revisor: autorização em `locacao_trocas_ler`)
+
+`docs_arquivados` e `anexos_arquivados` passam a vir preenchidos só para contratos/admin (os demais recebem `[]`),
+como já era com `campos_arquivados`. Quatro casos novos na suíte, logo depois da troca Porto → Pottencial (apólice
+AP-1 arquivada): contratos recebe a apólice arquivada com nº; corretor e gestora recebem o resumo das trocas sem
+`docs_arquivados`, `anexos_arquivados`, `campos_arquivados` e sem o nº AP-1 em parte nenhuma da resposta; admin (sem
+papel contratos) recebe tudo.
+
+- Antes da correção (mesma suíte, migration do head `fd707c7b`): `TOTAL=122 ok=120 falhas=2` — falham "corretor: sem
+  docs_arquivados…" e "gestora: vê o resumo, sem docs_arquivados…".
+- Depois: `TOTAL=122 ok=122 falhas=0`; impressão digital igual após o rollback; `MIG=/dev/null` falha.
+- Outras rotas: a tela só lê arquivados por `locacao_trocas_ler` (`lerTrocasGarantia`); `locacao_detalhe` lista só
+  documentos/anexos com `arquivado_troca_id IS NULL`; a prévia (que devolve itens/tipos arquivados, sem nome de
+  arquivo nem nº) exige papel contratos; as tabelas `locacao_documentos`/`locacao_anexos` não têm acesso direto para
+  `authenticated`.

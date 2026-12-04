@@ -462,6 +462,34 @@ SELECT pg_temp.ok((public.locacao_detalhe(pg_temp.id('L1'))->>'apolice_pendente'
 SELECT pg_temp.put('prev9', public.locacao_trocar_garantia_previa(pg_temp.id('L1'), '{"garantia":"seguro_fianca","seguradora":"porto"}'));
 SELECT pg_temp.ok((SELECT bool_and((e->>'vale_depois')::boolean) FROM jsonb_array_elements(pg_temp.j('prev9')->'anexos') e
   WHERE e->>'tipo' = 'apolice'), 'prévia da volta para Porto: a apólice Porto volta a valer');
+-- Autorização (devolução 2): nomes de arquivos/números arquivados só para contratos/admin. Aqui a L1 tem a apólice
+-- Porto (AP-1) arquivada e o nº dela nos campos arquivados.
+SELECT pg_temp.ok(public.locacao_trocas_ler(pg_temp.id('L1'))->'anexos_arquivados'->0->>'numero' = 'AP-1'
+  AND public.locacao_trocas_ler(pg_temp.id('L1'))->'anexos_arquivados'->0->>'nome_arquivo' IS NOT NULL
+  AND jsonb_typeof(public.locacao_trocas_ler(pg_temp.id('L1'))->'docs_arquivados') = 'array',
+  'contratos recebe docs_arquivados e anexos_arquivados com o conteúdo');
+SELECT pg_temp.as_user('c');
+SELECT pg_temp.put('ler_c', public.locacao_trocas_ler(pg_temp.id('L1')));
+SELECT pg_temp.ok(pg_temp.j('ler_c')->'docs_arquivados' = '[]'::jsonb AND pg_temp.j('ler_c')->'anexos_arquivados' = '[]'::jsonb
+  AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(pg_temp.j('ler_c')->'trocas') t WHERE t->'campos_arquivados' <> 'null'::jsonb)
+  AND pg_temp.j('ler_c')::text NOT LIKE '%AP-1%',
+  'corretor: sem docs_arquivados, anexos_arquivados, campos_arquivados nem nº da apólice');
+SELECT pg_temp.as_user('ges');
+SELECT pg_temp.put('ler_g', public.locacao_trocas_ler(pg_temp.id('L1')));
+SELECT pg_temp.ok(jsonb_array_length(pg_temp.j('ler_g')->'trocas') = 3
+  AND pg_temp.j('ler_g')->'docs_arquivados' = '[]'::jsonb AND pg_temp.j('ler_g')->'anexos_arquivados' = '[]'::jsonb
+  AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(pg_temp.j('ler_g')->'trocas') t WHERE t->'campos_arquivados' <> 'null'::jsonb)
+  AND pg_temp.j('ler_g')::text NOT LIKE '%AP-1%',
+  'gestora: vê o resumo, sem docs_arquivados, anexos_arquivados, campos_arquivados nem nº da apólice');
+-- Admin da plataforma (sem papel contratos na Locação) continua vendo o conteúdo autorizado.
+RESET ROLE;
+INSERT INTO public.user_roles (organization_id, user_id, role) VALUES (pg_temp.id('orgA'), pg_temp.id('vis'), 'admin');
+SELECT pg_temp.as_user('vis');
+SELECT pg_temp.ok(jsonb_array_length(public.locacao_trocas_ler(pg_temp.id('L1'))->'anexos_arquivados') >= 1
+  AND public.locacao_trocas_ler(pg_temp.id('L1'))->'trocas'->0->'campos_arquivados'->>'d_seg_apolice' = 'AP-1',
+  'admin recebe docs/anexos/campos arquivados');
+RESET ROLE;
+DELETE FROM public.user_roles WHERE user_id = pg_temp.id('vis') AND role = 'admin';
 -- 9b) Apólice Pottencial anexada; voltar para Porto reativa a Porto e arquiva a Pottencial (R6 por modelo).
 RESET ROLE;
 SELECT pg_temp.put('L1_apo2', to_jsonb(pg_temp.apolice('L1')));

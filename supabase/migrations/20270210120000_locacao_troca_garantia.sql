@@ -633,12 +633,16 @@ BEGIN
           || public.locacao_troca_rotulo(p.para_garantia, p.para_modelo->>'seguradora', p.para_modelo->>'cau_tipo'))
       FROM public.locacao_garantia_pedidos p LEFT JOIN public.profiles pr ON pr.id = p.pedido_por
      WHERE p.locacao_id = _l.id AND p.estado = 'aberto'),
-    'docs_arquivados', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', d.id, 'item', d.item, 'nome_arquivo', d.nome_arquivo,
-        'enviado_em', d.enviado_em, 'troca_id', d.arquivado_troca_id) ORDER BY d.enviado_em), '[]'::jsonb)
-      FROM public.locacao_documentos d WHERE d.locacao_id = _l.id AND d.removido_em IS NULL AND d.arquivado_troca_id IS NOT NULL),
-    'anexos_arquivados', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', a.id, 'tipo', a.tipo, 'nome_arquivo', a.nome_arquivo,
-        'numero', a.numero, 'enviado_em', a.enviado_em, 'troca_id', a.arquivado_troca_id) ORDER BY a.enviado_em), '[]'::jsonb)
-      FROM public.locacao_anexos a WHERE a.locacao_id = _l.id AND a.arquivado_troca_id IS NOT NULL),
+    -- Conteúdo arquivado (nomes de arquivo, nº de apólice) só para contratos/admin; os demais recebem lista vazia.
+    'docs_arquivados', CASE WHEN _ct THEN (SELECT coalesce(jsonb_agg(jsonb_build_object('id', d.id, 'item', d.item,
+        'nome_arquivo', d.nome_arquivo, 'enviado_em', d.enviado_em, 'troca_id', d.arquivado_troca_id) ORDER BY d.enviado_em), '[]'::jsonb)
+      FROM public.locacao_documentos d WHERE d.locacao_id = _l.id AND d.removido_em IS NULL AND d.arquivado_troca_id IS NOT NULL)
+      ELSE '[]'::jsonb END,
+    'anexos_arquivados', CASE WHEN _ct THEN (SELECT coalesce(jsonb_agg(jsonb_build_object('id', a.id, 'tipo', a.tipo,
+        'nome_arquivo', a.nome_arquivo, 'numero', a.numero, 'enviado_em', a.enviado_em, 'troca_id', a.arquivado_troca_id)
+        ORDER BY a.enviado_em), '[]'::jsonb)
+      FROM public.locacao_anexos a WHERE a.locacao_id = _l.id AND a.arquivado_troca_id IS NOT NULL)
+      ELSE '[]'::jsonb END,
     'minutas', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', v.id, 'versao', v.versao,
         'garantia_na_geracao', v.garantia_na_geracao,
         'combinacao_anterior', public.locacao_troca_minuta_combinacao(_l.id, v.versao)) ORDER BY v.versao DESC), '[]'::jsonb)
