@@ -448,6 +448,52 @@ describe("somente leitura alcançável depois da Minuta (devolução 4)", () => 
     await act(async () => undefined);
     expect(banco.escritas).toEqual([]);
   });
+  it("quadro de leitura: Comparar mostra as diferenças da v2 contra a v1 gerada do histórico; Abrir mostra o texto; nada é escrito", async () => {
+    // Rodada 3 do revisor: no quadro de leitura "Comparar" abria o texto integral (mesma ação de "Abrir").
+    banco.gerarEGuardar(gerado, hashDados(dados3000), dados3000);
+    const editado = "Cláusula 1º - Texto editado e guardado (fictício).";
+    banco.salvar("x", {
+      conteudo: comTroca(editado),
+      revisaoBase: banco.rev(),
+      modeloChave: "seguro_porto",
+      hash: hashDados(dados3000),
+      dados: dados3000,
+    });
+    banco.guardar("x", new Blob(["%PDF"]), "c.pdf", {
+      revisaoBase: banco.rev(),
+      hashAtual: hashDados(dados3000),
+      dadosAtuais: dados3000,
+      conferiDados: false,
+    });
+    banco.escritas = [];
+    render(
+      React.createElement(LocacaoTextoLeitura, {
+        locacaoId: "loc-ficticia",
+        motivo: "Na assinatura o texto é somente leitura.",
+      }),
+    );
+    const painel = await screen.findByTestId("texto-versoes");
+    const [linhaV2, linhaV1] = within(painel).getAllByTestId("texto-versao");
+    expect(linhaV2.textContent).toMatch(/^v2 \(editada\)/);
+    // A v1 gerada é a própria referência: não há com o que compará-la.
+    expect(within(linhaV1).queryByText("Comparar")).toBeNull();
+
+    fireEvent.click(within(linhaV2).getByText("Comparar"));
+    const cmp = await screen.findByTestId("texto-comparacao");
+    expect(cmp.textContent).toContain("v2 × v1 (gerada)");
+    expect(cmp.textContent).toContain("1 parágrafo(s) diferente(s)");
+    expect(cmp.textContent).toContain(editado);
+    expect(cmp.textContent).toContain(caso.paragrafos[i]); // o trecho original aparece como retirado
+    expect(screen.queryByTestId("texto-leitura")).toBeNull();
+
+    fireEvent.click(within(linhaV2).getByText("Abrir"));
+    const leitura = await screen.findByTestId("texto-leitura");
+    expect(leitura.textContent).toContain(editado);
+    expect(screen.queryByTestId("texto-comparacao")).toBeNull();
+    expect(screen.queryByText("Usar como base")).toBeNull();
+    await act(async () => undefined);
+    expect(banco.escritas).toEqual([]);
+  });
   it("editor sem permissão de edição (celular/etapa): sem barra de edição, sem autosave nem guardar", async () => {
     banco.gerarEGuardar(gerado, hashDados(dados3000), dados3000);
     banco.escritas = [];

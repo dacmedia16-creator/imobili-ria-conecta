@@ -23,6 +23,7 @@ import {
   paragrafosParaDoc,
   podeEditarTexto,
   problemasParaGuardar,
+  referenciaComparacao,
   resumoMudancas,
   textoParaGuardar,
   textoValeParaModelo,
@@ -258,6 +259,29 @@ describe("rodada 2: revisão da locação, histórico real e texto do Gerar e gu
       { id: "m1", versao: 1, estado: "guardado", origem: "anexo", minuta_id: "m1", so_pdf: true },
     ]);
     expect(v).toMatchObject({ origem: "anexo", soPdf: true, minutaId: "m1", modeloChave: "" });
+  });
+  it("referenciaComparacao: gerada guardada anterior do mesmo modelo; nenhuma para a própria v1, só-PDF ou outra garantia", () => {
+    const vs = lerVersoes([
+      { id: "t4", versao: 4, estado: "guardado", origem: "editado", modelo_chave: "fianca" },
+      { id: "t3", versao: 3, estado: "guardado", origem: "gerado", modelo_chave: "fianca" },
+      { id: "t2", versao: 2, estado: "guardado", origem: "editado", modelo_chave: "seguro_porto" },
+      { id: "t1", versao: 1, estado: "guardado", origem: "gerado", modelo_chave: "seguro_porto" },
+      {
+        id: "a",
+        versao: null,
+        estado: "arquivado",
+        origem: "editado",
+        modelo_chave: "seguro_porto",
+      },
+      { id: "m0", versao: 5, estado: "guardado", origem: "anexo", minuta_id: "m0", so_pdf: true },
+    ]);
+    const por = (id: string) => vs.find((v) => v.id === id)!;
+    expect(referenciaComparacao(vs, por("t2"))?.id).toBe("t1");
+    expect(referenciaComparacao(vs, por("t4"))?.id).toBe("t3");
+    expect(referenciaComparacao(vs, por("a"))?.id).toBe("t1");
+    expect(referenciaComparacao(vs, por("t1"))).toBeNull();
+    expect(referenciaComparacao(vs, por("t3"))).toBeNull();
+    expect(referenciaComparacao(vs, por("m0"))).toBeNull();
   });
   it("textoParaGuardar: texto do Gerar e guardar com hash dos dados; sem modelo ou inválido → null", () => {
     const c = casoContrato("seguro_porto");

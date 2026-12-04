@@ -511,6 +511,27 @@ export function lerVersoes(raw: unknown): VersaoTexto[] {
     .filter((v) => v.id);
 }
 
+/**
+ * Referência para "Comparar" no quadro somente leitura: a versão GERADA guardada mais recente anterior a `v`, do mesmo
+ * modelo e com texto guardado (nunca recriada a partir dos dados atuais). Sem referência (ex.: a própria v1 gerada,
+ * minuta só-PDF, garantia diferente) devolve null e o botão Comparar não aparece.
+ */
+export function referenciaComparacao(versoes: VersaoTexto[], v: VersaoTexto): VersaoTexto | null {
+  if (v.soPdf) return null;
+  const candidatas = versoes.filter(
+    (r) =>
+      r.id !== v.id &&
+      r.origem === "gerado" &&
+      r.estado === "guardado" &&
+      !r.soPdf &&
+      r.versao !== null &&
+      r.modeloChave === v.modeloChave &&
+      (v.versao === null || r.versao < v.versao),
+  );
+  if (!candidatas.length) return null;
+  return candidatas.reduce((a, b) => ((b.versao ?? 0) > (a.versao ?? 0) ? b : a));
+}
+
 /** Lê o documento vindo do banco; documento inválido vira null (o editor parte do texto gerado). */
 export function lerDoc(raw: unknown): DocTexto | null {
   return validarDoc(raw).length === 0 ? (raw as DocTexto) : null;

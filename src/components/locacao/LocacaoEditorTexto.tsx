@@ -27,6 +27,7 @@ import {
   editorParaDoc,
   lerDoc,
   lerVersoes,
+  referenciaComparacao,
   problemasParaGuardar,
   resumoMudancas,
   textoDoParagrafo,
@@ -146,12 +147,15 @@ export function PainelVersoes({
   onComparar,
   onVoltarGerada,
   onAbrirPdf,
+  podeComparar,
 }: {
   versoes: VersaoTexto[];
   modeloAtual: string;
   podeEditar: boolean;
   onAbrir: (v: VersaoTexto) => void;
   onComparar: (v: VersaoTexto) => void;
+  /** Sem esta função toda versão com texto pode ser comparada; com ela, só as que têm referência. */
+  podeComparar?: (v: VersaoTexto) => boolean;
   onVoltarGerada: () => void;
   /** Minuta sem texto guardado: abre o PDF (nada é recriado a partir dos dados atuais). */
   onAbrirPdf?: (v: VersaoTexto) => void;
@@ -208,9 +212,11 @@ export function PainelVersoes({
                   <Button size="sm" variant="ghost" onClick={() => onAbrir(v)}>
                     Abrir
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => onComparar(v)}>
-                    Comparar
-                  </Button>
+                  {(podeComparar?.(v) ?? true) && (
+                    <Button size="sm" variant="ghost" onClick={() => onComparar(v)}>
+                      Comparar
+                    </Button>
+                  )}
                 </>
               )}
             </li>
@@ -407,7 +413,12 @@ export function mostraTextoLeitura(x: {
 export function LocacaoTextoLeitura({ locacaoId, motivo }: { locacaoId: string; motivo: string }) {
   const [versoes, setVersoes] = useState<VersaoTexto[] | null>(null);
   const [erro, setErro] = useState("");
-  const [aberta, setAberta] = useState<{ v: VersaoTexto; doc: DocTexto } | null>(null);
+  const [aberta, setAberta] = useState<{
+    v: VersaoTexto;
+    doc: DocTexto;
+    /** Presente quando o usuário pediu "Comparar": a versão gerada guardada usada como referência. */
+    ref?: { v: VersaoTexto; doc: DocTexto };
+  } | null>(null);
   useEffect(() => {
     let vivo = true;
     lerTextoContrato(locacaoId)
@@ -419,16 +430,31 @@ export function LocacaoTextoLeitura({ locacaoId, motivo }: { locacaoId: string; 
       vivo = false;
     };
   }, [locacaoId]);
+  const lerVersaoDoc = async (v: VersaoTexto) => {
+    const t = (await lerTextoContrato(locacaoId, v.id)) as Record<string, unknown> | null;
+    const d = lerDoc((t?.texto as Record<string, unknown> | null)?.conteudo);
+    if (!d) throw new Error("Versão sem texto legível.");
+    return d;
+  };
   const abrir = async (v: VersaoTexto) => {
     try {
-      const t = (await lerTextoContrato(locacaoId, v.id)) as Record<string, unknown> | null;
-      const d = lerDoc((t?.texto as Record<string, unknown> | null)?.conteudo);
-      if (!d) throw new Error("Versão sem texto legível.");
-      setAberta({ v, doc: d });
+      setAberta({ v, doc: await lerVersaoDoc(v) });
     } catch (e) {
       toast.error(mensagemErro(e, "Falha ao abrir a versão"));
     }
   };
+  /** Compara com a versão gerada GUARDADA no histórico (nada é recriado a partir dos dados atuais). */
+  const comparar = async (v: VersaoTexto) => {
+    const r = versoes ? referenciaComparacao(versoes, v) : null;
+    if (!r) return;
+    try {
+      const [doc, refDoc] = await Promise.all([lerVersaoDoc(v), lerVersaoDoc(r)]);
+      setAberta({ v, doc, ref: { v: r, doc: refDoc } });
+    } catch (e) {
+      toast.error(mensagemErro(e, "Falha ao comparar a versão"));
+    }
+  };
+  const rotulo = (v: VersaoTexto) => (v.versao ? `v${v.versao}` : "Rascunho anterior");
   const abrirPdf = async (v: VersaoTexto) => {
     if (!v.minutaId) return;
     try {
@@ -456,20 +482,28 @@ export function LocacaoTextoLeitura({ locacaoId, motivo }: { locacaoId: string; 
             modeloAtual={versoes.find((v) => v.modeloChave)?.modeloChave ?? ""}
             podeEditar={false}
             onAbrir={(v) => void abrir(v)}
-            onComparar={(v) => void abrir(v)}
+            onComparar={(v) => void comparar(v)}
+            podeComparar={(v) => referenciaComparacao(versoes, v) !== null}
             onVoltarGerada={() => undefined}
             onAbrirPdf={(v) => void abrirPdf(v)}
           />
-          {aberta && (
-            <div className="space-y-2">
-              <p className="text-sm font-medium">
-                {aberta.v.versao ? `v${aberta.v.versao}` : "Rascunho anterior"} (somente leitura)
-              </p>
-              <TextoLeitura doc={aberta.doc} />
-              <Button size="sm" variant="ghost" onClick={() => setAberta(null)}>
-                Fechar
-              </Button>
-            </div>
+          {aberta?.ref ? (
+            <Comparacao
+              gerado={aberta.ref.doc}
+              atual={aberta.doc}
+              titulo={`${rotulo(aberta.v)} × ${rotulo(aberta.ref.v)} (gerada)`}
+              onFechar={() => setAberta(null)}
+            />
+          ) : (
+            aberta && (
+              <div className="space-y-2">
+                <p className="text-sm font-medium">{rotulo(aberta.v)} (somente leitura)</p>
+                <TextoLeitura doc={aberta.doc} />
+                <Button size="sm" variant="ghost" onClick={() => setAberta(null)}>
+                  Fechar
+                </Button>
+              </div>
+            )
           )}
         </>
       )}
