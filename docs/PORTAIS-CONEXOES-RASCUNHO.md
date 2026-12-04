@@ -43,4 +43,4 @@ Aplicar migration, instalar ou alterar o cron da VPS, habilitar `PORTAL_ALERTS_W
 
 ## Reversão
 
-Desligar `PORTAL_ALERTS_WHATSAPP`; restaurar o cron original da VPS; reverter o PR com um PR separado; depois de confirmar que não há dependências, executar `supabase/rollback/20261204120000_portal_connections.sql`. Não usar a Management API para simular `BEGIN/ROLLBACK`: num teste em 04/12 ela persistiu os comandos; isso foi revertido e conferido.
+Desligar `PORTAL_ALERTS_WHATSAPP`; restaurar o cron original da VPS; reverter o PR com um PR separado; depois de confirmar que não há dependências, executar `supabase/rollback/20270212120000_portal_connections.sql`. Não usar a Management API para simular `BEGIN/ROLLBACK`: num teste em 04/12 ela persistiu os comandos; isso foi revertido e conferido.
