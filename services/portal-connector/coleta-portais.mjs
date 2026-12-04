@@ -7,12 +7,28 @@ const maxIdx = process.argv.indexOf('--max'); const MAX = maxIdx > 0 ? Number(pr
 const CDP = process.env.PORTAIS_CDP || 'http://127.0.0.1:9224';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-async function openTab(url, cdp = CDP) {
-  const t = await (await fetch(`${cdp}/json/new?about:blank`, { method: 'PUT' })).json();
+// Prefixo fixo lido pelo conector (CDP_BLOQUEADO): o navegador recusou o leitor. Sem isso o processo saía mudo
+// (código 13, \"unsettled top-level await\") e a falha da janela ficava sem motivo (t_a7246c97).
+const CDP_REFUSED = 'CDP_BLOQUEADO';
+async function openTab(url, cdp = CDP, { openTimeoutMs = 10_000 } = {}) {
+  const r0 = await fetch(`${cdp}/json/new?about:blank`, { method: 'PUT' }).catch(() => null);
+  if (!r0?.ok) throw new Error(`${CDP_REFUSED}: navegador não respondeu ao leitor (HTTP ${r0?.status ?? 'sem resposta'})`);
+  const t = await r0.json();
   const ws = new WebSocket(t.webSocketDebuggerUrl);
   let id = 0; const pend = {}; const listeners = [];
   ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id && pend[m.id]) return pend[m.id](m); listeners.forEach(f => f(m)); };
-  await new Promise(r => (ws.onopen = r));
+  // Chromium com DevTools bloqueado por política responde 403 \"Target is not inspectable\" no WebSocket.
+  const opened = await new Promise(r => {
+    const timer = setTimeout(() => r(false), openTimeoutMs);
+    ws.onopen = () => { clearTimeout(timer); r(true); };
+    ws.onerror = ws.onclose = () => { clearTimeout(timer); r(false); };
+  });
+  if (!opened) {
+    try { ws.close(); } catch {}
+    await fetch(`${cdp}/json/close/${t.id}`).catch(() => {});
+    throw new Error(`${CDP_REFUSED}: o navegador recusou a conexão do leitor (política de DevTools?)`);
+  }
+  ws.onerror = ws.onclose = null;
   const send = (method, params = {}) => new Promise(r => { const i = ++id; pend[i] = r; ws.send(JSON.stringify({ id: i, method, params })); });
   const evalJs = async expr => { const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); if (r.result?.exceptionDetails) throw new Error('js: ' + JSON.stringify(r.result.exceptionDetails).slice(0, 300)); return r.result?.result?.value; };
   const close = async () => { try { ws.close(); } catch {} await fetch(`${cdp}/json/close/${t.id}`).catch(() => {}); };

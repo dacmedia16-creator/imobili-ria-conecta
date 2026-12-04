@@ -26,11 +26,44 @@ const VNC_CSP = "default-src 'self'; img-src 'self' data:; style-src 'self' 'uns
 const BASE_HEADERS = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff' };
 const VNC_PATH = /^\/(vnc\.html|package\.json|app\/[\w./-]+|core\/[\w./-]+|vendor\/[\w./-]+)$/;
 
+// Motivo da falha em vocabulário fixo: é o que vai para o ticket (coluna failure_reason) e para o journal.
+// Nunca texto livre do portal no banco; no log só a mensagem curta, com sequências longas mascaradas (t_a7246c97).
+export const FAILURE_REASONS = Object.freeze(['cdp_bloqueado', 'sessao_nao_encontrada', 'portal_recusou',
+  'dados_incompletos', 'anuncios_duplicados', 'total_invalido', 'gravacao_recusada', 'coletor_sem_resposta',
+  'prazo_login', 'prazo_leitura', 'janela_nao_abriu', 'fora_do_piloto', 'portal_indisponivel', 'janela_ocupada',
+  'limite_de_janelas', 'erro_inesperado']);
+export function failureReason(err) {
+  const m = String(err?.message ?? err ?? '');
+  if (/CDP_BLOQUEADO/.test(m)) return 'cdp_bloqueado';
+  if (/sess[aã]o n[aã]o encontrada|login expirado/i.test(m)) return 'sessao_nao_encontrada';
+  if (/lista (HTTP )?\d{3}|lista sem dados|HTTP \d{3}/i.test(m)) return 'portal_recusou';
+  if (/Dados incompletos/.test(m)) return 'dados_incompletos';
+  if (/duplicados/.test(m)) return 'anuncios_duplicados';
+  if (/Total inv[aá]lido/.test(m)) return 'total_invalido';
+  if (/^banco \d{3}/.test(m)) return 'gravacao_recusada';
+  if (/docker falhou|coletor/.test(m)) return 'coletor_sem_resposta';
+  return 'erro_inesperado';
+}
+// Para o journal: corta e mascara qualquer sequência longa (token, cookie, JWT) que viesse numa mensagem de erro.
+export const safeMessage = (err) => String(err?.message ?? err ?? '').replace(/[A-Za-z0-9+/=_.-]{24,}/g, '[…]')
+  .replace(/\s+/g, ' ').slice(0, 160);
+
 export function createConnector(config, deps) {
   const { origin, appOrigin, allowedOrgs, loginTimeoutMs = 10 * 60_000, collectTimeoutMs = 35 * 60_000,
     pollMs = 4000, disabledPortals = {}, maxWindows = 3 } = config;
-  const { docker, db, now = () => Date.now() } = deps;
+  const { docker, db, now = () => Date.now(), log = (line) => console.log(line) } = deps;
   const jobs = new Map();
+  // Uma linha por falha: ticket (8 primeiros caracteres), portal, motivo fixo e mensagem curta. Sem cookie/JWT/ticket.
+  const logFailure = (ticket, reason, err) => {
+    try {
+      log(`janela falhou ticket=${String(ticket.id).slice(0, 8)} portal=${ticket.portal} motivo=${reason}` +
+        (err ? ` detalhe="${safeMessage(err)}"` : ''));
+    } catch { /* log nunca derruba o fluxo */ }
+  };
+  const failTicket = async (ticket, reason, err) => {
+    logFailure(ticket, reason, err);
+    await db.finish(ticket.id, 'failed', reason).catch((e) => logFailure(ticket, 'gravacao_recusada', e));
+  };
 
   const send = (res, code, body, type = 'text/html; charset=utf-8', extra = {}) => {
     res.writeHead(code, { ...BASE_HEADERS, 'content-security-policy': PAGE_CSP, 'x-frame-options': 'DENY',
@@ -65,12 +98,29 @@ export function createConnector(config, deps) {
       const status = await db.ticketStatus(job.id);
       const expired = now() > job.deadline;
       if (status === 'revoked' || (job.state === 'login' && (status !== 'claimed' || expired)) || (job.state === 'collecting' && expired)) {
+        const reason = job.state === 'collecting' ? 'prazo_leitura' : 'prazo_login';
         job.state = status === 'revoked' ? 'revoked' : 'failed';
         await stopContainer(job);
-        if (status !== 'revoked') await db.finish(job.id, 'failed').catch(() => {});
+        if (status === 'revoked') log(`janela encerrada ticket=${String(job.id).slice(0, 8)} portal=${job.portal} motivo=revogada`);
+        else await failTicket(job, reason);
         forget(job);
       }
     } catch { /* rede instável: tenta de novo no próximo ciclo; o prazo continua valendo */ }
+  }
+  // Clicar em "Conectar" de novo revoga a janela anterior no banco (portal_login_issue). Antes, a janela antiga só
+  // era fechada no próximo ciclo do vigia (até 4 s) e a nova era recusada com 409 "janela aberta" (ticket 6bbd318a,
+  // 04/12). Agora, antes de recusar, confere no banco e fecha na hora as janelas que já não estão ativas.
+  async function reapOrg(org) {
+    for (const job of [...jobs.values()]) {
+      if (job.organization_id !== org || FINAL.has(job.state)) continue;
+      const status = await db.ticketStatus(job.id).catch(() => null);
+      if (status && !['claimed', 'collecting'].includes(status)) {
+        job.state = status === 'revoked' ? 'revoked' : 'failed';
+        await stopContainer(job);
+        log(`janela encerrada ticket=${String(job.id).slice(0, 8)} portal=${job.portal} motivo=substituida`);
+        forget(job);
+      }
+    }
   }
 
   async function open(ticket) {
@@ -87,7 +137,7 @@ export function createConnector(config, deps) {
     } catch (e) {
       job.state = 'failed';
       await stopContainer(job);
-      await db.finish(job.id, 'failed').catch(() => {});
+      await failTicket(job, 'janela_nao_abriu', e);
       jobs.delete(sid);
       throw e;
     }
@@ -106,10 +156,11 @@ export function createConnector(config, deps) {
       if (job.state !== 'collecting') return; // revogado no meio: o banco já recusou ou o vigia encerrou
       job.updated = Number(result?.ok) || 0;
       job.state = 'done';
-    } catch {
+      log(`janela concluida ticket=${String(job.id).slice(0, 8)} portal=${job.portal} anuncios=${job.updated}`);
+    } catch (e) {
       if (job.state === 'collecting') {
         job.state = 'failed';
-        await db.finish(job.id, 'failed').catch(() => {});
+        await failTicket(job, failureReason(e), e);
       }
     } finally {
       await stopContainer(job); // fecha navegador e apaga o perfil temporário (sessão do portal some junto)
@@ -171,19 +222,20 @@ poll();})();`;
         const ticket = await db.claim(token, jwt).catch(() => null);
         if (!ticket) return fail(res, 403, 'Link expirado ou já usado. Volte ao ADM MAX e clique em Conectar de novo.');
         if (!allowedOrgs.includes(ticket.organization_id) || !Object.hasOwn(PORTAL_LOGIN_URLS, ticket.portal)) {
-          await db.finish(ticket.id, 'failed').catch(() => {});
+          await failTicket(ticket, 'fora_do_piloto');
           return fail(res, 403, 'Imobiliária fora do piloto');
         }
         if (disabledPortals[ticket.portal]) {
-          await db.finish(ticket.id, 'failed').catch(() => {});
+          await failTicket(ticket, 'portal_indisponivel');
           return fail(res, 503, disabledPortals[ticket.portal]);
         }
+        if (busyOrg(ticket.organization_id)) await reapOrg(ticket.organization_id); // janela substituída fecha já
         if (busyOrg(ticket.organization_id)) {
-          await db.finish(ticket.id, 'failed').catch(() => {});
+          await failTicket(ticket, 'janela_ocupada');
           return fail(res, 409, 'Já existe uma janela aberta nesta imobiliária. Termine ou encerre a anterior.');
         }
         if (openCount() >= maxWindows) { // teto de memória do servidor (cada janela reserva até 1,5 GB)
-          await db.finish(ticket.id, 'failed').catch(() => {});
+          await failTicket(ticket, 'limite_de_janelas');
           return fail(res, 503, 'Muitas janelas abertas agora. Tente de novo em alguns minutos.');
         }
         let job;

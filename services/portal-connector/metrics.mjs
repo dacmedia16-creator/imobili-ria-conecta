@@ -3,8 +3,23 @@
 const count = (v) => Number.isSafeInteger(v) && v >= 0;
 const isoDate = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
 
+// O Imovelweb às vezes devolve o MESMO anúncio duas vezes na paginação (visto em 26/11: mesmo código, mesmo id e
+// mesmos números). Cópia idêntica é descartada; mesmo código com números diferentes continua sendo recusado.
+const sameRow = (a, b) => ['code', 'external_id', 'views', 'contacts', 'impressions', 'from', 'to']
+  .every(k => (a[k] ?? null) === (b[k] ?? null));
+function dropExactDuplicates(items) {
+  const seen = new Map(); const out = [];
+  for (const x of items) {
+    const prev = seen.get(x?.code);
+    if (prev && sameRow(prev, x)) continue;
+    if (!prev) seen.set(x?.code, x);
+    out.push(x);
+  }
+  return out;
+}
+
 export function metricPayload(collected) {
-  const input = collected?.items;
+  const input = Array.isArray(collected?.items) ? dropExactDuplicates(collected.items) : collected?.items;
   if (!Array.isArray(input) || input.length < 1 || input.length > 5000) throw new Error('Dados incompletos');
   if (input.some(x => x.error || typeof x.code !== 'string' || x.code.length < 1 || x.code.length > 120 ||
       !count(x.views) || !count(x.contacts) || (x.impressions != null && !count(x.impressions)) ||

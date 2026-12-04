@@ -32,7 +32,14 @@ function run(args, { limit = 2048, timeout = 60_000 } = {}) {
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', c => { out += c; if (out.length > limit) child.kill('SIGKILL'); });
     child.on('error', reject);
-    child.on('close', code => { clearTimeout(timer); code === 0 && out.length <= limit ? resolve(out.trim()) : reject(new Error('docker falhou')); });
+    // Em erro, leva a última linha da saída (o coletor imprime "FALHA <portal>: <motivo>", sem segredo) para o
+    // conector classificar e registrar o motivo; antes virava só "docker falhou" e o journal ficava mudo (t_a7246c97).
+    child.on('close', code => {
+      clearTimeout(timer);
+      if (code === 0 && out.length <= limit) return resolve(out.trim());
+      const last = out.length <= limit ? out.trim().split('\n').pop()?.slice(0, 300) : '';
+      reject(new Error(`docker falhou (código ${code})${last ? `: ${last}` : ''}`));
+    });
   });
 }
 const docker = {
@@ -78,7 +85,15 @@ async function rest(path, { method = 'GET', body, bearer } = {}) {
 }
 const db = {
   claim: (token, jwt) => rest('/rest/v1/rpc/portal_login_claim', { method: 'POST', body: { _token: token }, bearer: jwt }),
-  finish: (id, status) => rest('/rest/v1/rpc/portal_login_finish', { method: 'POST', body: { _id: id, _status: status, _updated: null } }),
+  // _reason: código fixo (FAILURE_REASONS); o banco recusa qualquer outro texto.
+  async finish(id, status, reason = null) {
+    const call = withReason => rest('/rest/v1/rpc/portal_login_finish', { method: 'POST',
+      body: { _id: id, _status: status, _updated: null, ...(withReason ? { _reason: reason } : {}) } });
+    if (!reason) return call(false);
+    // shortcut: banco ainda sem a migration 20261204060000 (função de 3 argumentos) -> fecha o ticket sem o motivo;
+    // o motivo continua no journal. Remover quando a migration estiver em produção.
+    return call(true).catch(e => (/^banco 404/.test(e.message) ? call(false) : Promise.reject(e)));
+  },
   ingest: (id, window, items, total) => rest('/rest/v1/rpc/portal_login_ingest', { method: 'POST', body: { _id: id, _window: window, _items: items, _total: total } }),
   async ticketStatus(id) {
     const rows = await rest(`/rest/v1/portal_login_tickets?id=eq.${encodeURIComponent(id)}&select=status`);
