@@ -6,7 +6,7 @@
 # down:   remove as regras e a rede. status: mostra.
 set -euo pipefail
 NET=${PORTAL_CHAVESNAMAO_NETWORK:-max-portal-cnm}
-BR=br-maxportal-cnm
+BR=br-max-cnm  # nome de interface Linux: no máximo 15 caracteres
 SUBNET=172.31.251.0/24
 GW=172.31.251.1
 PORT=8898
