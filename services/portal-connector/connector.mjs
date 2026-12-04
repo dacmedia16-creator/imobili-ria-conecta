@@ -31,7 +31,7 @@ const VNC_PATH = /^\/(vnc\.html|package\.json|app\/[\w./-]+|core\/[\w./-]+|vendo
 export const FAILURE_REASONS = Object.freeze(['cdp_bloqueado', 'sessao_nao_encontrada', 'portal_recusou',
   'dados_incompletos', 'anuncios_duplicados', 'total_invalido', 'gravacao_recusada', 'coletor_sem_resposta',
   'prazo_login', 'prazo_leitura', 'janela_nao_abriu', 'fora_do_piloto', 'portal_indisponivel', 'janela_ocupada',
-  'limite_de_janelas', 'erro_inesperado', 'limite_diario_proxy']);
+  'limite_de_janelas', 'erro_inesperado', 'limite_diario_proxy', 'limite_execucao_proxy']);
 
 // Teto do proxy do Chaves na Mão (t_57203a51). Quem conta e aplica os tetos é o proxy 8899 (proxy-chavesnamao.mjs);
 // aqui só LEMOS o estado que ele grava, para avisar antes de abrir a janela em vez de mostrar página quebrada.
@@ -46,7 +46,7 @@ export function cnmQuota(state, nowMs = Date.now()) {
   const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : NaN);
   const daily = state.dia === diaBR(nowMs) && n(state.bytes_dia) >= n(state.teto_dia);
   if (daily) return { reason: 'limite_diario_proxy', message: CNM_DAILY_LIMIT_MSG };
-  if (n(state.bytes_exec) >= n(state.teto_exec)) return { reason: 'limite_diario_proxy', message: CNM_EXEC_LIMIT_MSG };
+  if (n(state.bytes_exec) >= n(state.teto_exec)) return { reason: 'limite_execucao_proxy', message: CNM_EXEC_LIMIT_MSG };
   return null;
 }
 export function failureReason(err) {

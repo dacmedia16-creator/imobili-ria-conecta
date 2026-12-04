@@ -8,12 +8,17 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CNM_DAILY_LIMIT_MSG,
+  CNM_EXEC_LIMIT_MSG,
   FAILURE_REASONS,
   cnmQuota,
   createConnector,
   // @ts-expect-error módulo JS do serviço da VPS (sem tipos)
 } from "../../services/portal-connector/connector.mjs";
-import { PORTAL_DAILY_LIMIT_LABEL, ticketStatusLabel } from "./portal-connector";
+import {
+  PORTAL_DAILY_LIMIT_LABEL,
+  PORTAL_EXEC_LIMIT_LABEL,
+  ticketStatusLabel,
+} from "./portal-connector";
 
 const ORIGIN = "https://janela.example.test";
 const APP = "https://adm.example.test";
@@ -176,10 +181,36 @@ describe("teto do proxy do Chaves na Mão", () => {
     expect(cnmQuota({ ...cheio, dia: "2026-12-03" }, NOW)).toBeNull();
   });
 
-  it("teto por execução também avisa; estado ilegível não bloqueia (o proxy segue sendo a trava)", () => {
-    expect(cnmQuota({ ...cheio, bytes_dia: 1, bytes_exec: 16 * MB }, NOW)?.reason).toBe(
-      "limite_diario_proxy",
+  it("só o teto por execução: 429 com código e mensagem PRÓPRIOS (não manda 'tentar amanhã')", async () => {
+    const s = setup({ cnm: { ...cheio, bytes_dia: 1 * MB, bytes_exec: 16 * MB } });
+    const base = await boot(s);
+    s.queue.push({ id: "te", organization_id: ORG_A, portal: "chavesnamao" });
+    const r = await open(base);
+    expect(r.status).toBe(429);
+    const body = await r.text();
+    expect(body).toContain("Limite de uso do Chaves na Mão atingido por agora.");
+    expect(body).not.toContain("Tente amanhã");
+    expect(s.docker.start).not.toHaveBeenCalled();
+    expect(s.finished).toEqual([{ id: "te", status: "failed", reason: "limite_execucao_proxy" }]);
+  });
+
+  it("cnmQuota: diário x execução têm códigos distintos; diário vence quando os dois estouram", () => {
+    expect(cnmQuota(cheio, NOW)).toEqual({
+      reason: "limite_diario_proxy",
+      message: CNM_DAILY_LIMIT_MSG,
+    });
+    expect(cnmQuota({ ...cheio, bytes_dia: 1, bytes_exec: 16 * MB }, NOW)).toEqual({
+      reason: "limite_execucao_proxy",
+      message: CNM_EXEC_LIMIT_MSG,
+    });
+    expect(cnmQuota({ ...cheio, bytes_exec: 16 * MB }, NOW)?.reason).toBe("limite_diario_proxy");
+    // estado de ontem com execução cheia: só o teto por execução vale
+    expect(cnmQuota({ ...cheio, dia: "2026-12-03", bytes_exec: 16 * MB }, NOW)?.reason).toBe(
+      "limite_execucao_proxy",
     );
+  });
+
+  it("estado ilegível não bloqueia (o proxy segue sendo a trava)", () => {
     expect(cnmQuota(null, NOW)).toBeNull();
     expect(cnmQuota({ dia: HOJE }, NOW)).toBeNull();
   });
@@ -194,6 +225,14 @@ describe("teto do proxy do Chaves na Mão", () => {
 
   it("tela do ADM mostra a mesma mensagem para o motivo fixo", () => {
     expect(PORTAL_DAILY_LIMIT_LABEL).toBe(CNM_DAILY_LIMIT_MSG);
+    expect(PORTAL_EXEC_LIMIT_LABEL).toBe(CNM_EXEC_LIMIT_MSG);
+    expect(
+      ticketStatusLabel({
+        status: "failed",
+        listings_updated: null,
+        failure_reason: "limite_execucao_proxy",
+      }),
+    ).toBe(CNM_EXEC_LIMIT_MSG);
     expect(
       ticketStatusLabel({
         status: "failed",
@@ -214,11 +253,11 @@ describe("teto do proxy do Chaves na Mão", () => {
 describe("banco e conector usam a mesma lista de motivos", () => {
   it("o código novo está na CHECK da migration e no FAILURE_REASONS; rollback devolve a lista antiga", () => {
     const mig = readFileSync(
-      "supabase/migrations/20270213120000_portal_login_todas_imobiliarias.sql",
+      "supabase/migrations/20270214120000_portal_login_todas_imobiliarias.sql",
       "utf8",
     );
     const rb = readFileSync(
-      "supabase/rollback/20270213120000_portal_login_todas_imobiliarias.sql",
+      "supabase/rollback/20270214120000_portal_login_todas_imobiliarias.sql",
       "utf8",
     );
     const inCheck = (sql: string) =>
@@ -227,6 +266,9 @@ describe("banco e conector usam a mesma lista de motivos", () => {
       );
     expect(new Set(inCheck(mig))).toEqual(new Set(FAILURE_REASONS));
     expect(inCheck(rb)).not.toContain("limite_diario_proxy");
+    expect(inCheck(rb)).not.toContain("limite_execucao_proxy");
+    // rollback converte os 2 códigos novos antes de recriar a CHECK antiga
+    expect(rb).toContain("IN ('limite_diario_proxy','limite_execucao_proxy')");
     // A migration tira só a trava do piloto; o rollback a devolve.
     expect(mig.slice(mig.indexOf("CREATE OR REPLACE"))).not.toContain("legacy_default");
     expect(rb).toContain("legacy_default");
