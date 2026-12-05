@@ -99,4 +99,31 @@ describe("A1-06 relatorio_ocorrencias_concluidas restrito à imobiliária atual"
       "CREATE OR REPLACE FUNCTION public.imprimir_ocorrencias_concluidas(p_sale_ids uuid[])",
     );
   });
+
+  it("a suíte SQL chama a imprimir de verdade (I1–I5) e o runner a inclui na contagem", () => {
+    const runner = ler(
+      new URL("../../supabase/tests/run-a1-06-relatorio-ocorrencias-org.sh", import.meta.url),
+    );
+    const imp = ler(
+      new URL("../../supabase/tests/a1_06_imprimir_ocorrencias_org.sql", import.meta.url),
+    );
+    expect(runner).toContain('cat "$DIR/a1_06_imprimir_ocorrencias_org.sql"');
+    expect(runner).toContain("ESPERADOS=${ESPERADOS:-135}");
+    expect(imp).toContain("public.imprimir_ocorrencias_concluidas(_ids)");
+    for (const caso of [
+      "'I1 gestor",
+      "'I1 TL",
+      "'I2 gestor",
+      "'I2 TL",
+      "'I3 ",
+      "'I4 corretor",
+      "'I4 admin",
+      "'I5 lote vazio",
+      "'I5 lote com 51",
+      "'I5 lote com item duplicado",
+    ]) {
+      expect(imp, `caso ${caso} ausente`).toContain(caso);
+    }
+    expect(imp).not.toMatch(/CREATE\s+(OR\s+REPLACE\s+)?FUNCTION\s+public\./i);
+  });
 });

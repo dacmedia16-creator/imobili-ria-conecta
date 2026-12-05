@@ -5,8 +5,11 @@
 #   1) fixture sintética org A × org B (dados fictícios);
 #   2) ANTES da migration: o corretor da A recebe ids da B (reprodução: deve FALHAR);
 #   3) migration -> asserções por papel (8 papéis + líder/co-líder + multiunidade + plataforma + falha fechada);
-#   4) rollback SQL -> o corpo volta ao md5 de produção e o catálogo volta igual (fingerprint).
+#   4) rollback SQL -> o corpo volta ao md5 de produção e o catálogo volta igual (fingerprint);
+#   5) I1–I5: chamadas reais da imprimir_ocorrencias_concluidas(uuid[]) (corpo de produção) por papel e org.
 # Uso: PSQL="bash <dir>/hw.sh" bash supabase/tests/run-a1-06-relatorio-ocorrencias-org.sh
+# Na VPS do MAX: PSQL="bash /data/hermes-workspaces/max-tecnologia/t_2cffae73/hw.sh" (homologação qvhyepwduhlgqwpgmpvh;
+# conexão em /root/.config/max/adm-max-homolog-pg/conn + pgpass; o hw.sh recusa qualquer outro banco).
 # A homologação está atrás da produção: a1_06_prereq_espelho_producao.sql copia (na transação) as 3 peças de prod que o relatório usa.
 # Sai com código 1 em qualquer erro do psql, asserção falsa ou número de testes diferente do esperado.
 set -euo pipefail
@@ -19,7 +22,7 @@ RB="$RAIZ/docs/sql/rollback/${V}_a1_06_relatorio_ocorrencias_org_scope.rollback.
 # md5(pg_get_functiondef) do corpo vigente em produção em 05/12/2026 (antes da migration).
 MD5_PROD_REL=54b6f83a169c230d8f9734a1d0f21fcb
 MD5_PROD_IMP=fefb03e470833e47b7753c3a3b0bdf39
-ESPERADOS=${ESPERADOS:-110}
+ESPERADOS=${ESPERADOS:-135}
 sem_tx() { grep -v -E '^(BEGIN|COMMIT|ROLLBACK);[[:space:]]*$' "$1"; }
 FP="SELECT md5(coalesce((SELECT string_agg(x, ',' ORDER BY x) FROM (
   SELECT 'fn:'||p.oid::regprocedure::text||':'||p.prosecdef::text||':'||coalesce(p.proacl::text,'')||':'||
@@ -49,6 +52,9 @@ OUT=$({
   echo "SELECT pg_temp.ok('rollback: corpo volta ao md5 de producao', $REL = '$MD5_PROD_REL', $REL);"
   echo "SELECT pg_temp.ok('rollback: imprimir = DDL de producao verbatim (md5)', md5(pg_get_functiondef('public.imprimir_ocorrencias_concluidas(uuid[])'::regprocedure)) = '$MD5_PROD_IMP');"
   echo "SELECT pg_temp.ok('rollback: catalogo volta igual (fingerprint, exceto imprimir que a homologacao tem atrasada)', h = ($FP)) FROM _fp;"
+  # I1–I5 (t_10064faf): chama a imprimir_ocorrencias_concluidas(uuid[]) com o corpo de produção (o rollback acima
+  # grava o DDL de produção verbatim e a linha anterior confere o md5) — gestor/TL positivos, cross-org, papéis, lote.
+  cat "$DIR/a1_06_imprimir_ocorrencias_org.sql"
   echo "SELECT CASE WHEN ok THEN 'OK   ' ELSE 'FAIL ' END || nome || ' [' || coalesce(info, '') || ']' FROM _t ORDER BY n;"
   echo "SELECT 'RESULTADO ' || count(*) FILTER (WHERE ok) || '/' || count(*) FROM _t;"
   echo "ROLLBACK;"
