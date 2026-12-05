@@ -3306,7 +3306,10 @@ export type Database = {
     };
     Functions: {
       aplicar_descricao_matricula: { Args: { _sale_id: string }; Returns: boolean };
-      corrigir_descricao_matricula: { Args: { _sale_id: string; _descricao: string }; Returns: boolean };
+      corrigir_descricao_matricula: {
+        Args: { _sale_id: string; _descricao: string };
+        Returns: boolean;
+      };
       archive_sale_document: {
         Args: { _document_id: string };
         Returns: undefined;
