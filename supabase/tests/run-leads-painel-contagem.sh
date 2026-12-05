@@ -73,7 +73,9 @@ OUT=$({
 } | $PSQL 2>&1) || { echo "$OUT"; echo "ERRO: psql falhou"; exit 1; }
 echo "$OUT"
 echo "$OUT" | grep -q '^FAIL ANTES (esperado FALHAR) contagem no banco existe' || { echo "ERRO: a reprodução deveria falhar antes da migration"; exit 1; }
-[ "$(echo "$OUT" | grep '^FAIL ' | grep -vc 'ANTES (esperado FALHAR)')" = 0 ] || { echo "ERRO: falha depois da migration"; exit 1; }
-TOTAL=$(echo "$OUT" | grep -cE '^(OK|FAIL) ' || true)
+# Contagens com awk (sai 0 e imprime número mesmo sem linhas): sem "|| true", erros continuam derrubando o runner.
+FALHAS_DEPOIS=$(printf '%s\n' "$OUT" | awk '/^FAIL / && !/ANTES \(esperado FALHAR\)/ {n++} END {print n+0}')
+[ "$FALHAS_DEPOIS" = 0 ] || { echo "ERRO: $FALHAS_DEPOIS falha(s) depois da migration"; exit 1; }
+TOTAL=$(printf '%s\n' "$OUT" | awk '/^(OK|FAIL) / {n++} END {print n+0}')
 [ "$TOTAL" = "$ESPERADOS" ] || { echo "ERRO: esperava $ESPERADOS testes, rodaram $TOTAL"; exit 1; }
 echo "SUITE: OK (falhou antes / passa depois / invariante financeira / 2 organizações / rollback volta igual)"
