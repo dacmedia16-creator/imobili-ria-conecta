@@ -471,7 +471,7 @@ export const MENSAGEM_ERRO_ASSINATURA: Record<ErroAssinatura, string> = {
   versao_mudou: "A proposta foi alterada. Recarregue a página e leia de novo antes de assinar.",
   aceite_obrigatorio: 'Marque "Li e concordo" para assinar.',
   ja_assinado: "Você já assinou esta proposta.",
-  vencida: "Esta proposta venceu. Fale com o seu corretor.",
+  vencida: "Esta proposta expirou. Para continuar, procure o seu corretor ou a imobiliária.",
   indisponivel: "Esta proposta não está mais disponível. Fale com o seu corretor.",
   invalido: "Não foi possível confirmar. Tente de novo.",
 };

@@ -8,6 +8,7 @@ import {
   diasParaVencer,
   lerPropostaPublica,
   lerResultadoAssinatura,
+  MENSAGEM_ERRO_ASSINATURA,
   montarMensagem,
   precisaConjuge,
   propostaLinkUrl,
@@ -218,6 +219,25 @@ describe("leitura pública em lista fechada", () => {
     });
     expect(lerPropostaPublica(null)).toEqual({ ok: false, erro: "indisponivel" });
   });
+  it("A4-01: vencida vira só {ok:false, erro:'vencida'} mesmo se o banco mandar dados a mais", () => {
+    expect(
+      lerPropostaPublica({
+        ok: false,
+        erro: "vencida",
+        imovel: { endereco: "Rua X, 1" },
+        corretor: { nome: "M", telefone: "15988887777" },
+        imobiliaria: "Imob",
+      }),
+    ).toEqual({ ok: false, erro: "vencida" });
+  });
+  it("A4-01: mensagem de proposta vencida ao assinar = texto novo da tela", () => {
+    expect(MENSAGEM_ERRO_ASSINATURA.vencida).toBe(
+      "Esta proposta expirou. Para continuar, procure o seu corretor ou a imobiliária.",
+    );
+    expect(textoErroAssinatura({ ok: false, erro: "vencida" })).toBe(
+      "Esta proposta expirou. Para continuar, procure o seu corretor ou a imobiliária.",
+    );
+  });
   it("código certo, errado, vencido e limite", () => {
     expect(
       lerResultadoAssinatura({ ok: true, resultado: "assinado", situacao: "aceita", faltam: 0 }),
@@ -288,5 +308,60 @@ describe("migration 20261109120000", () => {
     for (const f of criadas) expect(RB).toContain(`DROP FUNCTION IF EXISTS ${f}(`);
     expect(RB).toContain("CREATE OR REPLACE FUNCTION public.agency_profile_save(_data jsonb)");
     expect(RB).toMatch(/ALTER TABLE public\.organizations DROP COLUMN IF EXISTS endereco/);
+  });
+});
+
+describe("migration 20261205210000 (A4-01: link de proposta vencida)", () => {
+  const A4 = readFileSync(
+    new URL(
+      "../../supabase/migrations/20261205210000_a4_01_proposta_link_vencida.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const A4RB = readFileSync(
+    new URL(
+      "../../supabase/rollback/20261205210000_a4_01_proposta_link_vencida.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  it("só troca proposta_publica_ler e mantém REVOKE/GRANT", () => {
+    expect(A4.match(/CREATE OR REPLACE FUNCTION/g)).toHaveLength(1);
+    expect(A4).toContain(
+      "CREATE OR REPLACE FUNCTION public.proposta_publica_ler(_token text, _ip_hash text)",
+    );
+    expect(A4).toMatch(
+      /IF _sit = 'vencida'[\s\S]*?RETURN jsonb_build_object\('ok', false, 'erro', 'vencida'\);/,
+    );
+    // A checagem de vencida vem DEPOIS do bloco indisponivel (org/módulo/rascunho) e ANTES de ler o corretor.
+    const ind = A4.lastIndexOf("'erro', 'indisponivel'");
+    const venc = A4.indexOf("'erro', 'vencida'");
+    expect(ind).toBeGreaterThan(0);
+    expect(venc).toBeGreaterThan(ind);
+    expect(A4.indexOf("SELECT * INTO _cor")).toBeGreaterThan(venc);
+    for (const sql of [A4, A4RB]) {
+      expect(sql).toContain(
+        "REVOKE ALL ON FUNCTION public.proposta_publica_ler(text, text) FROM PUBLIC, anon, authenticated;",
+      );
+      expect(sql).toContain(
+        "GRANT EXECUTE ON FUNCTION public.proposta_publica_ler(text, text) TO service_role;",
+      );
+    }
+    expect(A4).not.toMatch(/DROP |ALTER TABLE|INSERT INTO|UPDATE public/);
+  });
+  it("rollback = corpo antigo (igual ao da 20261109120000), sem o bloqueio de vencida", () => {
+    expect(A4RB).toContain(
+      "CREATE OR REPLACE FUNCTION public.proposta_publica_ler(_token text, _ip_hash text)",
+    );
+    expect(A4RB).not.toContain("'erro', 'vencida'");
+    expect(A4RB).toContain("'situacao', public.proposta_situacao(_p.situacao, _p.validade_ate)");
+    const corpo = (s: string) =>
+      (
+        s.match(
+          /DECLARE _x public\.proposta_partes; _p public\.propostas_compra; _org text;[\s\S]*?\nEND \$/,
+        )?.[0] ?? "x"
+      ).replace(/\s+/g, " ");
+    expect(corpo(A4RB)).toBe(corpo(MIG));
   });
 });
