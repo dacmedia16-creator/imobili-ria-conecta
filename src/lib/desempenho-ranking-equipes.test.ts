@@ -54,11 +54,10 @@ describe("linhas do ranking por equipe (t_fee0b359)", () => {
 });
 
 describe("tela Desempenho (t_fee0b359)", () => {
-  it("B1: ranking por corretor diz que é produção como corretor e aponta o Meu Realizado", () => {
-    expect(tela).toContain('rotuloComissao="Produção como corretor (captação e venda)"');
-    expect(tela).toMatch(
-      /Comissões de líder, indicação e coordenação ficam fora daqui: aparecem no Meu Realizado/,
-    );
+  it("B1 (atualizado no PR2a, t_19dc1a2c): ranking por corretor soma todos os papéis, igual ao Meu Realizado", () => {
+    expect(tela).not.toContain('rotuloComissao="Produção como corretor (captação e venda)"');
+    expect(tela).toContain("rotuloComissao={ROTULO_COMISSAO_MINHA_PRODUCAO}");
+    expect(tela).toContain("nota={NOTA_MINHA_PRODUCAO}");
   });
 
   it("C: ranking por equipe usa as linhas novas, fixas no fim e sem meta", () => {
