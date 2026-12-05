@@ -7,7 +7,7 @@ CREATE TEMP TABLE r(ok bool, msg text);
 CREATE TEMP TABLE ids(k text PRIMARY KEY, v uuid);
 CREATE TEMP TABLE tk(k text PRIMARY KEY, v text);
 CREATE TEMP TABLE js(k text PRIMARY KEY, v jsonb);
-GRANT ALL ON r, ids, tk, js TO authenticated, service_role;
+GRANT ALL ON r, ids, tk, js TO authenticated, service_role, anon;
 CREATE FUNCTION pg_temp.ok(_ok bool, _msg text) RETURNS void LANGUAGE sql AS
   $$ INSERT INTO r VALUES (coalesce(_ok, false), _msg) $$;
 CREATE FUNCTION pg_temp.err(_sql text) RETURNS text LANGUAGE plpgsql AS $$
@@ -33,7 +33,7 @@ CREATE FUNCTION pg_temp.parte(_det jsonb, _papel text, _ordem int DEFAULT 1) RET
   SELECT (x->>'id')::uuid FROM jsonb_array_elements(_det->'partes') x
    WHERE x->>'papel' = _papel AND (x->>'ordem')::int = _ordem $$;
 CREATE FUNCTION pg_temp.ip(_n int) RETURNS text LANGUAGE sql AS $$ SELECT md5('ip' || _n) || md5('x' || _n) $$;
-GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA pg_temp TO authenticated, service_role;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA pg_temp TO authenticated, service_role, anon;
 
 INSERT INTO ids VALUES ('orgA', '00000000-0000-4000-8000-000000000001'), ('orgB', '2a000000-0000-4000-8000-0000000000b0'),
   ('c2', 'ebffaded-075c-493f-89e2-1d3d62901dc4'), ('gA', 'cab7391a-463f-4d97-b99b-ced6e4696796'),
@@ -254,6 +254,10 @@ SELECT pg_temp.ok(pg_temp.j('l_comp')->'voce'->>'documento_final' = '66' AND jso
   'partes só com nome/papel/assinou; da própria parte só os 2 últimos dígitos do documento');
 SELECT pg_temp.ok(NOT (pg_temp.j('l_comp') ?| ARRAY['capture_id', 'lead_id', 'corretor_id', 'pdf_hash', 'eventos', 'venda_id']),
   'sem ids internos, histórico ou venda no link');
+SELECT pg_temp.ok(pg_temp.j('l_comp') ?& ARRAY['imovel', 'valores', 'condicoes', 'termos', 'cadastro', 'partes', 'voce',
+    'corretor', 'imobiliaria', 'documento', 'validade_ate']
+  AND pg_temp.j('l_comp')->>'situacao' = 'aguardando_assinaturas',
+  'A4-01 (a): vigente no prazo mostra a proposta (imóvel, valores, partes, corretor...) e situação aguardando');
 SELECT pg_temp.ok(public.proposta_publica_ler(pg_temp.t('vendedor1'), pg_temp.ip(1))->'voce'->>'papel' = 'vendedor',
   'cada token abre como a própria parte');
 SELECT pg_temp.ok(public.proposta_publica_ler(repeat('x', 43), pg_temp.ip(1))->>'erro' = 'indisponivel',
@@ -459,13 +463,50 @@ SELECT pg_temp.ok(public.proposta_detalhe(pg_temp.id('p2'))->'pendencias_envio' 
   'comprador PJ (CNPJ) sem estado civil/cônjuge; vendedor solteiro sem cônjuge');
 SELECT public.proposta_preparar_pdf(pg_temp.id('p2'));
 SELECT public.proposta_registrar_pdf(pg_temp.id('p2'), 1, repeat('c', 64));
-SELECT public.proposta_envio_preparar(pg_temp.id('p2'));
+SELECT pg_temp.put('e_p2', public.proposta_envio_preparar(pg_temp.id('p2')));
+-- Tokens dos links da p2 (lidos pelo servidor antes da recusa, que invalida os códigos em aberto).
+RESET ROLE;
+SELECT pg_temp.as_srv();
+SET LOCAL ROLE service_role;
+SELECT pg_temp.settk('p2_' || (x->>'papel') || (x->>'ordem'), x->>'token')
+  FROM jsonb_array_elements(public.proposta_envio_dados(ARRAY(SELECT (c->>'codigo_id')::uuid
+    FROM jsonb_array_elements(pg_temp.j('e_p2')->'codigos') c))) x;
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.as_user(pg_temp.id('c2')::text);
 SELECT pg_temp.ok(pg_temp.err(format('SELECT public.proposta_recusar(%L, %L)', pg_temp.id('p2'), '')) LIKE '22023%',
   'recusa exige motivo');
 SELECT pg_temp.ok(public.proposta_recusar(pg_temp.id('p2'), 'Vendedor quer mais')->>'situacao' = 'recusada', 'recusada com motivo');
 SELECT pg_temp.ok(public.proposta_detalhe(pg_temp.id('p2'))->>'recusa_motivo' = 'Vendedor quer mais', 'motivo guardado');
+-- A4-01 (d): recusada continua visível pelo link, inclusive com o prazo passado (decisão 2 de Denis, 05/12).
+RESET ROLE;
+SELECT pg_temp.as_srv();
+SET LOCAL ROLE service_role;
+SELECT pg_temp.ok((public.proposta_publica_ler(pg_temp.t('p2_comprador1'), pg_temp.ip(1))->>'ok')::boolean
+  AND public.proposta_publica_ler(pg_temp.t('p2_comprador1'), pg_temp.ip(1))->>'situacao' = 'recusada'
+  AND public.proposta_publica_ler(pg_temp.t('p2_comprador1'), pg_temp.ip(1)) ?& ARRAY['imovel', 'valores', 'partes', 'corretor'],
+  'A4-01 (d): recusada no prazo: link segue mostrando a proposta (sem mudança)');
+RESET ROLE;
+UPDATE public.propostas_compra SET validade_ate = public.proposta_hoje() - 3 WHERE id = pg_temp.id('p2');
+SELECT pg_temp.as_srv();
+SET LOCAL ROLE service_role;
+SELECT pg_temp.ok(public.proposta_publica_ler(pg_temp.t('p2_comprador1'), pg_temp.ip(1))->>'situacao' = 'recusada'
+  AND public.proposta_publica_ler(pg_temp.t('p2_comprador1'), pg_temp.ip(1)) ?& ARRAY['imovel', 'valores', 'partes', 'corretor'],
+  'A4-01 (d): recusada com prazo passado continua visível (não vira vencida)');
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.as_user(pg_temp.id('c2')::text);
 SELECT pg_temp.put('p3', public.proposta_contraproposta(pg_temp.id('p2')));
 SELECT pg_temp.setid('p3', (pg_temp.j('p3')->>'id')::uuid);
+RESET ROLE;
+SELECT pg_temp.as_srv();
+SET LOCAL ROLE service_role;
+SELECT pg_temp.ok(public.proposta_publica_ler(pg_temp.t('p2_comprador1'), pg_temp.ip(1))->>'situacao' = 'contraproposta'
+  AND public.proposta_publica_ler(pg_temp.t('p2_comprador1'), pg_temp.ip(1)) ?& ARRAY['imovel', 'valores', 'partes', 'corretor'],
+  'A4-01 (d): recusada que virou contraproposta, com prazo passado, continua visível (não é vencida)');
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.as_user(pg_temp.id('c2')::text);
 SELECT pg_temp.ok(pg_temp.j('p3')->>'situacao' = 'rascunho' AND pg_temp.j('p3')->>'origem_id' = pg_temp.id('p2')::text
   AND (pg_temp.j('p3')->>'valor_oferta')::numeric = 400000 AND jsonb_array_length(pg_temp.j('p3')->'partes') = 3,
   'contraproposta: nova proposta já preenchida (valores e partes), em rascunho');
@@ -476,13 +517,27 @@ SELECT pg_temp.ok(pg_temp.err(format('SELECT public.proposta_contraproposta(%L)'
   'contraproposta de rascunho é recusada');
 SELECT public.proposta_preparar_pdf(pg_temp.id('p3'));
 SELECT public.proposta_registrar_pdf(pg_temp.id('p3'), 1, repeat('d', 64));
-SELECT public.proposta_envio_preparar(pg_temp.id('p3'));
+SELECT pg_temp.put('e_p3', public.proposta_envio_preparar(pg_temp.id('p3')));
+RESET ROLE;
+SELECT pg_temp.as_srv();
+SET LOCAL ROLE service_role;
+SELECT pg_temp.settk('p3_' || (x->>'papel') || (x->>'ordem'), x->>'token')
+  FROM jsonb_array_elements(public.proposta_envio_dados(ARRAY(SELECT (c->>'codigo_id')::uuid
+    FROM jsonb_array_elements(pg_temp.j('e_p3')->'codigos') c))) x;
 RESET ROLE;
 UPDATE public.propostas_compra SET validade_ate = (now() AT TIME ZONE 'America/Sao_Paulo')::date + 2 WHERE id = pg_temp.id('p3');
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.as_user(pg_temp.id('c2')::text);
 SELECT pg_temp.ok((SELECT dias FROM public.proposta_pendencias() WHERE kind = 'proposta_vencendo' AND proposta_id = pg_temp.id('p3')) = 2,
   'O que fazer hoje: proposta vencendo em 2 dias');
+RESET ROLE;
+-- A4-01 (b2): fronteira do dia — validade = hoje ainda abre; vence só quando validade_ate < hoje (São Paulo).
+UPDATE public.propostas_compra SET validade_ate = public.proposta_hoje() WHERE id = pg_temp.id('p3');
+SELECT pg_temp.as_srv();
+SET LOCAL ROLE service_role;
+SELECT pg_temp.ok((public.proposta_publica_ler(pg_temp.t('p3_comprador1'), pg_temp.ip(6))->>'ok')::boolean
+  AND public.proposta_publica_ler(pg_temp.t('p3_comprador1'), pg_temp.ip(6))->>'situacao' = 'aguardando_assinaturas',
+  'A4-01 (b2): validade = hoje: link ainda abre a proposta');
 RESET ROLE;
 UPDATE public.propostas_compra SET validade_ate = (now() AT TIME ZONE 'America/Sao_Paulo')::date - 1 WHERE id = pg_temp.id('p3');
 SET LOCAL ROLE authenticated;
@@ -492,7 +547,79 @@ SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM public.proposta_pendencias() WHERE p
   'vencida sai do O que fazer hoje');
 SELECT pg_temp.ok(pg_temp.err(format('SELECT public.proposta_envio_preparar(%L)', pg_temp.id('p3'))) LIKE '22023%vencida%',
   'vencida não reenvia');
+RESET ROLE;
+
+-- 10b) A4-01: link público de proposta vencida não devolve nenhum dado ----------------------------------------------
+SELECT pg_temp.put('n_tent', to_jsonb((SELECT count(*) FROM public.proposta_tentativas WHERE ip_hash = pg_temp.ip(6))));
+SELECT pg_temp.put('n_ass', to_jsonb((SELECT count(*) FROM public.proposta_assinaturas WHERE proposta_id = pg_temp.id('p3'))));
+SELECT pg_temp.put('n_evt', to_jsonb((SELECT count(*) FROM public.proposta_eventos WHERE proposta_id = pg_temp.id('p3'))));
+SELECT pg_temp.as_srv();
+SET LOCAL ROLE service_role;
+SELECT pg_temp.put('l_venc', public.proposta_publica_ler(pg_temp.t('p3_comprador1'), pg_temp.ip(6)));
+SELECT pg_temp.ok((SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(pg_temp.j('l_venc')) k) = ARRAY['erro', 'ok']
+  AND pg_temp.j('l_venc') = '{"ok": false, "erro": "vencida"}'::jsonb,
+  'A4-01 (b1): vencida devolve exatamente {ok:false, erro:vencida} (sem imóvel, valores, partes, imobiliária ou corretor)');
+SELECT pg_temp.ok((SELECT bool_and(public.proposta_publica_ler(v, pg_temp.ip(6)) = '{"ok": false, "erro": "vencida"}'::jsonb)
+                     AND count(*) = 3 FROM tk WHERE k IN ('p3_comprador1', 'p3_vendedor1', 'p3_corretor1')),
+  'A4-01 (b4): o link de cada parte (comprador, vendedor, corretor) devolve o mesmo {ok:false, erro:vencida}');
+SELECT pg_temp.ok(public.proposta_publica_ler(repeat('x', 43), pg_temp.ip(6))->>'erro' = 'indisponivel'
+  AND public.proposta_publica_ler('token-invalido', pg_temp.ip(6))->>'erro' = 'indisponivel',
+  'A4-01 (c1): token inválido segue indisponível');
+SELECT pg_temp.ok(public.proposta_publica_ler(left(repeat('Ab9_-', 9), 43), pg_temp.ip(6))->>'erro' = 'indisponivel',
+  'A4-01 (c3): token desconhecido com formato válido: indisponível');
+SELECT pg_temp.put('w_venc', public.proposta_publica_assinar(pg_temp.t('p3_comprador1'), '123456', repeat('0', 64), true,
+  '200.1.1.9', 'UA', pg_temp.ip(6)));
+RESET ROLE;
+SELECT pg_temp.ok((SELECT count(*) FROM public.proposta_tentativas WHERE ip_hash = pg_temp.ip(6)) = (pg_temp.j('n_tent'))::int + 3,
+  'A4-01 (b3/c2): só os 3 tokens errados contam tentativa; ler (e assinar) a vencida com token válido não conta');
+SELECT pg_temp.ok(pg_temp.j('w_venc')->>'erro' = 'vencida'
+  AND (SELECT count(*) FROM public.proposta_assinaturas WHERE proposta_id = pg_temp.id('p3')) = (pg_temp.j('n_ass'))::int
+  AND (SELECT count(*) FROM public.proposta_eventos WHERE proposta_id = pg_temp.id('p3')) = (pg_temp.j('n_evt'))::int,
+  'A4-01 (e): assinar vencida segue bloqueado (erro vencida, nenhuma assinatura nem evento novo)');
+-- (b5) Ordem dos IFs: módulo desligado ou imobiliária inativa + vencida = indisponível (decisão 3 de Denis, 05/12).
+UPDATE public.organization_modules SET enabled = false WHERE organization_id = pg_temp.id('orgA') AND module = 'proposta_compra';
+SELECT pg_temp.as_srv();
+SET LOCAL ROLE service_role;
+SELECT pg_temp.ok(public.proposta_publica_ler(pg_temp.t('p3_comprador1'), pg_temp.ip(6)) = '{"ok": false, "erro": "indisponivel"}'::jsonb,
+  'A4-01 (b5): módulo desligado + vencida: indisponível (não revela o vencimento)');
+RESET ROLE;
+UPDATE public.organization_modules SET enabled = true WHERE organization_id = pg_temp.id('orgA') AND module = 'proposta_compra';
+UPDATE public.organizations SET status = 'suspensa' WHERE id = pg_temp.id('orgA');
+SELECT pg_temp.as_srv();
+SET LOCAL ROLE service_role;
+SELECT pg_temp.ok(public.proposta_publica_ler(pg_temp.t('p3_comprador1'), pg_temp.ip(6)) = '{"ok": false, "erro": "indisponivel"}'::jsonb,
+  'A4-01 (b5): imobiliária inativa + vencida: indisponível');
+RESET ROLE;
+UPDATE public.organizations SET status = 'ativa' WHERE id = pg_temp.id('orgA');
+-- (g) Só o servidor (service_role) executa a leitura pública.
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.as_user(pg_temp.id('c2')::text);
+SELECT pg_temp.ok(pg_temp.err(format('SELECT public.proposta_publica_ler(%L, %L)', pg_temp.t('p3_comprador1'), pg_temp.ip(6))) LIKE '42501%',
+  'A4-01 (g): authenticated não executa proposta_publica_ler (permissão negada)');
+RESET ROLE;
+SET LOCAL ROLE anon;
+SELECT pg_temp.ok(pg_temp.err(format('SELECT public.proposta_publica_ler(%L, %L)', pg_temp.t('p3_comprador1'), pg_temp.ip(6))) LIKE '42501%',
+  'A4-01 (g): anon não executa proposta_publica_ler (permissão negada)');
+RESET ROLE;
+-- (d) Aceita com prazo passado continua visível (decisão 2 de Denis, 05/12).
+UPDATE public.propostas_compra SET validade_ate = public.proposta_hoje() - 5 WHERE id = pg_temp.id('p1');
+SELECT pg_temp.as_srv();
+SET LOCAL ROLE service_role;
+SELECT pg_temp.ok((public.proposta_publica_ler(pg_temp.t('vendedor1'), pg_temp.ip(1))->>'ok')::boolean
+  AND public.proposta_publica_ler(pg_temp.t('vendedor1'), pg_temp.ip(1))->>'situacao' = 'aceita'
+  AND public.proposta_publica_ler(pg_temp.t('vendedor1'), pg_temp.ip(1)) ?& ARRAY['imovel', 'valores', 'partes', 'corretor'],
+  'A4-01 (d): aceita com prazo passado continua visível pelo link');
+RESET ROLE;
+
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.as_user(pg_temp.id('c2')::text);
 SELECT pg_temp.ok(public.proposta_contraproposta(pg_temp.id('p3'))->>'situacao' = 'rascunho', 'vencida aceita contraproposta');
+RESET ROLE;
+-- (decisão 4 de Denis, 05/12) O link antigo, depois da contraproposta de uma vencida, continua 'vencida'.
+SELECT pg_temp.as_srv();
+SET LOCAL ROLE service_role;
+SELECT pg_temp.ok(public.proposta_publica_ler(pg_temp.t('p3_comprador1'), pg_temp.ip(6)) = '{"ok": false, "erro": "vencida"}'::jsonb,
+  'A4-01 (decisão 4): link antigo depois da contraproposta da vencida continua só {ok:false, erro:vencida}');
 RESET ROLE;
 SELECT pg_temp.as_srv();
 SET LOCAL ROLE service_role;

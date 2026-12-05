@@ -801,12 +801,47 @@ describe("página pública do link", () => {
   it("proposta vencida, aceita ou link de outra imobiliária desligada: mensagem neutra, sem campo de código", async () => {
     lerPropostaLink.mockResolvedValue({ ok: false, erro: "vencida" });
     render(createElement(PropostaLink, { token: TOKEN }));
-    expect((await screen.findByTestId("link-indisponivel")).textContent).toContain("venceu");
+    expect((await screen.findByTestId("link-indisponivel")).textContent).toBe(
+      "🔒Esta proposta expirou. Para continuar, procure o seu corretor ou a imobiliária.",
+    );
     cleanup();
     lerPropostaLink.mockResolvedValue(publica({ situacao: "aceita" }));
     render(createElement(PropostaLink, { token: TOKEN }));
     await screen.findByTestId("partes-publicas");
     expect(screen.queryByTestId("assinar")).toBeNull();
+  });
+
+  it("A4-01: proposta vencida mostra só o aviso de expirada, sem nenhum dado da proposta", async () => {
+    lerPropostaLink.mockResolvedValue({ ok: false, erro: "vencida" });
+    const { container } = render(createElement(PropostaLink, { token: TOKEN }));
+    const aviso = await screen.findByTestId("link-indisponivel");
+    expect(aviso.querySelector("p")?.textContent).toBe(
+      "Esta proposta expirou. Para continuar, procure o seu corretor ou a imobiliária.",
+    );
+    expect(screen.queryByTestId("partes-publicas")).toBeNull();
+    expect(screen.queryByTestId("assinar")).toBeNull();
+    expect(screen.queryByTestId("li-e-concordo")).toBeNull();
+    const corpo = container.textContent ?? "";
+    expect(corpo).not.toMatch(/Documento|versão/);
+    // Nenhum valor do fixture de proposta vigente aparece (imobiliária, imóvel, valores, partes, corretor).
+    const d = publica().dados;
+    for (const v of [
+      d.imobiliaria,
+      d.documento,
+      d.imovel.endereco,
+      d.imovel.bairro,
+      d.imovel.cidade,
+      d.imovel.matricula,
+      d.valores.financiamentoBanco,
+      "485",
+      "48.500",
+      ...d.partes.map((p) => p.nome),
+      d.corretor.nome,
+      "5515988887777",
+    ]) {
+      expect(corpo).not.toContain(String(v));
+    }
+    expect(container.querySelector('a[href*="wa.me"]')).toBeNull();
   });
 });
 
