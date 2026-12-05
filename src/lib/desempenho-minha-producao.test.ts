@@ -170,6 +170,22 @@ describe("migration 20270216120000 (contrato)", () => {
     }
   });
 
+  it("SPEC 9.1: ranking e detalhe da Minha produção limitam o resultado a auth.uid(), liderados ou admin/financeiro", () => {
+    const ranking = corpo(arq.mig, "desempenho_ranking_corretor_proprio_periodo");
+    const detalhe = corpo(arq.mig, "desempenho_detalhe_corretor_proprio_periodo");
+    expect(ranking).toMatch(
+      /where \(corretor_id = auth\.uid\(\) or .*is_lead_of\(auth\.uid\(\), corretor_id\)\)\) -- AUTZ_9_1/,
+    );
+    expect(detalhe).toMatch(
+      /and \(_corretor_id = auth\.uid\(\) or .*is_lead_of\(auth\.uid\(\), _corretor_id\)\)\) -- AUTZ_9_1/,
+    );
+    for (const c of [ranking, detalhe]) {
+      expect(c).toContain("array['admin','super_admin','financeiro']::app_role[]");
+      // sem ampliar a RLS: continuam INVOKER (a função não ganha SECURITY DEFINER)
+      expect(c).not.toContain("SECURITY DEFINER");
+    }
+  });
+
   it("não toca vendas_comerciais_canonicas/validas (invariante financeira, SPEC 7.1)", () => {
     expect(arq.mig).not.toMatch(/FUNCTION public\.vendas_comerciais_(canonicas|validas)/);
     expect(arq.rb).not.toMatch(/FUNCTION public\.vendas_comerciais_(canonicas|validas)/);

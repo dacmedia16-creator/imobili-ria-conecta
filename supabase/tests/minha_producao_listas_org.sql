@@ -75,6 +75,72 @@ BEGIN
       r2 = '{"CB":{"v":1,"c":14000,"cc":14000}}', r2::text);
     r2 := pg_temp.det('BA', 'C1');
     INSERT INTO _t (nome, ok, info) VALUES ('2 orgs: admin de B pedindo o detalhe do C1 (org A) = zero', (r2->>'n')::int = 0, r2::text);
+
+    -- ========== SPEC 9.1 (devolução do revisor): comissão de terceiros que a RLS deixa ler NÃO sai pela RPC ==========
+    -- Controle: as pessoas abaixo ENXERGAM pela RLS as comissões dos outros participantes das vendas em que estão.
+    -- Sem o filtro AUTZ_9_1 (MUTACAO=2) os negativos seguintes caem.
+    r2 := pg_temp.rpc('C1', 'SELECT to_jsonb(count(DISTINCT user_id)) FROM public.occurrence_commissions WHERE user_id IS NOT NULL');
+    INSERT INTO _t (nome, ok, info) VALUES ('controle 9.1: corretor C1 le pela RLS comissoes de outros participantes das vendas dele',
+      (r2::text)::int > 1, r2::text);
+    r2 := pg_temp.rpc('L1', format('SELECT to_jsonb(count(*)) FROM public.occurrence_commissions WHERE user_id = %L', pg_temp.id('IN')));
+    INSERT INTO _t (nome, ok, info) VALUES ('controle 9.1: TL L1 le pela RLS a comissao do indicador IN (venda da equipe)',
+      (r2::text)::int > 0, r2::text);
+    -- Ranking: cada papel recebe só a própria linha (corretor, coordenação, gestor sem equipe) ou a própria + liderados (TL).
+    r2 := pg_temp.prod('C1');
+    INSERT INTO _t (nome, ok, info) VALUES ('9.1 ranking: corretor C1 recebe so a propria linha (L1, IN, CO das vendas dele fora)',
+      r2 = jsonb_build_object('C1', r->'C1'), r2::text);
+    r2 := pg_temp.prod('CO');
+    INSERT INTO _t (nome, ok, info) VALUES ('9.1 ranking: coordenacao CO recebe so a propria linha (C1 da V2 fora)',
+      r2 = jsonb_build_object('CO', r->'CO'), r2::text);
+    -- G1 (gestor sem equipe) e IN (indicador) não enxergam as vendas V3/V1 pela RLS (can_view_sale, regra que já existe e
+    -- que este PR NÃO amplia): recebem {} exato, sem linha de SE/C1/L1.
+    r2 := pg_temp.prod('G1');
+    INSERT INTO _t (nome, ok, info) VALUES ('9.1 ranking: gestor sem equipe G1 nao recebe SE da V3 (RLS ja nao mostra a venda: {})',
+      r2 = '{}', r2::text);
+    r2 := pg_temp.prod('IN');
+    INSERT INTO _t (nome, ok, info) VALUES ('9.1 ranking: indicador IN nao recebe C1/L1 da V1 (RLS ja nao mostra a venda: {})',
+      r2 = '{}', r2::text);
+    r2 := pg_temp.prod('L1');
+    INSERT INTO _t (nome, ok, info) VALUES ('9.1 ranking: TL L1 recebe a propria + a da equipe (C1); IN (fora da equipe) nao',
+      r2 = jsonb_build_object('C1', r->'C1', 'L1', r->'L1'), r2::text);
+    -- Detalhe com _corretor_id alheio: zero linhas para quem não lidera a pessoa nem é admin/financeiro.
+    _info := '';
+    FOREACH _k IN ARRAY ARRAY['C1>L1', 'C1>IN', 'C1>CO', 'IN>C1', 'CO>C1', 'SE>G1', 'G1>SE', 'L1>IN', 'L1>SE', 'L2>C1', 'LA>C1', 'C2>C1']
+    LOOP
+      r2 := pg_temp.det(split_part(_k, '>', 1), split_part(_k, '>', 2));
+      _info := _info || _k || '=' || coalesce(r2->>'n', r2::text) || ' ';
+      INSERT INTO _t (nome, ok, info) VALUES ('9.1 detalhe: ' || _k || ' (alvo de outra pessoa) = zero linhas',
+        (r2->>'n')::int = 0, r2::text);
+    END LOOP;
+    -- Positivos: a própria pessoa, o líder do corretor (equipe) e admin.
+    e := pg_temp.det('L1', 'C1');
+    INSERT INTO _t (nome, ok, info) VALUES ('9.1 detalhe: TL L1 ve o detalhe do C1 (equipe TA) = ranking',
+      (e->>'n')::int = (r->'C1'->>'v')::int AND (e->>'c')::numeric = (r->'C1'->>'c')::numeric, e::text);
+    e := pg_temp.det('CO', 'CO');
+    INSERT INTO _t (nome, ok, info) VALUES ('9.1 detalhe: coordenacao CO ve o proprio detalhe = ranking (1 venda, 800)',
+      (e->>'n')::int = 1 AND (e->>'c')::numeric = 800, e::text);
+    e := pg_temp.det('C1', 'C1');
+    INSERT INTO _t (nome, ok, info) VALUES ('9.1 detalhe: corretor C1 ve o proprio detalhe = ranking (2 vendas, 15000)',
+      (e->>'n')::int = 2 AND (e->>'c')::numeric = 15000, e::text);
+    -- Financeiro (papel criado só neste bloco desfeito): org inteira, como o admin.
+    DECLARE _fp jsonb; _fd jsonb;
+    BEGIN
+      SET LOCAL session_replication_role = replica;
+      INSERT INTO auth.users (id) VALUES ('a2c00000-0000-4000-8000-0000000000f1');
+      INSERT INTO public.profiles (id, nome, email, ativo, organization_id)
+        VALUES ('a2c00000-0000-4000-8000-0000000000f1', 'Pessoa Ficticia FI', 'producao-fi@exemplo.test', true, pg_temp.id('A'));
+      INSERT INTO public.organization_members (organization_id, user_id, ativo)
+        VALUES (pg_temp.id('A'), 'a2c00000-0000-4000-8000-0000000000f1', true);
+      INSERT INTO public.user_roles (user_id, role, organization_id)
+        VALUES ('a2c00000-0000-4000-8000-0000000000f1', 'financeiro', pg_temp.id('A'));
+      SET LOCAL session_replication_role = origin;
+      INSERT INTO _ids VALUES ('FI', 'a2c00000-0000-4000-8000-0000000000f1');
+      _fp := pg_temp.prod('FI'); _fd := pg_temp.det('FI', 'SE');
+      RAISE EXCEPTION 'desfaz_fi';
+    EXCEPTION WHEN raise_exception THEN
+      INSERT INTO _t (nome, ok, info) VALUES ('9.1 ranking/detalhe: financeiro de A ve a org A (= admin), detalhe do SE = ranking',
+        _fp = r AND (_fd->>'c')::numeric = (r->'SE'->>'c')::numeric, _fp::text || ' ' || _fd::text);
+    END;
   END IF;
 
   -- ===================== D10: list_active_* só a organização atual =====================
