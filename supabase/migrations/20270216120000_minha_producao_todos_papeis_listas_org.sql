@@ -8,13 +8,12 @@
 --    Dois papéis na mesma venda = 1 venda (agrupa por user_id, sale_id) e as 2 comissões somam.
 --    O ranking devolve também 'comissao_como_corretor' (só captação/venda), usado na coluna "Como corretor" do
 --    quadro Comissão por corretor e do Total geral, que continuam separando corretor × equipe. Retorno segue jsonb.
--- D10 listas de pessoas: list_active_corretores/gestores/team_leaders/users só trazem pessoas da imobiliária atual:
---    p.organization_id = public.current_org_id() (linha da SPEC) OU p.id = ANY (mu_visitantes_ctx()), a mesma regra
---    de multiunidade da política org_isolation de profiles (pessoa de outra casa com vínculo ATIVO na org atual).
---    Motivo, medido na produção em 05/12/2026: só com a linha da SPEC, as listas da Única III cairiam de 13 para 1
---    pessoa (as da Única com vínculo lá sumiriam dos seletores da venda). Com as 2 condições, as listas da Única e da
---    Única III ficam iguais às de hoje. Pessoa de outra org (sem casa nem vínculo ativo) nunca entra, nem com a RLS
---    desligada (o filtro está na função SECURITY DEFINER). Conta de teste continua fora.
+-- D10 listas de pessoas: list_active_corretores/gestores/team_leaders/users só trazem pessoas cuja organização
+--    (profiles.organization_id) é a imobiliária atual: AND p.organization_id = public.current_org_id(), literal da SPEC.
+--    Pessoa de outra org nunca entra, nem com a RLS desligada (filtro dentro da função SECURITY DEFINER), inclusive o
+--    visitante multiunidade (casa em outra org com vínculo ativo na atual). Conta de teste continua fora.
+--    Efeito medido na produção em 05/12/2026: Única igual; Única III cai de 4/2/1/13 para 3/1/1/4 (os visitantes da
+--    Única saem dos seletores lá). Mudar isso exige nova decisão de Denis (revisão da SPEC), não este PR.
 -- D3/D4: desempenho_ranking_periodo já tem a linha 'sem_equipe' na produção (20261225120000) — não muda aqui.
 -- Não toca vendas_comerciais_canonicas/validas nem dados. Rollback: docs/sql/rollback/20270216120000_*.rollback.sql
 BEGIN;
@@ -127,8 +126,8 @@ AS $function$
   WHERE p.ativo = true
     AND NOT public.eh_conta_teste(p.email)
     AND public.is_active_user(auth.uid())
-    -- D10 (t_19dc1a2c): só a imobiliária atual. mu_visitantes_ctx = multiunidade, igual à RLS de profiles.
-    AND (p.organization_id = public.current_org_id() OR p.id = ANY (public.mu_visitantes_ctx()))
+    -- D10 (t_19dc1a2c): só pessoas cuja organização é a imobiliária atual (filtro estrito da SPEC).
+    AND p.organization_id = public.current_org_id()
     AND EXISTS (SELECT 1 FROM public.user_roles ur WHERE ur.user_id = p.id AND ur.role = 'corretor')
   ORDER BY p.nome;
 $function$;
@@ -144,8 +143,8 @@ AS $function$
   WHERE p.ativo = true
     AND NOT public.eh_conta_teste(p.email)
     AND public.is_active_user(auth.uid())
-    -- D10 (t_19dc1a2c): só a imobiliária atual. mu_visitantes_ctx = multiunidade, igual à RLS de profiles.
-    AND (p.organization_id = public.current_org_id() OR p.id = ANY (public.mu_visitantes_ctx()))
+    -- D10 (t_19dc1a2c): só pessoas cuja organização é a imobiliária atual (filtro estrito da SPEC).
+    AND p.organization_id = public.current_org_id()
     AND EXISTS (SELECT 1 FROM public.user_roles ur WHERE ur.user_id = p.id AND ur.role = 'gestor')
   ORDER BY p.nome;
 $function$;
@@ -161,8 +160,8 @@ AS $function$
   WHERE p.ativo = true
     AND NOT public.eh_conta_teste(p.email)
     AND public.is_active_user(auth.uid())
-    -- D10 (t_19dc1a2c): só a imobiliária atual. mu_visitantes_ctx = multiunidade, igual à RLS de profiles.
-    AND (p.organization_id = public.current_org_id() OR p.id = ANY (public.mu_visitantes_ctx()))
+    -- D10 (t_19dc1a2c): só pessoas cuja organização é a imobiliária atual (filtro estrito da SPEC).
+    AND p.organization_id = public.current_org_id()
     AND EXISTS (SELECT 1 FROM public.teams t WHERE t.lider_id = p.id)
   ORDER BY p.nome;
 $function$;
@@ -178,8 +177,8 @@ AS $function$
   WHERE p.ativo = true
     AND NOT public.eh_conta_teste(p.email)
     AND public.is_active_user(auth.uid())
-    -- D10 (t_19dc1a2c): só a imobiliária atual. mu_visitantes_ctx = multiunidade, igual à RLS de profiles.
-    AND (p.organization_id = public.current_org_id() OR p.id = ANY (public.mu_visitantes_ctx()))
+    -- D10 (t_19dc1a2c): só pessoas cuja organização é a imobiliária atual (filtro estrito da SPEC).
+    AND p.organization_id = public.current_org_id()
   ORDER BY p.nome;
 $function$;
 

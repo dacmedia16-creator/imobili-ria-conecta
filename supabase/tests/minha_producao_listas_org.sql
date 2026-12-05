@@ -109,6 +109,40 @@ BEGIN
   END;
   INSERT INTO _t (nome, ok, info) VALUES (_px || '2 orgs + RLS desligada (profiles, user_roles, teams, members): admin de A sem B e = lista com RLS',
     _ok, _info);
+  -- Visitante multiunidade: MU tem organization_id = A, vínculo ATIVO em B e (só neste bloco desfeito) papel de
+  -- gestor em B (além do papel corretor que já tem) e liderança de uma equipe de B. A RLS de profiles deixa o admin de B enxergá-lo
+  -- (controle), mas o filtro D10 estrito o tira das 4 listas, com a RLS ligada e com ela desligada.
+  DECLARE _on jsonb; _off jsonb; _vis boolean; _rls boolean;
+  BEGIN
+    INSERT INTO public.user_roles (user_id, role, organization_id)
+      VALUES (pg_temp.id('MU'), 'gestor', pg_temp.id('B'));  -- (user_id, role) é único: o papel corretor dele é o de A
+    INSERT INTO public.teams (id, nome, lider_id, organization_id)
+      VALUES (gen_random_uuid(), 'Equipe Ficticia MU-B', pg_temp.id('MU'), pg_temp.id('B'));
+    _vis := (pg_temp.rpc('BA', format('SELECT to_jsonb(count(*) = 1) FROM public.profiles WHERE id = %L', pg_temp.id('MU'))))::text = 'true';
+    _on := jsonb_build_object('corretores', pg_temp.lista('BA', 'list_active_corretores'),
+                              'gestores', pg_temp.lista('BA', 'list_active_gestores'),
+                              'team_leaders', pg_temp.lista('BA', 'list_active_team_leaders'),
+                              'users', pg_temp.lista('BA', 'list_active_users'));
+    ALTER TABLE public.profiles DISABLE ROW LEVEL SECURITY;
+    ALTER TABLE public.user_roles DISABLE ROW LEVEL SECURITY;
+    ALTER TABLE public.teams DISABLE ROW LEVEL SECURITY;
+    ALTER TABLE public.organization_members DISABLE ROW LEVEL SECURITY;
+    _rls := (SELECT bool_and(NOT relrowsecurity) FROM pg_class WHERE oid IN ('public.profiles'::regclass,
+              'public.user_roles'::regclass, 'public.teams'::regclass, 'public.organization_members'::regclass));
+    _off := jsonb_build_object('corretores', pg_temp.lista('BA', 'list_active_corretores'),
+                               'gestores', pg_temp.lista('BA', 'list_active_gestores'),
+                               'team_leaders', pg_temp.lista('BA', 'list_active_team_leaders'),
+                               'users', pg_temp.lista('BA', 'list_active_users'));
+    RAISE EXCEPTION 'desfaz_mu';
+  EXCEPTION WHEN raise_exception THEN
+    INSERT INTO _t (nome, ok, info) VALUES ('controle: admin de B enxerga o perfil do MU pela RLS (visitante multiunidade ativo)',
+      _vis, _vis::text);
+    INSERT INTO _t (nome, ok, info) VALUES (_px || 'D10 multiunidade (RLS ligada): MU (org A, vinculo ativo e papeis em B) fora das 4 listas de B',
+      NOT (_on::text LIKE '%"MU"%') AND NOT (_on ? 'erro'), _on::text);
+    INSERT INTO _t (nome, ok, info) VALUES (_px || 'D10 multiunidade + RLS desligada: 4 listas de B so com organization_id = B',
+      _rls AND _off = '{"corretores":["CB"],"gestores":["GB"],"team_leaders":["LB"],"users":["BA","CB","GB","LB"]}',
+      CASE WHEN _rls THEN 'rls_off ' ELSE 'rls_on! ' END || _off::text);
+  END;
   INSERT INTO _t (nome, ok, info) SELECT 'controle: RLS de profiles/user_roles/teams/members religada (' || _fase || ')',
     bool_and(relrowsecurity), count(*)::text FROM pg_class
    WHERE oid IN ('public.profiles'::regclass, 'public.user_roles'::regclass, 'public.teams'::regclass, 'public.organization_members'::regclass);
@@ -120,22 +154,12 @@ BEGIN
                              'gestores', pg_temp.lista('BA', 'list_active_gestores'),
                              'team_leaders', pg_temp.lista('BA', 'list_active_team_leaders'),
                              'users', pg_temp.lista('BA', 'list_active_users'));
-    -- MU (casa em A, vínculo ativo em B) entra na lista de pessoas de B; o papel "corretor" dele é da org A (a leitura
-    -- de user_roles respeita a org), então fica fora da lista de corretores de B — igual à produção (1 de 9 visitantes
-    -- da Única III tem papel lá).
-    INSERT INTO _t (nome, ok, info) VALUES ('2 orgs: admin de B ve so B + MU nas pessoas (multiunidade, papel de corretor so em A)',
-      r2 = '{"corretores":["CB"],"gestores":["GB"],"team_leaders":["LB"],"users":["BA","CB","GB","LB","MU"]}', r2::text);
+    -- D10 estrito: MU (organization_id = A, vínculo ativo em B) NÃO entra em nenhuma lista de B; só B.
+    INSERT INTO _t (nome, ok, info) VALUES ('2 orgs: admin de B ve so pessoas com organization_id = B (MU de A fora)',
+      r2 = '{"corretores":["CB"],"gestores":["GB"],"team_leaders":["LB"],"users":["BA","CB","GB","LB"]}', r2::text);
     r2 := jsonb_build_object('corretores', pg_temp.lista('CB', 'list_active_corretores'), 'users', pg_temp.lista('CB', 'list_active_users'));
-    INSERT INTO _t (nome, ok, info) VALUES ('2 orgs: corretor de B ve so B (+ MU com vinculo em B)',
-      r2 = '{"corretores":["CB"],"users":["BA","CB","GB","LB","MU"]}', r2::text);
-    -- vínculo de MU em B desativado: some das listas de B na hora (casa continua em A)
-    UPDATE public.organization_members SET ativo = false
-     WHERE user_id = pg_temp.id('MU') AND organization_id = pg_temp.id('B');
-    r2 := jsonb_build_object('B', pg_temp.lista('BA', 'list_active_users'), 'A', pg_temp.lista('AA', 'list_active_corretores'));
-    INSERT INTO _t (nome, ok, info) VALUES ('multiunidade: vinculo inativo em B tira MU das listas de B (continua nas de A)',
-      r2 = '{"B":["BA","CB","GB","LB"],"A":["C1","C2","IN","MU","SE"]}', r2::text);
-    UPDATE public.organization_members SET ativo = true
-     WHERE user_id = pg_temp.id('MU') AND organization_id = pg_temp.id('B');
+    INSERT INTO _t (nome, ok, info) VALUES ('2 orgs: corretor de B ve so B (MU de A fora)',
+      r2 = '{"corretores":["CB"],"users":["BA","CB","GB","LB"]}', r2::text);
     r2 := pg_temp.lista('TT', 'list_active_corretores');
     INSERT INTO _t (nome, ok, info) VALUES ('conta de teste: TT logado ve a lista de A sem ele mesmo', r2 = '["C1","C2","IN","MU","SE"]', r2::text);
     r2 := jsonb_build_object('c', pg_temp.lista('LA', 'list_active_corretores'), 'u', pg_temp.lista('LA', 'list_active_users'));

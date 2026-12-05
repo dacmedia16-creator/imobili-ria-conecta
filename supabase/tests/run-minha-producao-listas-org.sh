@@ -17,8 +17,8 @@ RAIZ=$(cd "$DIR/../.." && pwd)
 V=20270216120000
 MIG="$RAIZ/supabase/migrations/${V}_minha_producao_todos_papeis_listas_org.sql"
 RB="$RAIZ/docs/sql/rollback/${V}_minha_producao_todos_papeis_listas_org.rollback.sql"
-ESPERADOS=48
-FALHAS_ANTES_ESPERADAS=4
+ESPERADOS=53
+FALHAS_ANTES_ESPERADAS=6
 # md5(pg_get_functiondef) lido na PRODUÇÃO em 05/12/2026 (= corpos do arquivo de rollback).
 MD5_PROD="desempenho_detalhe_corretor_proprio_periodo:08583c673d54942d98a423e6eee9d5a7,desempenho_ranking_corretor_proprio_periodo:cef8fcc5d3f7060cdde41b8b262fc365,list_active_corretores:0556b5f35818c198fbf484e9c9768355,list_active_gestores:6bdf4d04602d92b24586632e13ec073c,list_active_team_leaders:ee0955de06394ae445f470875069cdec,list_active_users:3667330d2c3ec75e32e341eb6d312412"
 MD5_AGORA="SELECT string_agg(p.proname || ':' || md5(pg_get_functiondef(p.oid)), ',' ORDER BY p.proname) FROM pg_proc p
@@ -27,7 +27,7 @@ MD5_AGORA="SELECT string_agg(p.proname || ':' || md5(pg_get_functiondef(p.oid)),
   'list_active_team_leaders', 'list_active_users')"
 sem_tx() { grep -v -E '^(BEGIN|COMMIT|ROLLBACK);[[:space:]]*$' "$1"; }
 mig() {
-  if [ "${MUTACAO:-0}" = "1" ]; then sem_tx "$MIG" | grep -v -F 'AND (p.organization_id = public.current_org_id() OR p.id = ANY (public.mu_visitantes_ctx()))'; else sem_tx "$MIG"; fi
+  if [ "${MUTACAO:-0}" = "1" ]; then sem_tx "$MIG" | grep -v -x -F '    AND p.organization_id = public.current_org_id()'; else sem_tx "$MIG"; fi
 }
 FP="SELECT md5(coalesce((SELECT string_agg(x, ',' ORDER BY x) FROM (
   SELECT 'fn:'||p.oid::regprocedure::text||':'||p.prosecdef::text||':'||coalesce(p.proacl::text,'')||':'||md5(p.prosrc) x

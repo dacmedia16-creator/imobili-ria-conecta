@@ -161,10 +161,9 @@ describe("migration 20270216120000 (contrato)", () => {
       "list_active_users",
     ]) {
       const c = corpo(arq.mig, fn);
-      // multiunidade: mesma regra da RLS de profiles (sem ela, a Única III perderia 12 das 13 pessoas)
-      expect(c).toContain(
-        "AND (p.organization_id = public.current_org_id() OR p.id = ANY (public.mu_visitantes_ctx()))",
-      );
+      // filtro estrito da SPEC (D10): sem exceção de multiunidade
+      expect(c).toContain("AND p.organization_id = public.current_org_id()");
+      expect(c).not.toContain("mu_visitantes_ctx");
       expect(c).toContain("AND NOT public.eh_conta_teste(p.email)");
       expect(c).toContain("AND public.is_active_user(auth.uid())");
       expect(c).toContain("STABLE SECURITY DEFINER");
