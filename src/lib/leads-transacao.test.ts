@@ -65,7 +65,8 @@ describe("filtro de transação do Painel de leads", () => {
   it("a tela aplica o filtro só no Painel e não fixa e-mail no código", () => {
     const tela = readFileSync("src/components/leads/LeadsPagina.tsx", "utf8");
     expect(tela).toContain("painel ? filtrarPorTransacao(leads, transacao) : leads");
-    expect(tela).toContain("resumoPainel(base ?? [])");
+    // t_2cffae73: os cartões seguem o filtro pela contagem do banco (grupo venda/locação) com reserva na lista.
+    expect(tela).toContain('resumoDosCartoes(contagem, base ?? [], painel ? transacao : "todos")');
     expect(tela).toContain("contarPorEtapa(base ?? [])");
     expect(tela).not.toMatch(/@vip7imoveis|denissouza/i);
     const lib = readFileSync("src/lib/leads-transacao.ts", "utf8");

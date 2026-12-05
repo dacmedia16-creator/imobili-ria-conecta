@@ -49,16 +49,24 @@ import {
   filtrarLeads,
   FILTRO_VAZIO,
   ORIGEM_LABEL,
-  resumoPainel,
+  avisoLimiteLista,
+  resumoDosCartoes,
   SEM_RESPONSAVEL,
   type CapturaOpcao,
+  type ContagemPainel,
   type Etapa,
   type FiltroLeads,
   type Lead,
   type MotivoPerda,
   type Pessoa,
 } from "@/lib/leads";
-import { carregarOpcoes, lerConfig, listarLeads, listarMotivos } from "@/lib/leads-db";
+import {
+  carregarOpcoes,
+  contarPainelLeads,
+  lerConfig,
+  listarLeads,
+  listarMotivos,
+} from "@/lib/leads-db";
 import { ETIQUETA_REATIVACAO, foraDoReativo } from "@/lib/leads-reativo";
 import { idsNoReativo, idsReativacao } from "@/lib/leads-reativo-db";
 import { clicavelPorTeclado } from "@/lib/clicavel";
@@ -96,6 +104,7 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
   const [configurar, setConfigurar] = useState(false);
   const [versaoBanco, setVersaoBanco] = useState(0);
   const [leads, setLeads] = useState<Lead[] | null>(null);
+  const [contagem, setContagem] = useState<ContagemPainel | null>(null);
   const [pessoas, setPessoas] = useState<Pessoa[]>([]);
   const [capturas, setCapturas] = useState<CapturaOpcao[]>([]);
   const [motivos, setMotivos] = useState<MotivoPerda[]>([]);
@@ -115,7 +124,9 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
       // saem daqui antes de qualquer contagem, filtro ou card. Para quem não é dono, o banco já não os entrega.
       // t_8be64394: arquivados vêm numa consulta própria (aba "Arquivados") e ficam fora da lista principal,
       // das contagens, dos filtros e dos cartões. separarArquivados é a segunda trava (o banco já filtra).
-      const [todos, arqs, noReativo] = await Promise.all([
+      // t_2cffae73: os cartões e o aviso "Mostrando os 500 mais recentes de N" vêm da contagem no banco
+      // (sem limite). Sem a função no banco, contagem = null e os cartões voltam ao cálculo sobre a lista.
+      const [todos, arqs, noReativo, cont] = await Promise.all([
         listarLeads(modo === "meus" && user ? { responsavel: user.id } : {}),
         listarLeads(
           modo === "meus" && user
@@ -123,9 +134,11 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
             : { arquivados: true },
         ),
         idsNoReativo(),
+        contarPainelLeads(modo === "meus" && user ? { responsavel: user.id } : {}),
       ]);
       const l = separarArquivados(foraDoReativo(todos, noReativo)).ativos;
       setLeads(l);
+      setContagem(cont);
       setArquivados(separarArquivados(arqs).arquivados);
       // t_75223afe: etiqueta "Reativação" (o banco diz quais são; sem a migration, nenhum).
       void idsReativacao(l.map((x) => x.id)).then(setReativados);
@@ -226,7 +239,15 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
       limpar: () => setFiltro((f) => ({ ...f, busca: "" })),
     });
   const porEtapa = useMemo(() => contarPorEtapa(base ?? []), [base]);
-  const resumo = useMemo(() => resumoPainel(base ?? []), [base]);
+  // Cartões: contagem do banco (sem o limite de 500) no grupo do filtro de transação; reserva = resumoPainel(base).
+  const resumo = useMemo(
+    () => resumoDosCartoes(contagem, base ?? [], painel ? transacao : "todos"),
+    [contagem, base, painel, transacao],
+  );
+  // Aviso de limite: N = leads da lista no banco (ativos + encerrados + no banco), sem filtro de transação.
+  const avisoLimite = avisoLimiteLista(
+    contagem ? contagem.todos.total + contagem.todos.noBanco : null,
+  );
   const nomeDe = (id: string | null) =>
     id ? (pessoas.find((p) => p.id === id)?.nome ?? "Pessoa") : "Sem responsável";
   const aberto =
@@ -313,6 +334,18 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
             value={resumo.taxaGanho === null ? "—" : `${resumo.taxaGanho}%`}
           />
         </div>
+      )}
+      {painel && base && (
+        <p className="text-xs text-muted-foreground" data-testid="cartoes-legenda">
+          Total = Em aberto + Ganhos + Perdidos. Em aberto não inclui leads no banco da imobiliária
+          nem arquivados.
+          {gestor ? (
+            <span data-testid="cartao-no-banco">
+              {" "}
+              No banco: {resumo.noBanco.toLocaleString("pt-BR")} (fora do Total).
+            </span>
+          ) : null}
+        </p>
       )}
 
       <Tabs value={aba} onValueChange={(v) => setAba(v as "equipe" | "banco" | "arquivados")}>
@@ -421,6 +454,14 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
             </EmptyState>
           ) : (
             <>
+              {avisoLimite && (
+                <p
+                  className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200"
+                  data-testid="aviso-limite-lista"
+                >
+                  {avisoLimite} Os cartões acima contam todos.
+                </p>
+              )}
               <p className="text-xs text-muted-foreground">
                 Ordem: há mais tempo sem atendimento primeiro. Encerrados (ganho/perdido) no fim.
               </p>

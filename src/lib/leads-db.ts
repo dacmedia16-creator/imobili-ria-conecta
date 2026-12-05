@@ -3,7 +3,9 @@ import { redirect } from "@tanstack/react-router";
 import { supabase } from "@/integrations/supabase/client";
 import {
   CONFIG_PADRAO,
+  lerContagemPainel,
   mensagemErroLead,
+  type ContagemPainel,
   normalizarTelefone,
   type CapturaOpcao,
   type Etapa,
@@ -71,6 +73,30 @@ export async function listarLeads(
   if (error) falha(error);
   const leads = (data ?? []) as unknown as LeadSemContato[];
   return juntarContatos(leads, await lerContatos(leads.map((l) => l.id)));
+}
+
+/**
+ * t_2cffae73: cartões do Painel contados no banco (leads_painel_contagem, migration 20270215120000), sem o limite
+ * de 500 da lista. A RLS decide o escopo (corretor os seus, gestor/TL a equipe, admin a imobiliária).
+ * Função ausente (site publicado antes do banco) ou qualquer erro = null: a tela usa a reserva resumoPainel
+ * sobre a lista, como antes, sem quebrar.
+ */
+export async function contarPainelLeads(
+  opts: { responsavel?: string } = {},
+  rpc: (
+    nome: string,
+    args: Record<string, unknown>,
+  ) => PromiseLike<{ data: unknown; error: unknown }> = (nome, args) => db.rpc(nome, args),
+): Promise<ContagemPainel | null> {
+  try {
+    const { data, error } = await rpc("leads_painel_contagem", {
+      _responsavel: opts.responsavel ?? null,
+    });
+    if (error) return null;
+    return lerContagemPainel(data);
+  } catch {
+    return null;
+  }
 }
 
 /**

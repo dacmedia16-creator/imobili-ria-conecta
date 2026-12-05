@@ -3306,7 +3306,10 @@ export type Database = {
     };
     Functions: {
       aplicar_descricao_matricula: { Args: { _sale_id: string }; Returns: boolean };
-      corrigir_descricao_matricula: { Args: { _sale_id: string; _descricao: string }; Returns: boolean };
+      corrigir_descricao_matricula: {
+        Args: { _sale_id: string; _descricao: string };
+        Returns: boolean;
+      };
       archive_sale_document: {
         Args: { _document_id: string };
         Returns: undefined;
@@ -3652,6 +3655,10 @@ export type Database = {
         };
       };
       is_active_user: { Args: { _user: string }; Returns: boolean };
+      leads_painel_contagem: {
+        Args: { _responsavel?: string | null };
+        Returns: Json;
+      };
       is_lead_of: {
         Args: { _lider: string; _membro: string };
         Returns: boolean;
