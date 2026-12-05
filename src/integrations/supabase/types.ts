@@ -3652,6 +3652,10 @@ export type Database = {
         };
       };
       is_active_user: { Args: { _user: string }; Returns: boolean };
+      leads_painel_contagem: {
+        Args: { _responsavel?: string | null };
+        Returns: Json;
+      };
       is_lead_of: {
         Args: { _lider: string; _membro: string };
         Returns: boolean;

@@ -273,18 +273,116 @@ export function contarPorEtapa(leads: Lead[]): Record<Etapa, number> {
   return c;
 }
 
-/** Resumo do painel: total, sem dono, em aberto, ganhos, perdidos e % de ganho dos encerrados. */
-export function resumoPainel(leads: Lead[]) {
-  const c = contarPorEtapa(leads);
+/**
+ * Lead ativo (D5, Denis 05/12/2026; t_2cffae73): etapa fora de ganho/perdido, fora do banco da imobiliária e não
+ * arquivado. Regra ÚNICA da tela; o banco repete em leads_painel_contagem (migration 20270215120000).
+ */
+export function leadAtivo(
+  l: Pick<Lead, "etapa" | "no_banco_desde"> & { arquivado_em?: string | null },
+): boolean {
+  return !encerrado(l.etapa) && !l.no_banco_desde && !l.arquivado_em;
+}
+
+/** Cartões do Painel de leads. total = abertos + ganhos + perdidos; os do banco ficam à parte (noBanco). */
+export type ResumoPainel = {
+  total: number;
+  semResponsavel: number;
+  abertos: number;
+  ganhos: number;
+  perdidos: number;
+  noBanco: number;
+  taxaGanho: number | null;
+};
+
+/**
+ * RESERVA: resumo calculado sobre a lista (no máximo 500 leads). Só é usado quando a função do banco
+ * leads_painel_contagem não existe (site publicado antes da migration) ou falha. Mesma regra de leadAtivo.
+ */
+export function resumoPainel(leads: Lead[]): ResumoPainel {
+  const fora = leads.filter((l) => !l.arquivado_em);
+  const noBanco = fora.filter((l) => !!l.no_banco_desde).length;
+  const contam = fora.filter((l) => !l.no_banco_desde);
+  const c = contarPorEtapa(contam);
   const encerrados = c.ganho + c.perdido;
+  const abertos = contam.filter(leadAtivo);
   return {
-    total: leads.length,
-    semResponsavel: leads.filter((l) => !l.responsavel_id && !encerrado(l.etapa)).length,
-    abertos: leads.length - encerrados,
+    total: abertos.length + encerrados,
+    semResponsavel: abertos.filter((l) => !l.responsavel_id).length,
+    abertos: abertos.length,
     ganhos: c.ganho,
     perdidos: c.perdido,
+    noBanco,
     taxaGanho: encerrados ? Math.round((c.ganho / encerrados) * 100) : null,
   };
+}
+
+/** Limite da lista do Painel/Meus leads (listarLeads). Os cartões não têm limite (contam no banco). */
+export const LIMITE_LISTA_LEADS = 500;
+
+/** Resposta de leads_painel_contagem já em camelCase; por transação para o filtro Todos | Venda | Locação. */
+export type ContagemPainel = {
+  todos: ResumoPainel;
+  venda: ResumoPainel;
+  locacao: ResumoPainel;
+  porEtapa: Partial<Record<Etapa, number>>;
+};
+
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : Number(v) || 0);
+
+function lerResumoBanco(raw: unknown): ResumoPainel {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const ganhos = num(r.ganhos);
+  const perdidos = num(r.perdidos);
+  const abertos = num(r.abertos);
+  return {
+    total: abertos + ganhos + perdidos,
+    semResponsavel: num(r.sem_responsavel),
+    abertos,
+    ganhos,
+    perdidos,
+    noBanco: num(r.no_banco),
+    taxaGanho: r.taxa_ganho === null || r.taxa_ganho === undefined ? null : num(r.taxa_ganho),
+  };
+}
+
+/** Converte o JSON de leads_painel_contagem. Resposta sem os números básicos = null (usa a reserva). */
+export function lerContagemPainel(data: unknown): ContagemPainel | null {
+  if (!data || typeof data !== "object") return null;
+  const d = data as Record<string, unknown>;
+  if (typeof d.abertos !== "number" || typeof d.ganhos !== "number") return null;
+  const pt = (d.por_transacao ?? {}) as Record<string, unknown>;
+  const pe = (d.por_etapa ?? {}) as Record<string, unknown>;
+  const porEtapa: Partial<Record<Etapa, number>> = {};
+  for (const e of ETAPAS) if (e in pe) porEtapa[e] = num(pe[e]);
+  const todos = lerResumoBanco(d);
+  return {
+    todos,
+    venda: pt.venda ? lerResumoBanco(pt.venda) : todos,
+    locacao: pt.locacao ? lerResumoBanco(pt.locacao) : todos,
+    porEtapa,
+  };
+}
+
+/**
+ * Qual resumo os cartões mostram: o do banco (sem limite) quando existe; senão a reserva sobre a lista.
+ * `grupo` = filtro de transação do Painel ("todos" | "venda" | "locacao").
+ */
+export function resumoDosCartoes(
+  contagem: ContagemPainel | null,
+  lista: Lead[],
+  grupo: "todos" | "venda" | "locacao",
+): ResumoPainel & { fonte: "banco" | "lista" } {
+  if (contagem) return { ...contagem[grupo], fonte: "banco" };
+  return { ...resumoPainel(lista), fonte: "lista" };
+}
+
+/**
+ * Aviso de limite da lista: só quando o banco conta mais leads do que a lista traz.
+ * `n` = leads da lista no banco (ativos + encerrados + no banco), null = desconhecido (sem a função).
+ */
+export function avisoLimiteLista(n: number | null): string | null {
+  if (n === null || n <= LIMITE_LISTA_LEADS) return null;
+  return `Mostrando os ${LIMITE_LISTA_LEADS} mais recentes de ${n.toLocaleString("pt-BR")}.`;
 }
 
 /** Normaliza telefone como o banco (só dígitos e +). */

@@ -148,6 +148,7 @@ describe("leads: regras de tela", () => {
       abertos: 1,
       ganhos: 1,
       perdidos: 2,
+      noBanco: 0,
       taxaGanho: 33,
     });
     expect(resumoPainel([]).taxaGanho).toBeNull();
