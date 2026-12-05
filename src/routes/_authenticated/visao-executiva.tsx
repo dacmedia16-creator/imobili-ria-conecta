@@ -67,6 +67,12 @@ import {
   linhaRankingEquipe,
   type RankingEquipeRpc,
 } from "@/lib/desempenho-ranking-equipes";
+import {
+  comissaoComoCorretorPorPessoa,
+  NOTA_MINHA_PRODUCAO,
+  ROTULO_COMISSAO_MINHA_PRODUCAO,
+  type LinhaRankingProprio,
+} from "@/lib/desempenho-minha-producao";
 
 export const Route = createFileRoute("/_authenticated/visao-executiva")({
   head: () => ({ meta: [{ title: "Desempenho" }] }),
@@ -393,14 +399,13 @@ function VisaoExecutiva() {
       setProfileName(names);
       setMetas((metasRes.data as unknown as MetaProgresso) ?? { corretor: [], equipe: [] });
       setComissaoStats((carteiraRes.data as unknown as ComissaoPorStatusStats) ?? null);
-      // Parte de cada pessoa como corretora (captação/venda própria), mesma base do Ranking.
-      const proprio: Record<string, number> = {};
-      for (const r of (rankingPessoalRes.data ?? []) as unknown as Array<{
-        corretor_id: string;
-        comissao: number | string | null;
-      }>)
-        proprio[r.corretor_id] = Number(r.comissao ?? 0);
-      setComissaoComoCorretor(proprio);
+      // Parte de cada pessoa como corretora (captação/venda própria). Desde o D1 (t_19dc1a2c) o ranking soma
+      // todos os papéis em `comissao`; a parte de corretor vem em `comissao_como_corretor`.
+      setComissaoComoCorretor(
+        comissaoComoCorretorPorPessoa(
+          rankingPessoalRes.data as unknown as LinhaRankingProprio[] | null,
+        ),
+      );
       setOperacaoRemax(
         (operacaoRes.data as unknown as ResumoDesempenho) ?? {
           vgv_proprio: 0,
@@ -882,8 +887,8 @@ function VisaoExecutiva() {
                             metaRealizado: meta?.comissao_realizada ?? 0,
                           };
                         })}
-                        rotuloComissao="Produção como corretor (captação e venda)"
-                        nota="Só captações e vendas próprias. Comissões de líder, indicação e coordenação ficam fora daqui: aparecem no Meu Realizado (Minha carreira) e no quadro Comissão por corretor, na coluna Como equipe."
+                        rotuloComissao={ROTULO_COMISSAO_MINHA_PRODUCAO}
+                        nota={NOTA_MINHA_PRODUCAO}
                         onSelect={(row) =>
                           setDetalheSel({ tipo: "corretor", id: row.id, nome: row.nome })
                         }
