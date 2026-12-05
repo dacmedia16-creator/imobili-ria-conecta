@@ -36,7 +36,7 @@ const MSG_ERRO: Record<ErroPublico, string> = {
   indisponivel: "Esta proposta não está disponível. Fale com o seu corretor.",
   limite: "Muitas tentativas. Aguarde alguns minutos e tente de novo.",
   invalido: "Não foi possível abrir a proposta. Tente de novo.",
-  vencida: "Esta proposta venceu. Fale com o seu corretor.",
+  vencida: "Esta proposta expirou. Para continuar, procure o seu corretor ou a imobiliária.",
 };
 
 function PropostaLinkPage() {
