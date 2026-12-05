@@ -5,7 +5,8 @@
 --   B: BA admin; CB corretor.
 -- Leads de A: A1 C1 em_atendimento (ATIVO) · A2 sem dono no banco · A3 C1 arquivado · A4 C1 ganho · A5 C1 perdido ·
 --   A6 C2 novo · A7 sem dono novo (ATIVO, sem responsável) · A8 Reativação ainda não distribuída (sem dono) ·
---   A9 GA proposta, aluguel (Locação) · + 520 leads novos do C2 (a lista do app traz só 500).
+--   A9 GA proposta, aluguel (Locação) · AB C1 no banco, venda (corretor dono vê pela RLS, mas a RPC NÃO lhe entrega
+--   no_banco — SPEC 9.1) · + 520 leads novos do C2 (a lista do app traz só 500).
 SET LOCAL session_replication_role = replica;
 DO $$
 DECLARE
@@ -46,6 +47,10 @@ BEGIN
   MA := (SELECT id FROM public.lead_motivos_perda WHERE organization_id = A AND ativo ORDER BY ordem LIMIT 1);
   INSERT INTO _ids VALUES ('MB', (SELECT id FROM public.lead_motivos_perda WHERE organization_id = B AND ativo ORDER BY ordem LIMIT 1));
 
+  -- Caso forçado da revisão (SPEC 9.1): pela regra atual um lead no banco nunca tem responsável
+  -- (leads_banco_sem_responsavel). Para provar a trava da RPC mesmo se essa regra mudar, AB (C1 dono, no banco) entra
+  -- com a restrição desligada SÓ nesta transação desfeita; ela volta logo abaixo (NOT VALID: vale para linhas novas).
+  ALTER TABLE public.leads DROP CONSTRAINT leads_banco_sem_responsavel;
   FOR _k, _id IN
     INSERT INTO public.leads (organization_id, nome, telefone, origem, externo_id, etapa, responsavel_id, no_banco_desde,
                               motivo_perda_id, portal_transacao, simulado)
@@ -57,11 +62,19 @@ BEGIN
            (A, 'Teste Painel A6', '15900009006', 'manual', NULL, 'novo', C2, NULL, NULL, 'venda', false),
            (A, 'Teste Painel A7', '15900009007', 'manual', NULL, 'novo', NULL, NULL, NULL, NULL, false),
            (A, 'Teste Painel A8', '15900009008', 'outro', 'c2s-reativ:painel-a8', 'novo', NULL, NULL, NULL, NULL, false),
-           (A, 'Teste Painel A9', '15900009009', 'manual', NULL, 'proposta', GA, NULL, NULL, 'aluguel', false)
+           (A, 'Teste Painel A9', '15900009009', 'manual', NULL, 'proposta', GA, NULL, NULL, 'aluguel', false),
+           (A, 'Teste Painel AB', '15900009010', 'manual', NULL, 'novo', C1, now(), NULL, NULL, false),
+           -- Reativação ainda não distribuída (só o dono do Reativo pode ver/contar):
+           --   R1 sem responsável E no banco (sobreposição possível com "No banco"); R2 do C1 novo; R3 do C1 ganho, aluguel.
+           (A, 'Teste Painel R1', '15900009011', 'outro', 'c2s-reativ:painel-r1', 'novo', NULL, now(), NULL, NULL, false),
+           (A, 'Teste Painel R2', '15900009012', 'outro', 'c2s-reativ:painel-r2', 'novo', C1, NULL, NULL, NULL, false),
+           (A, 'Teste Painel R3', '15900009013', 'outro', 'c2s-reativ:painel-r3', 'ganho', C1, NULL, NULL, 'aluguel', false)
     RETURNING right(nome, 2), id
   LOOP
     INSERT INTO _ids VALUES (_k, _id);
   END LOOP;
+  ALTER TABLE public.leads ADD CONSTRAINT leads_banco_sem_responsavel
+    CHECK (no_banco_desde IS NULL OR responsavel_id IS NULL) NOT VALID;
   UPDATE public.leads SET arquivado_em = now(), arquivado_por = C1, arquivado_motivo_id = MA
    WHERE id = (SELECT v FROM _ids WHERE k = 'A3');
   INSERT INTO public.leads (organization_id, nome, telefone, origem, etapa, responsavel_id, simulado)
@@ -70,5 +83,9 @@ END $$;
 SET LOCAL session_replication_role = origin;
 INSERT INTO _t (nome, ok, info) SELECT 'controle: A8 e lead da Reativacao ainda nao distribuido',
   reativacao AND reativo_distribuido_em IS NULL, 'ok' FROM public.leads WHERE id = (SELECT v FROM _ids WHERE k = 'A8');
-INSERT INTO _t (nome, ok, info) SELECT 'controle: org A tem 529 leads (lista do app traria so 500)', count(*) = 529, count(*)::text
+INSERT INTO _t (nome, ok, info) SELECT 'controle: R1..R3 na Reativacao nao distribuida (R1 tambem no banco, sem dono)',
+  count(*) = 3 AND bool_and(reativacao AND reativo_distribuido_em IS NULL)
+    AND count(*) FILTER (WHERE no_banco_desde IS NOT NULL AND responsavel_id IS NULL) = 1, count(*)::text
+  FROM public.leads WHERE id IN (SELECT v FROM _ids WHERE k IN ('R1', 'R2', 'R3'));
+INSERT INTO _t (nome, ok, info) SELECT 'controle: org A tem 533 leads (lista do app traria so 500)', count(*) = 533, count(*)::text
   FROM public.leads WHERE organization_id = 'a1c00000-0000-4000-8000-0000000000a0';

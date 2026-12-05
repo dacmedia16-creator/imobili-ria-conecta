@@ -14,6 +14,8 @@
 --   * total = abertos + ganhos + perdidos (os do banco ficam à parte em no_banco).
 --   * taxa_ganho = round(100 * ganhos / (ganhos + perdidos)); null se não houver encerrados.
 --   * sem_responsavel = ativos sem responsável.
+--   * no_banco (geral e por transação) só aparece para admin/gestor (SPEC 9.1); para os outros papéis a chave
+--     não vem no JSON, mesmo que a RLS mostre a eles algum lead do banco.
 --   * por_transacao.venda / por_transacao.locacao: os mesmos números, para o filtro "Venda | Locação" do Painel
 --     (venda = portal_transacao diferente de 'aluguel', inclusive vazio; locação = 'aluguel'; t_23cb4475).
 --
@@ -93,6 +95,15 @@ BEGIN
                                      jsonb_build_object('total', 0, 'abertos', 0, 'ganhos', 0, 'perdidos', 0,
                                                         'sem_responsavel', 0, 'no_banco', 0, 'taxa_ganho', NULL))))
     INTO _r;
+  -- SPEC 9.1: "No banco" só para admin/gestor (leads_gestor: admin, super_admin, gestor). Para os demais papéis
+  -- (corretor, team leader, financeiro) a chave some do JSON, no geral e por transação: esconder o cartão na tela
+  -- não basta, pois a RPC pode ser chamada direto.
+  IF NOT coalesce(public.leads_gestor(), false) THEN
+    _r := (_r - 'no_banco')
+          || jsonb_build_object('por_transacao', jsonb_build_object(
+               'venda', (_r->'por_transacao'->'venda') - 'no_banco',
+               'locacao', (_r->'por_transacao'->'locacao') - 'no_banco'));
+  END IF;
   RETURN _r;
 END $function$;
 
