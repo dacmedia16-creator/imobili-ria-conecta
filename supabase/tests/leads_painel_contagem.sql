@@ -140,6 +140,38 @@ BEGIN
   RESET ROLE;
   INSERT INTO _t (nome, ok, info) VALUES ('controle: dono da Reativacao enxerga A8 pela RLS', _n = 1, _n::text);
   INSERT INTO _t (nome, ok, info) SELECT 'dono da Reativacao: contagem igual (A8 fora)', pg_temp.cont(AA) = r, (pg_temp.cont(AA))::text;
+  -- 9b) Dono × R1 (Reativação + no banco + sem responsável; devolução 4 do revisor / decisão do MAX Principal):
+  --     com reativo_dono_id = AA, a RLS entrega R1 ao dono, mas a RPC chamada por ele devolve os MESMOS números
+  --     (total, abertos, ganhos, perdidos, no_banco geral e por transação) da fixture sem os leads da Reativação.
+  PERFORM pg_temp.como(AA);
+  _a8 := (SELECT v FROM _ids WHERE k = 'R1');
+  SET LOCAL ROLE authenticated;
+  SELECT count(*) INTO _n FROM public.leads
+   WHERE id = _a8 AND reativacao AND no_banco_desde IS NOT NULL AND responsavel_id IS NULL;
+  RESET ROLE;
+  INSERT INTO _t (nome, ok, info) VALUES ('controle: dono da Reativacao enxerga R1 (Reativacao + banco + sem dono) pela RLS', _n = 1, _n::text);
+  com_aa := pg_temp.cont(AA);
+  BEGIN
+    SET LOCAL session_replication_role = replica;
+    DELETE FROM public.leads WHERE id IN (SELECT v FROM _ids WHERE k IN ('R1', 'R2', 'R3', 'A8'));
+    SET LOCAL session_replication_role = origin;
+    sem_aa := pg_temp.cont(AA);
+    RAISE EXCEPTION 'desfaz_sem_reativacao_dono';
+  EXCEPTION WHEN raise_exception THEN NULL;
+  END;
+  INSERT INTO _t (nome, ok, info) VALUES ('dono da Reativacao (ve R1): total/abertos/ganhos/perdidos/no_banco geral e por transacao = fixture sem Reativacao',
+    sem_aa IS NOT NULL
+      AND (com_aa->>'total') = (sem_aa->>'total') AND (com_aa->>'abertos') = (sem_aa->>'abertos')
+      AND (com_aa->>'ganhos') = (sem_aa->>'ganhos') AND (com_aa->>'perdidos') = (sem_aa->>'perdidos')
+      AND (com_aa->>'no_banco') IS NOT NULL AND (com_aa->>'no_banco') = (sem_aa->>'no_banco')
+      AND (com_aa->'por_transacao'->'venda') = (sem_aa->'por_transacao'->'venda')
+      AND (com_aa->'por_transacao'->'locacao') = (sem_aa->'por_transacao'->'locacao')
+      AND (com_aa->'por_transacao'->'venda'->>'no_banco') IS NOT NULL
+      AND (com_aa->'por_transacao'->'locacao'->>'no_banco') IS NOT NULL,
+    'com=' || com_aa::text || ' sem=' || coalesce(sem_aa::text, 'null'));
+  INSERT INTO _t (nome, ok, info) VALUES ('dono da Reativacao: JSON inteiro identico ao da fixture sem Reativacao; R1 fora do no_banco (2, nao 3)',
+    com_aa = sem_aa AND (com_aa->>'no_banco')::int = 2 AND (com_aa->'por_transacao'->'venda'->>'no_banco')::int = 2,
+    'no_banco=' || (com_aa->>'no_banco'));
   UPDATE public.lead_config SET reativo_dono_id = NULL WHERE organization_id = A;
   -- Distribuído: sai do Reativo e passa a contar como lead normal do corretor.
   SET LOCAL session_replication_role = replica;

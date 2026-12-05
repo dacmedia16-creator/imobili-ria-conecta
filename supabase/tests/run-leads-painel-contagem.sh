@@ -16,7 +16,7 @@ RAIZ=$(cd "$DIR/../.." && pwd)
 V=20270215120000
 MIG="$RAIZ/supabase/migrations/${V}_leads_painel_contagem.sql"
 RB="$RAIZ/docs/sql/rollback/${V}_leads_painel_contagem.rollback.sql"
-ESPERADOS=45
+ESPERADOS=48
 sem_tx() { grep -v -E '^(BEGIN|COMMIT|ROLLBACK);[[:space:]]*$' "$1"; }
 FP="SELECT md5(coalesce((SELECT string_agg(x, ',' ORDER BY x) FROM (
   SELECT 'fn:'||p.oid::regprocedure::text||':'||p.prosecdef::text||':'||coalesce(p.proacl::text,'')||':'||md5(p.prosrc) x
