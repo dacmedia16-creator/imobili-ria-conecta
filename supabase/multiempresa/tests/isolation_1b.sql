@@ -115,7 +115,7 @@ SELECT mt_test.check('A admin nao pode consultar papel de B por RPC',NOT public.
 SELECT mt_test.check('A admin nao pode consultar activity via can_view_sale de B',NOT public.can_view_sale('20000000-0000-4000-8000-000000000003','25000000-0000-4000-8000-000000000001'));
 SELECT mt_test.check('A admin lista usuarios sem B via SD',mt_test.cnt($$SELECT 1 FROM public.list_active_users() WHERE id='20000000-0000-4000-8000-000000000001'$$)=0);
 SELECT mt_test.check('A admin lista usuarios proprios via SD',mt_test.cnt($$SELECT 1 FROM public.list_active_users() WHERE id='10000000-0000-4000-8000-000000000001'$$)=1);
-SELECT mt_test.check('A admin lista regioes sem B via SD',mt_test.cnt($$SELECT 1 FROM public.list_public_positioning_regions() r JOIN public.positioning_regions p ON p.id=r.id WHERE p.organization_id='b0000000-0000-4000-8000-000000000001'$$)=0); -- M0 t_3279eaa2: base real tem regiões de A
+SELECT mt_test.check('A admin NAO executa a RPC antiga list_public_positioning_regions (A4-02 t_2566b491; isolamento dela provado como service_role em isolation_2c)',mt_test.try($$SELECT 1 FROM public.list_public_positioning_regions()$$)='erro:42501');
 SELECT mt_test.check('A admin le 0 exclusive_captures B',mt_test.cnt($$SELECT 1 FROM public.exclusive_captures WHERE id='2f000000-0000-4000-8000-000000000001'$$)=0);
 SELECT mt_test.check('A admin nao acessa exclusive B via RPC',NOT public.exclusive_can_view('2f000000-0000-4000-8000-000000000001',auth.uid()));
 SELECT mt_test.check('A admin nao cancela reserva B via RPC',mt_test.try($$SELECT public.cancel_room_reservation('2d000000-0000-4000-8000-000000000001')$$) LIKE 'erro:%');

@@ -88,8 +88,10 @@ SELECT t.ok((SELECT string_agg(id::text, ',' ORDER BY id) FROM public.list_publi
   'P05 filtro mostra só regiões em que a imobiliária tem corretor');
 SELECT t.ok((SELECT count(*) FROM public.list_public_org_specialists('unica-escolha', NULL, 9001)) = 1, 'P06 filtro por região');
 SELECT t.ok((SELECT count(*) FROM public.list_public_org_specialists('unica-escolha', 'campol', NULL)) = 1, 'P07 busca por bairro');
-SELECT t.ok((SELECT count(*) FROM public.list_public_specialists()) = 2 AND (SELECT count(*) FROM public.list_public_positioning_regions()) = 2,
-  'P08 RPCs antigas continuam funcionando (imobiliária histórica)');
+-- t_2566b491 (A4-02, migration 20261206120100): as 2 RPCs antigas não executam mais para o anon.
+SELECT t.ok(t.falha('SELECT * FROM public.list_public_specialists()', 'permission denied')
+        AND t.falha('SELECT * FROM public.list_public_positioning_regions()', 'permission denied'),
+  'P08 RPCs antigas negadas ao anon (A4-02)');
 SELECT t.ok(t.falha('SELECT * FROM public.positioning_region_orgs'), 'P09 anon não lê a tabela de vínculos');
 SELECT t.ok(t.falha($$SELECT public.positioning_region_create('Sorocaba','SP',null,'X Y','bairro')$$), 'P10 anon não cria região');
 SELECT t.dono();

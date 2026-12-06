@@ -139,6 +139,10 @@ export function aberturasAnon(
 const ANTIGAS_COM_ABERTURA: Record<string, number> = {
   "20260728001440_emergency_revert_execute_revoke.sql": 19,
   "20261009030000_ajuda_acesso_max.sql": 1,
+  // t_2566b491 (A4-02): abriam list_public_specialists/list_public_positioning_regions ao anon quando elas eram a
+  // página pública; o efeito é desfeito pela 20261206120100_revoke_rpcs_publicas_antigas.
+  "20260825192000_posicionamento_inclui_gestores_team_leaders.sql": 2,
+  "20260901172000_todos_corretores_maximo_dois_posicionamentos.sql": 1,
 };
 
 const todas = readdirSync(MIG_DIR)
@@ -193,15 +197,17 @@ describe("funções sem login (anon) — trava permanente (t_44f96aed)", () => {
     expect(aberturasAnon("ok.sql", sqlOk, PERMITIDAS_NORM)).toEqual([]);
   });
 
-  it("lista permitida: só as 6 públicas, com motivo em cada linha", () => {
+  it("lista permitida: só as 4 públicas, com motivo em cada linha", () => {
+    // t_2566b491 (A4-02): list_public_specialists e list_public_positioning_regions (versão antiga da página de
+    // especialistas) saíram da lista; a migration 20261206120100 revoga o EXECUTE de anon/authenticated.
     expect(PERMITIDAS).toEqual([
       "public.depoimentos_publicos()",
       "public.list_public_org_regions(text)",
       "public.list_public_org_specialists(text,text,bigint)",
-      "public.list_public_positioning_regions()",
       "public.list_public_specialist_agencies()",
-      "public.list_public_specialists(text,bigint)",
     ]);
+    expect(PERMITIDAS).not.toContain("public.list_public_specialists(text,bigint)");
+    expect(PERMITIDAS).not.toContain("public.list_public_positioning_regions()");
     const linhas = readFileSync("supabase/tests/anon-funcoes-permitidas.txt", "utf8")
       .split("\n")
       .filter((l) => l.trim() && !l.startsWith("#"));
