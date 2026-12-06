@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Suíte "Origens dos leads" (t_badc5082, PR1 da SPEC t_96df44f9) na HOMOLOGAÇÃO, numa transação só, DESFEITA no fim
+# (ROLLBACK). Nada fica gravado. Nunca rodar em produção. Nenhum WhatsApp sai (só a fila do banco é conferida).
+#   1) PREREQ=1: aplica, na mesma transação, as migrations de leads que a homologação ainda não tem (base = produção);
+#   2) fixture fictícia (2 imobiliárias) + regressão ZAP/C2S ANTES da migration (lista de resultados);
+#   3) ANTES: reprodução "painel de origens existe" deve FALHAR;
+#   4) migration 20270219120000 -> regressão de novo (tem de dar a MESMA lista) -> suíte (papel, cross-org, token,
+#      contadores, destinatário/idempotência, dedupe);
+#   5) Eleita/Volute fictícias com os ids de produção -> migration 20270220120000 -> conferência "tudo desligado";
+#   6) rollbacks (na ordem) -> funções voltam ao md5 de produção e o catálogo volta igual (fingerprint).
+# Uso: PSQL="bash <dir>/hw.sh" PREREQ=1 bash scripts/leads-origens-test/run.sh
+# Sai com código 1 em erro do psql, asserção falsa, regressão diferente ou número de testes diferente do esperado.
+set -euo pipefail
+DIR=$(cd "$(dirname "$0")" && pwd)
+RAIZ=$(cd "$DIR/../.." && pwd)
+: "${PSQL:?defina PSQL (psql da homologação lendo SQL do stdin, com ON_ERROR_STOP)}"
+MIG="$RAIZ/supabase/migrations/20270219120000_leads_origens_painel.sql"
+CFG="$RAIZ/supabase/migrations/20270220120000_leads_origens_eleita_volute.sql"
+RB="$RAIZ/docs/sql/rollback/20270219120000_leads_origens_painel.rollback.sql"
+RBCFG="$RAIZ/docs/sql/rollback/20270220120000_leads_origens_eleita_volute.rollback.sql"
+ESPERADOS=${ESPERADOS:-116}
+sem_tx() { grep -v -E '^(BEGIN|COMMIT|ROLLBACK);[[:space:]]*$' "$1"; }
+FP="SELECT md5(coalesce((SELECT string_agg(x, ',' ORDER BY x) FROM (
+  SELECT 'fn:'||p.oid::regprocedure::text||':'||p.prosecdef::text||':'||coalesce(p.proconfig::text,'')||':'||coalesce(p.proacl::text,'')||':'||md5(p.prosrc) x
+    FROM pg_proc p WHERE p.pronamespace='public'::regnamespace
+  UNION ALL SELECT 'pol:'||tablename||'.'||policyname||':'||coalesce(qual,'') FROM pg_policies WHERE schemaname='public'
+  UNION ALL SELECT 'con:'||conrelid::regclass::text||'.'||conname||':'||pg_get_constraintdef(oid) FROM pg_constraint WHERE connamespace='public'::regnamespace
+  UNION ALL SELECT 'col:'||table_name||'.'||column_name||':'||data_type||':'||coalesce(column_default,'') FROM information_schema.columns WHERE table_schema='public'
+  UNION ALL SELECT 'trg:'||tgrelid::regclass::text||'.'||tgname FROM pg_trigger WHERE NOT tgisinternal AND tgrelid::regclass::text LIKE 'leads%'
+  UNION ALL SELECT 'acl:'||c.relname||':'||coalesce(c.relacl::text,'') FROM pg_class c WHERE c.relnamespace='public'::regnamespace) s),''))"
+MD5Q="SELECT string_agg(proname||'='||md5(pg_get_functiondef(oid)), ',' ORDER BY proname) FROM pg_proc
+ WHERE pronamespace='public'::regnamespace AND proname IN ('lead_grupo_olx_receber','lead_grupo_olx_token','lead_c2s_receber','lead_avisos_corretor_reservar')"
+PROD_MD5="lead_avisos_corretor_reservar=22519b37ad42e14b66a880438e03095e,lead_c2s_receber=b8d43561aa692d76b966252f0b9cafbf,lead_grupo_olx_receber=b97c350e5c3cede20f3f189e19f29db9,lead_grupo_olx_token=a1ef245e171ce01976196eb03f6cdf2b"
+OUT=$({
+  echo "BEGIN;"
+  if [ "${PREREQ:-0}" = "1" ]; then
+    echo "DO \$p\$ BEGIN IF to_regprocedure('public.eh_so_locacao(uuid)') IS NULL THEN"
+    echo "  CREATE FUNCTION public.eh_so_locacao(_uid uuid) RETURNS boolean LANGUAGE sql STABLE AS 'SELECT false';"
+    echo "END IF; END \$p\$;"
+    for f in 20261213120000_leads_ia_modo_equipe 20270102120000_leads_c2s 20270103120000_leads_gestor_ve_equipe \
+             20270104120000_leads_sem_responsavel_so_admin 20270105120000_crm_funil_locacao \
+             20270108120000_leads_reativacao_c2s_victoria 20270114120000_leads_c2s_aviso_limpo \
+             20270115120000_leads_reativo_denis 20270116120000_leads_reativacao_pagina \
+             20270118120000_leads_reativo_descartar 20270119120000_leads_c2s_sem_corretor \
+             20270120120000_leads_c2s_link_lais 20270121120000_leads_arquivar; do
+      sem_tx "$RAIZ/supabase/migrations/$f.sql"; done
+  fi
+  cat "$DIR/helpers.sql"
+  echo "INSERT INTO _t (nome, ok, info) SELECT 'base: 4 funções iguais à produção de 06/12 (md5)', ($MD5Q) = '$PROD_MD5', ($MD5Q);"
+  echo "CREATE TEMP TABLE _fp AS SELECT ($FP) AS h;"
+  cat "$DIR/base.sql"
+  cat "$DIR/regressao.sql"
+  echo "CREATE TEMP TABLE _reg_antes AS SELECT pg_temp.regressao() AS r;"
+  echo "INSERT INTO _t (nome, ok, info) SELECT 'ANTES (esperado FALHAR) painel de origens existe', to_regprocedure('public.lead_origens_painel()') IS NOT NULL, 'ok';"
+  sem_tx "$MIG"
+  echo "INSERT INTO _t (nome, ok, info) SELECT 'migration: painel criado', to_regprocedure('public.lead_origens_painel()') IS NOT NULL, 'ok';"
+  echo "CREATE TEMP TABLE _reg_depois AS SELECT pg_temp.regressao() AS r;"
+  echo "INSERT INTO _t (nome, ok, info) SELECT 'regressão ZAP/C2S: mesmos resultados antes e depois (' || cardinality(a.r) || ' itens)', a.r = d.r AND cardinality(a.r) = 26, array_to_string(d.r, ' | ') FROM _reg_antes a, _reg_depois d;"
+  cat "$DIR/test_origens.sql"
+  # Eleita e Volute não existem na homologação: cria com os ids de produção e nomes fictícios (transação desfeita).
+  echo "INSERT INTO public.organizations (id, slug, nome, status) VALUES ('318bb5db-8c3d-4c40-8b13-e92ec5ad8273', 'teste-ficticia-el', 'Ficticia EL', 'ativa'), ('b775f8ae-4269-471a-93bb-5901ea87e310', 'teste-ficticia-vo', 'Ficticia VO', 'ativa') ON CONFLICT (id) DO NOTHING;"
+  sem_tx "$CFG"
+  cat "$DIR/test_config_inicial.sql"
+  # Rollbacks na ordem (a config inicial primeiro). Os leads fictícios ficam até o ROLLBACK final.
+  sem_tx "$RBCFG"
+  sem_tx "$RB"
+  echo "INSERT INTO _t (nome, ok, info) SELECT 'rollback: 4 funções voltam ao md5 de produção', ($MD5Q) = '$PROD_MD5', ($MD5Q);"
+  echo "INSERT INTO _t (nome, ok, info) SELECT 'rollback: lead_origens e funções novas somem', to_regclass('public.lead_origens') IS NULL AND to_regprocedure('public.lead_origens_painel()') IS NULL AND to_regprocedure('public.lead_portal_aviso_enfileirar()') IS NULL, 'ok';"
+  echo "INSERT INTO _t (nome, ok, info) SELECT 'rollback: catálogo volta igual (fingerprint)', h = ($FP), 'ok' FROM _fp;"
+  echo "SELECT CASE WHEN ok THEN 'OK   ' ELSE 'FAIL ' END || nome || ' [' || coalesce(info, '') || ']' FROM _t ORDER BY n;"
+  echo "SELECT 'RESULTADO ' || count(*) FILTER (WHERE ok) || '/' || count(*) FROM _t;"
+  echo "ROLLBACK;"
+} | $PSQL -q -At -v ON_ERROR_STOP=1 2>&1) || { echo "$OUT" | grep -v NOTICE; echo "ERRO: psql falhou"; exit 1; }
+OUT=$(printf '%s\n' "$OUT" | grep -v NOTICE)
+echo "$OUT"
+echo "$OUT" | grep -q '^FAIL ANTES (esperado FALHAR) painel de origens existe' || { echo "ERRO: a reprodução deveria falhar antes da migration"; exit 1; }
+FALHAS=$(printf '%s\n' "$OUT" | awk '/^FAIL / && !/ANTES \(esperado FALHAR\)/ {n++} END {print n+0}')
+[ "$FALHAS" = 0 ] || { echo "ERRO: $FALHAS falha(s) depois da migration"; exit 1; }
+TOTAL=$(printf '%s\n' "$OUT" | awk '/^(OK|FAIL) / {n++} END {print n+0}')
+[ "$TOTAL" = "$ESPERADOS" ] || { echo "ERRO: esperava $ESPERADOS testes, rodaram $TOTAL"; exit 1; }
+echo "SUITE: OK (falhou antes / passa depois / regressão ZAP-C2S igual / 2 organizações / config inicial desligada / rollback volta igual)"

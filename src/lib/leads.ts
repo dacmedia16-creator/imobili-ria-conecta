@@ -652,6 +652,9 @@ export function mensagemErroLead(msg: string): string {
   if (m.includes("sem papel de atendimento") || m.includes("sem acesso ao banco"))
     return "Seu papel não atende leads.";
   if (m.includes("apenas administrador")) return "Só o administrador altera esta configuração.";
+  // t_badc5082: painel "Origens dos leads" e link do Grupo ZAP (só administrador).
+  if (m.includes("apenas o administrador")) return "Só o administrador pode fazer isso.";
+  if (m.includes("origem ainda indisponivel")) return "Este portal ainda não está disponível.";
   if (m.includes("entre 1 e 20")) return "O simulador cria de 1 a 20 leads por vez.";
   if (m.includes("lead encerrado")) return "Lead encerrado.";
   if (m.includes("simulador so funciona no modo teste"))
