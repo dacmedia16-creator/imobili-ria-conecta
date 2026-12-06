@@ -126,9 +126,10 @@ export async function corrigirCaptacaoAprovada(
   const out = (data ?? {}) as { alterados?: number; venda_ativa?: boolean };
   return { alterados: Number(out.alterados ?? 0), venda_ativa: out.venda_ativa === true };
 }
+// PR3b: 'aprovar' saiu (a aprovação é automática no banco, exclusive_aprovar_auto).
 export async function transitionCapture(
   id: string,
-  action: "enviar" | "assinatura" | "aprovar" | "devolver",
+  action: "enviar" | "assinatura" | "devolver",
   detail?: string,
 ) {
   const { error } = await db.rpc("exclusive_transition", {
@@ -231,8 +232,21 @@ export async function abrirDocumentoHerdado(doc: DocumentoHerdado): Promise<stri
   if (!data?.signedUrl) throw new Error("Documento indisponível");
   return data.signedUrl;
 }
-export async function setCaptureSignedOn(id: string, date: string) {
-  const { error } = await db.rpc("exclusive_set_signed_on", { _id: id, _date: date });
+/** RPCs novas do PR3b (20270225120000), ainda fora dos tipos gerados: chamada sem tipagem. */
+const rpcSemTipo = db.rpc as unknown as (
+  fn: string,
+  args: Record<string, unknown>,
+) => Promise<{ error: { message: string } | null }>;
+/**
+ * PR3b (pergunta 11): admin ou gestor/TL da equipe corrige a data de assinatura da captação APROVADA, com motivo
+ * (vai para o histórico com a data anterior e a nova). A captação passa a contar no mês da data nova.
+ */
+export async function corrigirDataAssinatura(id: string, date: string, motivo: string) {
+  const { error } = await rpcSemTipo.call(db, "exclusive_corrigir_data_assinatura", {
+    _id: id,
+    _date: date,
+    _motivo: motivo,
+  });
   check(error);
 }
 /**

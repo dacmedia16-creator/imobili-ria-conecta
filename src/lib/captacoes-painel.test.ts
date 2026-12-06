@@ -120,7 +120,10 @@ describe("cartão Ativas (valendo) — regra única captacaoAtiva", () => {
 describe("avisos de aprovação", () => {
   it("sem contrato assinado mostra o aviso exato", () => {
     expect(avisoSemAssinado([{ kind: "gerado" }])).toBe(AVISO_SEM_ASSINADO);
-    expect(AVISO_SEM_ASSINADO).toBe("Anexe o contrato assinado (PDF) para liberar a aprovação.");
+    // PR3b: não há aprovação a liberar; o aviso explica a aprovação automática.
+    expect(AVISO_SEM_ASSINADO).toBe(
+      "A captação é aprovada automaticamente quando o contrato assinado chegar pela Clicksign.",
+    );
     expect(avisoSemAssinado([{ kind: "gerado" }, { kind: "assinado" }])).toBeNull();
   });
   it("texto de aprovação usa o último evento, com nome e horário de Brasília", () => {

@@ -293,10 +293,9 @@ export function contractSource(
 }
 /** Próxima ação da captação, independente do fluxo de vendas. */
 export function captureNextAction(status: CaptureStatus, manager: boolean, manual = false): string {
-  // Cadastro manual: contrato já assinado no papel; o gestor só confere e aprova.
-  if (manual && status === "rascunho") return "Anexar contrato assinado e conferir dados";
-  if (manual && status === "enviada")
-    return manager ? "Conferir e aprovar o cadastro manual" : "Aguardar aprovação do gestor";
+  // Cadastro manual: contrato já assinado no papel. PR3b: com o assinado e a data, vira aprovada no envio.
+  if (manual && status === "rascunho") return "Anexar contrato assinado, informar a data e enviar";
+  if (manual && status === "enviada") return "Informar a data de assinatura para concluir";
   switch (status) {
     case "rascunho":
       return "Conferir documentos e completar dados";
@@ -305,7 +304,7 @@ export function captureNextAction(status: CaptureStatus, manager: boolean, manua
     case "enviada":
       return manager ? "Revisar e encaminhar para assinatura" : "Aguardar revisão do gestor";
     case "em_assinatura":
-      return manager ? "Anexar contrato assinado e aprovar" : "Aguardar assinatura externa";
+      return manager ? "Aguardar a assinatura (ou anexar o assinado)" : "Aguardar assinatura";
     case "aprovada":
       return "Captação concluída";
   }
@@ -673,8 +672,9 @@ export function manualPendencies(
   if (!t(form.proprietario_1.nome_completo)) optional.push("Nome do proprietário");
   if (!t(form.imovel.endereco) || !t(form.imovel.municipio))
     optional.push("Endereço do imóvel (sem ele a captação não aparece no mapa)");
+  // PR3b (pergunta 3): a data é obrigatória; a captação conta no mês dela e vira aprovada no envio.
   if (!/^\d{4}-\d{2}-\d{2}$/.test(form.data_assinatura ?? ""))
-    optional.push("Data de assinatura (sem ela vale o dia da aprovação)");
+    required.push("Data de assinatura do contrato");
   if (!(Number.parseInt(form.condicoes.prazo_dias_numero ?? "", 10) > 0))
     optional.push("Prazo da exclusividade em dias");
   const kinds = ownerDocKinds(docs);

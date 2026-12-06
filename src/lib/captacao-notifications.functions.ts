@@ -20,13 +20,14 @@ import {
 
 const Input = z.object({
   captureId: z.string().uuid(),
-  evento: z.enum(["enviada", "devolvida", "aprovada"]),
+  evento: z.enum(["enviada", "devolvida", "aprovada_manual"]),
 });
 
+// PR3b: 'aprovada_manual' = o "Enviar" do cadastro manual que o banco já aprovou (último histórico = 'aprovar').
 const ACAO_DO_EVENTO: Record<EventoCaptacao, string> = {
   enviada: "enviar",
   devolvida: "devolver",
-  aprovada: "aprovar",
+  aprovada_manual: "aprovar",
 };
 
 /** Só vale como aviso a transição que esta pessoa acabou de gravar (evita aviso forjado/repetido). */
@@ -63,9 +64,8 @@ export const notifyCaptureTransition = createServerFn({ method: "POST" })
       if (!capture) return vazio;
 
       const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-      const { leaderIdsForCorretor, roleRowsInOrg, profilesInOrg } = await import(
-        "@/lib/sale-notifications.server"
-      );
+      const { leaderIdsForCorretor, roleRowsInOrg, profilesInOrg, roleUserIds } =
+        await import("@/lib/sale-notifications.server");
       const admin = supabaseAdmin as unknown as OrgAdminClient;
       const orgId = capture.organization_id;
 
@@ -93,13 +93,24 @@ export const notifyCaptureTransition = createServerFn({ method: "POST" })
       )
         return vazio;
 
-      const papel = data.evento === "enviada" ? "gestor" : "corretor";
+      // aprovada_manual (PR3b, pergunta 3): líder e co-líderes do captador + admin da imobiliária conferem.
+      const papel =
+        data.evento === "enviada"
+          ? "gestor"
+          : data.evento === "aprovada_manual"
+            ? "gestao"
+            : "corretor";
       const ids =
         data.evento === "enviada"
           ? await leaderIdsForCorretor(admin, orgId, capture.captor_id)
-          : capture.captor_id
-            ? [capture.captor_id]
-            : [];
+          : data.evento === "aprovada_manual"
+            ? [
+                ...(await leaderIdsForCorretor(admin, orgId, capture.captor_id)),
+                ...(await roleUserIds(admin, orgId, "admin")),
+              ]
+            : capture.captor_id
+              ? [capture.captor_id]
+              : [];
       const alvo = Array.from(new Set(ids)).filter((id) => id !== userId);
       if (!alvo.length) return vazio;
 
@@ -117,7 +128,11 @@ export const notifyCaptureTransition = createServerFn({ method: "POST" })
         ),
       ]);
       const bate = (role: string) =>
-        papel === "gestor" ? role === "gestor" || role === "team_leader" : role === "corretor";
+        papel === "gestor"
+          ? role === "gestor" || role === "team_leader"
+          : papel === "gestao"
+            ? ["gestor", "team_leader", "admin", "super_admin"].includes(role)
+            : role === "corretor";
       // Só perfis da própria agência (profilesInOrg filtra) entram como destino.
       const destinos: DestinoAviso[] = perfis.map((p) => ({
         id: p.id,

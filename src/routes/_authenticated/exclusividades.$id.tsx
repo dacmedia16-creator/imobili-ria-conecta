@@ -20,7 +20,7 @@ import {
   transitionCapture,
   archiveCapture,
   reabrirCaptacao,
-  setCaptureSignedOn,
+  corrigirDataAssinatura,
   addressConflicts,
   type AddressConflict,
   uploadCaptureDocument,
@@ -163,14 +163,23 @@ import { hojeSaoPaulo } from "@/lib/hoje-sao-paulo";
 import { useRecarregarAoFocar } from "@/lib/use-recarregar-ao-focar";
 import { diasEntre, haQuantosDias } from "@/lib/captacao-venda";
 import {
-  aprovarBloqueio,
   autorDoHistorico,
   AVISO_CLICKSIGN,
   avisarTransicao,
-  podeDevolverAprovada,
   textoProprietarioRemovido,
   ultimaDevolucao,
 } from "@/lib/captacao-auditoria";
+import {
+  autorAprovacaoAutomatica,
+  mostraCartaoGestor,
+  podeCorrigirDataAssinatura,
+  podeDesfazerAprovada,
+} from "@/lib/captacao-sem-aprovacao";
+import {
+  CartaoConferenciaGestor,
+  CartaoCorrigirDataAssinatura,
+  CartaoDesfazerAprovada,
+} from "@/components/exclusividades/CartaoGestorCaptacao";
 import { notifyCaptureTransition } from "@/lib/captacao-notifications.functions";
 import {
   AVISO_VENDA_CORRECAO,
@@ -181,12 +190,9 @@ import {
   textoMudanca,
 } from "@/lib/captacao-correcao";
 import {
-  avisoSemAssinado,
-  BLOQUEIO_SEM_ASSINADO,
   captacaoDoProprioGestor,
   DATA_ASSINATURA_MIN,
   podeCaptadorInformarData,
-  PREFIXO_APROVACAO_AUTOMATICA,
   textoAprovacao,
 } from "@/lib/captacoes-painel";
 import { deveGerarPdfAuto, PDF_AUTO_FALHA } from "@/lib/captacao-pdf-auto";
@@ -341,6 +347,8 @@ function ExclusiveDetail() {
   const formRef = useRef<CaptureForm | null>(null);
   formRef.current = form;
   const manager = hasAny(["gestor", "team_leader", "admin", "super_admin"]);
+  // PR3b (pergunta 2): só o admin desfaz uma captação aprovada (o banco confere de novo).
+  const isAdmin = hasAny(["admin", "super_admin"]);
   // Captação do próprio gestor/TL (Denis 22/10/2026): o envio já gera o PDF para assinatura.
   const proprioGestor =
     !!capture && captacaoDoProprioGestor(capture, user?.id, hasAny(["gestor", "team_leader"]));
@@ -1010,15 +1018,16 @@ function ExclusiveDetail() {
           : "Contrato lido. Os campos encontrados já estavam preenchidos.",
       );
     });
-  const action = (name: "enviar" | "assinatura" | "aprovar" | "devolver") =>
+  // PR3b: 'aprovar' saiu (assinou -> aprovada automaticamente). O "Enviar" do cadastro manual já aprova.
+  const action = (name: "enviar" | "assinatura" | "devolver") =>
     run(async () => {
       const ask = manual
-        ? "Você conferiu os dados lidos do contrato assinado?"
+        ? "Você conferiu os dados lidos do contrato assinado e a data de assinatura? Ao enviar, a captação é aprovada na hora e passa a contar no mês da assinatura."
         : proprioGestor
           ? "Você conferiu os dados e todos os documentos? O PDF para assinatura será gerado em seguida."
           : 'Você conferiu a prévia do contrato + Plano de Marketing e todos os documentos?\n\nSe ainda não viu, clique em Cancelar e use "Ver prévia do contrato + Plano de Marketing", logo acima do botão de envio.';
       // Plano de Marketing obrigatório (mesma regra e navegação da captação normal).
-      if (manual && dossieMissing && (name === "enviar" || name === "aprovar")) {
+      if (manual && dossieMissing && name === "enviar") {
         setStep("dossie");
         throw new Error("Marque ao menos 1 ação no Plano de Marketing antes de continuar.");
       }
@@ -1031,18 +1040,15 @@ function ExclusiveDetail() {
         name === "devolver" &&
         statusAntes === "aprovada" &&
         !window.confirm(
-          "Devolver esta captação aprovada ao corretor? Ela sai do mapa e do alerta de vencimento até ser aprovada de novo. O contrato assinado fica guardado no histórico.",
+          "Desfazer a aprovação desta captação? Ela volta ao corretor como devolvida, sai do mapa e do alerta de vencimento e deixa de contar. O contrato assinado fica guardado no histórico.",
         )
       )
         return;
-      // Vigência e Plano contam da assinatura: a data conferida é gravada antes; o 'aprovar' a mantém.
-      if (name === "aprovar" && signedOn && signedOn !== capture?.signed_on) {
-        await confirmarDataAssinatura(id, signedOn, dataPdf?.data ?? null);
-        sugestaoPdf.current = undefined;
-      }
-      await transitionCapture(id, name, name === "devolver" ? reason : undefined);
+      if (name === "devolver") await transitionCapture(id, "devolver", reason);
+      else await transitionCapture(id, name);
       // Aviso (sino + WhatsApp) depois de gravar; falha do aviso nunca desfaz a ação.
-      void avisarTransicao(name, id, notifyCaptureTransition);
+      // Cadastro manual: o "Enviar" já aprovou -> aviso aprovada_manual ao líder, co-líderes e admin.
+      void avisarTransicao(name, id, notifyCaptureTransition, manual);
       setReason("");
       toast.success("Histórico atualizado");
       // Captação do próprio gestor/TL: não espera ele mesmo revisar — já gera o PDF para
@@ -1134,8 +1140,6 @@ function ExclusiveDetail() {
   // Lista de proprietários e documentos por proprietário calculados uma vez por render (30+).
   const owners = captureOwners(form);
   const docKinds = ownerDocKinds(docs);
-  // Mesma regra do banco (exclusive_transition 'aprovar'): contrato gerado, assinado e Plano.
-  const bloqueioAprovar = aprovarBloqueio({ manual, docs, dossieMissing });
   // Plano de Marketing é obrigatório também no manual (mesma regra da captação normal).
   if (manualCheck && dossieMissing) manualCheck.required.push(planoFaltaTexto);
   const missing = manualCheck
@@ -1313,7 +1317,8 @@ function ExclusiveDetail() {
       (kind === "assinado"
         ? manual
           ? editable || (manager && capture.status === "enviada")
-          : manager && ["enviada", "em_assinatura"].includes(capture.status)
+          : // PR3b: no fluxo normal o assinado entra pela Clicksign ou pelo cartão do gestor (com a data).
+            false
         : editable);
     // Remover: mesma regra do banco (exclusive_remove_document) — quem pode enviar, em rascunho ou
     // devolvida; nunca o contrato gerado nem o assinado da captação normal.
@@ -1545,13 +1550,18 @@ function ExclusiveDetail() {
     setCorrigindo(false);
     void run(async () => undefined); // recarrega os dados gravados
   };
+  // Antes da aprovação: confirmação da data (corretor ou gestor). Aprovada: "Corrigir dados" (corrigirData).
   const saveSignedOn = () =>
     run(async () => {
-      // Antes da aprovação: confirmação (corretor ou gestor). Aprovada: "Corrigir data" do gestor.
-      if (capture?.status === "aprovada") await setCaptureSignedOn(id, signedOn);
-      else await confirmarDataAssinatura(id, signedOn, dataPdf?.data ?? null);
+      await confirmarDataAssinatura(id, signedOn, dataPdf?.data ?? null);
       sugestaoPdf.current = undefined;
       toast.success("Data de assinatura atualizada");
+    });
+  // PR3b (pergunta 11): admin ou gestor da equipe corrige a data da aprovada, com motivo e histórico.
+  const corrigirData = (d: string, motivo: string) =>
+    run(async () => {
+      await corrigirDataAssinatura(id, d, motivo);
+      toast.success("Data de assinatura corrigida. A captação passa a contar no mês da nova data.");
     });
   // Contrato que chegou pela Clicksign (sem upload na tela): lê a data do PDF já anexado.
   const lerDataDoAssinado = () =>
@@ -1684,26 +1694,6 @@ function ExclusiveDetail() {
               </>
             ) : (
               <span className="text-muted-foreground">Data de assinatura não registrada.</span>
-            )}
-            {manager && !archived && (
-              <span className="flex items-center gap-1">
-                <Input
-                  type="date"
-                  aria-label="Data de assinatura"
-                  className="h-8 w-40"
-                  max={hojeSaoPaulo()}
-                  value={signedOn}
-                  onChange={(e) => setSignedOn(e.target.value)}
-                />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy || corrigindoAtivo || !signedOn || signedOn === capture.signed_on}
-                  onClick={saveSignedOn}
-                >
-                  Corrigir data
-                </Button>
-              </span>
             )}
           </div>
         )}
@@ -2123,9 +2113,17 @@ function ExclusiveDetail() {
                   vencimento. Cada correção fica no histórico com o valor anterior e o novo.
                 </p>
                 <p className="text-muted-foreground">
-                  Não muda por aqui: {CORRECAO_TRAVADOS.join(", ")}. Para isso, use “Devolver ao
-                  corretor”.
+                  Não muda por aqui: {CORRECAO_TRAVADOS.join(", ")}. Para isso, o administrador
+                  desfaz a aprovação.
                 </p>
+                {podeCorrigirDataAssinatura({ manager, status: capture.status, archived }) && (
+                  <CartaoCorrigirDataAssinatura
+                    atual={capture.signed_on ?? null}
+                    hoje={hojeSaoPaulo()}
+                    busy={busy}
+                    onCorrigirData={corrigirData}
+                  />
+                )}
                 {vendaInfo.venda && (
                   <p
                     role="alert"
@@ -2703,165 +2701,66 @@ function ExclusiveDetail() {
                 podeCorrigirContato={capture.captor_id === user?.id || manager}
               />
             )}
+          {/* PR3b: não há mais aprovação pelo gestor; assinou -> aprovada automaticamente. */}
           {step === approvalStep &&
-            manager &&
-            ["enviada", "em_assinatura"].includes(capture.status) && (
-              <Card>
-                <CardHeader>
-                  <CardTitle>
-                    {manual
-                      ? "Aprovação do cadastro manual"
-                      : signedStep
-                        ? "Conferência e aprovação"
-                        : "Gestão e assinatura"}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  <p className="text-sm">
-                    {manual
-                      ? "Contrato assinado no papel, anexado pelo captador. Confira o contrato e os dados; ao aprovar, a captação passa a contar como assinada, entra no mapa e no alerta de vencimento."
-                      : signedStep
-                        ? "Confira o PDF assinado e a data de assinatura. Ao aprovar, a captação passa a contar como assinada, entra no mapa e no alerta de vencimento."
-                        : clicksignManualInstructions}
-                  </p>
-                  {!manual && !dossieMissing && capture.status === "em_assinatura" && (
-                    <p
-                      className="text-sm text-muted-foreground"
-                      data-testid="aprovacao-automatica-info"
-                    >
-                      Quando a Clicksign devolver o contrato assinado por todos, a captação é
-                      aprovada automaticamente. Se assinar fora da Clicksign, anexe e aprove aqui.
-                    </p>
-                  )}
-                  {dossieMissing && (
-                    <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900">
-                      O Plano de Marketing é obrigatório e está sem ações marcadas.{" "}
-                      {manual
-                        ? "Devolva ao corretor para marcar antes de aprovar."
-                        : proprioGestor
-                          ? "Por isso a aprovação automática não acontece. Devolva a captação para marcar ao menos 1 ação antes de aprovar."
-                          : "Por isso a aprovação automática não acontece. Devolva ao corretor para marcar antes de aprovar."}{" "}
-                      <button
-                        type="button"
-                        className="font-medium text-primary underline"
-                        onClick={() => setStep("dossie")}
-                      >
-                        Ver Plano de Marketing
-                      </button>
-                    </p>
-                  )}
-                  {fileInput(
-                    manual ? "Contrato assinado (PDF ou foto)" : "Contrato assinado (PDF)",
-                    "assinado",
-                  )}
-                  <div className="flex flex-wrap items-end gap-2">
-                    <div className="space-y-1">
-                      <Label htmlFor="signed-on">Data de assinatura do contrato</Label>
-                      <Input
-                        id="signed-on"
-                        type="date"
-                        className="w-44"
-                        max={hojeSaoPaulo()}
-                        value={signedOn}
-                        onChange={(e) => setSignedOn(e.target.value)}
-                      />
-                    </div>
-                    <p className="pb-2 text-xs text-muted-foreground">
-                      O prazo da exclusividade e o Plano de Marketing contam a partir desta data.
-                    </p>
-                  </div>
-                  {dicaDataPdf}
-                  <div className="flex flex-wrap gap-2">
-                    {!manual &&
-                      !signedStep &&
-                      capture.status === "enviada" &&
-                      !clicksignModo.disponivel && (
-                        <Button
-                          variant="outline"
-                          disabled={busy || !docs.some((d) => d.kind === "gerado")}
-                          onClick={() => action("assinatura")}
-                        >
-                          Registrar envio para assinatura externa
-                        </Button>
-                      )}
-                    <Button
-                      disabled={busy || !!bloqueioAprovar}
-                      title={bloqueioAprovar ?? undefined}
-                      onClick={() => action("aprovar")}
-                    >
-                      Aprovar captação
-                    </Button>
-                  </div>
-                  {avisoSemAssinado(docs) && (
-                    <p
-                      role="status"
-                      data-testid="aviso-sem-assinado"
-                      className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900"
-                    >
-                      {avisoSemAssinado(docs)}
-                    </p>
-                  )}
-                  {bloqueioAprovar && bloqueioAprovar !== BLOQUEIO_SEM_ASSINADO && (
-                    <p className="text-xs text-muted-foreground">{bloqueioAprovar}</p>
-                  )}
-                  {capture.status === "em_assinatura" && (
-                    <p className="text-xs text-amber-800">Ao devolver: {AVISO_CLICKSIGN}</p>
-                  )}
-                  <div className="flex gap-2">
-                    <Input
-                      aria-label="Motivo da devolução"
-                      placeholder="Motivo da devolução (obrigatório)"
-                      maxLength={1000}
-                      value={reason}
-                      onChange={(e) => setReason(e.target.value)}
-                    />
+            !manual &&
+            mostraCartaoGestor({ manager, status: capture.status, manual }) && (
+              <CartaoConferenciaGestor
+                status={capture.status}
+                busy={busy}
+                temAssinado={!!currentSigned}
+                dossieMissing={dossieMissing}
+                instrucoes={
+                  signedStep
+                    ? "Contrato assinado recebido. A captação é aprovada automaticamente."
+                    : clicksignManualInstructions
+                }
+                avisoClicksign={AVISO_CLICKSIGN}
+                registrarEnvioExterno={
+                  !signedStep && capture.status === "enviada" && !clicksignModo.disponivel ? (
                     <Button
                       variant="outline"
-                      disabled={busy || !reason.trim()}
-                      onClick={() => action("devolver")}
+                      disabled={busy || !docs.some((d) => d.kind === "gerado")}
+                      onClick={() => action("assinatura")}
                     >
-                      Devolver
+                      Registrar envio para assinatura externa
                     </Button>
-                  </div>
-                </CardContent>
-              </Card>
+                  ) : null
+                }
+                reason={reason}
+                onReason={setReason}
+                onDevolver={() => action("devolver")}
+                onVerPlano={() => setStep("dossie")}
+              />
             )}
+          {step === approvalStep && manual && manager && capture.status === "enviada" && (
+            <CartaoConferenciaGestor
+              status={capture.status}
+              busy={busy}
+              temAssinado
+              dossieMissing={dossieMissing}
+              instrucoes="Cadastro manual enviado sem data de assinatura válida. Devolva ao corretor para informar a data: com ela, a captação é aprovada no envio."
+              avisoClicksign={AVISO_CLICKSIGN}
+              registrarEnvioExterno={null}
+              reason={reason}
+              onReason={setReason}
+              onDevolver={() => action("devolver")}
+              onVerPlano={() => setStep("dossie")}
+            />
+          )}
           {step === approvalStep &&
-            podeDevolverAprovada({
-              manager,
+            podeDesfazerAprovada({
+              admin: isAdmin,
               status: capture.status,
               archived,
               temVendaAtiva: !!vendaInfo.venda,
             }) && (
-              <Card>
-                <CardHeader>
-                  <CardTitle>Devolver ao corretor</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2">
-                  <p className="text-sm text-muted-foreground">
-                    Use quando a aprovação precisa ser refeita (dado errado, Plano de Marketing
-                    incompleto). A captação sai do mapa e do alerta de vencimento até ser aprovada
-                    de novo; o contrato assinado fica guardado no histórico. Não é possível com
-                    venda ativa ligada.
-                  </p>
-                  <div className="flex gap-2">
-                    <Input
-                      aria-label="Motivo da devolução da captação aprovada"
-                      placeholder="Motivo da devolução (obrigatório)"
-                      maxLength={1000}
-                      value={reason}
-                      onChange={(e) => setReason(e.target.value)}
-                    />
-                    <Button
-                      variant="outline"
-                      disabled={busy || !reason.trim()}
-                      onClick={() => action("devolver")}
-                    >
-                      Devolver ao corretor
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
+              <CartaoDesfazerAprovada
+                busy={busy}
+                reason={reason}
+                onReason={setReason}
+                onDesfazer={() => action("devolver")}
+              />
             )}
           <Card>
             <CardHeader>
@@ -2918,10 +2817,8 @@ function ExclusiveDetail() {
                     </div>
                   );
                 }
-                // Aprovação automática (t_2cbd375c): o banco grava o captador como autor, mas foi o sistema.
-                const autor = h.detail?.startsWith(PREFIXO_APROVACAO_AUTOMATICA)
-                  ? "sistema (Clicksign)"
-                  : autorDoHistorico(h, user?.id);
+                // Aprovação automática (t_2cbd375c, PR3b): o banco grava o captador/quem agiu, mas foi o sistema.
+                const autor = autorAprovacaoAutomatica(h.detail) ?? autorDoHistorico(h, user?.id);
                 return (
                   <div key={h.id} className="border-b py-1">
                     Em {quando} · {h.action} · {autor}
