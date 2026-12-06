@@ -6,30 +6,8 @@
  */
 import type { CaptureDocument, CaptureEvent } from "./exclusive-captures";
 
-/** Motivo pelo qual o botão "Aprovar captação" fica travado (mesma regra de exclusive_transition). */
-export function aprovarBloqueio(p: {
-  manual: boolean;
-  docs: Pick<CaptureDocument, "kind">[];
-  dossieMissing: boolean;
-}): string | null {
-  if (!p.manual && !p.docs.some((d) => d.kind === "gerado"))
-    return "Gere o PDF para assinatura pelo sistema antes de aprovar.";
-  if (!p.docs.some((d) => d.kind === "assinado"))
-    return "Anexe o contrato assinado antes de aprovar.";
-  if (p.dossieMissing)
-    return "O Plano de Marketing está sem ações marcadas. Devolva ao corretor para marcar antes de aprovar.";
-  return null;
-}
-
-/** Gestor/TL/admin pode devolver uma captação aprovada só sem venda ativa ligada (o banco confere). */
-export function podeDevolverAprovada(p: {
-  manager: boolean;
-  status: string;
-  archived: boolean;
-  temVendaAtiva: boolean;
-}): boolean {
-  return p.manager && p.status === "aprovada" && !p.archived && !p.temVendaAtiva;
-}
+// PR3b (t_07a05e76): aprovarBloqueio e podeDevolverAprovada saíram. Não há mais botão "Aprovar"; desfazer uma
+// aprovada é só do admin (podeDesfazerAprovada em captacao-sem-aprovacao.ts).
 
 /** Aviso do Clicksign ao devolver uma captação que já estava em assinatura (BAIXO-2). */
 export const AVISO_CLICKSIGN = "Se o contrato já foi enviado ao Clicksign, cancele o envelope lá.";
@@ -75,13 +53,16 @@ export function textoProprietarioRemovido(detail: string | null | undefined): st
 // Avisos (sino + WhatsApp)
 // ------------------------------------------------------------------------------------------------
 
-export type EventoCaptacao = "enviada" | "devolvida" | "aprovada";
+/**
+ * PR3b: o evento 'aprovada' (aprovação manual do gestor) saiu. Entrou 'aprovada_manual': o cadastro manual com o
+ * contrato assinado vira aprovada no próprio "Enviar" e o líder, os co-líderes e o admin são avisados para conferir.
+ */
+export type EventoCaptacao = "enviada" | "devolvida" | "aprovada_manual";
 
-/** Ação da tela → aviso. 'assinatura' não avisa ninguém. */
-export function eventoDaAcao(acao: string): EventoCaptacao | null {
-  if (acao === "enviar") return "enviada";
+/** Ação da tela → aviso. 'assinatura' não avisa ninguém; 'enviar' do cadastro manual = aprovada_manual. */
+export function eventoDaAcao(acao: string, manual = false): EventoCaptacao | null {
+  if (acao === "enviar") return manual ? "aprovada_manual" : "enviada";
   if (acao === "devolver") return "devolvida";
-  if (acao === "aprovar") return "aprovada";
   return null;
 }
 
@@ -93,8 +74,9 @@ export async function avisarTransicao(
   acao: string,
   captureId: string,
   notify: (input: { data: { captureId: string; evento: EventoCaptacao } }) => Promise<unknown>,
+  manual = false,
 ): Promise<boolean> {
-  const evento = eventoDaAcao(acao);
+  const evento = eventoDaAcao(acao, manual);
   if (!evento) return false;
   try {
     await notify({ data: { captureId, evento } });
@@ -131,17 +113,17 @@ export function textoAvisoCaptacao(p: {
       mensagem: motivo ? `Motivo: ${motivo}` : "Abra a captação para ver o motivo.",
       whatsapp: `*Captação devolvida para ajuste*\n\nCaptação: #${codigo}\nMotivo: ${motivo || "abra a captação para ver"}\n\nAcesse: ${link}`,
     };
-  if (p.evento === "aprovada")
-    return {
-      titulo: `Captação #${codigo} aprovada`,
-      mensagem: "A exclusividade foi aprovada pelo gestor.",
-      whatsapp: `*Captação aprovada!*\n\nCaptação: #${codigo}\nA exclusividade foi aprovada pelo gestor.\n\nAcesse: ${link}`,
-    };
   const corretor = p.corretor?.trim() || "corretor";
+  if (p.evento === "aprovada_manual")
+    return {
+      titulo: `Cadastro manual aprovado: confira (#${codigo})`,
+      mensagem: `Contrato em papel anexado por ${corretor}. A captação já conta; confira os dados.`,
+      whatsapp: `*Cadastro manual aprovado: confira*\n\nCaptação: #${codigo}\nCorretor: ${corretor}\nA captação já conta como aprovada. Confira o contrato e a data de assinatura.\n\nAcesse: ${link}`,
+    };
   return {
-    titulo: `Nova captação #${codigo} para aprovar`,
-    mensagem: `Enviada por ${corretor}.`,
-    whatsapp: `*Nova captação para aprovar*\n\nCaptação: #${codigo}\nCorretor: ${corretor}\n\nAcesse: ${link}`,
+    titulo: `Nova captação #${codigo} para conferir`,
+    mensagem: `Enviada por ${corretor}. Confira e gere o contrato.`,
+    whatsapp: `*Nova captação para conferir*\n\nCaptação: #${codigo}\nCorretor: ${corretor}\nConfira e gere o contrato.\n\nAcesse: ${link}`,
   };
 }
 

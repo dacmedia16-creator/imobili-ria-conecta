@@ -17,8 +17,8 @@ const dataHoraSP = (iso: string | null | undefined) =>
 
 /**
  * Passo 5 "Documento assinado": resumo do contrato assinado (origem, quando chegou e quem assinou).
- * O PDF (ver/imprimir/baixar), a data de assinatura e o botão Aprovar ficam no cartão de aprovação
- * logo abaixo. Sem e-mail: a Clicksign devolve só nome e papel gravados no envio.
+ * PR3b: não há mais aprovação pelo gestor; assinou, a captação é aprovada automaticamente.
+ * Sem e-mail: a Clicksign devolve só nome e papel gravados no envio.
  */
 export function DocumentoAssinadoResumo({
   info: raw,
@@ -60,8 +60,8 @@ export function DocumentoAssinadoResumo({
         </dl>
         <p className="rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-sky-900">
           {aprovada
-            ? "Captação aprovada com este contrato."
-            : "Próximo passo: o gestor confere o PDF e a data de assinatura e aprova a captação."}
+            ? "Captação aprovada automaticamente com este contrato."
+            : "Contrato assinado recebido. A captação é aprovada automaticamente; se algo falhar, o sistema tenta de novo."}
         </p>
       </CardContent>
     </Card>

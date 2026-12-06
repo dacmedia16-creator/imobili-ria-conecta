@@ -104,11 +104,18 @@ describe("cadastro manual — leitura do contrato assinado (IA das Vendas)", () 
   });
 });
 
-describe("cadastro manual — único obrigatório é o contrato", () => {
-  it("sem contrato: obrigatório; com contrato: só pendências opcionais", () => {
+describe("cadastro manual — obrigatórios: contrato e data de assinatura (PR3b, pergunta 3)", () => {
+  it("sem contrato: obrigatório; com contrato e data: só pendências opcionais", () => {
     const form = normalizeForm({});
-    expect(manualPendencies(form, []).required).toEqual(["Contrato assinado"]);
-    const r = manualPendencies(form, [doc("assinado")]);
+    // PR3b: a data passou a ser obrigatória (o envio já aprova e a captação conta no mês da assinatura).
+    expect(manualPendencies(form, []).required).toEqual([
+      "Contrato assinado",
+      "Data de assinatura do contrato",
+    ]);
+    expect(manualPendencies(form, [doc("assinado")]).required).toEqual([
+      "Data de assinatura do contrato",
+    ]);
+    const r = manualPendencies(normalizeForm({ data_assinatura: "2026-06-02" }), [doc("assinado")]);
     expect(r.required).toEqual([]);
     expect(r.optional).toEqual(
       expect.arrayContaining([
@@ -146,14 +153,12 @@ describe("cadastro manual — único obrigatório é o contrato", () => {
       "if (manualCheck && dossieMissing) manualCheck.required.push(planoFaltaTexto);",
     );
     expect(route).toContain('"Plano de Marketing: marque ao menos 1 ação"');
+    // PR3b: só o "Enviar" (que já aprova o cadastro manual) passa pela trava do Plano; não há mais "Aprovar".
     expect(route).toMatch(
-      /manual && dossieMissing && \(name === "enviar" \|\| name === "aprovar"\)\) \{\s+setStep\("dossie"\)/,
+      /manual && dossieMissing && name === "enviar"\) \{\s+setStep\("dossie"\)/,
     );
-    // Botão Aprovar: mesma regra do banco nos dois fluxos (auditoria t_874, ALTO-2).
-    expect(route).toContain("aprovarBloqueio({ manual, docs, dossieMissing })");
-    expect(route).toMatch(
-      /disabled=\{busy \|\| !!bloqueioAprovar\}[\s\S]{0,160}action\("aprovar"\)/,
-    );
+    expect(route).not.toContain("aprovarBloqueio");
+    expect(route).not.toMatch(/action\("aprovar"\)/);
     // Nada de "opcional" para o Plano de Marketing.
     expect(route).not.toMatch(/Plano de Marketing[^\n]*[Oo]pcional/);
     expect(route).not.toContain("optional\n");
@@ -162,8 +167,13 @@ describe("cadastro manual — único obrigatório é o contrato", () => {
   });
 
   it("próxima ação e cor do selo/pino seguem a maquete (roxo)", () => {
-    expect(captureNextAction("enviada", true, true)).toBe("Conferir e aprovar o cadastro manual");
-    expect(captureNextAction("enviada", false, true)).toBe("Aguardar aprovação do gestor");
+    // PR3b: cadastro manual enviado (sem data válida) espera a data; com ela já teria virado aprovada.
+    expect(captureNextAction("enviada", true, true)).toBe(
+      "Informar a data de assinatura para concluir",
+    );
+    expect(captureNextAction("enviada", false, true)).toBe(
+      "Informar a data de assinatura para concluir",
+    );
     expect(captureNextAction("enviada", true)).toBe("Revisar e encaminhar para assinatura");
     expect(MANUAL_COLOR).toBe("#7c3aed");
     expect(MANUAL_COLOR).toBe(COR_CAPTACAO);

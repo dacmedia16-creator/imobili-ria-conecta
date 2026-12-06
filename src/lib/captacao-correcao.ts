@@ -23,7 +23,7 @@ export const CORRECAO_PROPRIETARIO: readonly OwnerField[] = OWNER_FIELDS.map((f)
 /** O que NÃO muda por este botão (continua no fluxo "Devolver ao corretor"). */
 export const CORRECAO_TRAVADOS = [
   "status",
-  "data de assinatura",
+  // PR3b (pergunta 11): a data de assinatura agora se corrige aqui (admin/gestor, com motivo), num campo próprio.
   "prazo e vencimento da exclusividade",
   "comissão e foro",
   "documentos (contrato assinado e PDF gerado)",
@@ -102,17 +102,17 @@ export function montarCorrecao(
       erro: 'Não é possível incluir ou remover proprietário pela correção. Use "Devolver ao corretor".',
     };
   const props = antes.map(
-    (o, i) =>
-      diff(o, depois[i], CORRECAO_PROPRIETARIO, `Proprietário ${i + 1}`, mudancas) ?? {},
+    (o, i) => diff(o, depois[i], CORRECAO_PROPRIETARIO, `Proprietário ${i + 1}`, mudancas) ?? {},
   );
   if (props.some((p) => Object.keys(p).length)) payload.proprietarios = props;
   return { payload, mudancas, erro: null };
 }
 
 /** Lê o detalhe JSON do histórico 'corrigida'. Detalhe inválido = lista vazia (nunca quebra a tela). */
-export function lerCorrecao(
-  detail: string | null | undefined,
-): { por: "corretor" | "gestor" | null; mudancas: MudancaCorrecao[] } {
+export function lerCorrecao(detail: string | null | undefined): {
+  por: "corretor" | "gestor" | null;
+  mudancas: MudancaCorrecao[];
+} {
   try {
     const j = JSON.parse(detail ?? "") as { por?: unknown; mudancas?: unknown };
     const mudancas = Array.isArray(j.mudancas)

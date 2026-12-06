@@ -25,7 +25,8 @@ export const PAINEL_CARDS: PainelCard[] = [
   {
     key: "aguardando_gestor",
     titulo: "Aguardando gestor",
-    frase: "Vez do gestor: conferir e aprovar.",
+    // PR3b (pergunta 1): a conferência ANTES da assinatura fica; aprovar depois de assinar deixou de existir.
+    frase: "Vez do gestor: conferir e gerar o contrato.",
     classe: "border-orange-300 bg-orange-50 text-orange-900",
   },
   {
@@ -135,7 +136,8 @@ export const ETAPAS_CAPTACAO: { key: EtapaCaptacao; label: string; chip: string 
   { key: "corretor", label: "Corretor", chip: "Com o corretor" },
   { key: "gestor", label: "Gestor", chip: "Com o gestor" },
   { key: "assinatura", label: "Assinatura", chip: "Em assinatura" },
-  { key: "aprovada", label: "Aprovada", chip: "Aprovada" },
+  // PR3b: assinou -> aprovada sozinha (Clicksign, cadastro manual ou assinado anexado pelo gestor com a data).
+  { key: "aprovada", label: "Aprovada automaticamente", chip: "Aprovada" },
 ];
 
 const ETAPA_DO_STATUS: Record<CaptureStatus, EtapaCaptacao> = {
@@ -231,11 +233,11 @@ export function contarEtapas(list: CaptacaoVez[], ctx: ContextoVez): Record<Filt
   return out;
 }
 
-export const AVISO_SEM_ASSINADO = "Anexe o contrato assinado (PDF) para liberar a aprovação.";
-/** Texto de aprovarBloqueio() para a mesma falta — a tela esconde para não repetir o aviso âmbar. */
-export const BLOQUEIO_SEM_ASSINADO = "Anexe o contrato assinado antes de aprovar.";
+/** PR3b: sem assinado não há aprovação; ela acontece sozinha quando o assinado chega (ou é anexado com a data). */
+export const AVISO_SEM_ASSINADO =
+  "A captação é aprovada automaticamente quando o contrato assinado chegar (Clicksign) ou for anexado com a data.";
 
-/** Aviso âmbar sob o botão enquanto não houver documento `assinado` (o botão fica desativado). */
+/** Aviso âmbar no cartão do gestor enquanto não houver documento `assinado`. */
 export function avisoSemAssinado(docs: Pick<CaptureDocument, "kind">[]): string | null {
   return docs.some((d) => d.kind === "assinado") ? null : AVISO_SEM_ASSINADO;
 }
@@ -316,9 +318,20 @@ export function textoAprovacao(
     .filter((h) => h.action === "aprovar")
     .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
   if (!ultima) return "Captação aprovada";
-  // Aprovada pelo banco ao chegar o assinado da Clicksign (t_e433a198, toda captação desde t_2cbd375c).
-  if (ultima.detail?.startsWith(PREFIXO_APROVACAO_AUTOMATICA))
-    return `Captação aprovada automaticamente em ${dataHoraSaoPaulo(ultima.created_at)} (contrato assinado pela Clicksign)`;
+  // Aprovada pelo banco (exclusive_aprovar_auto, PR3b): Clicksign, cadastro manual, assinado anexado pelo gestor ou a
+  // migração de 04/12/2026. Antes do PR3b só a Clicksign gravava esse prefixo (t_e433a198, t_2cbd375c).
+  const d = ultima.detail ?? "";
+  if (d.startsWith("Aprovada automaticamente")) {
+    const origem = d.startsWith("Aprovada automaticamente na mudança de regra")
+      ? "mudança de regra de 04/12/2026"
+      : d.includes("cadastro manual")
+        ? "cadastro manual"
+        : d.includes("fora da Clicksign")
+          ? "contrato assinado fora da Clicksign"
+          : "contrato assinado pela Clicksign";
+    return `Captação aprovada automaticamente em ${dataHoraSaoPaulo(ultima.created_at)} (${origem})`;
+  }
+  // Histórico antigo (antes do PR3b): aprovada pelo botão do gestor.
   const quem = ultima.actor_nome?.trim() || "gestor";
   return `Captação aprovada por ${quem} em ${dataHoraSaoPaulo(ultima.created_at)}`;
 }

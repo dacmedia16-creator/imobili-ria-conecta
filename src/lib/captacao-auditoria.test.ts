@@ -1,11 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  aprovarBloqueio,
   autorDoHistorico,
   avisarTransicao,
   enviarAvisosCaptacao,
   eventoDaAcao,
-  podeDevolverAprovada,
   textoAvisoCaptacao,
   textoProprietarioRemovido,
   ultimaDevolucao,
@@ -14,45 +12,8 @@ import {
 
 const ID = "e5d5f854-0000-4000-8000-000000000000";
 
-describe("aprovarBloqueio (mesma regra do banco)", () => {
-  it("fluxo normal sem contrato gerado: barrado", () => {
-    expect(
-      aprovarBloqueio({ manual: false, docs: [{ kind: "assinado" }], dossieMissing: false }),
-    ).toMatch(/Gere o PDF/);
-  });
-  it("sem Plano de Marketing: barrado nos dois fluxos", () => {
-    const docs = [{ kind: "gerado" as const }, { kind: "assinado" as const }];
-    expect(aprovarBloqueio({ manual: false, docs, dossieMissing: true })).toMatch(/Plano/);
-    expect(
-      aprovarBloqueio({ manual: true, docs: [{ kind: "assinado" }], dossieMissing: true }),
-    ).toMatch(/Plano/);
-  });
-  it("completo: liberado; manual não exige gerado", () => {
-    expect(
-      aprovarBloqueio({
-        manual: false,
-        docs: [{ kind: "gerado" }, { kind: "assinado" }],
-        dossieMissing: false,
-      }),
-    ).toBeNull();
-    expect(
-      aprovarBloqueio({ manual: true, docs: [{ kind: "assinado" }], dossieMissing: false }),
-    ).toBeNull();
-  });
-});
-
-describe("devolver captação aprovada", () => {
-  const base = { manager: true, status: "aprovada", archived: false, temVendaAtiva: false };
-  it("sem venda ativa: permitido ao gestor", () => {
-    expect(podeDevolverAprovada(base)).toBe(true);
-  });
-  it("com venda ativa, corretor, arquivada ou outro status: não", () => {
-    expect(podeDevolverAprovada({ ...base, temVendaAtiva: true })).toBe(false);
-    expect(podeDevolverAprovada({ ...base, manager: false })).toBe(false);
-    expect(podeDevolverAprovada({ ...base, archived: true })).toBe(false);
-    expect(podeDevolverAprovada({ ...base, status: "enviada" })).toBe(false);
-  });
-});
+// PR3b (t_07a05e76): aprovarBloqueio e podeDevolverAprovada saíram (não há mais botão Aprovar; desfazer aprovada é
+// só do admin). Regras novas e seus testes: captacao-sem-aprovacao.test.ts.
 
 describe("faixa e histórico com nome", () => {
   it("última devolução com nome, nunca UUID", () => {
@@ -77,24 +38,26 @@ describe("faixa e histórico com nome", () => {
 });
 
 describe("avisos nos três eventos", () => {
-  it("enviar/devolver/aprovar chamam o aviso; assinatura não", async () => {
+  // PR3b: 'aprovar' não é mais ação de pessoa (sem aviso 'aprovada'); o enviar do cadastro manual = aprovada_manual.
+  it("enviar/devolver chamam o aviso; enviar manual = aprovada_manual; aprovar e assinatura não", async () => {
     const notify = vi.fn().mockResolvedValue({});
-    for (const a of ["enviar", "devolver", "aprovar"])
-      expect(await avisarTransicao(a, ID, notify)).toBe(true);
+    for (const a of ["enviar", "devolver"]) expect(await avisarTransicao(a, ID, notify)).toBe(true);
+    expect(await avisarTransicao("enviar", ID, notify, true)).toBe(true);
+    expect(await avisarTransicao("aprovar", ID, notify)).toBe(false);
     expect(await avisarTransicao("assinatura", ID, notify)).toBe(false);
     expect(notify.mock.calls.map((c) => c[0].data.evento)).toEqual([
       "enviada",
       "devolvida",
-      "aprovada",
+      "aprovada_manual",
     ]);
     expect(eventoDaAcao("x")).toBeNull();
   });
   it("falha do aviso não lança (a transição já valeu)", async () => {
     const notify = vi.fn().mockRejectedValue(new Error("rede"));
-    await expect(avisarTransicao("aprovar", ID, notify)).resolves.toBe(false);
+    await expect(avisarTransicao("devolver", ID, notify)).resolves.toBe(false);
   });
   it("textos curtos com link, sem dados do proprietário", () => {
-    const t = (evento: "enviada" | "devolvida" | "aprovada") =>
+    const t = (evento: "enviada" | "devolvida" | "aprovada_manual") =>
       textoAvisoCaptacao({
         evento,
         captureId: ID,
@@ -103,16 +66,17 @@ describe("avisos nos três eventos", () => {
         appUrl: "https://app.test",
       });
     expect(t("enviada").whatsapp).toBe(
-      `*Nova captação para aprovar*\n\nCaptação: #E5D5F854\nCorretor: Corretor Teste\n\nAcesse: https://app.test/exclusividades/${ID}`,
+      `*Nova captação para conferir*\n\nCaptação: #E5D5F854\nCorretor: Corretor Teste\nConfira e gere o contrato.\n\nAcesse: https://app.test/exclusividades/${ID}`,
     );
     expect(t("devolvida").whatsapp).toContain("Motivo: Falta IPTU");
-    expect(t("aprovada").titulo).toBe("Captação #E5D5F854 aprovada");
+    expect(t("aprovada_manual").titulo).toBe("Cadastro manual aprovado: confira (#E5D5F854)");
+    expect(t("aprovada_manual").whatsapp).not.toContain("Falta IPTU");
   });
 });
 
 describe("enviarAvisosCaptacao (sem envio real: fetch simulado)", () => {
   const texto = textoAvisoCaptacao({
-    evento: "aprovada",
+    evento: "aprovada_manual",
     captureId: ID,
     corretor: null,
     motivo: null,

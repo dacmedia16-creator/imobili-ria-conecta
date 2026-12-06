@@ -73,7 +73,9 @@ describe("captação exclusiva", () => {
     expect(captureNextAction("devolvida", false)).toContain("reenviar");
     expect(captureNextAction("enviada", false)).toBe("Aguardar revisão do gestor");
     expect(captureNextAction("enviada", true)).toContain("assinatura");
-    expect(captureNextAction("em_assinatura", true)).toContain("Anexar contrato assinado");
+    // PR3b: em assinatura o gestor espera (ou anexa o assinado de fora com a data); não há mais "aprovar".
+    expect(captureNextAction("em_assinatura", true)).toContain("anexar o assinado");
+    expect(captureNextAction("em_assinatura", true)).not.toMatch(/aprovar/i);
     expect(captureNextAction("aprovada", false)).toBe("Captação concluída");
   });
   it("confere RG + CPF ou CNH por proprietário, ignorando anexos opcionais", () => {

@@ -40,6 +40,7 @@ import {
 import { VigenciaBar } from "@/components/exclusividades/VigenciaBar";
 import { errorMessage } from "@/lib/errors";
 import { hojeSaoPaulo } from "@/lib/hoje-sao-paulo";
+import { noFiltroOrigem, type FiltroOrigem } from "@/lib/captacao-sem-aprovacao";
 import { vouchersFotosEnabled } from "@/lib/vouchers-fotos-module";
 import {
   alternarCard,
@@ -112,6 +113,8 @@ function ExclusiveList() {
   const [card, setCard] = useState<PainelCardKey | null>(null);
   // Chips por etapa + "Aguardando minha ação" (t_abf93125). Só tela; a RLS decide o que aparece.
   const [etapa, setEtapa] = useState<FiltroEtapa>("todas");
+  // PR3b (SPEC 9.1, pergunta 3): filtro "Cadastro manual" e "Sem data de assinatura". A RLS decide o que aparece.
+  const [origem, setOrigem] = useState<FiltroOrigem>("todas");
   const isAdmin = hasAny(["admin", "super_admin"]);
   const isGestor = hasAny(["gestor", "team_leader"]);
   // Liderados (mesma hierarquia de is_lead_of): "Sua vez" do gestor só nas captações da equipe dele.
@@ -155,6 +158,7 @@ function ExclusiveList() {
     .filter((c) => matchFilters(c, filters, today, units))
     .filter((c) => showArchived || !card || noCard(c, card, today, vendidas))
     .filter((c) => showArchived || noFiltroEtapa(c, etapa, ctxVez))
+    .filter((c) => noFiltroOrigem(c, origem))
     .sort((a, b) =>
       onlyExpiring
         ? (captureValidity(a, today)?.daysLeft ?? 0) - (captureValidity(b, today)?.daysLeft ?? 0)
@@ -162,7 +166,7 @@ function ExclusiveList() {
     );
   // Paginação (t_7bd432c2): só a lista é fatiada; KPIs, chips e "Vencendo (N)" seguem contando o total.
   const [pagina, setPagina] = useState(1);
-  const chaveFiltro = JSON.stringify([aba, onlyExpiring, filters, card, etapa]);
+  const chaveFiltro = JSON.stringify([aba, onlyExpiring, filters, card, etapa, origem]);
   useEffect(() => setPagina(1), [chaveFiltro]);
   const pag = paginar(visible, pagina, POR_PAGINA_CAPTACAO);
   const topoLista = useRef<HTMLDivElement>(null);
@@ -431,6 +435,34 @@ function ExclusiveList() {
               </div>
             </div>
           )}
+          <div className="flex flex-wrap gap-2" data-testid="filtro-origem">
+            {(
+              [
+                { key: "manual", texto: "Cadastro manual" },
+                { key: "sem_data", texto: "Sem data de assinatura" },
+              ] as { key: FiltroOrigem; texto: string }[]
+            ).map((f) => (
+              <button
+                key={f.key}
+                type="button"
+                aria-pressed={origem === f.key}
+                data-testid={`filtro-origem-${f.key}`}
+                onClick={() => setOrigem((a) => (a === f.key ? "todas" : f.key))}
+                className={`inline-flex items-center rounded-full border px-3 py-1 text-[13px] transition ${
+                  origem === f.key
+                    ? "border-primary bg-primary font-semibold text-primary-foreground"
+                    : "border-input bg-background hover:bg-muted"
+                }`}
+              >
+                {f.texto} (
+                {
+                  captures.filter((c) => abaDaCaptacao(c) === aba && noFiltroOrigem(c, f.key))
+                    .length
+                }
+                )
+              </button>
+            ))}
+          </div>
           <CapturesFilters
             captures={captures.filter((c) => abaDaCaptacao(c) === aba)}
             value={filters}
