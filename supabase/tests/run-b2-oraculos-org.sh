@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Suíte Lote B2 (t_2566b491): oráculos de papel/admin por organização (migration 20261206120000).
+# Suíte Lote B2 (t_2566b491): oráculos de papel/admin por organização (migration 20270218120000).
 # Roda na HOMOLOGAÇÃO (ou clone), numa ÚNICA transação DESFEITA no fim.
 # Nunca produção. Nada fica gravado.
 #   1) espelho de produção (corpos/donos/EXECUTE que a homologação tem atrasados) + base = md5 de produção;
@@ -17,8 +17,8 @@ set -euo pipefail
 DIR=$(cd "$(dirname "$0")" && pwd)
 RAIZ=$(cd "$DIR/../.." && pwd)
 : "${PSQL:?defina PSQL (psql da homologação lendo SQL do stdin)}"
-MIG_A="$RAIZ/supabase/migrations/20261206120000_oraculos_admin_por_org.sql"
-RB_A="$RAIZ/supabase/rollback/20261206120000_oraculos_admin_por_org.sql"
+MIG_A="$RAIZ/supabase/migrations/20270218120000_oraculos_admin_por_org.sql"
+RB_A="$RAIZ/supabase/rollback/20270218120000_oraculos_admin_por_org.sql"
 ESPERADOS=${ESPERADOS:-180}
 sem_tx() { grep -v -E '^(BEGIN|COMMIT|ROLLBACK);[[:space:]]*$' "$1"; }
 # md5(pg_get_functiondef) e EXECUTE de PRODUÇÃO em 06/12/2026 (antes da migration), lidos só leitura.

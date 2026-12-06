@@ -13,8 +13,8 @@ const ler = (p: string) => {
 };
 const semComentarios = (s: string) => s.replace(/--[^\n]*/g, "");
 
-const MIG_A = ler("supabase/migrations/20261206120000_oraculos_admin_por_org.sql");
-const RB_A = ler("supabase/rollback/20261206120000_oraculos_admin_por_org.sql");
+const MIG_A = ler("supabase/migrations/20270218120000_oraculos_admin_por_org.sql");
+const RB_A = ler("supabase/rollback/20270218120000_oraculos_admin_por_org.sql");
 const A = semComentarios(MIG_A);
 
 /** Corpo de uma função dentro do SQL (do CREATE até o $function$ que fecha). */
@@ -35,9 +35,9 @@ const FUNCOES = [
   "public.is_sale_responsavel(_user uuid, _sale_id uuid)",
 ];
 
-describe("B2 parte A — oráculos de papel/admin por organização (migration 20261206120000)", () => {
+describe("B2 parte A — oráculos de papel/admin por organização (migration 20270218120000)", () => {
   it("existe e recria exatamente as 6 funções, com a mesma assinatura", () => {
-    expect(MIG_A, "migration 20261206120000 ausente").not.toBe("");
+    expect(MIG_A, "migration 20270218120000 ausente").not.toBe("");
     for (const f of FUNCOES) expect(A, f).toContain(`CREATE OR REPLACE FUNCTION ${f}`);
     expect(A.match(/CREATE OR REPLACE FUNCTION/g)).toHaveLength(6);
   });
@@ -121,7 +121,7 @@ describe("B2 parte A — oráculos de papel/admin por organização (migration 2
 
 describe("B2 parte A — rollback devolve os corpos de produção (06/12/2026)", () => {
   it("existe e recria as 6 funções com o search_path de produção", () => {
-    expect(RB_A, "rollback 20261206120000 ausente").not.toBe("");
+    expect(RB_A, "rollback 20270218120000 ausente").not.toBe("");
     expect(RB_A.match(/CREATE OR REPLACE FUNCTION/g)).toHaveLength(6);
     expect(corpo(RB_A, FUNCOES[2])).toContain("SET search_path TO 'public'");
     expect(corpo(RB_A, FUNCOES[4])).toContain("SET search_path TO 'public'");

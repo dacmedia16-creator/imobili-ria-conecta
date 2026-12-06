@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Regressão do Lote B2 (t_2566b491): roda cada suíte SQL indicada DUAS vezes na homologação, cada vez numa transação
-# DESFEITA (ROLLBACK): (1) sem a migration B2, (2) com 20261206120000 aplicada na transação.
+# DESFEITA (ROLLBACK): (1) sem a migration B2, (2) com 20270218120000 aplicada na transação.
 # Antes, em ambas, aplica o espelho de produção (b2_oraculos_espelho_producao.sql). Compara as linhas de resultado
 # (ok/FALHA/OK/FAIL/TOTAL) e mostra as diferenças. Nunca produção; nada fica gravado.
 # Uso: PSQL="bash <dir>/hw.sh" bash supabase/tests/run-b2-regressao.sh arquivo1.sql [arquivo2.sql ...]
@@ -17,7 +17,7 @@ roda() { # $1 = suite, $2 = com|sem
     echo "SET LOCAL lock_timeout = '20s';"
     cat "$DIR/b2_oraculos_espelho_producao.sql"
     if [ "$2" = com ]; then
-      sem_tx "$RAIZ/supabase/migrations/20261206120000_oraculos_admin_por_org.sql"
+      sem_tx "$RAIZ/supabase/migrations/20270218120000_oraculos_admin_por_org.sql"
       echo "DROP TABLE _b2_antes;"
     fi
     echo "RESET ROLE;"

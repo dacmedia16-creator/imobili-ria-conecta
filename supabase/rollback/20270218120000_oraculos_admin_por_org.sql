@@ -1,4 +1,4 @@
--- Rollback da migration 20261206120000_oraculos_admin_por_org (Lote B2, t_2566b491).
+-- Rollback da migration 20270218120000_oraculos_admin_por_org (Lote B2, t_2566b491).
 -- Devolve os 6 corpos de PRODUÇÃO verbatim (pg_get_functiondef lido em 06/12/2026, só leitura).
 -- Dono e permissões não mudam na migration nem aqui (CREATE OR REPLACE preserva os dois).
 -- md5(pg_get_functiondef) esperado depois deste rollback:

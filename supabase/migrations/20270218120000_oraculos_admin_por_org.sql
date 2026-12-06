@@ -1,6 +1,6 @@
 -- Lote B2 (t_2566b491, dono t_89181a4f; diagnóstico t_5164ad97 itens 4a e 4b), autorizado por Denis em 06/12/2026
 -- no tópico 6238. PREPARADA: NÃO aplicar em produção sem o "sim" de Denis.
--- Rollback: supabase/rollback/20261206120000_oraculos_admin_por_org.sql (corpos de produção verbatim).
+-- Rollback: supabase/rollback/20270218120000_oraculos_admin_por_org.sql (corpos de produção verbatim).
 --
 -- A1-02: academia.user_role(_user), academia.is_platform_admin(_user), public.is_platform_super_admin(_user) e
 -- public.photo_modulo_ligado(_org) respondiam sobre QUALQUER pessoa/imobiliária. Um usuário logado de outra
