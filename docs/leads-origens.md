@@ -149,8 +149,9 @@ falta (prontidão = 1).
 
 0. `docs/sql/rollback/20270223120000_leads_chavesnamao.rollback.sql` (PR2a; primeiro). Volta `lead_inserir` e o CHECK
    ao estado de produção e o ZAP/link ao corpo do PR1 (md5 conferido) e apaga o link do Chaves. **Para com erro** se já
-   houver lead do Chaves na Mão (o CHECK antigo não os aceita): decidir antes de desfazer. Apaga os avisos juntados e
-   recebimentos de outras origens (registro técnico). Reverter o código junto (senão o painel mostra o Chaves ativo).
+   houver lead do Chaves na Mão (o CHECK antigo não os aceita): decidir antes de desfazer. Apaga somente os avisos e
+   recebimentos do Chaves na Mão (`origem = 'chavesnamao'`, registro técnico); os de C2S, Grupo ZAP e das outras
+   origens são preservados. Reverter o código junto (senão o painel mostra o Chaves ativo).
 1. `docs/sql/rollback/20270220120000_leads_origens_eleita_volute.rollback.sql` (para se já houver lead ou link).
 2. `docs/sql/rollback/20270219120000_leads_origens_painel.rollback.sql` (funções voltam ao corpo de produção de 06/12,
    conferido por md5; tabela e colunas novas somem; avisos `portal` na fila são apagados).
