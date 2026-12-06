@@ -16,6 +16,7 @@ import { LeadsIaRetornoConfig } from "@/components/leads/LeadsIaRetornoConfig";
 import { LeadsAquecerConfig } from "@/components/leads/LeadsAquecerConfig";
 import { errorMessage } from "@/lib/errors";
 import { LeadsOrigensPainel } from "@/components/leads/LeadsOrigensPainel";
+import { LeadsDistribuicaoPainel } from "@/components/leads/LeadsDistribuicaoPainel";
 import { DISTRIBUICAO_LABEL, validarConfig, type LeadConfig } from "@/lib/leads";
 import { configurarFormulario, salvarConfig } from "@/lib/leads-db";
 
@@ -43,6 +44,8 @@ export function LeadsConfigDialog({
   const [busy, setBusy] = useState(false);
   // Preenchido pela seção da IA quando ela tem alteração não salva (t_71832765).
   const iaPendente = useRef<SalvarIaPendente | null>(null);
+  // t_737ad55e: painel "Distribuição" carregou? Se não (sem a migration), fica a escolha antiga.
+  const [painelDist, setPainelDist] = useState(false);
   useEffect(() => {
     if (open) setC(config);
   }, [open, config]);
@@ -101,39 +104,50 @@ export function LeadsConfigDialog({
           {/* t_badc5082 (D3): Grupo ZAP, C2S e portais num painel só do administrador. */}
           {admin && <LeadsOrigensPainel open={open} />}
 
+          {/* t_737ad55e: 4 modos, fila editável e pausa (só administrador; o banco confere). */}
+          {admin && (
+            <LeadsDistribuicaoPainel open={open} onSalvo={onSaved} onDisponivel={setPainelDist} />
+          )}
+
           {admin && (
             <>
-              <div className="grid gap-1">
-                <Label htmlFor="cfg-dist">Distribuição</Label>
-                <select
-                  id="cfg-dist"
-                  className={SELECT}
-                  value={c.distribuicao}
-                  onChange={(e) =>
-                    setC((x) => ({
-                      ...x,
-                      distribuicao: e.target.value as LeadConfig["distribuicao"],
-                    }))
-                  }
-                >
-                  {Object.entries(DISTRIBUICAO_LABEL).map(([v, t]) => (
-                    <option key={v} value={v}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="grid gap-1">
-                <Label htmlFor="cfg-aceite">Prazo para aceitar (minutos; 1440 = 24 h)</Label>
-                <Input
-                  id="cfg-aceite"
-                  type="number"
-                  min={1}
-                  max={1440}
-                  value={c.prazo_aceite_min}
-                  onChange={num("prazo_aceite_min")}
-                />
-              </div>
+              {!painelDist && (
+                <>
+                  <div className="grid gap-1">
+                    <Label htmlFor="cfg-dist">Distribuição</Label>
+                    <select
+                      id="cfg-dist"
+                      className={SELECT}
+                      value={c.distribuicao}
+                      onChange={(e) =>
+                        setC((x) => ({
+                          ...x,
+                          distribuicao: e.target.value as LeadConfig["distribuicao"],
+                        }))
+                      }
+                    >
+                      {Object.entries(DISTRIBUICAO_LABEL)
+                        .filter(([v]) => v !== "captador" && v !== "captador_equipe")
+                        .map(([v, t]) => (
+                          <option key={v} value={v}>
+                            {t}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                  <div className="grid gap-1">
+                    <Label htmlFor="cfg-aceite">Prazo para aceitar (minutos; 1440 = 24 h)</Label>
+                    <Input
+                      id="cfg-aceite"
+                      type="number"
+                      min={1}
+                      max={1440}
+                      value={c.prazo_aceite_min}
+                      onChange={num("prazo_aceite_min")}
+                    />
+                  </div>
+                </>
+              )}
               <div className="grid gap-1">
                 <Label htmlFor="cfg-d1">Dias para a 1ª interação depois do aceite</Label>
                 <Input
