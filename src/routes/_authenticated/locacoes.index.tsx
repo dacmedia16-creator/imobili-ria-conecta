@@ -42,6 +42,7 @@ import {
   veAbaRegrasLocacao,
 } from "@/lib/locacao-abas";
 import { errorMessage } from "@/lib/errors";
+import { DESCRICAO_TELA_LOCACAO } from "@/lib/locacao-textos";
 import {
   ETAPAS,
   GARANTIA_LABEL,
@@ -168,7 +169,7 @@ function LocacoesPage() {
       <PageHeader
         icon={KeyRound}
         title="Locação"
-        description="Esteira da locação igual à da venda: o corretor preenche e sobe tudo. O sistema não manda nada ao cliente por conta própria; links e documentos só saem quando a equipe envia."
+        description={DESCRICAO_TELA_LOCACAO}
         actions={
           soFinanceiro && !ajudaMax ? undefined : (
             <div className="flex flex-wrap gap-2">
