@@ -57,6 +57,7 @@ import type {
 
 import { listAgencyRooms } from "@/lib/agency-profile";
 import { guardRoomReservationRoute } from "@/lib/room-reservation-module";
+import { resolveCancelPermissions } from "@/lib/room-reservation-cancel";
 export const Route = createFileRoute("/_authenticated/reservas-salas")({
   head: () => ({ meta: [{ title: "Reserva de salas" }] }),
   beforeLoad: guardRoomReservationRoute,
@@ -329,14 +330,13 @@ function RoomReservationsPage() {
       const mapped = (data ?? []).map((row) =>
         mapReservation(row, false, namesById.get(row.responsible_id)),
       );
-      const cancelable = await Promise.all(
-        (data ?? []).map(async (row) => {
-          const { data: allowed } = await supabase.rpc("can_cancel_room_reservation", {
-            _responsible_id: row.responsible_id,
-          });
-          return allowed === true;
-        }),
-      );
+      // Uma chamada por responsável distinto (não por reserva): a regra só depende do responsável.
+      const cancelable = await resolveCancelPermissions(data ?? [], async (responsibleId) => {
+        const { data: allowed } = await supabase.rpc("can_cancel_room_reservation", {
+          _responsible_id: responsibleId,
+        });
+        return allowed;
+      });
       const detailed = mapped.map((reservation, index) => ({
         ...reservation,
         canCancel: cancelable[index] ?? false,
