@@ -131,6 +131,8 @@ describe("item 4: lembrete coerente", () => {
   });
   it("textoToque15 com a chave usa o texto coerente sem chamar modelo; sem a chave, o de antes", async () => {
     const o = {
+      ia_nome: "",
+      org_nome: "",
       cliente: "Isabella",
       historico: [{ autor: "ia" as const, texto: "Qual dia e período ficam melhores para a visita?" }],
       redige: false,

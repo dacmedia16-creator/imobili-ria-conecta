@@ -163,10 +163,13 @@ describe("Partes extras da Clicksign (venda)", () => {
   });
 
   it("envioResumo: nomes com papel, um por linha", () => {
+    // Na tela, as listas trazem mais campos (email_ok, id); envioResumo só lê o nome.
+    const corretores = [{ nome: "Carlos Corretor", email_ok: true }];
+    const imobiliaria = [{ id: "im1", nome: "Gestora Única" }];
     const r = envioResumo({
       parties,
-      corretores: [{ nome: "Carlos Corretor", email_ok: true }],
-      imobiliaria: [{ id: "im1", nome: "Gestora Única" }],
+      corretores,
+      imobiliaria,
       testemunhas: [{ nome: "Tereza Testemunha", email: "t@ex.com" }],
       extras: [
         { origem: "externo", nome: "Ana Anuente", email: "a@ex.com", cpf: "", role: "consenting" },
