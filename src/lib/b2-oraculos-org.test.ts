@@ -121,7 +121,10 @@ describe("B2 parte A — rollback devolve os corpos de produção (06/12/2026)",
 });
 
 describe("B2 parte B — REVOKE das 2 RPCs públicas antigas (migration 20261206120100)", () => {
-  const RPCS = ["public.list_public_specialists(text, bigint)", "public.list_public_positioning_regions()"];
+  const RPCS = [
+    "public.list_public_specialists(text, bigint)",
+    "public.list_public_positioning_regions()",
+  ];
 
   it("só revoga EXECUTE de PUBLIC, anon e authenticated nas 2 (sem DROP)", () => {
     expect(MIG_B, "migration 20261206120100 ausente").not.toBe("");
