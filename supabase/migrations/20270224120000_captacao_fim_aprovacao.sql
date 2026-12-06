@@ -482,7 +482,9 @@ WITH base AS (
   FROM caso k WHERE k.regra IS NOT NULL
 )
 SELECT d.id, d.organization_id, d.captor_id, d.status_antes, d.signed_on_antes, d.regra, d.fonte_data,
-  CASE WHEN d.regra IN ('pendente_assinada', 'devolvida_com_assinado') AND d.signed_on_depois IS NOT NULL
+  -- Só aprova com data válida (01/01/2000 a hoje, SP); signed_on já gravado e inválido (futuro) deixa como está.
+  CASE WHEN d.regra IN ('pendente_assinada', 'devolvida_com_assinado')
+        AND d.signed_on_depois BETWEEN date '2000-01-01' AND (now() AT TIME ZONE 'America/Sao_Paulo')::date
        THEN 'aprovada' ELSE d.status_antes END AS status_depois,
   d.signed_on_depois
 FROM destino d

@@ -590,3 +590,5 @@ DROP TRIGGER IF EXISTS zz_exclusive_captures_auto_ligar ON public.exclusive_capt
 CREATE TRIGGER zz_exclusive_captures_auto_ligar AFTER UPDATE OF status ON public.exclusive_captures FOR EACH ROW WHEN (((new.status = 'aprovada'::text) AND (old.status IS DISTINCT FROM new.status))) EXECUTE FUNCTION remax_auto_ligar_trg();
 DROP TRIGGER IF EXISTS zz_exclusive_captures_auto_ligar_ins ON public.exclusive_captures;
 CREATE TRIGGER zz_exclusive_captures_auto_ligar_ins AFTER INSERT ON public.exclusive_captures FOR EACH ROW WHEN ((new.status = 'aprovada'::text)) EXECUTE FUNCTION remax_auto_ligar_trg();
+ALTER TABLE public.clicksign_whatsapp_fila DROP CONSTRAINT IF EXISTS clicksign_whatsapp_fila_evento_check;
+ALTER TABLE public.clicksign_whatsapp_fila ADD CONSTRAINT clicksign_whatsapp_fila_evento_check CHECK ((evento = ANY (ARRAY['enviado'::text, 'finalizado'::text, 'recusado'::text, 'prazo_perto'::text, 'aprovada_auto'::text])));

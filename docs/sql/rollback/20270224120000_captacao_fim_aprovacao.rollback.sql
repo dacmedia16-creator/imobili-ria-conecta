@@ -8,13 +8,14 @@
 -- 3) Remove as 3 funções novas e a restrição NOT VALID.
 BEGIN;
 
+-- A restrição sai ANTES dos dados: o "antes" pode ter aprovada sem signed_on (legado), que ela recusaria.
+ALTER TABLE public.exclusive_captures DROP CONSTRAINT IF EXISTS exclusive_captures_aprovada_signed_on_check;
+
 UPDATE public.exclusive_captures c SET status = b.status_antes, signed_on = b.signed_on_antes, updated_at = now()
   FROM public.exclusive_migracao_aprovacao_bkp b
  WHERE c.id = b.id AND c.organization_id = b.organization_id
    AND c.updated_at = b.migrado_em AND c.status = b.status_depois
    AND c.signed_on IS NOT DISTINCT FROM b.signed_on_depois;
-
-ALTER TABLE public.exclusive_captures DROP CONSTRAINT IF EXISTS exclusive_captures_aprovada_signed_on_check;
 
 -- clicksign_attach_signed(uuid,text,text) md5 produção ee46ce95fe1a4c10752d9ff880bf8ed8
 CREATE OR REPLACE FUNCTION public.clicksign_attach_signed(_envelope uuid, _path text, _file_name text)
