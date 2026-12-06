@@ -121,7 +121,8 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA pg_temp TO authenticated;
 SELECT pg_temp.ok(NOT has_function_privilege('authenticated', 'public.sincronizar_comissao_ocorrencia_em_analise(uuid)', 'EXECUTE')
   AND NOT has_function_privilege('anon', 'public.sincronizar_comissao_ocorrencia_em_analise(uuid)', 'EXECUTE'),
   'função nova sem EXECUTE para authenticated/anon');
-SELECT pg_temp.ok((SELECT prosecdef AND 'search_path=public' = ANY(proconfig) FROM pg_proc
+-- t_d4b69854 (20270217120000): o search_path passou a ser vazio (dono postgres); continua fixo.
+SELECT pg_temp.ok((SELECT prosecdef AND proconfig && ARRAY['search_path=public', 'search_path=""'] FROM pg_proc
                     WHERE oid = 'public.sincronizar_comissao_ocorrencia_em_analise(uuid)'::regprocedure),
   'função nova SECURITY DEFINER com search_path fixo');
 SELECT pg_temp.ok(NOT has_function_privilege('authenticated', 'public.sincronizar_ocorrencia_antes_financeiro(uuid)', 'EXECUTE'),
