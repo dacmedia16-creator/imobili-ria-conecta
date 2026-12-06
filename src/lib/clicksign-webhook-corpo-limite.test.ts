@@ -29,7 +29,9 @@ const chain = (table: string) => {
         : { data: null, error: null },
     insert: (row: Record<string, unknown>) => {
       eventos.push(row);
-      return { select: () => ({ single: async () => ({ data: { id: eventos.length }, error: null }) }) };
+      return {
+        select: () => ({ single: async () => ({ data: { id: eventos.length }, error: null }) }),
+      };
     },
   });
   return c;
@@ -139,7 +141,11 @@ describe("clicksign-webhook — teto do corpo antes de ler (A2-02)", () => {
     const corpo = new TextEncoder().encode(JSON.stringify({ event: { name: "auto_close" } }));
     const hmac = await hmacSha256Hex(SECRET, corpo);
     const res = await handler(
-      new Request(url, { method: "POST", body: corpo, headers: { "content-hmac": `sha256=${hmac}` } }),
+      new Request(url, {
+        method: "POST",
+        body: corpo,
+        headers: { "content-hmac": `sha256=${hmac}` },
+      }),
     );
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true, result: "ignored:no_document" });
