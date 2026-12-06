@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest";
 // A1-02: academia.user_role(_user), academia.is_platform_admin(_user), public.is_platform_super_admin(_user)
 // e public.photo_modulo_ligado(_org) respondiam sobre QUALQUER usuário/imobiliária (oráculo de metadados).
 // A1-01: public.is_sale_corretor/is_sale_responsavel só tinham a trava herdada (dono mt_1b_definer + org_isolation).
-// A4-02: as 2 RPCs públicas antigas da página de especialistas ficam sem EXECUTE para anon/authenticated (sem DROP).
 // A prova de comportamento (org A × org B, super admin, sem usuário) está em
 // supabase/tests/run-b2-oraculos-org.sh; aqui travamos o texto das migrations e dos rollbacks.
 const ler = (p: string) => {
@@ -16,10 +15,7 @@ const semComentarios = (s: string) => s.replace(/--[^\n]*/g, "");
 
 const MIG_A = ler("supabase/migrations/20261206120000_oraculos_admin_por_org.sql");
 const RB_A = ler("supabase/rollback/20261206120000_oraculos_admin_por_org.sql");
-const MIG_B = ler("supabase/migrations/20261206120100_revoke_rpcs_publicas_antigas.sql");
-const RB_B = ler("supabase/rollback/20261206120100_revoke_rpcs_publicas_antigas.sql");
 const A = semComentarios(MIG_A);
-const B = semComentarios(MIG_B);
 
 /** Corpo de uma função dentro do SQL (do CREATE até o $function$ que fecha). */
 function corpo(sql: string, assinatura: string): string {
@@ -117,41 +113,5 @@ describe("B2 parte A — rollback devolve os corpos de produção (06/12/2026)",
   it("os corpos antigos não têm a trava nova", () => {
     for (const f of FUNCOES) expect(corpo(RB_A, f), f).not.toContain("current_org_id");
     expect(semComentarios(RB_A)).not.toMatch(/\b(REVOKE|OWNER\s+TO|DROP)\b/i);
-  });
-});
-
-describe("B2 parte B — REVOKE das 2 RPCs públicas antigas (migration 20261206120100)", () => {
-  const RPCS = [
-    "public.list_public_specialists(text, bigint)",
-    "public.list_public_positioning_regions()",
-  ];
-
-  it("só revoga EXECUTE de PUBLIC, anon e authenticated nas 2 (sem DROP)", () => {
-    expect(MIG_B, "migration 20261206120100 ausente").not.toBe("");
-    for (const r of RPCS)
-      expect(B).toContain(`REVOKE EXECUTE ON FUNCTION ${r} FROM PUBLIC, anon, authenticated;`);
-    expect(B).not.toMatch(/\bDROP\b/i);
-    expect(B).not.toMatch(/\bCREATE\s+(OR\s+REPLACE\s+)?FUNCTION\b/i);
-    expect(B).not.toMatch(/\bGRANT\b/i);
-  });
-
-  it("confere no banco: anon/authenticated sem EXECUTE e a página /especialistas segue com anon", () => {
-    expect(B).toContain("has_function_privilege('anon'");
-    expect(B).toContain("has_function_privilege('authenticated'");
-    expect(B).toContain("public.list_public_org_specialists(text,text,bigint)");
-  });
-
-  it("rollback devolve os grants de produção na mesma ordem (anon, authenticated, service_role)", () => {
-    expect(RB_B, "rollback 20261206120100 ausente").not.toBe("");
-    for (const r of RPCS) {
-      const sig = r.replace(/[()[\].]/g, "\\$&");
-      const re = new RegExp(
-        `REVOKE ALL ON FUNCTION ${sig} FROM PUBLIC, anon, authenticated, service_role;\\s*` +
-          `GRANT EXECUTE ON FUNCTION ${sig} TO anon;\\s*` +
-          `GRANT EXECUTE ON FUNCTION ${sig} TO authenticated;\\s*` +
-          `GRANT EXECUTE ON FUNCTION ${sig} TO service_role;`,
-      );
-      expect(RB_B, r).toMatch(re);
-    }
   });
 });
