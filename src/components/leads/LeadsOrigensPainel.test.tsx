@@ -61,19 +61,19 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("LeadsOrigensPainel", () => {
-  it("estado inicial: tudo desligado, prontidão só com números, 3 portais aguardando sem botão", async () => {
+  it("estado inicial: tudo desligado, prontidão só com números, 2 portais aguardando sem botão", async () => {
     render(React.createElement(LeadsOrigensPainel, { open: true }));
     await screen.findByTestId("origens-painel");
     expect(screen.getByTestId("origens-prontidao").textContent).toMatch(
       /corretores aptos 13 · sem celular cadastrado 0/,
     );
     expect(screen.getByTestId("origens-prontidao").textContent).toMatch(/Nenhum aviso sai/);
-    for (const o of ["chavesnamao", "imovelweb", "cliqueimudei"]) {
+    for (const o of ["imovelweb", "cliqueimudei"]) {
       const c = screen.getByTestId(`origem-${o}`);
       expect(within(c).getByText("Aguardando o portal")).toBeTruthy();
       expect(within(c).queryByRole("button")).toBeNull();
     }
-    for (const o of ["grupo_olx", "c2s"]) {
+    for (const o of ["grupo_olx", "chavesnamao", "c2s"]) {
       const c = screen.getByTestId(`origem-${o}`);
       expect(within(c).getByText("Desligado")).toBeTruthy();
       expect(within(c).getByRole("button", { name: "Gerar link" })).toBeTruthy();
@@ -100,6 +100,34 @@ describe("LeadsOrigensPainel", () => {
     expect(
       within(screen.getByTestId("origem-grupo_olx")).queryByLabelText("Link para colar no portal"),
     ).toBeNull();
+    expect(document.body.innerHTML).not.toContain("T".repeat(43));
+  });
+
+  it("Chaves na Mão (t_11a77c19): cartão ativo, passo a passo do e-mail e URL de leads só ao gerar", async () => {
+    const { rerender } = render(React.createElement(LeadsOrigensPainel, { open: true }));
+    const cnm = await screen.findByTestId("origem-chavesnamao");
+    expect(within(cnm).getByText("Desligado")).toBeTruthy();
+    expect(within(cnm).queryByText("Aguardando o portal")).toBeNull();
+    expect(cnm.textContent).toMatch(/atendimento@chavesnamao\.com\.br/);
+    expect(cnm.textContent).toMatch(/ativação do recebimento de leads no CRM/);
+    expect(cnm.textContent).toMatch(/não é a URL do XML/);
+    expect(within(cnm).queryByTestId("chavesnamao-email")).toBeNull();
+    fireEvent.click(within(cnm).getByRole("button", { name: "Gerar link" }));
+    const campo = (await within(cnm).findByLabelText(
+      "Link para colar no portal",
+    )) as HTMLInputElement;
+    expect(campo.value).toMatch(new RegExp(`/api/leads/chavesnamao/${"T".repeat(43)}$`));
+    expect(st.chamadas).toContain("token:chavesnamao:gerar");
+    const mail = within(cnm).getByTestId("chavesnamao-email") as HTMLAnchorElement;
+    expect(mail.getAttribute("href")).toMatch(/^mailto:atendimento@chavesnamao\.com\.br\?subject=/);
+    expect(decodeURIComponent(mail.getAttribute("href")!)).toContain(campo.value);
+    // Outros cartões não ganham o botão de e-mail.
+    expect(screen.getAllByTestId("chavesnamao-email")).toHaveLength(1);
+    rerender(React.createElement(LeadsOrigensPainel, { open: false }));
+    rerender(React.createElement(LeadsOrigensPainel, { open: true }));
+    await waitFor(() =>
+      expect(within(screen.getByTestId("origem-chavesnamao")).getByText("Ligado")).toBeTruthy(),
+    );
     expect(document.body.innerHTML).not.toContain("T".repeat(43));
   });
 

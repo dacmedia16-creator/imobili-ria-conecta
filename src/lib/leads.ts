@@ -53,7 +53,7 @@ export const ORIGENS = [
   "outro",
 ] as const;
 /** Todas as origens do banco. "grupo_olx" só entra pelo Canal Pro (webhook), nunca pelo cadastro manual. */
-export const ORIGENS_TODAS = [...ORIGENS, "grupo_olx", "c2s"] as const;
+export const ORIGENS_TODAS = [...ORIGENS, "grupo_olx", "c2s", "chavesnamao"] as const;
 export type Origem = (typeof ORIGENS_TODAS)[number];
 export const ORIGEM_LABEL: Record<Origem, string> = {
   manual: "Manual",
@@ -66,6 +66,7 @@ export const ORIGEM_LABEL: Record<Origem, string> = {
   outro: "Outro",
   grupo_olx: "Grupo ZAP (ZAP/Viva Real/OLX)",
   c2s: "C2S",
+  chavesnamao: "Chaves na Mão",
 };
 
 export type Lead = {
@@ -140,7 +141,8 @@ export function resumoPortal(
     | "portal_transacao"
   >,
 ): string {
-  if (l.origem !== "grupo_olx") return "";
+  // t_11a77c19: o Chaves na Mão preenche os mesmos campos (ad.reference, ad.id, proposeTypeName, purpose).
+  if (l.origem !== "grupo_olx" && l.origem !== "chavesnamao") return "";
   const tipo = l.portal_tipo ? (PORTAL_TIPO_LABEL[l.portal_tipo] ?? l.portal_tipo) : "";
   return [
     l.anuncio_codigo

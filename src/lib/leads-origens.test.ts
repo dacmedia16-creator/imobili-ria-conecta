@@ -40,7 +40,7 @@ const ELEITA = "318bb5db-8c3d-4c40-8b13-e92ec5ad8273";
 const VOLUTE = "b775f8ae-4269-471a-93bb-5901ea87e310";
 
 describe("painel: regras da tela", () => {
-  it("5 cartões na ordem da maquete; só ZAP e C2S ativos, os outros 'Aguardando o portal'", () => {
+  it("5 cartões na ordem da maquete; ZAP, Chaves e C2S ativos, Imovelweb e Cliquei Mudei 'Aguardando o portal'", () => {
     expect([...ORIGENS_PAINEL]).toEqual([
       "grupo_olx",
       "chavesnamao",
@@ -50,7 +50,10 @@ describe("painel: regras da tela", () => {
     ]);
     expect(estadoCartao({ origem: "grupo_olx", ligado: true })).toBe("ligado");
     expect(estadoCartao({ origem: "c2s", ligado: false })).toBe("desligado");
-    for (const o of ["chavesnamao", "imovelweb", "cliqueimudei"] as const)
+    // t_11a77c19 (PR2a): o Chaves na Mão sai de "Aguardando o portal".
+    expect(estadoCartao({ origem: "chavesnamao", ligado: false })).toBe("desligado");
+    expect(estadoCartao({ origem: "chavesnamao", ligado: true })).toBe("ligado");
+    for (const o of ["imovelweb", "cliqueimudei"] as const)
       expect(estadoCartao({ origem: o, ligado: true })).toBe("aguardando");
   });
   it("alerta de duplicado só com C2S E algum portal ligados", () => {

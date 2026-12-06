@@ -137,7 +137,8 @@ describe("tela", () => {
 describe("migration 20261025170000", () => {
   it("CHECK de origem da migration = lista da tela", () => {
     // t_32f5458d: a origem "c2s" entrou depois; vale o CHECK da migration mais recente que o redefine.
-    const ULTIMA = readFileSync("supabase/migrations/20270102120000_leads_c2s.sql", "utf8");
+    // t_11a77c19 (PR2a): "chavesnamao" entrou em 20270223120000.
+    const ULTIMA = readFileSync("supabase/migrations/20270223120000_leads_chavesnamao.sql", "utf8");
     expect(MIG).toMatch(/'grupo_olx'\)\)/);
     const m = ULTIMA.match(/ADD CONSTRAINT leads_origem_check\s+CHECK \(origem IN \(([^)]+)\)\)/);
     expect([...(m?.[1] ?? "").matchAll(/'([a-z0-9_]+)'/g)].map((x) => x[1])).toEqual([

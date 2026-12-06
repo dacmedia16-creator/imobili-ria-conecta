@@ -33,11 +33,32 @@ Só o **administrador** da imobiliária vê e mexe (gestor, team leader e corret
 3. Só entram leads **criados depois** de gerar o link (`c2s_desde = agora`). O lead vai para o **mesmo corretor do
    C2S** (sem rodízio), como já funciona hoje. Desligar pelo painel também desliga o aviso do C2S.
 
-### Chaves na Mão — próxima etapa (PR2a)
+### Chaves na Mão — disponível
 
-Quando o receptor estiver no ar: gerar o link e **enviar por e-mail a atendimento@chavesnamao.com.br** pedindo a
-"ativação do recebimento de leads no CRM" com a URL de leads (não é a URL do XML de anúncios). O portal é quem ativa;
-aguarde a confirmação deles.
+Cartão t_11a77c19 (PR2a). Doc oficial: https://chavesnamao.github.io/lead-documentation/ (ativação:
+https://help.chavesnamao.com.br/support/solutions/articles/72000663334-como-ativar-o-recebimento-de-leads-no-crm-).
+
+1. No painel, no cartão _Chaves na Mão_, clique em **Gerar link** e em **Copiar** (ou em **Abrir e-mail…**, que já
+   monta a mensagem com a URL).
+2. **Envie por e-mail a atendimento@chavesnamao.com.br** pedindo a **"ativação do recebimento de leads no CRM"** com
+   essa URL de leads. Atenção: **não é a URL do XML** de anúncios. Quem ativa é o atendimento do portal; aguarde a
+   confirmação deles (o admin não consegue ativar sozinho). Ao pedir, confirme se a conta precisa de plano ativo.
+3. Volte ao painel: o contador sobe com o primeiro lead.
+
+Como funciona a recepção (`/api/leads/chavesnamao/<token>`, `lead_chavesnamao_receber`):
+
+- `POST` JSON, 1 lead por envio. Resposta **2xx = recebido**; **4xx/5xx = o portal reenvia** (número de tentativas e
+  intervalo não documentados pelo portal). Por isso o reenvio do mesmo lead volta 200 `duplicado` e erro nosso volta 503.
+- A imobiliária é identificada pelo **token da URL** (o banco guarda só o hash em `lead_origens`). O portal também manda
+  `Authorization: Basic base64(email:token)` com o e-mail/token **da conta do cliente no portal**: não é lido, guardado,
+  repassado ao banco nem registrado em log.
+- Códigos: `ok`/`duplicado`/`juntado`/`sem_contato`/`ignorado` (lead de **veículo**, `segment` = `VEHICLE`) → 200;
+  sem token ou token errado/desligado → 401; módulo de leads desligado → 404; sem `id`, corpo inválido ou `segment` desconhecido → 400 (o portal reenvia; lead de imóvel nunca some em silêncio); corpo
+  acima de 20 KB → 413; 600 leads/h **do Chaves** → 429; erro do banco → 503.
+- Campos: `id`→id externo; `name`, `email`, `phone` (com DDD; o 55 do país é retirado); `message` (pode ser nula);
+  `ad.reference`→código do anúncio; `ad.id`→anúncio no portal; `ad.purpose` Venda→venda, Locação→aluguel (Funil de
+  Locação), Venda/Locação→sem transação (Funil de Venda); `proposeTypeName`→tipo (ex.: `FORMULARIO_WHATSAPP`).
+- Distribuição pela regra da imobiliária (`lead_distribuir`) e aviso `portal` igual ao do Grupo ZAP (mesma chave).
 
 ### Imovelweb — aguardando o portal
 
@@ -47,6 +68,18 @@ do ADM MAX como integrador (o formato do envio não é público). Até lá, cont
 ### Cliquei Mudei — aguardando o portal
 
 Sem documentação pública do envio de leads; depende da resposta do suporte do portal. Até lá, e-mail do portal.
+
+## Mesmo cliente por mais de um portal (`lead_portal_juntar`)
+
+- Função compartilhada pelos receptores de portal (Grupo ZAP e Chaves na Mão). Mesmo telefone, lead **aberto** (fora de
+  ganho/perdido), não simulado, criado dentro da janela da imobiliária (`leads_juntar_horas`, padrão **24 h**, 0 =
+  desligado) → **não cria lead novo**: grava o aviso juntado (com a origem), a nota "aviso juntado" no lead (com o
+  portal e o código do anúncio) e responde `juntado` (200).
+- Vale **entre origens**: lead do Chaves junta ao lead aberto do ZAP (e vice-versa) e ao lead aberto do C2S. A origem
+  do lead continua a da **primeira** entrada; a secundária só aparece na nota.
+- Juntado **não reavisa** o corretor (ele já foi avisado).
+- O **C2S não passa** por aqui (decisão fechada): lead do C2S que chega depois de um lead de portal entra como hoje.
+- O id externo de aviso juntado é único **por origem** (o mesmo número em portais diferentes não vira "duplicado").
 
 ## Aviso ao corretor no WhatsApp (evento `portal`)
 
@@ -91,7 +124,11 @@ PSQL="bash <dir>/hw.sh" PREREQ=1 bash scripts/leads-origens-test/run.sh
   negativos de papel (corretor, gestor, team leader, anon) e cross-org, token (gerar/validar/gerar de novo/desligar),
   contadores, destinatário e idempotência do aviso, dedupe entre origens (dentro/fora de 24 h), configuração inicial
   de Eleita/Volute desligada e os rollbacks (md5 de produção + catálogo igual).
-- Esperado: `RESULTADO 115/116` (o 1 é a reprodução) e `SUITE: OK`.
+- PR2a (Chaves na Mão): reprodução "antes não existe" (falha esperada), regressão ZAP/C2S igual antes/depois da
+  migration `20270223120000`, negativos de papel, token (gerar/validar/gerar de novo/desligar, cross-org), campos da
+  doc, códigos, veículos `ignorado` (segmento desconhecido = `invalido`), limite por origem, aviso `portal`, dedupe entre origens dentro/fora da janela,
+  matriz de acesso do lead/nota, trava do rollback com lead gravado e rollback (md5 de produção/PR1).
+- Esperado: `RESULTADO 221/223` (os 2 são as reproduções) e `SUITE: OK`.
 
 Com dado real (opcional, cópia/transação desfeita): mesmo princípio — `BEGIN; <migration>; <cliente fictício>;
 conferir lead, evento, aviso pendente; ROLLBACK;`. Nunca expor nome/telefone em print, PR ou log.
@@ -101,12 +138,20 @@ conferir lead, evento, aviso pendente; ROLLBACK;`. Nunca expor nome/telefone em 
 1. `20270219120000_leads_origens_painel.sql` (painel, contadores, aviso `portal`, só administrador no link do ZAP).
 2. `20270220120000_leads_origens_eleita_volute.sql` (Eleita e Volute com rodízio e **tudo desligado**).
 3. Deploy do site. Nada é ligado: o administrador gera o link pelo painel; ligar o aviso é outro "sim".
+4. PR2a (depois do PR1): `20270223120000_leads_chavesnamao.sql` (`chavesnamao` no CHECK de origem e em `lead_inserir`,
+   `lead_portal_juntar`, receptor do Chaves) + deploy. Nenhuma imobiliária fica com o Chaves ligado: o admin gera o
+   link e manda ao atendimento do portal.
 
 Antes de ligar portais na Volute: desligar o C2S dela (senão chega duplicado) e cadastrar o celular do corretor que
 falta (prontidão = 1).
 
 ## Desfazer
 
+0. `docs/sql/rollback/20270223120000_leads_chavesnamao.rollback.sql` (PR2a; primeiro). Volta `lead_inserir` e o CHECK
+   ao estado de produção e o ZAP/link ao corpo do PR1 (md5 conferido) e apaga o link do Chaves. **Para com erro** se já
+   houver lead do Chaves na Mão (o CHECK antigo não os aceita): decidir antes de desfazer. Apaga somente os avisos e
+   recebimentos do Chaves na Mão (`origem = 'chavesnamao'`, registro técnico); os de C2S, Grupo ZAP e das outras
+   origens são preservados. Reverter o código junto (senão o painel mostra o Chaves ativo).
 1. `docs/sql/rollback/20270220120000_leads_origens_eleita_volute.rollback.sql` (para se já houver lead ou link).
 2. `docs/sql/rollback/20270219120000_leads_origens_painel.rollback.sql` (funções voltam ao corpo de produção de 06/12,
    conferido por md5; tabela e colunas novas somem; avisos `portal` na fila são apagados).
