@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Respostas } from "@/lib/meu-plano-2027/regras";
 import { gravadaDe } from "./teste-gravada";
 import {
-  dataAprovacao,
+  dataDaCaptacao,
   larguraBarra,
   listaCumpridas,
   montarPainelCorretor,
@@ -214,16 +214,20 @@ describe("painel do corretor — lista do que foi cumprido", () => {
     expect(xs.map((x) => [x.tipo, x.data, x.imovel])).toEqual([
       ["captacao", "2027-02-10", "Casa · Jardim"],
       ["venda", "2027-02-03", "Apto · Centro"],
-      ["captacao", "2027-01-20", "Imóvel sem descrição"],
+      // PR3a: c2 foi assinada em 02/01 e aprovada em 20/01 → conta na assinatura (antes: 20/01).
+      ["captacao", "2027-01-02", "Imóvel sem descrição"],
     ]);
   });
 
-  it("data da captação = última aprovação no dia de SP; sem histórico, a data do contrato", () => {
-    expect(dataAprovacao({ signedOn: "2027-01-02", aprovacoes: ["2027-03-01T01:00:00Z"] })).toBe(
+  it("data da captação = assinatura (PR3a); sem signed_on, a última aprovação no dia de SP", () => {
+    expect(dataDaCaptacao({ signedOn: "2027-01-02", aprovacoes: ["2027-03-01T01:00:00Z"] })).toBe(
+      "2027-01-02",
+    );
+    expect(dataDaCaptacao({ signedOn: null, aprovacoes: ["2027-03-01T01:00:00Z"] })).toBe(
       "2027-02-28",
     );
-    expect(dataAprovacao({ signedOn: "2027-01-02", aprovacoes: [] })).toBe("2027-01-02");
-    expect(dataAprovacao({ signedOn: null, aprovacoes: [] })).toBeNull();
+    expect(dataDaCaptacao({ signedOn: "2027-01-02", aprovacoes: [] })).toBe("2027-01-02");
+    expect(dataDaCaptacao({ signedOn: null, aprovacoes: [] })).toBeNull();
   });
 });
 

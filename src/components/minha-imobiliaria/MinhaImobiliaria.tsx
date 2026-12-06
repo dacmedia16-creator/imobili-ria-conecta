@@ -540,7 +540,7 @@ export function MetasDoMes({ base, inicial }: { base: BaseMetasMes; inicial?: Fi
           avisos, cartões e termômetro continuam mostrando a empresa toda.
         </>
       }
-      info={`Meta do mês = soma das metas dos planos ${ANO_PLANO} ASSINADOS (empresa = todos; equipe = membros). V1 e V2: meta do funil do plano (igual todo mês) × Diário de atividades. Captação: exclusivas aprovadas no mês (data de aprovação). Vendas: pontas das vendas assinadas no mês (captou = 1, vendeu = 1), a mesma unidade da meta de transações do plano. Quem não tem meta fica fora da %. O traço na barra é o ritmo esperado para hoje.`}
+      info={`Meta do mês = soma das metas dos planos ${ANO_PLANO} ASSINADOS (empresa = todos; equipe = membros). V1 e V2: meta do funil do plano (igual todo mês) × Diário de atividades. Captação: exclusivas aprovadas, no mês da assinatura do contrato. Vendas: pontas das vendas assinadas no mês (captou = 1, vendeu = 1), a mesma unidade da meta de transações do plano. Quem não tem meta fica fora da %. O traço na barra é o ritmo esperado para hoje.`}
       testid="bloco-metas"
     >
       <div className="mb-3 flex flex-wrap items-center gap-2">

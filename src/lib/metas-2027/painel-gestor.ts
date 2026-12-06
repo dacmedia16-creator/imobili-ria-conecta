@@ -129,7 +129,17 @@ export type VendaRpc = {
   /** true = a pessoa é captador ou vendedor (ponta) desta venda. */
   ponta?: boolean;
 };
-export type CaptacaoRpc = { capture_id: string; user_id: string; aprovada_em: string };
+export type CaptacaoRpc = {
+  capture_id: string;
+  user_id: string;
+  /**
+   * assinada_em: desde o PR3a (SPEC t_9394be96, ADR 7) é a data da ASSINATURA (signed_on; sem ela, a da aprovação).
+   * A chave continua `aprovada_em` para não quebrar o site antigo; leia pelo alias `assinadaEm()`.
+   */
+  aprovada_em: string;
+};
+/** Alias da chave `aprovada_em` do RPC: a data em que a captação conta (assinatura). */
+export const assinadaEm = (c: Pick<CaptacaoRpc, "aprovada_em">): string => c.aprovada_em;
 export type RealizadoRpc = {
   captacoes_ligadas: boolean;
   vendas: VendaRpc[];
@@ -245,7 +255,7 @@ const diasEntre = (de: string, ate: string) =>
 
 /**
  * Realizado mês a mês de um grupo de pessoas (ou de 1 pessoa). Comissão soma a parte de cada pessoa; VGV conta
- * 1 vez por venda; vendas = soma dos LADOS das pessoas do grupo; captações pela data de aprovação.
+ * 1 vez por venda; vendas = soma dos LADOS das pessoas do grupo; captações pela data da assinatura (PR3a).
  * `pessoas` null = todo mundo das listas (total da imobiliária para o broker).
  * `grupo` = soma de equipe/imobiliária: a linha de quem é só coordenador de lançamento fica fora (mesma regra de
  * participacoes_comerciais_validas); a pessoa sozinha conta tudo, como meu_realizado.
@@ -268,7 +278,7 @@ export function realizadoDoGrupo(
   const caps: CaptacaoAprovada[] = real.captacoes.map((c) => ({
     captureId: c.capture_id,
     userId: c.user_id,
-    aprovadaEm: c.aprovada_em,
+    aprovadaEm: assinadaEm(c),
   }));
   // Conjunto vazio = ninguém (realizadoMensal trata vazio como "todos").
   if (pessoas && pessoas.size === 0)
@@ -323,7 +333,7 @@ function pessoasComProducao(
   for (const v of real.vendas)
     if (v.conta_equipe !== false && conta(v.user_id) && no(v.venda_em)) xs.add(v.user_id);
   if (real.captacoes_ligadas)
-    for (const c of real.captacoes) if (conta(c.user_id) && no(c.aprovada_em)) xs.add(c.user_id);
+    for (const c of real.captacoes) if (conta(c.user_id) && no(assinadaEm(c))) xs.add(c.user_id);
   return xs.size;
 }
 
@@ -337,7 +347,7 @@ function ultimas(real: Pick<RealizadoRpc, "vendas" | "captacoes">) {
   };
   // Repasse de líder, indicação ou coordenação não é "vender": só conta a venda em que a pessoa é ponta.
   for (const v of real.vendas) if (v.ponta ?? n(v.lados) > 0) max(venda, v.user_id, v.venda_em);
-  for (const c of real.captacoes) max(capt, c.user_id, c.aprovada_em);
+  for (const c of real.captacoes) max(capt, c.user_id, assinadaEm(c));
   return { venda, capt };
 }
 
