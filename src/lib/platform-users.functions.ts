@@ -1,8 +1,12 @@
 import { createServerFn } from "@tanstack/react-start";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { ALL_MANAGED_ROLES, type ManagedRole } from "@/lib/user-management-policy";
+import {
+  userResetPasswordSchema,
+  userSetActiveSchema,
+  userSetRoleSchema,
+  userUpdateSchema,
+} from "@/lib/platform-schemas";
 import { LOGIN_SO_GOOGLE, SENHA_DESATIVADA } from "@/lib/login-so-google";
 
 /**
@@ -25,10 +29,6 @@ type PolicyAdmin = Parameters<
   (typeof import("@/lib/user-management.server"))["assertUserActionAllowed"]
 >[0];
 
-const ROLES = ALL_MANAGED_ROLES as [ManagedRole, ...ManagedRole[]];
-const motivo = z.string().trim().min(5, "Informe o motivo (mínimo 5 caracteres).").max(300);
-const userId = z.string().uuid();
-
 export const listPlatformUsersFn = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
@@ -38,9 +38,7 @@ export const listPlatformUsersFn = createServerFn({ method: "GET" })
 
 export const platformResetPasswordFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((i: unknown) =>
-    z.object({ userId, password: z.string().min(8).max(72), motivo }).parse(i),
-  )
+  .validator((i: unknown) => userResetPasswordSchema.parse(i))
   .handler(async ({ data, context }) => {
     // Login só com Google (t_93e80346): troca de senha pela plataforma desativada no servidor.
     if (LOGIN_SO_GOOGLE) throw new Error(SENHA_DESATIVADA);
@@ -67,7 +65,7 @@ export const platformResetPasswordFn = createServerFn({ method: "POST" })
 
 export const platformSetActiveFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((i: unknown) => z.object({ userId, ativo: z.boolean(), motivo }).parse(i))
+  .validator((i: unknown) => userSetActiveSchema.parse(i))
   .handler(async ({ data, context }) => {
     const { admin, callerId, server, policy } = await clients(context);
     const actor = await server.platformActorFor(admin, callerId, data.userId);
@@ -95,9 +93,7 @@ export const platformSetActiveFn = createServerFn({ method: "POST" })
 
 export const platformSetRoleFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((i: unknown) =>
-    z.object({ userId, role: z.enum(ROLES), grant: z.boolean(), motivo }).parse(i),
-  )
+  .validator((i: unknown) => userSetRoleSchema.parse(i))
   .handler(async ({ data, context }) => {
     const { admin, callerId, server, policy } = await clients(context);
     const actor = await server.platformActorFor(admin, callerId, data.userId);
@@ -119,17 +115,7 @@ export const platformSetRoleFn = createServerFn({ method: "POST" })
 
 export const platformUpdateUserFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((i: unknown) =>
-    z
-      .object({
-        userId,
-        nome: z.string().trim().min(2).max(120),
-        email: z.string().trim().toLowerCase().email().max(255),
-        telefone: z.string().trim().max(20).nullable(),
-        motivo,
-      })
-      .parse(i),
-  )
+  .validator((i: unknown) => userUpdateSchema.parse(i))
   .handler(async ({ data, context }) => {
     const { admin, callerId, server, policy } = await clients(context);
     const actor = await server.platformActorFor(admin, callerId, data.userId);

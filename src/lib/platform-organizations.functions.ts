@@ -1,14 +1,17 @@
 import { createServerFn } from "@tanstack/react-start";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import {
-  firstAdminSchema,
-  LOGO_TYPES,
-  ORGANIZATION_MODULES,
-  organizationFormSchema,
-} from "@/lib/platform-organizations";
-import { MAX_OFFICES } from "@/lib/remax-offices";
+  orgCreateSchema,
+  orgInviteAdminSchema,
+  orgModuleSchema,
+  orgStatusSchema,
+  orgTesteSchema,
+  orgUpdateSchema,
+  xmlOrgSchema,
+  xmlSalvarSchema,
+  xmlTestarSchema,
+} from "@/lib/platform-schemas";
 
 /**
  * Cadastro de imobiliárias (Fase 2b) — funções de servidor. Toda a lógica e as verificações ficam em
@@ -25,68 +28,6 @@ async function clients(context: { supabase: unknown; userId: string }) {
     server,
   };
 }
-
-const logoSchema = z
-  .object({
-    base64: z.string().min(1).max(1_500_000),
-    contentType: z.enum(LOGO_TYPES),
-  })
-  .nullable()
-  .optional();
-
-const redirectSchema = z.string().url().max(500);
-
-// Código do escritório RE/MAX no cadastro (t_7faf9125): mesmos limites da RPC remax_site_offices_set.
-const remaxOfficesSchema = z
-  .array(z.number().int().positive().max(999_999_999))
-  .max(MAX_OFFICES)
-  .nullable()
-  .optional();
-
-const createSchema = z.object({
-  form: organizationFormSchema,
-  logo: logoSchema,
-  firstAdmin: z
-    .object({
-      nome: firstAdminSchema.shape.nome,
-      email: firstAdminSchema.shape.email,
-      role: z.enum(["super_admin", "admin"]),
-    })
-    .nullable()
-    .optional(),
-  redirectTo: redirectSchema,
-  remaxOffices: remaxOfficesSchema,
-});
-
-const updateSchema = z.object({
-  organizationId: z.string().uuid(),
-  form: organizationFormSchema,
-  logo: logoSchema,
-});
-
-const statusSchema = z.object({
-  organizationId: z.string().uuid(),
-  status: z.enum(["ativa", "suspensa"]),
-});
-
-const moduleSchema = z.object({
-  organizationId: z.string().uuid(),
-  module: z.enum(ORGANIZATION_MODULES),
-  enabled: z.boolean(),
-});
-
-const inviteSchema = firstAdminSchema.extend({
-  role: z.enum(["super_admin", "admin"]),
-  redirectTo: redirectSchema,
-});
-
-// "Link do XML (portais)" (card t_76243950): só o administrador da plataforma lê, altera e testa.
-const xmlOrgSchema = z.object({ organizationId: z.string().uuid() });
-const xmlSalvarSchema = z.object({
-  organizationId: z.string().uuid(),
-  url: z.string().trim().max(500),
-});
-const xmlTestarSchema = z.object({ url: z.string().trim().min(1).max(500) });
 
 export const getOrganizationXmlFeed = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -139,11 +80,9 @@ export const getPlatformOrganizationsPanel = createServerFn({ method: "GET" })
     return server.painelOrganizacoes(admin, callerId);
   });
 
-const testeSchema = z.object({ organizationId: z.string().uuid(), teste: z.boolean() });
-
 export const setPlatformOrganizationTest = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((input: unknown) => testeSchema.parse(input))
+  .validator((input: unknown) => orgTesteSchema.parse(input))
   .handler(async ({ data, context }) => {
     const { user, admin, callerId, server } = await clients(context);
     await server.setOrganizationTest(user, admin, callerId, data.organizationId, data.teste);
@@ -152,7 +91,7 @@ export const setPlatformOrganizationTest = createServerFn({ method: "POST" })
 
 export const createPlatformOrganization = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((input: unknown) => createSchema.parse(input))
+  .validator((input: unknown) => orgCreateSchema.parse(input))
   .handler(async ({ data, context }) => {
     const { user, admin, callerId, server } = await clients(context);
     return server.createOrganizationFlow(user, admin, callerId, {
@@ -166,7 +105,7 @@ export const createPlatformOrganization = createServerFn({ method: "POST" })
 
 export const updatePlatformOrganization = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((input: unknown) => updateSchema.parse(input))
+  .validator((input: unknown) => orgUpdateSchema.parse(input))
   .handler(async ({ data, context }) => {
     const { user, admin, callerId, server } = await clients(context);
     return server.updateOrganizationFlow(user, admin, callerId, {
@@ -178,7 +117,7 @@ export const updatePlatformOrganization = createServerFn({ method: "POST" })
 
 export const setPlatformOrganizationStatus = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((input: unknown) => statusSchema.parse(input))
+  .validator((input: unknown) => orgStatusSchema.parse(input))
   .handler(async ({ data, context }) => {
     const { user, admin, callerId, server } = await clients(context);
     await server.setOrganizationStatus(user, admin, callerId, data.organizationId, data.status);
@@ -187,7 +126,7 @@ export const setPlatformOrganizationStatus = createServerFn({ method: "POST" })
 
 export const setPlatformOrganizationModule = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((input: unknown) => moduleSchema.parse(input))
+  .validator((input: unknown) => orgModuleSchema.parse(input))
   .handler(async ({ data, context }) => {
     const { user, admin, callerId, server } = await clients(context);
     await server.setOrganizationModule(
@@ -203,7 +142,7 @@ export const setPlatformOrganizationModule = createServerFn({ method: "POST" })
 
 export const invitePlatformOrganizationAdmin = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((input: unknown) => inviteSchema.parse(input))
+  .validator((input: unknown) => orgInviteAdminSchema.parse(input))
   .handler(async ({ data, context }) => {
     const { admin, callerId, server } = await clients(context);
     return server.inviteOrganizationAdmin(admin, callerId, data);
