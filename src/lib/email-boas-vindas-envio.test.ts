@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import {
   type Banco,
   type Config,
@@ -185,5 +187,20 @@ describe("envio do e-mail de boas-vindas", () => {
     expect(chaveServidorOk(h({ authorization: "Bearer " + k }), [k])).toBe(true);
     expect(chaveServidorOk(h({ authorization: "Bearer outra" }), [k])).toBe(false);
     expect(chaveServidorOk(h({}), [undefined])).toBe(false);
+  });
+
+  // t_97bef6b1: a correção do PR #145 (t_fbd97175) estava só em produção e sumiria num redeploy da main.
+  it("index aceita a ADM_WORKER_SERVICE_KEY do Worker (botão Enviar convite) e lê o corpo com teto", () => {
+    const src = readFileSync(
+      path.resolve(__dirname, "../../supabase/functions/send-email-boas-vindas/index.ts"),
+      "utf8",
+    );
+    expect(src).toMatch(
+      /let chaves: string\[\] = \[service, Deno\.env\.get\("ADM_WORKER_SERVICE_KEY"\) \?\? ""\];/,
+    );
+    expect(src).toMatch(/lerJsonLimitado<any>\(req, TETO_CORPO_PADRAO, \{\}\)/);
+    // chave ausente vira "" e é descartada por chaveServidorOk (mínimo de 20 caracteres)
+    const h = { get: (n: string) => (n === "authorization" ? "Bearer " : null) };
+    expect(chaveServidorOk(h, ["", ""])).toBe(false);
   });
 });
