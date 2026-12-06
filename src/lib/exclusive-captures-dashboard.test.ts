@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   applyFilters,
@@ -6,7 +8,10 @@ import {
   geoQueries,
   parseBRL,
   EMPTY_FILTERS,
+  SITUATION_LABEL,
+  situation,
 } from "./exclusive-captures-dashboard";
+import { captacaoAtiva } from "./captacao-ativa";
 import { emptyForm, type Capture } from "./exclusive-captures";
 
 const mk = (
@@ -63,12 +68,66 @@ describe("painel de captações", () => {
       em_vigor: 1,
       vencendo: 1,
       vencida: 1,
+      vendida: 0, // PR2b: situação nova (nenhuma vendida nesta lista)
       em_andamento: 1,
       rascunho: 1,
     });
     expect(d.valorEmVigor).toBe(830000);
     expect(d.comissaoPotencial).toBeCloseTo(49800);
     expect(d.proximosVencimentos[0].v.daysLeft).toBe(-95);
+  });
+  // PR2b (SPEC t_9394be96, D8), cartão t_c20f3723: "Em vigor" usa o espelho TS captacaoAtiva.
+  it("Em vigor usa captacaoAtiva: vendida sai do Em vigor e do valor; vencida igual ao SQL", () => {
+    const today = "2026-10-03";
+    const vendida = mk({ id: "v1", status: "aprovada", signed_on: "2026-10-01", valor: "500.000" });
+    const lista = [
+      mk({ status: "aprovada", signed_on: "2026-10-01", valor: "730.000" }), // em vigor
+      vendida,
+      mk({ status: "aprovada", signed_on: "2026-01-01", valor: "999.000" }), // vencida
+    ];
+    const d = buildDashboard(lista, today, [], new Set(["v1"]));
+    expect(d.porSituacao.em_vigor).toBe(1);
+    expect(d.porSituacao.vendida).toBe(1);
+    expect(d.porSituacao.vencida).toBe(1);
+    expect(d.valorEmVigor).toBe(730000);
+    expect(situation(vendida, today, new Set(["v1"])).s).toBe("vendida");
+    // venda cancelada (não vem como vendida): volta ao Em vigor
+    expect(situation(vendida, today, new Set()).s).toBe("em_vigor");
+    expect(SITUATION_LABEL.vendida).toBe("Vendida");
+  });
+  it("Em vigor + Vence em até 30 dias = captacaoAtiva (sem prazo/sem assinatura = em vigor)", () => {
+    const today = "2026-12-06";
+    const casos = [
+      mk({ status: "aprovada", signed_on: "2026-06-09" }), // 180 dias: vence 06/12 (hoje) -> ainda ativa
+      mk({ status: "aprovada", signed_on: "2026-06-08" }), // venceu ontem
+      mk({ status: "aprovada", signed_on: null }),
+      mk({ id: "vv", status: "aprovada", signed_on: "2026-11-01" }),
+    ];
+    casos[2].form_data.condicoes.prazo_dias_numero = "";
+    const vendidas = new Set(["vv"]);
+    for (const c of casos) {
+      const s = situation(c, today, vendidas).s;
+      expect(s === "em_vigor" || s === "vencendo").toBe(
+        captacaoAtiva({ ...c, vendida: vendidas.has(c.id) }, today),
+      );
+    }
+    expect(casos.map((c) => situation(c, today, vendidas).s)).toEqual([
+      "vencendo",
+      "vencida",
+      "em_vigor",
+      "vendida",
+    ]);
+  });
+  it("tela do painel carrega as vendidas e repassa ao filtro, ao painel e ao mapa", () => {
+    const tela = readFileSync(
+      resolve(process.cwd(), "src/routes/_authenticated/exclusividades.painel.tsx"),
+      "utf8",
+    );
+    expect(tela).toContain("situacaoVendaLista()");
+    expect(tela).toContain("setVendidas(idsVendidas(vendaMap.values()));");
+    expect(tela).toContain("applyFilters(captures, filters, today, units, vendidas)");
+    expect(tela).toContain("buildDashboard(filtered, today, units, vendidas)");
+    expect(tela).toContain("situation(c, today, vendidas).s");
   });
   it("filtra por período, corretor e ignora arquivadas", () => {
     const list = [

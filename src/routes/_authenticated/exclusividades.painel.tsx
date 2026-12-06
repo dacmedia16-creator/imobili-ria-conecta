@@ -1,6 +1,12 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { listCaptures, listUnits, setCaptureGeo } from "@/lib/exclusive-captures-db";
+import {
+  listCaptures,
+  listUnits,
+  setCaptureGeo,
+  situacaoVendaLista,
+} from "@/lib/exclusive-captures-db";
+import { idsVendidas } from "@/lib/captacao-ativa";
 import { guardExclusiveRoute } from "@/lib/exclusive-captures-guard";
 import {
   formatDateBR,
@@ -131,6 +137,8 @@ function CapturesDashboard() {
     });
   const today = hojeSaoPaulo();
   const [captures, setCaptures] = useState<Capture[]>([]);
+  // PR2b (D8): ids das captações com venda assinada (mesma RPC dos selos da lista); falha = nenhuma.
+  const [vendidas, setVendidas] = useState<ReadonlySet<string>>(new Set());
   const [units, setUnits] = useState<ExclusiveUnit[]>([]);
   const [agency, setAgency] = useState<AgencyProfile | null>(null);
   const [loading, setLoading] = useState(true);
@@ -152,9 +160,10 @@ function CapturesDashboard() {
   const started = useRef(false);
 
   useEffect(() => {
-    Promise.all([listCaptures(), listUnits(), loadAgencyProfile()])
-      .then(([list, unitList, agencyProfile]) => {
+    Promise.all([listCaptures(), listUnits(), loadAgencyProfile(), situacaoVendaLista()])
+      .then(([list, unitList, agencyProfile, vendaMap]) => {
         setCaptures(list);
+        setVendidas(idsVendidas(vendaMap.values()));
         setUnits(unitList);
         // A camada do site respeita mapa_site_enabled dentro de useSiteListings.
         setAgency(agencyProfile);
@@ -193,11 +202,14 @@ function CapturesDashboard() {
   }, [loading, captures, agency]);
 
   const filtered = useMemo(
-    () => applyFilters(captures, filters, today, units),
-    [captures, filters, today, units],
+    () => applyFilters(captures, filters, today, units, vendidas),
+    [captures, filters, today, units, vendidas],
   );
-  const d = useMemo(() => buildDashboard(filtered, today, units), [filtered, today, units]);
-  const onMap = filtered.filter((c) => !hidden.includes(situation(c, today).s));
+  const d = useMemo(
+    () => buildDashboard(filtered, today, units, vendidas),
+    [filtered, today, units, vendidas],
+  );
+  const onMap = filtered.filter((c) => !hidden.includes(situation(c, today, vendidas).s));
   const siteOnMap = useMemo(
     () => filterSiteListings(soltos, filters, siteShown),
     [soltos, filters, siteShown],
