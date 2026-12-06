@@ -19,7 +19,7 @@ RAIZ=$(cd "$DIR/../.." && pwd)
 : "${PSQL:?defina PSQL (psql da homologação lendo SQL do stdin)}"
 MIG_A="$RAIZ/supabase/migrations/20270218120000_oraculos_admin_por_org.sql"
 RB_A="$RAIZ/supabase/rollback/20270218120000_oraculos_admin_por_org.sql"
-ESPERADOS=${ESPERADOS:-180}
+ESPERADOS=${ESPERADOS:-183}
 sem_tx() { grep -v -E '^(BEGIN|COMMIT|ROLLBACK);[[:space:]]*$' "$1"; }
 # md5(pg_get_functiondef) e EXECUTE de PRODUÇÃO em 06/12/2026 (antes da migration), lidos só leitura.
 PROD="('academia.is_platform_admin(uuid)','ba58ddac01f7b39dd1ff8d8caa8a97ba','{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}'),
