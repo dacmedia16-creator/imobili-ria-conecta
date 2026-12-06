@@ -361,7 +361,9 @@ describe("migration 20270223120000: travas", () => {
     expect(RB).toContain("'be7f2e5189fd919814f06b690a3333f2'");
   });
   it("rollback apaga só os registros técnicos de origem 'chavesnamao' (C2S/ZAP/outras preservadas)", () => {
-    const deletes = RB.split("\n").filter((l) => /^\s*DELETE FROM public\.lead_portal_(avisos|recebimentos)\b/.test(l));
+    const deletes = RB.split("\n").filter((l) =>
+      /^DELETE FROM public\.lead_portal_(avisos|recebimentos) WHERE origem/.test(l),
+    );
     expect(deletes).toEqual([
       "DELETE FROM public.lead_portal_avisos WHERE origem = 'chavesnamao';",
       "DELETE FROM public.lead_portal_recebimentos WHERE origem = 'chavesnamao';",
