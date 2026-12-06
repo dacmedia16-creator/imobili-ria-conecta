@@ -215,6 +215,46 @@ describe("cadastro do dono", () => {
   it("não tem campo de senha", () => {
     expect(Object.keys(selfSignupSchema.shape)).not.toContain("senha");
   });
+
+  // Zod 4 traz texto padrão em inglês ("Too small: expected string..."); a tela de convite
+  // mostra issues[0].message direto, então todo campo inválido precisa de frase em português.
+  describe("mensagens de erro em português (tela convite.cadastro)", () => {
+    const INGLES = /expected|Invalid|Too (small|big)|Required|received|must|characters/i;
+    const PT = /[a-zà-ú]{3,}.*\.$/i;
+    const longo = (n: number) => "a".repeat(n);
+    const casos: Array<[string, Record<string, unknown>]> = [
+      ["nome curto", { nome: "A" }],
+      ["nome longo", { nome: longo(121) }],
+      ["nome ausente", { nome: undefined }],
+      ["razão social curta", { razaoSocial: "A" }],
+      ["razão social de tipo errado", { razaoSocial: 123 }],
+      ["CNPJ inválido", { cnpj: "11.111.111/1111-11" }],
+      ["CNPJ ausente", { cnpj: undefined }],
+      ["CRECI curto", { creci: "12" }],
+      ["cidade curta", { cidade: "S" }],
+      ["cidade longa", { cidade: longo(81) }],
+      ["cidade ausente", { cidade: undefined }],
+      ["UF errada", { uf: "S" }],
+      ["UF ausente", { uf: undefined }],
+      ["cor primária inválida", { corPrimaria: "azul" }],
+      ["cor secundária de tipo errado", { corSecundaria: 5 }],
+      ["nome do dono com 1 letra", { donoNome: "M" }],
+      ["nome do dono longo", { donoNome: `${longo(60)} ${longo(60)}` }],
+      ["nome do dono sem sobrenome", { donoNome: "Maria" }],
+      ["nome do dono ausente", { donoNome: undefined }],
+      ["telefone curto", { donoTelefone: "123" }],
+      ["telefone ausente", { donoTelefone: undefined }],
+    ];
+    it.each(casos)("%s: nenhuma mensagem em inglês", (_nome, override) => {
+      const r = selfSignupSchema.safeParse({ ...ok, ...override });
+      expect(r.success).toBe(false);
+      if (r.success) return;
+      for (const issue of r.error.issues) {
+        expect(issue.message).not.toMatch(INGLES);
+        expect(issue.message).toMatch(PT);
+      }
+    });
+  });
 });
 
 describe("ponte Conta MAX: conferência do e-mail Google", () => {
