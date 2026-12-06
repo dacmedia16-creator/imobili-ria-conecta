@@ -332,7 +332,13 @@ describe("migration 20270221120000: travas", () => {
     expect(MIG).toMatch(
       /g\.origem = 'chavesnamao' AND g\.token_hash = encode\(extensions\.digest\(_token, 'sha256'\), 'hex'\)/,
     );
-    expect(MIG).toMatch(/IF _seg <> 'REALTY' THEN[\s\S]*?'ignorado'/);
+    // Org sem linha em lead_config: a janela de juntar cai no padrão de 24 h (o token do Chaves mora em lead_origens).
+    expect(MIG).toContain(
+      "_horas := coalesce((SELECT c.leads_juntar_horas FROM public.lead_config c WHERE c.organization_id = _org), 24);",
+    );
+    // Só veículo é ignorado; segmento desconhecido vira "invalido" (o portal reenvia; nunca some em silêncio).
+    expect(MIG).toMatch(/IF _seg IN \('VEHICLE', 'VEHICLES'\) THEN[\s\S]*?'ignorado'/);
+    expect(MIG).toMatch(/ELSIF _seg <> 'REALTY' THEN[\s\S]*?'invalido'/);
     // Só o código SQL (sem comentários): nenhuma referência ao cabeçalho Authorization/Basic.
     const codigo = MIG.split("\n")
       .filter((l) => !l.trimStart().startsWith("--"))

@@ -52,8 +52,8 @@ Como funciona a recepção (`/api/leads/chavesnamao/<token>`, `lead_chavesnamao_
 - A imobiliária é identificada pelo **token da URL** (o banco guarda só o hash em `lead_origens`). O portal também manda
   `Authorization: Basic base64(email:token)` com o e-mail/token **da conta do cliente no portal**: não é lido, guardado,
   repassado ao banco nem registrado em log.
-- Códigos: `ok`/`duplicado`/`juntado`/`sem_contato`/`ignorado` (lead de **veículo**, `segment` ≠ `REALTY`) → 200;
-  sem token ou token errado/desligado → 401; módulo de leads desligado → 404; sem `id` ou corpo inválido → 400; corpo
+- Códigos: `ok`/`duplicado`/`juntado`/`sem_contato`/`ignorado` (lead de **veículo**, `segment` = `VEHICLE`) → 200;
+  sem token ou token errado/desligado → 401; módulo de leads desligado → 404; sem `id`, corpo inválido ou `segment` desconhecido → 400 (o portal reenvia; lead de imóvel nunca some em silêncio); corpo
   acima de 20 KB → 413; 600 leads/h **do Chaves** → 429; erro do banco → 503.
 - Campos: `id`→id externo; `name`, `email`, `phone` (com DDD; o 55 do país é retirado); `message` (pode ser nula);
   `ad.reference`→código do anúncio; `ad.id`→anúncio no portal; `ad.purpose` Venda→venda, Locação→aluguel (Funil de
@@ -126,9 +126,9 @@ PSQL="bash <dir>/hw.sh" PREREQ=1 bash scripts/leads-origens-test/run.sh
   de Eleita/Volute desligada e os rollbacks (md5 de produção + catálogo igual).
 - PR2a (Chaves na Mão): reprodução "antes não existe" (falha esperada), regressão ZAP/C2S igual antes/depois da
   migration `20270221120000`, negativos de papel, token (gerar/validar/gerar de novo/desligar, cross-org), campos da
-  doc, códigos, veículos `ignorado`, limite por origem, aviso `portal`, dedupe entre origens dentro/fora da janela,
+  doc, códigos, veículos `ignorado` (segmento desconhecido = `invalido`), limite por origem, aviso `portal`, dedupe entre origens dentro/fora da janela,
   matriz de acesso do lead/nota, trava do rollback com lead gravado e rollback (md5 de produção/PR1).
-- Esperado: `RESULTADO 216/218` (os 2 são as reproduções) e `SUITE: OK`.
+- Esperado: `RESULTADO 219/221` (os 2 são as reproduções) e `SUITE: OK`.
 
 Com dado real (opcional, cópia/transação desfeita): mesmo princípio — `BEGIN; <migration>; <cliente fictício>;
 conferir lead, evento, aviso pendente; ROLLBACK;`. Nunca expor nome/telefone em print, PR ou log.
@@ -149,7 +149,8 @@ falta (prontidão = 1).
 
 0. `docs/sql/rollback/20270221120000_leads_chavesnamao.rollback.sql` (PR2a; primeiro). Volta `lead_inserir` e o CHECK
    ao estado de produção e o ZAP/link ao corpo do PR1 (md5 conferido) e apaga o link do Chaves. **Para com erro** se já
-   houver lead do Chaves na Mão (o CHECK antigo não os aceita): decidir antes de desfazer.
+   houver lead do Chaves na Mão (o CHECK antigo não os aceita): decidir antes de desfazer. Apaga os avisos juntados e
+   recebimentos de outras origens (registro técnico). Reverter o código junto (senão o painel mostra o Chaves ativo).
 1. `docs/sql/rollback/20270220120000_leads_origens_eleita_volute.rollback.sql` (para se já houver lead ou link).
 2. `docs/sql/rollback/20270219120000_leads_origens_painel.rollback.sql` (funções voltam ao corpo de produção de 06/12,
    conferido por md5; tabela e colunas novas somem; avisos `portal` na fila são apagados).

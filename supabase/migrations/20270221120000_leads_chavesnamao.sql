@@ -96,9 +96,11 @@ BEGIN
   IF _origem IS NULL OR _origem NOT IN ('grupo_olx', 'imovelweb', 'chavesnamao', 'cliqueimudei') THEN
     RAISE EXCEPTION 'Origem invalida' USING ERRCODE = '22023';
   END IF;
-  -- Igual ao bloco original do Grupo ZAP: sem lead_config (ou janela 0) não junta.
-  SELECT coalesce(leads_juntar_horas, 24) INTO _horas FROM public.lead_config WHERE organization_id = _org;
-  IF _tel IS NULL OR NOT coalesce(_horas > 0, false) THEN RETURN NULL; END IF;
+  -- Janela da imobiliária (padrão 24 h; 0 = desligado). Sem linha em lead_config também vale o padrão (o Chaves guarda
+  -- o token em lead_origens, não em lead_config). Para o Grupo ZAP é igual ao bloco original (o token dele mora em
+  -- lead_config, então a linha sempre existe).
+  _horas := coalesce((SELECT c.leads_juntar_horas FROM public.lead_config c WHERE c.organization_id = _org), 24);
+  IF _tel IS NULL OR _horas <= 0 THEN RETURN NULL; END IF;
   SELECT l.id INTO _ja FROM public.leads l
    WHERE l.organization_id = _org AND l.etapa NOT IN ('ganho', 'perdido') AND NOT l.simulado
      AND l.created_at > now() - make_interval(hours => _horas)
@@ -246,14 +248,21 @@ BEGIN
   DELETE FROM public.lead_portal_recebimentos WHERE organization_id = _org AND created_at < now() - interval '2 days';
 
   IF jsonb_typeof(_lead) IS DISTINCT FROM 'object' THEN
+    INSERT INTO public.lead_portal_recebimentos (organization_id, resultado, origem) VALUES (_org, 'invalido', 'chavesnamao');
     PERFORM public.lead_origem_contar(_org, 'chavesnamao', 'invalido');
     RETURN jsonb_build_object('r', 'invalido');
   END IF;
-  -- Veículos (segment VEHICLE) vêm de outro webhook do portal: confirma (200) sem criar lead.
+  -- Veículos (segment VEHICLE) vêm de outro webhook do portal: confirma (200) sem criar lead. Só o valor conhecido de
+  -- veículo é ignorado; segmento desconhecido vira "invalido" (400, o portal reenvia e o painel mostra o erro), para
+  -- nunca descartar em silêncio um lead de imóvel. Sem segment = imóvel (doc: "sempre REALTY para imóveis").
   _seg := upper(btrim(coalesce(_lead->>'segment', 'REALTY')));
-  IF _seg <> 'REALTY' THEN
+  IF _seg IN ('VEHICLE', 'VEHICLES') THEN
     PERFORM public.lead_origem_contar(_org, 'chavesnamao', 'ignorado');
     RETURN jsonb_build_object('r', 'ignorado');
+  ELSIF _seg <> 'REALTY' THEN
+    INSERT INTO public.lead_portal_recebimentos (organization_id, resultado, origem) VALUES (_org, 'invalido', 'chavesnamao');
+    PERFORM public.lead_origem_contar(_org, 'chavesnamao', 'invalido');
+    RETURN jsonb_build_object('r', 'invalido');
   END IF;
   _ext := CASE WHEN jsonb_typeof(_lead->'id') IN ('string', 'number') THEN btrim(_lead->>'id') END;
   IF _ext IS NULL OR char_length(_ext) NOT BETWEEN 1 AND 200 THEN
@@ -341,6 +350,8 @@ BEGIN
     PERFORM public.lead_c2s_desligar(_org);
     RETURN NULL;
   ELSIF _origem = 'chavesnamao' THEN
+    -- Mesma garantia do Grupo ZAP: a imobiliária tem lead_config (distribuição, prazo, janela de juntar).
+    INSERT INTO public.lead_config (organization_id) VALUES (_org) ON CONFLICT (organization_id) DO NOTHING;
     IF _acao = 'gerar' THEN
       _tok := rtrim(translate(encode(extensions.gen_random_bytes(32), 'base64'), '+/', '-_'), '=');
     END IF;
@@ -369,7 +380,8 @@ BEGIN
   END LOOP;
   IF has_function_privilege('authenticated', 'public.lead_chavesnamao_receber(text,jsonb)', 'EXECUTE')
      OR has_function_privilege('anon', 'public.lead_chavesnamao_receber(text,jsonb)', 'EXECUTE')
-     OR has_function_privilege('authenticated', 'public.lead_portal_juntar(uuid,text,text,text,text,text,text)', 'EXECUTE') THEN
+     OR has_function_privilege('authenticated', 'public.lead_portal_juntar(uuid,text,text,text,text,text,text)', 'EXECUTE')
+     OR has_function_privilege('anon', 'public.lead_portal_juntar(uuid,text,text,text,text,text,text)', 'EXECUTE') THEN
     RAISE EXCEPTION 'Recepção do Chaves na Mão exposta ao app';
   END IF;
 END $c$;

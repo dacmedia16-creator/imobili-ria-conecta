@@ -103,7 +103,10 @@ BEGIN
   PERFORM pg_temp.ok('chaves: duplicado não cria lead', _n = 1, _n::text);
   SELECT count(*) INTO _n FROM public.leads WHERE organization_id = A;
   PERFORM pg_temp.ok('chaves: veículo (VEHICLE) = ignorado', pg_temp.cnm(_tok, 'V1', '15900010011', '{"segment": "VEHICLE"}') = 'ignorado');
-  PERFORM pg_temp.ok('chaves: ignorado não cria lead', (SELECT count(*) FROM public.leads WHERE organization_id = A) = _n);
+  PERFORM pg_temp.ok('chaves: segmento desconhecido = invalido (não some em silêncio)',
+    pg_temp.cnm(_tok, 'V2', '15900010012', '{"segment": "IMOVEIS"}') = 'invalido');
+  PERFORM pg_temp.ok('chaves: ignorado/segmento desconhecido não criam lead', (SELECT count(*) FROM public.leads WHERE organization_id = A) = _n);
+  PERFORM pg_temp.ok('chaves: sem segment = imóvel (ok)', pg_temp.cnm(_tok, 'V3', '15900010013', '{"segment": null}') = 'ok');
   PERFORM pg_temp.ok('chaves: sem telefone nem e-mail = sem_contato',
     pg_temp.cnm(_tok, 'N7', '', '{"email": "nao-e-email"}') = 'sem_contato');
   PERFORM pg_temp.ok('chaves: só e-mail entra', pg_temp.cnm(_tok, 'N8', '') = 'ok');
@@ -111,10 +114,10 @@ BEGIN
   PERFORM pg_temp.ok('chaves: corpo que não é objeto = invalido', (public.lead_chavesnamao_receber(_tok, '[1]'::jsonb)->>'r') = 'invalido');
   SELECT jsonb_build_object('total', total, 'res', ultimo_resultado, 'erro', ultimo_erro)
     INTO _j FROM public.lead_origens WHERE organization_id = A AND origem = 'chavesnamao';
-  PERFORM pg_temp.ok('contador Chaves: 7 leads, último = invalido, erro só o código',
-    _j = '{"total": 7, "res": "invalido", "erro": "invalido"}'::jsonb, _j::text);
-  PERFORM pg_temp.ok('recebimentos do Chaves marcados chavesnamao (limite por origem)',
-    (SELECT count(*) FROM public.lead_portal_recebimentos WHERE organization_id = A AND origem = 'chavesnamao') >= 8);
+  PERFORM pg_temp.ok('contador Chaves: 8 leads, último = invalido, erro só o código',
+    _j = '{"total": 8, "res": "invalido", "erro": "invalido"}'::jsonb, _j::text);
+  PERFORM pg_temp.ok('recebimentos do Chaves marcados chavesnamao (limite por origem; corpo inválido também conta)',
+    (SELECT count(*) FILTER (WHERE resultado = 'invalido') = 3 FROM public.lead_portal_recebimentos WHERE organization_id = A AND origem = 'chavesnamao'));
 
   -- Módulo desligado -> modulo (404).
   UPDATE public.organization_modules SET enabled = false WHERE organization_id = A AND module = 'leads';

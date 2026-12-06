@@ -20,7 +20,7 @@ RB="$RAIZ/docs/sql/rollback/20270219120000_leads_origens_painel.rollback.sql"
 RBCFG="$RAIZ/docs/sql/rollback/20270220120000_leads_origens_eleita_volute.rollback.sql"
 MIG2="$RAIZ/supabase/migrations/20270221120000_leads_chavesnamao.sql"
 RB2="$RAIZ/docs/sql/rollback/20270221120000_leads_chavesnamao.rollback.sql"
-ESPERADOS=${ESPERADOS:-218}
+ESPERADOS=${ESPERADOS:-221}
 # Funções que o PR2a recria (lead_inserir = produção; as outras duas = PR1): o rollback do PR2a tem de devolvê-las iguais.
 MD5PR1="SELECT string_agg(proname||'='||md5(pg_get_functiondef(oid)), ',' ORDER BY proname) FROM pg_proc
  WHERE pronamespace='public'::regnamespace AND proname IN ('lead_inserir','lead_grupo_olx_receber','lead_origem_token')"
@@ -92,6 +92,7 @@ OUT=$({
   sem_tx "$RB2"
   echo "INSERT INTO _t (nome, ok, info) SELECT 'rollback PR2a: lead_inserir + ZAP + link voltam ao md5 de produção/PR1', ($MD5PR1) = h, ($MD5PR1) FROM _md5_pr1;"
   echo "INSERT INTO _t (nome, ok, info) SELECT 'rollback PR2a: funções do Chaves somem e CHECK volta', to_regprocedure('public.lead_chavesnamao_receber(text,jsonb)') IS NULL AND to_regprocedure('public.lead_portal_juntar(uuid,text,text,text,text,text,text)') IS NULL AND (SELECT pg_get_constraintdef(oid) NOT LIKE '%chavesnamao%' FROM pg_constraint WHERE conname = 'leads_origem_check'), 'ok';"
+  echo "INSERT INTO _t (nome, ok, info) SELECT 'rollback PR2a: avisos juntados/recebimentos de outras origens apagados (ZAP não vira duplicado)', NOT EXISTS (SELECT 1 FROM public.lead_portal_avisos WHERE origem <> 'grupo_olx') AND NOT EXISTS (SELECT 1 FROM public.lead_portal_recebimentos WHERE origem <> 'grupo_olx'), 'ok';"
   echo "INSERT INTO _t (nome, ok, info) SELECT 'rollback PR2a: link do Chaves apagado', NOT EXISTS (SELECT 1 FROM public.lead_origens WHERE origem = 'chavesnamao' AND token_hash IS NOT NULL), 'ok';"
   # Rollbacks na ordem (a config inicial primeiro). Os leads fictícios ficam até o ROLLBACK final.
   sem_tx "$RBCFG"
