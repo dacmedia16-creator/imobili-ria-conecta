@@ -11,6 +11,7 @@
 //      { "acao": "processar" }                      -> roda a fila agora (respeita a chave)
 // O destinatário do teste NUNCA sai da allowlist (email_config.allowlist), mesmo com a chave 'off'.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { TETO_CORPO_PADRAO, lerJsonLimitado } from "../_shared/ler-corpo.ts";
 import nodemailer from "npm:nodemailer@6.9.8";
 import {
   type Banco,
@@ -107,7 +108,11 @@ Deno.serve(async (req) => {
   const manual = !doCron && chaveServidorOk(req.headers, chaves);
   if (!doCron && !manual) return resp({ error: "unauthorized" }, 401);
 
-  const body = await req.json().catch(() => ({}));
+  // Teto de 64 KB: os maiores corpos legítimos têm poucos KB (ver PR do A2-02).
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mesmo tipo que req.json() devolvia
+  const lido = await lerJsonLimitado<any>(req, TETO_CORPO_PADRAO, {});
+  if (!lido.ok) return resp(lido.body, lido.status);
+  const body = lido.json;
   if (body?.modo === "teste" && !body.acao) body.acao = "teste"; // compatível com a versão anterior
   const admin = createClient(url, service, {
     auth: { persistSession: false, autoRefreshToken: false },

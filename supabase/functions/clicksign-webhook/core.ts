@@ -18,7 +18,8 @@ import {
 export const CLOSE_EVENTS = new Set(["document_closed"]);
 export const CANCEL_EVENTS = new Set(["cancel", "deadline", "refusal"]);
 const SLUG_RE = /^[0-9a-f]{32,64}$/;
-const MAX_BODY = 1024 * 1024;
+/** Teto do corpo do webhook (1 MB). Também usado pelo index.ts para ler o corpo com teto. */
+export const MAX_BODY = 1024 * 1024;
 
 export type OrgWebhook = { organizationId: string; secret: string | null; token: string | null };
 export type EnvelopeRow = {
