@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { TETO_CORPO_PADRAO, lerJsonLimitado } from "../_shared/ler-corpo.ts";
 import { bridgeOrgGate, resolveBridgeLink, ticketEmailVerified } from "./core.ts";
 import { reservarConvite } from "./convite.ts";
 
@@ -57,7 +58,10 @@ Deno.serve(async (req) => {
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
   if (secret.length < 32 || !url || !serviceKey || !anonKey)
     return response({ error: "bridge_not_configured" }, 503);
-  const { ticket, invite_token } = await req.json().catch(() => ({ ticket: "" }));
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mesmo tipo que req.json() devolvia
+  const lido = await lerJsonLimitado<any>(req, TETO_CORPO_PADRAO, { ticket: "" });
+  if (!lido.ok) return response(lido.body, lido.status);
+  const { ticket, invite_token } = lido.json;
   const payload = await verify(String(ticket ?? ""), secret);
   if (!payload) return response({ error: "invalid_ticket" }, 401);
   if (!ticketEmailVerified(payload)) return response({ error: "email_not_verified" }, 403);

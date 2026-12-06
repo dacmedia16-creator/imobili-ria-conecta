@@ -12,6 +12,7 @@ import {
   ORGANIZATION_MODULES,
   type OrganizationModule,
 } from "./platform-organizations";
+import { emailPt, objetoPt, uuidPt } from "./zod-pt";
 
 export const INVITE_TTL_DAYS = 7;
 /** Módulos desligados na imobiliária que nasce pelo convite (decisão de Denis). */
@@ -189,7 +190,10 @@ export function inviteErrorMessage(message: string | null | undefined, fallback:
   return code ? INVITE_ERROR_MESSAGES[code] : fallback;
 }
 
-export const inviteEmailSchema = z.string().trim().toLowerCase().email().max(255);
+export const inviteEmailSchema = emailPt();
+
+/** Identificador do convite (reenviar/cancelar no painel da Plataforma). */
+export const inviteIdSchema = objetoPt({ inviteId: uuidPt() });
 
 const optionalText = (min: number, max: number, msg: string) =>
   z

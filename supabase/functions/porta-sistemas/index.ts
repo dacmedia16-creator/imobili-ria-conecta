@@ -1,5 +1,9 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { checarPorta, segredoIgual, type Satelite } from "./logic.ts";
+import { lerTextoLimitado } from "../_shared/ler-corpo.ts";
+
+/** Pedido da porta: só satelite, sub (≤160), email (≤320) e org. Mantém o teto antigo de 1024 bytes. */
+const TETO_CORPO_PORTA = 1024;
 
 const headers = { "Content-Type": "application/json", "Cache-Control": "no-store" };
 const resp = (body: unknown, status = 200) =>
@@ -8,8 +12,9 @@ const resp = (body: unknown, status = 200) =>
 // Nunca devolve dados de usuários; apenas permitido/erro genérico. Nenhum CORS.
 Deno.serve(async (req) => {
   if (req.method !== "POST") return resp({ error: "method_not_allowed" }, 405);
-  const raw = await req.text();
-  if (raw.length > 1024) return resp({ error: "invalid_body" }, 400);
+  const lido = await lerTextoLimitado(req, TETO_CORPO_PORTA);
+  if (!lido.ok) return resp(lido.body, lido.status);
+  const raw = lido.texto;
   let body: unknown;
   try {
     body = JSON.parse(raw || "{}");

@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { LOGO_TYPES } from "@/lib/platform-organizations";
-import { inviteEmailSchema, selfSignupSchema } from "@/lib/org-invites";
+import { inviteEmailSchema, inviteIdSchema, selfSignupSchema } from "@/lib/org-invites";
 import { MAX_OFFICES } from "@/lib/remax-offices";
 import { APP_ORIGIN } from "./dominios";
 
@@ -68,7 +68,7 @@ export const createOrgInvite = createServerFn({ method: "POST" })
 
 export const resendOrgInvite = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((input: unknown) => z.object({ inviteId: z.string().uuid() }).parse(input))
+  .validator((input: unknown) => inviteIdSchema.parse(input))
   .handler(async ({ data, context }) => {
     const { admin: a, server } = await admin();
     return server.resendInvite(
@@ -81,7 +81,7 @@ export const resendOrgInvite = createServerFn({ method: "POST" })
 
 export const cancelOrgInvite = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((input: unknown) => z.object({ inviteId: z.string().uuid() }).parse(input))
+  .validator((input: unknown) => inviteIdSchema.parse(input))
   .handler(async ({ data, context }) => {
     const { admin: a, server } = await admin();
     await server.cancelInvite(a, context.userId, data.inviteId);

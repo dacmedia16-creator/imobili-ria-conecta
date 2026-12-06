@@ -3,6 +3,7 @@
  * pelo servidor. Autorização definitiva: RPCs `platform_*` no banco (só o super-admin da plataforma).
  */
 import { z } from "zod";
+import { emailPt, objetoPt, textoPt, uuidPt } from "./zod-pt";
 
 export const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,62}$/;
 export const COLOR_RE = /^#[0-9a-f]{6}$/;
@@ -43,43 +44,48 @@ export function formatCnpj(value: string | null | undefined): string {
   return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`;
 }
 
-const optionalColor = z
-  .string()
+// Mensagens em português em todo campo (Lote B4): a tela Plataforma → Imobiliárias mostra
+// issues[0].message direto, e o texto padrão do zod 4 vem em inglês.
+const COR_INVALIDA = "Cor inválida (use o formato #RRGGBB).";
+const CNPJ_INVALIDO = "CNPJ inválido.";
+const NOME_IMOBILIARIA = "Informe o nome da imobiliária.";
+const SLUG_INVALIDO = "Identificador: letras minúsculas, números e hífen (2 a 63).";
+const NOME_COMPLETO = "Digite o nome completo.";
+const NOME_ADMIN_LONGO = "Nome: até 120 caracteres.";
+
+const optionalColor = textoPt(COR_INVALIDA)
   .trim()
   .toLowerCase()
-  .refine((v) => v === "" || COLOR_RE.test(v), "Cor inválida (use o formato #RRGGBB).")
+  .refine((v) => v === "" || COLOR_RE.test(v), COR_INVALIDA)
   .optional()
   .nullable();
 
-const optionalCnpj = z
-  .string()
+const optionalCnpj = textoPt(CNPJ_INVALIDO)
   .trim()
-  .refine((v) => v === "" || isValidCnpj(v), "CNPJ inválido.")
+  .refine((v) => v === "" || isValidCnpj(v), CNPJ_INVALIDO)
   .optional()
   .nullable();
 
-export const organizationFormSchema = z.object({
-  nome: z.string().trim().min(2, "Informe o nome da imobiliária.").max(120),
-  slug: z
-    .string()
+export const organizationFormSchema = objetoPt({
+  nome: textoPt(NOME_IMOBILIARIA)
     .trim()
-    .toLowerCase()
-    .regex(SLUG_RE, "Identificador: letras minúsculas, números e hífen (2 a 63)."),
+    .min(2, NOME_IMOBILIARIA)
+    .max(120, "Nome da imobiliária: até 120 caracteres."),
+  slug: textoPt(SLUG_INVALIDO).trim().toLowerCase().regex(SLUG_RE, SLUG_INVALIDO),
   cnpj: optionalCnpj,
   corPrimaria: optionalColor,
   corSecundaria: optionalColor,
 });
 export type OrganizationForm = z.infer<typeof organizationFormSchema>;
 
-export const firstAdminSchema = z.object({
-  organizationId: z.string().uuid(),
-  nome: z
-    .string()
+export const firstAdminSchema = objetoPt({
+  organizationId: uuidPt(),
+  nome: textoPt(NOME_COMPLETO)
     .trim()
-    .min(2)
-    .max(120)
-    .refine((v) => v.split(/\s+/).filter(Boolean).length >= 2, "Digite o nome completo."),
-  email: z.string().trim().toLowerCase().email().max(255),
+    .min(2, NOME_COMPLETO)
+    .max(120, NOME_ADMIN_LONGO)
+    .refine((v) => v.split(/\s+/).filter(Boolean).length >= 2, NOME_COMPLETO),
+  email: emailPt(),
 });
 export type FirstAdminInput = z.infer<typeof firstAdminSchema>;
 
