@@ -23,14 +23,16 @@ CREATE FUNCTION pg_temp.put(_k text, _v jsonb) RETURNS jsonb LANGUAGE sql AS $$
   INSERT INTO js VALUES (_k, _v) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v; SELECT _v $$;
 CREATE FUNCTION pg_temp.setid(_k text, _v uuid) RETURNS uuid LANGUAGE sql AS $$
   INSERT INTO ids VALUES (_k, _v) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v; SELECT _v $$;
--- Ficha completa fictícia (mesma de locacao-ficha.sql).
+-- Ficha completa fictícia (mesma de locacao-ficha.sql). Fixture t_8ef3aa3d/t_c3a8a5ea: locacao_enviar_pre hoje exige
+-- tipo do imóvel, CEP, renda, fiador completo e CPF válido (CPFs de exemplo, válidos só no dígito).
 CREATE FUNCTION pg_temp.ficha(_cap uuid) RETURNS jsonb LANGUAGE sql AS $$
   SELECT jsonb_build_object(
-    'candidato', jsonb_build_object('cpf', '000.111.222-33', 'nome', 'Locatário Exemplo (fictício)', 'nascimento', '1990-04-12',
+    'candidato', jsonb_build_object('renda', '6500', 'cpf', '529.982.247-25', 'nome', 'Locatário Exemplo (fictício)', 'nascimento', '1990-04-12',
       'telefone', '(15) 90000-0001', 'email', 'locatario.exemplo@teste.invalid'),
     'endereco', 'Rua Fictícia das Flores, 100 — Ap 11, Sorocaba/SP', 'tipo', 'residencial', 'garantia', 'fiador',
     'aluguel', 2000, 'condominio', 450, 'iptu', 80, 'taxa_adm', 10, 'parceria', false, 'captador_id', _cap,
-    'ficha', jsonb_build_object('imovel_id', 'IM-9001', 'mobilia', 'semi', 'metragem', 68.5,
+    'ficha', jsonb_build_object('cep', '18035-120', 'fiador', jsonb_build_object('nome', 'Fiador Exemplo Fictício',
+      'cpf', '111.444.777-35', 'renda', '9000', 'matricula', '12.345'), 'imovel_id', 'IM-9001', 'mobilia', 'semi', 'metragem', 68.5,
       'locatario_endereco', 'Rua Atual Fictícia, 5 — Sorocaba/SP',
       'proprietario', jsonb_build_object('nome', 'Proprietário Exemplo (fictício)', 'telefone', '(15) 90000-0002',
         'email', 'prop.exemplo@teste.invalid'))) $$;
@@ -72,11 +74,27 @@ INSERT INTO ids SELECT 'sala', NULL WHERE false;
 INSERT INTO js VALUES ('sala', to_jsonb((SELECT nome FROM public.agency_rooms WHERE organization_id = pg_temp.id('orgA') AND ativo ORDER BY nome LIMIT 1)));
 
 -- Antes: quanto o c2 (corretor) enxerga, para comparar depois de ganhar 'locacao'.
+-- t_c3a8a5ea: a comparação usa SÓ as linhas que já existiam aqui (pre_ids). A própria suíte cria linhas depois desta
+-- foto que qualquer usuário ativo da A vê legitimamente: ao salvar a ficha da L, o gatilho locacao_zz_clientes
+-- (locacao_clientes_sincronizar, 2e9ba28a / 20261201150000_locacao_reuniao_16_11) cadastra o locatário em clientes da A
+-- (clientes_select = usuário ativo + org_isolation). Diagnóstico na homologação: só 'clientes' mudava (+1, criado pelo
+-- só-Locação, ligado como locatário de L e L2) e o c2 SEM o papel Locação via o mesmo número: não é vazamento do papel.
+CREATE TEMP TABLE pre_ids(t text, id uuid, PRIMARY KEY (t, id));
+GRANT SELECT ON pre_ids TO authenticated, service_role;
+INSERT INTO pre_ids SELECT 'sales', id FROM public.sales;
+INSERT INTO pre_ids SELECT 'caps', id FROM public.exclusive_captures;
+INSERT INTO pre_ids SELECT 'clientes', id FROM public.clientes;
+INSERT INTO pre_ids SELECT 'perfis', id FROM public.profiles;
+CREATE FUNCTION pg_temp.c2_visao() RETURNS jsonb LANGUAGE sql AS $$
+  SELECT jsonb_build_object(
+    'sales', pg_temp.n($q$SELECT 1 FROM public.sales x WHERE x.id IN (SELECT id FROM pre_ids WHERE t = 'sales')$q$),
+    'caps', pg_temp.n($q$SELECT 1 FROM public.exclusive_captures x WHERE x.id IN (SELECT id FROM pre_ids WHERE t = 'caps')$q$),
+    'clientes', pg_temp.n($q$SELECT 1 FROM public.clientes x WHERE x.id IN (SELECT id FROM pre_ids WHERE t = 'clientes')$q$),
+    'perfis', pg_temp.n($q$SELECT 1 FROM public.profiles x WHERE x.id IN (SELECT id FROM pre_ids WHERE t = 'perfis')$q$)) $$;
+GRANT EXECUTE ON FUNCTION pg_temp.c2_visao() TO authenticated, service_role;
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.as_user(pg_temp.id('c2')::text);
-SELECT pg_temp.put('c2_antes', jsonb_build_object(
-  'sales', pg_temp.n('SELECT 1 FROM public.sales'), 'caps', pg_temp.n('SELECT 1 FROM public.exclusive_captures'),
-  'clientes', pg_temp.n('SELECT 1 FROM public.clientes'), 'perfis', pg_temp.n('SELECT 1 FROM public.profiles')));
+SELECT pg_temp.put('c2_antes', pg_temp.c2_visao());
 RESET ROLE;
 
 -- 0) Catálogo ---------------------------------------------------------------------------------------------------------
@@ -179,6 +197,7 @@ SELECT pg_temp.ok(public.locacao_enabled(), 'Locação ligada para ele');
 SELECT pg_temp.ok(pg_temp.err('SELECT public.locacao_contexto()') IS NULL, 'locacao_contexto funciona');
 SELECT pg_temp.ok(pg_temp.err('SELECT public.locacao_lista()') IS NULL, 'locacao_lista funciona');
 SELECT pg_temp.setid('L', (public.locacao_criar()->>'id')::uuid);
+SELECT public.locacao_imovel_tipo_definir(pg_temp.id('L'), 'condominio');
 SELECT pg_temp.ok(pg_temp.id('L') IS NOT NULL, 'só-Locação abre locação nova');
 SELECT public.locacao_salvar_pre(pg_temp.id('L'), pg_temp.ficha(pg_temp.id('loc')));
 SELECT pg_temp.ok(pg_temp.err(format('SELECT public.locacao_enviar_pre(%L)', pg_temp.id('L'))) IS NULL,
@@ -225,6 +244,7 @@ SELECT pg_temp.ok(EXISTS (SELECT 1 FROM jsonb_array_elements(public.locacao_pape
 SELECT public.locacao_papel_definir(pg_temp.id('loc'), p, true) FROM unnest(ARRAY['gestora', 'contratos', 'vistoria', 'financeiro']) p;
 SELECT pg_temp.as_user(pg_temp.id('c2')::text);
 SELECT pg_temp.setid('L2', (public.locacao_criar()->>'id')::uuid);
+SELECT public.locacao_imovel_tipo_definir(pg_temp.id('L2'), 'condominio');
 SELECT public.locacao_salvar_pre(pg_temp.id('L2'), pg_temp.ficha(pg_temp.id('c2')));
 SELECT public.locacao_enviar_pre(pg_temp.id('L2'));
 SELECT pg_temp.as_user(pg_temp.id('loc')::text);
@@ -246,9 +266,8 @@ RESET ROLE;
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.as_user(pg_temp.id('c2')::text);
 SELECT pg_temp.ok(public.is_active_user(pg_temp.id('c2')), 'Locação + Corretor segue usuário ativo');
-SELECT pg_temp.ok(jsonb_build_object(
-  'sales', pg_temp.n('SELECT 1 FROM public.sales'), 'caps', pg_temp.n('SELECT 1 FROM public.exclusive_captures'),
-  'clientes', pg_temp.n('SELECT 1 FROM public.clientes'), 'perfis', pg_temp.n('SELECT 1 FROM public.profiles')) = pg_temp.j('c2_antes'),
+-- Só as linhas pré-existentes (ver a foto 'c2_antes'): as criadas pela própria suíte não entram na comparação.
+SELECT pg_temp.ok(pg_temp.c2_visao() = pg_temp.j('c2_antes'),
   'Locação + Corretor enxerga exatamente o mesmo que antes (vendas, captações, clientes, perfis)');
 SELECT pg_temp.ok(public.exclusive_capture_enabled() AND public.owner_feedback_enabled() AND public.leads_enabled()
   AND public.vouchers_fotos_enabled() AND public.academia_enabled(), 'Locação + Corretor: módulos seguem ligados');
