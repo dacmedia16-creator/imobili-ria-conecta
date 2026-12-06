@@ -1,11 +1,12 @@
--- Rollback de 20270221120000_leads_chavesnamao (t_11a77c19, PR2a). Volta lead_inserir e o CHECK de origem ao estado
+-- Rollback de 20270223120000_leads_chavesnamao (t_11a77c19, PR2a). Volta lead_inserir e o CHECK de origem ao estado
 -- de PRODUÇÃO de 06/12/2026 e lead_grupo_olx_receber / lead_origem_token ao corpo do PR1 (conferidos por md5 no fim);
 -- apaga lead_portal_juntar e lead_chavesnamao_receber e o link do Chaves na Mão (o portal passa a receber erro).
 -- Rodar ANTES dos rollbacks do PR1 e junto com a volta do código (senão o painel mostra o Chaves ativo e o botão
 -- Gerar responde erro). Não apaga lead nenhum: se já houver lead do Chaves na Mão (origem 'chavesnamao'), PARA com
--- erro e pede a decisão (o CHECK antigo não os aceita). Os avisos juntados vindos do Chaves (registro técnico, sem
--- dado pessoal; a nota no lead continua) são apagados: o corpo do PR1 olha avisos de qualquer origem e um id do
--- Chaves igual a um id futuro do Grupo ZAP faria esse lead do ZAP sair como "duplicado".
+-- erro e pede a decisão (o CHECK antigo não os aceita). Os avisos juntados e recebimentos técnicos vindos do Chaves
+-- (origem = 'chavesnamao' SOMENTE; sem dado pessoal; a nota no lead continua) são apagados: o corpo do PR1 olha avisos
+-- de qualquer origem e um id do Chaves igual a um id futuro do Grupo ZAP faria esse lead do ZAP sair como "duplicado".
+-- Registros de outras origens (C2S, Grupo ZAP, Imovelweb...) não foram criados por esta migration e NÃO são tocados.
 BEGIN;
 
 -- 1º o receptor sai (nenhum lead novo do Chaves entra durante o rollback); depois a conferência.
@@ -16,8 +17,9 @@ BEGIN
     RAISE EXCEPTION 'Há leads do Chaves na Mão: o CHECK antigo não os aceita. Decida (manter PR2a ou mudar a origem desses leads) antes de desfazer';
   END IF;
 END $c$;
-DELETE FROM public.lead_portal_avisos WHERE origem <> 'grupo_olx';
-DELETE FROM public.lead_portal_recebimentos WHERE origem <> 'grupo_olx';
+-- Só o que esta migration introduziu (origem 'chavesnamao'). C2S, Grupo ZAP e qualquer outra origem ficam intactos.
+DELETE FROM public.lead_portal_avisos WHERE origem = 'chavesnamao';
+DELETE FROM public.lead_portal_recebimentos WHERE origem = 'chavesnamao';
 
 UPDATE public.lead_origens SET token_hash = NULL, token_em = NULL, desde = NULL, updated_at = now()
  WHERE origem = 'chavesnamao' AND token_hash IS NOT NULL;

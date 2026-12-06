@@ -19,8 +19,8 @@ import {
   urlDaOrigem,
 } from "./leads-origens";
 
-const MIG = readFileSync("supabase/migrations/20270221120000_leads_chavesnamao.sql", "utf8");
-const RB = readFileSync("docs/sql/rollback/20270221120000_leads_chavesnamao.rollback.sql", "utf8");
+const MIG = readFileSync("supabase/migrations/20270223120000_leads_chavesnamao.sql", "utf8");
+const RB = readFileSync("docs/sql/rollback/20270223120000_leads_chavesnamao.rollback.sql", "utf8");
 const ROTA = readFileSync("src/routes/api/leads/chavesnamao.$token.ts", "utf8");
 const DOC = readFileSync("docs/leads-origens.md", "utf8");
 const TOKEN = "K".repeat(43);
@@ -290,7 +290,7 @@ describe("painel e rótulos", () => {
   });
 });
 
-describe("migration 20270221120000: travas", () => {
+describe("migration 20270223120000: travas", () => {
   it("parte dos corpos de produção (lead_inserir) e do PR1 (ZAP e link) conferidos por md5", () => {
     for (const m of [
       "0e78be1f9e1b8ca5305db28bbb91b927",
@@ -360,7 +360,15 @@ describe("migration 20270221120000: travas", () => {
     expect(RB).toContain("'d65f99b3f15691d1dfa3b07ddce9af98'");
     expect(RB).toContain("'be7f2e5189fd919814f06b690a3333f2'");
   });
-  it("timestamp da migration é único e maior que o do PR1", () => {
-    expect("20270221120000" > "20270220120000").toBe(true);
+  it("rollback apaga só os registros técnicos de origem 'chavesnamao' (C2S/ZAP/outras preservadas)", () => {
+    const deletes = RB.split("\n").filter((l) => /^\s*DELETE FROM public\.lead_portal_(avisos|recebimentos)\b/.test(l));
+    expect(deletes).toEqual([
+      "DELETE FROM public.lead_portal_avisos WHERE origem = 'chavesnamao';",
+      "DELETE FROM public.lead_portal_recebimentos WHERE origem = 'chavesnamao';",
+    ]);
+    expect(RB).not.toMatch(/origem\s*<>\s*'grupo_olx'/);
+  });
+  it("timestamp da migration é único e maior que o da main (PR1 e PR2b) e o do PR #523", () => {
+    expect("20270223120000" > "20270222120000").toBe(true);
   });
 });

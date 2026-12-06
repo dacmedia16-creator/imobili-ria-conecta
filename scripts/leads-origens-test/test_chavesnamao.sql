@@ -1,5 +1,5 @@
 -- Suíte do Chaves na Mão (t_11a77c19, PR2a da SPEC t_96df44f9, seções 10 e 14). Roda DEPOIS da migration
--- 20270221120000, dentro da transação desfeita do runner (depois de test_origens.sql). Dados fictícios; nenhum envio.
+-- 20270223120000, dentro da transação desfeita do runner (depois de test_origens.sql). Dados fictícios; nenhum envio.
 -- Payload no formato da doc oficial: https://chavesnamao.github.io/lead-documentation/api/imoveis.html
 CREATE OR REPLACE FUNCTION pg_temp.cnm(_tok text, _ext text, _tel text, _extra jsonb DEFAULT '{}') RETURNS text
 LANGUAGE plpgsql AS $c$ BEGIN

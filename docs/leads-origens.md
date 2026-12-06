@@ -125,10 +125,10 @@ PSQL="bash <dir>/hw.sh" PREREQ=1 bash scripts/leads-origens-test/run.sh
   contadores, destinatário e idempotência do aviso, dedupe entre origens (dentro/fora de 24 h), configuração inicial
   de Eleita/Volute desligada e os rollbacks (md5 de produção + catálogo igual).
 - PR2a (Chaves na Mão): reprodução "antes não existe" (falha esperada), regressão ZAP/C2S igual antes/depois da
-  migration `20270221120000`, negativos de papel, token (gerar/validar/gerar de novo/desligar, cross-org), campos da
+  migration `20270223120000`, negativos de papel, token (gerar/validar/gerar de novo/desligar, cross-org), campos da
   doc, códigos, veículos `ignorado` (segmento desconhecido = `invalido`), limite por origem, aviso `portal`, dedupe entre origens dentro/fora da janela,
   matriz de acesso do lead/nota, trava do rollback com lead gravado e rollback (md5 de produção/PR1).
-- Esperado: `RESULTADO 219/221` (os 2 são as reproduções) e `SUITE: OK`.
+- Esperado: `RESULTADO 221/223` (os 2 são as reproduções) e `SUITE: OK`.
 
 Com dado real (opcional, cópia/transação desfeita): mesmo princípio — `BEGIN; <migration>; <cliente fictício>;
 conferir lead, evento, aviso pendente; ROLLBACK;`. Nunca expor nome/telefone em print, PR ou log.
@@ -138,7 +138,7 @@ conferir lead, evento, aviso pendente; ROLLBACK;`. Nunca expor nome/telefone em 
 1. `20270219120000_leads_origens_painel.sql` (painel, contadores, aviso `portal`, só administrador no link do ZAP).
 2. `20270220120000_leads_origens_eleita_volute.sql` (Eleita e Volute com rodízio e **tudo desligado**).
 3. Deploy do site. Nada é ligado: o administrador gera o link pelo painel; ligar o aviso é outro "sim".
-4. PR2a (depois do PR1): `20270221120000_leads_chavesnamao.sql` (`chavesnamao` no CHECK de origem e em `lead_inserir`,
+4. PR2a (depois do PR1): `20270223120000_leads_chavesnamao.sql` (`chavesnamao` no CHECK de origem e em `lead_inserir`,
    `lead_portal_juntar`, receptor do Chaves) + deploy. Nenhuma imobiliária fica com o Chaves ligado: o admin gera o
    link e manda ao atendimento do portal.
 
@@ -147,7 +147,7 @@ falta (prontidão = 1).
 
 ## Desfazer
 
-0. `docs/sql/rollback/20270221120000_leads_chavesnamao.rollback.sql` (PR2a; primeiro). Volta `lead_inserir` e o CHECK
+0. `docs/sql/rollback/20270223120000_leads_chavesnamao.rollback.sql` (PR2a; primeiro). Volta `lead_inserir` e o CHECK
    ao estado de produção e o ZAP/link ao corpo do PR1 (md5 conferido) e apaga o link do Chaves. **Para com erro** se já
    houver lead do Chaves na Mão (o CHECK antigo não os aceita): decidir antes de desfazer. Apaga os avisos juntados e
    recebimentos de outras origens (registro técnico). Reverter o código junto (senão o painel mostra o Chaves ativo).

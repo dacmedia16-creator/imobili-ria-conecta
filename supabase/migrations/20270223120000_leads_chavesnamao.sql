@@ -15,7 +15,7 @@
 --     duplicado de aviso juntado passa a olhar só os avisos do próprio Grupo ZAP. Resultados e códigos iguais.
 --  5) lead_chavesnamao_receber(_token,_lead): token por imobiliária guardado só como hash em lead_origens.
 --  6) lead_origem_token: corpo do PR1 (md5 be7f2e5189fd919814f06b690a3333f2) + ramo 'chavesnamao' (só administrador).
--- Nenhum envio sai desta migration. Desfazer: docs/sql/rollback/20270221120000_leads_chavesnamao.rollback.sql
+-- Nenhum envio sai desta migration. Desfazer: docs/sql/rollback/20270223120000_leads_chavesnamao.rollback.sql
 BEGIN;
 
 -- 0) Trava: base = produção (lead_inserir, CHECK) + PR1 (as duas funções recriadas).
