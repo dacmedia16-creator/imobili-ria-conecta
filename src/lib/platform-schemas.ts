@@ -2,6 +2,9 @@
  * Schemas de entrada das server functions da Plataforma (imobiliárias, grupos, unidades e usuários).
  * Módulo puro (sem servidor) para os testes conseguirem conferir as regras e as mensagens.
  * As server functions em `platform-*.functions.ts` só chamam `.parse` destes schemas.
+ *
+ * Lote B4 (t_0fc557c8): toda regra tem mensagem em português. O erro da server function chega à tela
+ * pelo toast/aviso (errorMessage); limites e formatos são os mesmos de antes, só o texto mudou.
  */
 import { z } from "zod";
 import {
@@ -12,61 +15,82 @@ import {
 } from "@/lib/platform-organizations";
 import { MAX_OFFICES } from "@/lib/remax-offices";
 import { ALL_MANAGED_ROLES, type ManagedRole } from "@/lib/user-management-policy";
+import { emailPt, objetoPt, textoPt, uuidPt } from "@/lib/zod-pt";
 
 const ROLES = ALL_MANAGED_ROLES as [ManagedRole, ...ManagedRole[]];
-const uuid = z.string().uuid();
+const uuid = uuidPt();
+const booleano = (msg: string) => z.boolean({ error: msg });
+const opcao = <const T extends readonly [string, ...string[]]>(valores: T, msg: string) =>
+  z.enum(valores, { error: msg });
 
 // ── Imobiliárias (platform-organizations.functions.ts) ──────────────────────────────────────────
 
-const logoSchema = z
-  .object({
-    base64: z.string().min(1).max(1_500_000),
-    contentType: z.enum(LOGO_TYPES),
-  })
+const LOGO_INVALIDO = "Logo inválido: envie PNG, JPG ou WEBP de até 1 MB.";
+const logoSchema = objetoPt(
+  {
+    base64: textoPt(LOGO_INVALIDO).min(1, LOGO_INVALIDO).max(1_500_000, LOGO_INVALIDO),
+    contentType: opcao(LOGO_TYPES, LOGO_INVALIDO),
+  },
+  LOGO_INVALIDO,
+)
   .nullable()
   .optional();
 
-const redirectSchema = z.string().url().max(500);
+const LINK_RETORNO = "Endereço de retorno inválido. Atualize a página e tente de novo.";
+const redirectSchema = textoPt(LINK_RETORNO).url(LINK_RETORNO).max(500, LINK_RETORNO);
 
 // Código do escritório RE/MAX no cadastro (t_7faf9125): mesmos limites da RPC remax_site_offices_set.
+const ESCRITORIO_INVALIDO = "Código do escritório RE/MAX inválido (use só números).";
 const remaxOfficesSchema = z
-  .array(z.number().int().positive().max(999_999_999))
-  .max(MAX_OFFICES)
+  .array(
+    z
+      .number({ error: ESCRITORIO_INVALIDO })
+      .int(ESCRITORIO_INVALIDO)
+      .positive(ESCRITORIO_INVALIDO)
+      .max(999_999_999, ESCRITORIO_INVALIDO),
+    { error: ESCRITORIO_INVALIDO },
+  )
+  .max(MAX_OFFICES, `No máximo ${MAX_OFFICES} escritórios.`)
   .nullable()
   .optional();
 
-const adminRole = z.enum(["super_admin", "admin"]);
+const PAPEL_ADMIN = "Escolha o papel do administrador.";
+const adminRole = opcao(["super_admin", "admin"], PAPEL_ADMIN);
 
-export const orgCreateSchema = z.object({
+const DADOS_ADMIN = "Para convidar o administrador, informe nome completo e e-mail.";
+export const orgCreateSchema = objetoPt({
   form: organizationFormSchema,
   logo: logoSchema,
-  firstAdmin: z
-    .object({
+  firstAdmin: objetoPt(
+    {
       nome: firstAdminSchema.shape.nome,
       email: firstAdminSchema.shape.email,
       role: adminRole,
-    })
+    },
+    DADOS_ADMIN,
+  )
     .nullable()
     .optional(),
   redirectTo: redirectSchema,
   remaxOffices: remaxOfficesSchema,
 });
 
-export const orgUpdateSchema = z.object({
+export const orgUpdateSchema = objetoPt({
   organizationId: uuid,
   form: organizationFormSchema,
   logo: logoSchema,
 });
 
-export const orgStatusSchema = z.object({
+export const orgStatusSchema = objetoPt({
   organizationId: uuid,
-  status: z.enum(["ativa", "suspensa"]),
+  status: opcao(["ativa", "suspensa"], "Status inválido: use ativa ou suspensa."),
 });
 
-export const orgModuleSchema = z.object({
+const LIGADO = "Informe se o módulo fica ligado ou desligado.";
+export const orgModuleSchema = objetoPt({
   organizationId: uuid,
-  module: z.enum(ORGANIZATION_MODULES),
-  enabled: z.boolean(),
+  module: opcao(ORGANIZATION_MODULES, "Módulo desconhecido. Atualize a página e tente de novo."),
+  enabled: booleano(LIGADO),
 });
 
 export const orgInviteAdminSchema = firstAdminSchema.extend({
@@ -75,53 +99,78 @@ export const orgInviteAdminSchema = firstAdminSchema.extend({
 });
 
 // "Link do XML (portais)" (card t_76243950): só o administrador da plataforma lê, altera e testa.
-export const xmlOrgSchema = z.object({ organizationId: uuid });
-export const xmlSalvarSchema = z.object({
+const LINK_XML = "Link do XML: até 500 caracteres.";
+export const xmlOrgSchema = objetoPt({ organizationId: uuid });
+export const xmlSalvarSchema = objetoPt({
   organizationId: uuid,
-  url: z.string().trim().max(500),
+  url: textoPt(LINK_XML).trim().max(500, LINK_XML),
 });
-export const xmlTestarSchema = z.object({ url: z.string().trim().min(1).max(500) });
+const LINK_XML_TESTE = "Informe o link do XML (até 500 caracteres).";
+export const xmlTestarSchema = objetoPt({
+  url: textoPt(LINK_XML_TESTE).trim().min(1, LINK_XML_TESTE).max(500, LINK_XML_TESTE),
+});
 
-export const orgTesteSchema = z.object({ organizationId: uuid, teste: z.boolean() });
+export const orgTesteSchema = objetoPt({
+  organizationId: uuid,
+  teste: booleano("Informe se a imobiliária é de teste."),
+});
 
 // ── Grupos de imobiliárias (platform-groups.functions.ts) ───────────────────────────────────────
 
-const nomeGrupo = z.string().trim().min(2, "Nome muito curto.").max(120, "Nome muito longo.");
+const NOME_GRUPO = "Informe o nome do grupo (2 a 120 caracteres).";
+const nomeGrupo = textoPt(NOME_GRUPO)
+  .trim()
+  .min(2, "Nome muito curto.")
+  .max(120, "Nome muito longo.");
 
-export const grupoCriarSchema = z.object({ nome: nomeGrupo });
-export const grupoRenomearSchema = z.object({ groupId: uuid, nome: nomeGrupo });
-export const grupoDaImobiliariaSchema = z.object({ orgId: uuid, groupId: uuid.nullable() });
+export const grupoCriarSchema = objetoPt({ nome: nomeGrupo });
+export const grupoRenomearSchema = objetoPt({ groupId: uuid, nome: nomeGrupo });
+export const grupoDaImobiliariaSchema = objetoPt({ orgId: uuid, groupId: uuid.nullable() });
 
 // ── 2ª unidade (platform-units.functions.ts) ────────────────────────────────────────────────────
 
-export const unidadesDaPessoaSchema = z.object({ userId: uuid });
-export const liberarUnidadeSchema = z.object({
+const PAPEL = "Papel desconhecido. Atualize a página e tente de novo.";
+const PAPEIS = "Escolha ao menos um papel.";
+export const unidadesDaPessoaSchema = objetoPt({ userId: uuid });
+export const liberarUnidadeSchema = objetoPt({
   userId: uuid,
   orgId: uuid,
-  roles: z.array(z.enum(ROLES)).min(1, "Escolha ao menos um papel.").max(ROLES.length),
+  roles: z
+    .array(opcao(ROLES, PAPEL), { error: PAPEIS })
+    .min(1, PAPEIS)
+    .max(ROLES.length, "Papéis demais. Atualize a página e tente de novo."),
 });
-export const retirarUnidadeSchema = z.object({ userId: uuid, orgId: uuid });
+export const retirarUnidadeSchema = objetoPt({ userId: uuid, orgId: uuid });
 
 // ── Usuários da plataforma (platform-users.functions.ts) ────────────────────────────────────────
 
-const motivo = z.string().trim().min(5, "Informe o motivo (mínimo 5 caracteres).").max(300);
+const MOTIVO = "Informe o motivo (mínimo 5 caracteres).";
+const motivo = textoPt(MOTIVO).trim().min(5, MOTIVO).max(300, "Motivo: até 300 caracteres.");
 
-export const userResetPasswordSchema = z.object({
+const SENHA = "A senha precisa ter de 8 a 72 caracteres.";
+export const userResetPasswordSchema = objetoPt({
   userId: uuid,
-  password: z.string().min(8).max(72),
+  password: textoPt(SENHA).min(8, SENHA).max(72, SENHA),
   motivo,
 });
-export const userSetActiveSchema = z.object({ userId: uuid, ativo: z.boolean(), motivo });
-export const userSetRoleSchema = z.object({
+export const userSetActiveSchema = objetoPt({
   userId: uuid,
-  role: z.enum(ROLES),
-  grant: z.boolean(),
+  ativo: booleano("Informe se o usuário fica ativo."),
   motivo,
 });
-export const userUpdateSchema = z.object({
+export const userSetRoleSchema = objetoPt({
   userId: uuid,
-  nome: z.string().trim().min(2).max(120),
-  email: z.string().trim().toLowerCase().email().max(255),
-  telefone: z.string().trim().max(20).nullable(),
+  role: opcao(ROLES, PAPEL),
+  grant: booleano("Informe se o papel será dado ou retirado."),
+  motivo,
+});
+
+const NOME_USUARIO = "Informe o nome (2 a 120 caracteres).";
+const TELEFONE = "Telefone: até 20 caracteres.";
+export const userUpdateSchema = objetoPt({
+  userId: uuid,
+  nome: textoPt(NOME_USUARIO).trim().min(2, NOME_USUARIO).max(120, NOME_USUARIO),
+  email: emailPt(),
+  telefone: textoPt(TELEFONE).trim().max(20, TELEFONE).nullable(),
   motivo,
 });
