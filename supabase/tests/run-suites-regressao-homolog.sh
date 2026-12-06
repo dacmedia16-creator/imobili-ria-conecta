@@ -4,10 +4,10 @@
 # nunca produção. Molde do run-b2-regressao.sh: BEGIN -> [pré-requisitos] -> espelho de produção das funções do B2
 # -> suíte -> ROLLBACK. As isolation_multiunidade* recebem antes as imobiliárias sintéticas + migrations M1–M11.
 # Sai com código 1 se alguma suíte abortar, tiver falha ou não imprimir o total, ou se o total geral de casos
-# for diferente de ESPERADO. Padrão 1807 = 1853 da rodada-base de 24 suítes (t_8ef3aa3d) - 47 da Academia (outro
-# repo, fora daqui) + 1: na base, a cópia adaptada do excluir_cancelar_venda registrava UM caso de FALHA no lugar dos
-# DOIS casos de auditoria (histórico + activity_logs) quando o cancelamento dava erro; com o cancelamento pela RPC
-# atual os dois casos voltam a ser contados (341 -> 342). Nenhum caso foi apagado ou juntado.
+# for diferente de ESPERADO. Total aprovado da rodada de 24 suítes: 1854 casos (critério do MAX Principal no
+# t_c3a8a5ea). Padrão 1807 = 1854 - 47 da Academia (outro repo, roda fora daqui). Diferença para a base de 1853 do
+# t_8ef3aa3d: +1 verificação da auditoria em excluir_cancelar_venda (341 -> 342), porque histórico e activity_logs
+# voltaram a ser conferidos em casos separados. Nenhum caso foi apagado, juntado ou afrouxado.
 # Uso: PSQL="bash <dir>/hw.sh" [OUT_DIR=<dir>] [ESPERADO=n] bash supabase/tests/run-suites-regressao-homolog.sh
 set -euo pipefail
 DIR=$(cd "$(dirname "$0")" && pwd)
