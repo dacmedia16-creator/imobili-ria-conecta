@@ -22,11 +22,30 @@ CREATE FUNCTION pg_temp.as_user(_uid text) RETURNS void LANGUAGE sql AS $$
 \set cb 'b0000000-0000-4000-8000-000000000002'
 \set plat 'f0000000-0000-4000-8000-000000000001'
 
+-- CNPJ sintético gerado na hora (dígitos verificadores válidos) e conferido como inexistente em organizations
+-- (t_8ef3aa3d/t_c3a8a5ea: o CNPJ fixo 00000000000191 já existe na homologação e batia em organizations_cnpj_unique).
+CREATE FUNCTION pg_temp.cnpj_novo() RETURNS text LANGUAGE plpgsql AS $$
+DECLARE b text; d1 int; d2 int; c text; i int; s int;
+BEGIN
+  LOOP
+    b := lpad((floor(random() * 1e8))::bigint::text, 8, '0') || '0001';
+    s := 0; FOR i IN 1..12 LOOP s := s + substr(b, i, 1)::int * (ARRAY[5,4,3,2,9,8,7,6,5,4,3,2])[i]; END LOOP;
+    d1 := CASE WHEN s % 11 < 2 THEN 0 ELSE 11 - s % 11 END;
+    s := 0; FOR i IN 1..13 LOOP s := s + substr(b || d1, i, 1)::int * (ARRAY[6,5,4,3,2,9,8,7,6,5,4,3,2])[i]; END LOOP;
+    d2 := CASE WHEN s % 11 < 2 THEN 0 ELSE 11 - s % 11 END;
+    c := b || d1 || d2;
+    EXIT WHEN NOT EXISTS (SELECT 1 FROM public.organizations WHERE cnpj = c);
+  END LOOP;
+  RETURN c;
+END $$;
+SELECT pg_temp.cnpj_novo() AS cnpj_a \gset
+SELECT pg_temp.cnpj_novo() AS cnpj_b \gset
+
 -- Montagem ---------------------------------------------------------------------------------------
 SET LOCAL session_replication_role = replica;
 INSERT INTO public.organizations (id, slug, nome, status, cnpj, cor_primaria, cor_secundaria) VALUES
-  (:'org_a', 'teste-fotos-a', 'Imobiliaria Exemplo A', 'ativa', '00000000000191', '#112233', '#445566'),
-  (:'org_b', 'teste-fotos-b', 'Imobiliaria Exemplo B', 'ativa', '00000000000272', '#112233', '#445566');
+  (:'org_a', 'teste-fotos-a', 'Imobiliaria Exemplo A', 'ativa', :'cnpj_a', '#112233', '#445566'),
+  (:'org_b', 'teste-fotos-b', 'Imobiliaria Exemplo B', 'ativa', :'cnpj_b', '#112233', '#445566');
 INSERT INTO auth.users (id) SELECT unnest(ARRAY[:'admin', :'fin', :'c1', :'c2', :'foto', :'staff2', :'ab', :'cb', :'plat']::uuid[]);
 INSERT INTO public.profiles (id, nome, email, ativo, organization_id, telefone) VALUES
   (:'admin', 'Dona Exemplo', 'dona@exemplo.test', true, :'org_a', '15990000001'),
