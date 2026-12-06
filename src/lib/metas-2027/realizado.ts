@@ -3,7 +3,7 @@
  *
  * Regra (a mesma de meu_realizado e dos relatórios): a venda conta na ASSINATURA, no mês civil de
  * São Paulo; comissão = parte do corretor (occurrence_commissions, já líquida de indicador/extras);
- * VGV = VGV próprio da venda; captação conta na aprovação da exclusividade. Número digitado pelo
+ * VGV = VGV próprio da venda; captação conta no mês da assinatura da exclusividade (PR3a). Número digitado pelo
  * corretor (pm.*) NUNCA entra como realizado.
  *
  * Soma de equipe/imobiliária sem contar venda em dobro: a mesma venda com captador e vendedor no

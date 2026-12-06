@@ -87,11 +87,17 @@ export type PainelCorretor = {
 const n = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
-/** Mesma regra de exclusive_aprovada_em: última aprovação (dia de SP); sem histórico, a data do contrato. */
-export function dataAprovacao(c: Pick<CaptacaoCorretor, "signedOn" | "aprovacoes">): string | null {
+/**
+ * Data em que a captação conta (PR3a, SPEC t_9394be96 / D6): mesma regra de exclusive_aprovada_em = a data da
+ * ASSINATURA (signed_on); sem signed_on, a última aprovação (dia de SP) como reserva.
+ */
+export function dataDaCaptacao(
+  c: Pick<CaptacaoCorretor, "signedOn" | "aprovacoes">,
+): string | null {
+  const assinada = dataCivilSaoPaulo(c.signedOn);
+  if (assinada) return assinada;
   const dias = c.aprovacoes.map((x) => dataCivilSaoPaulo(x)).filter((x): x is string => !!x);
-  if (dias.length) return dias.sort().at(-1)!;
-  return dataCivilSaoPaulo(c.signedOn);
+  return dias.length ? dias.sort().at(-1)! : null;
 }
 
 /** Visão do corretor de uma venda: só a parte dele e o descontado dele. */
@@ -165,7 +171,7 @@ export function listaCumpridas(
     });
   }
   for (const c of captacoes) {
-    const data = dataAprovacao(c);
+    const data = dataDaCaptacao(c);
     if (!data || mesNoAno(data, ano) == null) continue;
     xs.push({ tipo: "captacao", data, imovel: c.imovel?.trim() || "Imóvel sem descrição" });
   }

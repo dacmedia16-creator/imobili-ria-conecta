@@ -94,7 +94,7 @@ export const EXPLICACOES = {
   corretor_captacoes_ano: ({ ano }) =>
     e(
       "Captações no ano",
-      `Suas captações exclusivas aprovadas em ${ano}, contadas para o captador original na data da aprovação. A meta, quando há meta oficial, é a de novas captações do plano.`,
+      `Suas captações exclusivas aprovadas, contadas para o captador original no mês da assinatura do contrato (${ano}). A meta, quando há meta oficial, é a de novas captações do plano.`,
     ),
   corretor_vgv_ano: ({ ano }) =>
     e(
@@ -160,7 +160,7 @@ export const EXPLICACOES = {
   equipe_captacoes: ({ ano, anoPlano }) =>
     e(
       "Captações",
-      `Realizado de ${ano} = captações exclusivas aprovadas só de quem conta na meta, para o captador original na data da aprovação. Meta = novas captações de ${anoPlano} somadas das metas oficiais.`,
+      `Realizado de ${ano} = captações exclusivas aprovadas só de quem conta na meta, para o captador original no mês da assinatura do contrato. Meta = novas captações de ${anoPlano} somadas das metas oficiais.`,
     ),
   equipe_vgv: ({ ano }) =>
     e(
@@ -299,7 +299,7 @@ export const EXPLICACOES = {
   imob_captacoes: ({ ano }) =>
     e(
       "Captações",
-      `Captações exclusivas aprovadas em ${ano} na imobiliária, contadas na data da aprovação. Cada captação conta 1 vez.`,
+      `Captações exclusivas aprovadas na imobiliária, contadas no mês da assinatura do contrato (${ano}). Cada captação conta 1 vez.`,
     ),
   imob_estoque: () =>
     e(

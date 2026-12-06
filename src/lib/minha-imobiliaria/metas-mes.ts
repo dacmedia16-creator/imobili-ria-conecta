@@ -9,7 +9,8 @@
  * - meta só com plano ASSINADO (mesma regra dos painéis Metas 2027), inclusive em V1/V2;
  * - meta de V1/V2 = conta do funil do plano (calc → v1Mes/v2Mes, a mesma do Diário), igual em todos os meses;
  * - meta de Captação/Vendas = distribuição mês a mês do plano (metaDoPlano → meses[mês]);
- * - captação conta pela DATA DE APROVAÇÃO (metas_equipe_realizado), vendas pela assinatura (dia de SP);
+ * - captação conta pela DATA DA ASSINATURA (metas_equipe_realizado, chave aprovada_em = assinada_em desde o PR3a),
+ *   vendas pela assinatura (dia de SP);
  * - soma de empresa/equipe = só as metas de quem tem meta; a produção de quem não tem meta aparece separada como
  *   "fora da %", para o % comparar meta e realizado das MESMAS pessoas (comparação justa, PR #361);
  * - selo "valor a conferir" = conferirPlano (PR #363), sem mudar a conta.
@@ -21,7 +22,7 @@ import { calc, num, ok, type Respostas, type TaxasFunil } from "@/lib/meu-plano-
 import { conferirPlano } from "@/lib/meu-plano-2027/conferencia";
 import { metaDoPlano, situacaoPlano, type SituacaoPlano } from "@/lib/metas-2027/regra";
 import { mesNoAno } from "@/lib/metas-2027/realizado";
-import type { PlanosRpc, RealizadoRpc } from "@/lib/metas-2027/painel-gestor";
+import { assinadaEm, type PlanosRpc, type RealizadoRpc } from "@/lib/metas-2027/painel-gestor";
 
 /** Decisões que Denis pode trocar sem mexer na conta. */
 export const REGRAS_METAS_MES = {
@@ -185,7 +186,7 @@ export function montarBaseMetasMes(e: {
   const funil = new Map(e.atividades.funil.map((f) => [f.user_id, f.respostas] as const));
   const admins = new Set(e.atividades.admins.map((a) => a.user_id));
 
-  // Realizado do mês por pessoa: captação na aprovação; vendas em pontas (lados) na assinatura.
+  // Realizado do mês por pessoa: captação na assinatura (assinadaEm); vendas em pontas (lados) na assinatura.
   const real = new Map<string, { r: PorLinha; vendas: Set<string> }>();
   const de = (u: string) => {
     let x = real.get(u);
@@ -203,7 +204,7 @@ export function montarBaseMetasMes(e: {
   const capContada = new Set<string>();
   if (e.realizadoMes.captacoes_ligadas)
     for (const c of e.realizadoMes.captacoes) {
-      if (capContada.has(c.capture_id) || mesNoAno(c.aprovada_em, ano) !== mes) continue;
+      if (capContada.has(c.capture_id) || mesNoAno(assinadaEm(c), ano) !== mes) continue;
       capContada.add(c.capture_id);
       de(c.user_id).r.captacoes += 1;
     }
