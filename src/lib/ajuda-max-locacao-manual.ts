@@ -28,10 +28,10 @@ export const MANUAL_LOCACAO = `
 2. **Gestora** — fila **Pré-análises aguardando**. Clique no código para abrir e decidir.
 3. **Contratos** — duas filas: **Documentações para conferir** (etapa 4) e **Minutas e assinaturas** (etapas 5 e 6).
 4. **Pós-assinatura e chaves** — fila **Pós-assinatura e entrega das chaves**, com a situação de vistoria, seguro e titularidade.
-5. **Comissão** — locações com chave entregue: 1º aluguel, taxa de administração → %, comissão do lado da casa, coordenador, corretor, parceiro e data de pagamento. É só cálculo para conferência; nada é lançado no financeiro por esta aba. Aparece para gerência, financeiro e gestora.
+5. **Comissão** — locações com chave entregue: 1º aluguel, taxa de administração → %, comissão do lado da casa, Gestor/TL, corretor, parceiro e data de pagamento. É só cálculo para conferência; nada é lançado no financeiro por esta aba. Aparece para gerência, financeiro e gestora.
 6. **Financeiro** — só para quem tem o papel Financeiro da locação. Subabas: **Painel**, **Contratos**, **Repasse e extrato**, **Regras financeiras**. Baixa e repasse são registros manuais: o ADM MAX não gera boleto, não recebe Pix e não transfere dinheiro.
 7. **Visão geral** — esteira completa: quadros Em andamento, Paradas há mais de 5 dias, Minutas em ajuste, Devolvidas ao corretor, e **Tempo parado por etapa**.
-8. **Regras e papéis** — só gerência (administrador, administrador principal, staff). Quadros **Quem faz cada papel** e **Regras desta imobiliária** (percentual do coordenador, dias de pagamento da comissão, tabela Taxa de administração → % do 1º aluguel, lista de documentos por garantia). Botão **Salvar regras**.
+8. **Regras e papéis** — só gerência (administrador, administrador principal, staff). Quadros **Quem faz cada papel** e **Regras desta imobiliária** (percentual do Gestor/TL, dias de pagamento da comissão, tabela Taxa de administração → % do 1º aluguel, lista de documentos por garantia). Botão **Salvar regras**.
 
 ## Dentro de uma locação (esteira de 9 etapas)
 - No topo: código, nome do candidato, etapa atual e há quanto tempo está parada.
