@@ -63,22 +63,14 @@ INSERT INTO r SELECT '7b anon nao grava em nenhuma tabela public', count(*)=0, c
 SET ROLE anon;
 DO $$ BEGIN PERFORM count(*) FROM public.sales; INSERT INTO r VALUES ('7c anon SELECT sales negado', false, 'leu');
 EXCEPTION WHEN insufficient_privilege THEN INSERT INTO r VALUES ('7c anon SELECT sales negado', true, SQLSTATE); END $$;
--- 8. Página pública /especialistas continua (RPC atual executa para anon). As 2 RPCs antigas da página
---    (list_public_positioning_regions/list_public_specialists) não executam mais para anon nem authenticated
---    (t_2566b491, A4-02, migration 20261206120100).
-DO $$ DECLARE n int; BEGIN
-  SELECT count(*) INTO n FROM public.list_public_org_specialists('unica-escolha');
-  INSERT INTO r VALUES ('8 anon RPC list_public_org_specialists', true, 'linhas='||n);
-EXCEPTION WHEN OTHERS THEN INSERT INTO r VALUES ('8 anon RPC list_public_org_specialists', false, SQLSTATE||' '||SQLERRM); END $$;
+-- 8. Páginas públicas (/especialistas) continuam: RPCs públicas executam para anon.
 DO $$ DECLARE n int; BEGIN
   SELECT count(*) INTO n FROM public.list_public_positioning_regions();
-  INSERT INTO r VALUES ('8a anon RPC antiga list_public_positioning_regions nega', false, 'linhas='||n);
-EXCEPTION WHEN insufficient_privilege THEN INSERT INTO r VALUES ('8a anon RPC antiga list_public_positioning_regions nega', true, SQLSTATE); END $$;
+  INSERT INTO r VALUES ('8 anon RPC list_public_positioning_regions', true, 'linhas='||n);
+EXCEPTION WHEN OTHERS THEN INSERT INTO r VALUES ('8 anon RPC list_public_positioning_regions', false, SQLSTATE||' '||SQLERRM); END $$;
 RESET ROLE;
-INSERT INTO r SELECT '8b anon/authenticated SEM EXECUTE nas 2 RPCs antigas',
-  count(*) = 2 AND bool_and(NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE')),
-  string_agg(p.oid::regprocedure::text, ',')
-  FROM pg_proc p WHERE p.pronamespace='public'::regnamespace AND p.proname IN ('list_public_specialists','list_public_positioning_regions');
+INSERT INTO r SELECT '8b anon EXECUTE list_public_specialists mantido', has_function_privilege('anon', p.oid, 'EXECUTE'), p.oid::regprocedure::text
+  FROM pg_proc p WHERE p.pronamespace='public'::regnamespace AND p.proname='list_public_specialists';
 
 -- 9. Usuário logado (admin real da agência legada) continua lendo normal.
 SELECT set_config('mt_test.uid', (SELECT r2.user_id::text FROM public.user_roles r2 JOIN public.profiles p ON p.id=r2.user_id AND p.ativo

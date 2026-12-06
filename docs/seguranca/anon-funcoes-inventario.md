@@ -8,22 +8,14 @@ Funções abertas ao anon: **81** = 80 em `public` + `graphql_public.graphql` (d
 
 Resultado: **74 fechadas**, **6 mantidas públicas** (+ a do GraphQL da Supabase).
 
-**Atualização 06/12/2026 (t_2566b491, A4-02, migration `20261206120100_revoke_rpcs_publicas_antigas`, PREPARADA, só vale
-depois do "sim" de Denis):** `public.list_public_specialists(text,bigint)` e `public.list_public_positioning_regions()`
-(versão antiga da página de especialistas) perdem o EXECUTE de PUBLIC, anon e authenticated. Ficam **4 públicas**.
-Revalidação: nenhum chamador em `src/` nem `supabase/functions` (origin/main 5899cd2b) nem nos outros repositórios de
-`/data/hermes-workspaces` (só types.ts, testes, docs, migrations e worktrees antigas do próprio ADM). Sem DROP nesta
-rodada: a remoção vai para um cartão separado depois de 7 dias sem erro em produção. Rollback:
-`supabase/rollback/20261206120100_revoke_rpcs_publicas_antigas.sql`.
-
 | Função | Tipo | Decisão | Uso no código | Chamadas anon 30d | PUBLIC antes |
 |---|---|---|---|---|---|
 | `public.depoimentos_publicos()` | pública (mantida) | MANTIDA — Vitrine de depoimentos do site (somosunihub.com.br, sem login). Confirmado: 255 chamadas anon em 30 dias + teste depoimentos.test.ts. | — | 200×255 | não |
 | `public.list_public_org_regions(text)` | pública (mantida) | MANTIDA — Página pública /especialistas/$slug (positioning-db.ts). Confirmado: 111 chamadas anon em 30 dias. | src/lib/positioning-db.ts | 200×111 | não |
 | `public.list_public_org_specialists(text,text,bigint)` | pública (mantida) | MANTIDA — Página pública /especialistas/$slug (positioning-db.ts). Confirmado: 155 chamadas anon em 30 dias. | src/lib/positioning-db.ts scripts/especialistas-test/check_rollback.sql | 200×155 | não |
-| `public.list_public_positioning_regions()` | pública antiga (revogada em 20261206120100) | REVOGADA (anon e authenticated) — antes: NÃO CONFIRMADO: versão antiga da página de especialistas; o ADM não chama mais, mas houve 17 chamadas anon em 30 dias (última 07/11, sem origem). Mantida aberta por dúvida. | — | 200×17 | não |
+| `public.list_public_positioning_regions()` | pública (mantida) | MANTIDA — NÃO CONFIRMADO: versão antiga da página de especialistas; o ADM não chama mais, mas houve 17 chamadas anon em 30 dias (última 07/11, sem origem). Mantida aberta por dúvida. | — | 200×17 | não |
 | `public.list_public_specialist_agencies()` | pública (mantida) | MANTIDA — Página pública /especialistas (positioning-db.ts). Confirmado: 283 chamadas anon em 30 dias. | src/lib/positioning-db.ts | 200×283 | não |
-| `public.list_public_specialists(text,bigint)` | pública antiga (revogada em 20261206120100) | REVOGADA (anon e authenticated) — antes: NÃO CONFIRMADO: versão antiga da página de especialistas; o ADM não chama mais, mas houve 89 chamadas anon em 30 dias (última 07/11, sem origem). Mantida aberta por dúvida. | — | 200×89 | não |
+| `public.list_public_specialists(text,bigint)` | pública (mantida) | MANTIDA — NÃO CONFIRMADO: versão antiga da página de especialistas; o ADM não chama mais, mas houve 89 chamadas anon em 30 dias (última 07/11, sem origem). Mantida aberta por dúvida. | — | 200×89 | não |
 | `public.can_edit_sale_stage(uuid,uuid)` | auxiliar de permissão/RLS (usada em políticas ou pelo app logado) | fechada | scripts/test-relatorio-ocorrencias-sql.mjs | 0 | não |
 | `public.can_view_sale(uuid,uuid)` | auxiliar de permissão/RLS (usada em políticas ou pelo app logado) | fechada | — | 0 | não |
 | `public.exclusive_actor_active(uuid)` | auxiliar de permissão/RLS (usada em políticas ou pelo app logado) | fechada | — | 0 | não |
