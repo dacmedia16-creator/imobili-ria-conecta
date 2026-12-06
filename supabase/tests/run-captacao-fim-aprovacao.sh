@@ -20,8 +20,8 @@ RAIZ=$(cd "$DIR/../.." && pwd)
 V=20270224120000
 MIG="$RAIZ/supabase/migrations/${V}_captacao_fim_aprovacao.sql"
 RB="$RAIZ/docs/sql/rollback/${V}_captacao_fim_aprovacao.rollback.sql"
-ESPERADOS=105
-FALHAS_ANTES_ESPERADAS=18
+ESPERADOS=101
+FALHAS_ANTES_ESPERADAS=17
 # md5(pg_get_functiondef) e atributos lidos na PRODUÇÃO em 06/12/2026.
 MD5_PROD="clicksign_attach_signed:ee46ce95fe1a4c10752d9ff880bf8ed8,exclusive_register_document:93283aaf0750fda38543a8940f035892,exclusive_set_signed_on:0fd1c6dd503ad2988d6dac4b25d16cd3,exclusive_transition:0c0e744686abfd685a2230bb912f2bd7"
 NOMES="'exclusive_transition', 'clicksign_attach_signed', 'exclusive_register_document', 'exclusive_set_signed_on'"

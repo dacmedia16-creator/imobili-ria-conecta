@@ -35,8 +35,8 @@ INSERT INTO _t (nome, ok, info) SELECT 'migracao: historico aprovar com o texto 
   FROM public.exclusive_history h JOIN public.exclusive_captures c ON c.id = h.capture_id
  WHERE h.action = 'aprovar' AND h.detail LIKE 'Aprovada automaticamente na mudança de regra%'
    AND c.organization_id IN (pg_temp.id('A'), pg_temp.id('B'));
-INSERT INTO _t (nome, ok, info) SELECT 'migracao: signed_on_preenchido_migracao nas 4 que ganharam data (P1, P2, D1, W1)',
-  string_agg(e.nome, ',' ORDER BY e.nome) = 'D1,P1,P2,W1', string_agg(e.nome || '=' || h.detail, '; ' ORDER BY e.nome)
+INSERT INTO _t (nome, ok, info) SELECT 'migracao: signed_on_preenchido_migracao nas 5 que ganharam data (P1, P2, D1, W1 e PB1 da B)',
+  string_agg(e.nome, ',' ORDER BY e.nome) = 'D1,P1,P2,PB1,W1', string_agg(e.nome || '=' || h.detail, '; ' ORDER BY e.nome)
   FROM public.exclusive_history h JOIN _esperado e ON pg_temp.cap(e.nome) = h.capture_id
  WHERE h.action = 'signed_on_preenchido_migracao';
 INSERT INTO _t (nome, ok, info) SELECT 'org B: as 4 captacoes de B que nao sao alvo ficam identicas (status, data, updated_at)',

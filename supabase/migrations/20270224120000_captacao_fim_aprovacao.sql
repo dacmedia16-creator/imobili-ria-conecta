@@ -436,8 +436,11 @@ WITH base AS (
       WHERE h.capture_id = c.id AND h.action = 'aprovar') AS d_aprovar,
     (SELECT (max(a.created_at) AT TIME ZONE 'America/Sao_Paulo')::date FROM public.exclusive_documents a
       WHERE a.capture_id = c.id AND a.kind = 'assinado') AS d_doc,
-    (SELECT CASE WHEN pg_input_is_valid(substring(h.detail FROM 'assinada em (\d{2}/\d{2}/\d{4})'), 'date')
-                 THEN to_date(substring(h.detail FROM 'assinada em (\d{2}/\d{2}/\d{4})'), 'DD/MM/YYYY') END
+    -- Validação em ISO (AAAA-MM-DD): pg_input_is_valid('17/10/2026', 'date') depende do DateStyle (MDY recusa dia > 12).
+    (SELECT CASE WHEN pg_input_is_valid(regexp_replace(substring(h.detail FROM 'assinada em (\d{2}/\d{2}/\d{4})'),
+                        '^(\d{2})/(\d{2})/(\d{4})$', '\3-\2-\1'), 'date')
+                 THEN regexp_replace(substring(h.detail FROM 'assinada em (\d{2}/\d{2}/\d{4})'),
+                        '^(\d{2})/(\d{2})/(\d{4})$', '\3-\2-\1')::date END
        FROM public.exclusive_history h
       WHERE h.capture_id = c.id AND h.action = 'aprovacao_desfeita' AND h.detail ~ 'assinada em \d{2}/\d{2}/\d{4}'
       ORDER BY h.created_at DESC, h.id DESC LIMIT 1) AS d_desfeita,
