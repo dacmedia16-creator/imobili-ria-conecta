@@ -23,14 +23,17 @@ import {
 } from "@/lib/leads";
 import type { ConversaIa, IaConfig, MensagemIa } from "@/lib/leads-ia";
 import { semColunaArquivo } from "@/lib/leads-arquivo";
+import { semColunaDistribuicao } from "@/lib/leads-distribuicao";
 
 // Tabelas/RPCs da migração 20261025120000_leads_piloto (ainda fora de types.ts).
 const db = supabase as unknown as SupabaseClient;
 
 const LEAD_COLS =
-  "id,nome,origem,mensagem,etapa,etapa_em,responsavel_id,atribuido_em,capture_id,captador_id,motivo_perda_id,motivo_perda_obs,created_at,updated_at,aceito_em,ultima_interacao_em,no_banco_desde,simulado,anuncio_codigo,anuncio_portal_id,portal_tipo,portal_temperatura,portal_transacao,sem_prazo,imovel_interesse,arquivado_em,arquivado_por,arquivado_motivo_id,arquivado_obs";
+  "id,nome,origem,mensagem,etapa,etapa_em,responsavel_id,atribuido_em,capture_id,captador_id,motivo_perda_id,motivo_perda_obs,created_at,updated_at,aceito_em,ultima_interacao_em,no_banco_desde,simulado,anuncio_codigo,anuncio_portal_id,portal_tipo,portal_temperatura,portal_transacao,sem_prazo,imovel_interesse,arquivado_em,arquivado_por,arquivado_motivo_id,arquivado_obs,prazo_aceite_ate,distribuir_apos";
 // t_8be64394: as mesmas sem as colunas do "Arquivar" (banco ainda sem a migration 20270121120000).
 const LEAD_COLS_BASE = LEAD_COLS.replace(/,arquivado_\w+/g, "");
+// t_737ad55e: as mesmas sem as colunas da distribuição (banco ainda sem a migration 20270224120000).
+const SEM_DIST = (cols: string) => cols.replace(/,(prazo_aceite_ate|distribuir_apos)/g, "");
 
 function falha(error: { message?: string } | null): never {
   throw new Error(mensagemErroLead(error?.message ?? ""));
@@ -66,9 +69,11 @@ export async function listarLeads(
     return q;
   };
   let { data, error } = await consulta(LEAD_COLS, true);
+  if (error && semColunaDistribuicao(error))
+    ({ data, error } = await consulta(SEM_DIST(LEAD_COLS), true));
   if (error && semColunaArquivo(error)) {
     if (opts.arquivados) return [];
-    ({ data, error } = await consulta(LEAD_COLS_BASE, false));
+    ({ data, error } = await consulta(SEM_DIST(LEAD_COLS_BASE), false));
   }
   if (error) falha(error);
   const leads = (data ?? []) as unknown as LeadSemContato[];

@@ -114,6 +114,9 @@ export type Lead = {
   arquivado_por?: string | null;
   arquivado_motivo_id?: string | null;
   arquivado_obs?: string | null;
+  // Distribuição (migration 20270224120000, t_737ad55e). Opcionais: sem a migration a tela segue igual.
+  prazo_aceite_ate?: string | null;
+  distribuir_apos?: string | null;
 };
 
 /** extraData.leadType do Grupo OLX (doc oficial) em português. */
@@ -472,7 +475,8 @@ export type LeadConfig = {
   prazo_aceite_min: number;
   prazo_primeira_interacao_dias: number;
   prazo_sem_interacao_dias: number;
-  distribuicao: "captador_depois_rodizio" | "rodizio" | "manual";
+  // t_737ad55e: + "captador" (dono da captação) e "captador_equipe" (captador + rodízio na equipe).
+  distribuicao: "captador_depois_rodizio" | "rodizio" | "manual" | "captador" | "captador_equipe";
   form_publico_ativo: boolean;
   form_token: string | null;
   /** Quando o link do Grupo ZAP foi gerado (null = desligado). O token em si não é legível. */
@@ -490,9 +494,11 @@ export const CONFIG_PADRAO: LeadConfig = {
 };
 
 export const DISTRIBUICAO_LABEL: Record<LeadConfig["distribuicao"], string> = {
-  captador_depois_rodizio: "Captador do imóvel, depois rodízio",
-  rodizio: "Só rodízio",
+  captador: "Dono da captação",
+  captador_equipe: "Captador + rodízio na equipe",
+  rodizio: "Rodízio normal",
   manual: "Manual (gestor distribui)",
+  captador_depois_rodizio: "Captador, depois rodízio geral (antigo)",
 };
 
 const MIN = 60_000;
@@ -509,12 +515,16 @@ export function duracaoTxt(ms: number): string {
 
 export type PrazoLead =
   | { tipo: "encerrado" | "banco" | "sem_responsavel" | "sem_prazo" }
+  // t_737ad55e: lead da noite esperando a fila abrir às 8h (distribuir_apos).
+  | { tipo: "espera_8h"; entra: Date }
   | { tipo: "aceite" | "primeira_interacao" | "sem_interacao"; vence: Date; restante: number };
 
 /** Qual prazo está correndo para o lead agora (para mostrar na tela). */
 export function prazoDoLead(l: Lead, c: LeadConfig, agora = new Date()): PrazoLead {
   if (encerrado(l.etapa)) return { tipo: "encerrado" };
   if (l.no_banco_desde) return { tipo: "banco" };
+  if (!l.responsavel_id && l.distribuir_apos && new Date(l.distribuir_apos) > agora)
+    return { tipo: "espera_8h", entra: new Date(l.distribuir_apos) };
   if (!l.responsavel_id) return { tipo: "sem_responsavel" };
   // t_32f5458d: lead do C2S fica com o corretor até ser arquivado (sem aceite nem banco por tempo).
   if (l.sem_prazo) return { tipo: "sem_prazo" };
@@ -524,7 +534,10 @@ export function prazoDoLead(l: Lead, c: LeadConfig, agora = new Date()): PrazoLe
   let vence: Date;
   if (!l.aceito_em) {
     tipo = "aceite";
-    vence = base(l.atribuido_em, c.prazo_aceite_min * MIN);
+    // t_737ad55e: prazo gravado no lead (60/30 min, janela das 8h); nulo = cálculo antigo (mesma regra do job).
+    vence = l.prazo_aceite_ate
+      ? new Date(l.prazo_aceite_ate)
+      : base(l.atribuido_em, c.prazo_aceite_min * MIN);
   } else if (!l.ultima_interacao_em) {
     tipo = "primeira_interacao";
     vence = base(l.aceito_em, c.prazo_primeira_interacao_dias * DIA);
@@ -544,6 +557,8 @@ export function textoPrazo(p: PrazoLead): string | null {
       return null;
     case "banco":
       return "No banco da imobiliária";
+    case "espera_8h":
+      return "Entra na fila às 8h";
     default: {
       const quando = p.restante <= 0 ? "vencido" : `em ${duracaoTxt(p.restante)}`;
       const o = {
@@ -654,6 +669,11 @@ export function mensagemErroLead(msg: string): string {
   if (m.includes("sem papel de atendimento") || m.includes("sem acesso ao banco"))
     return "Seu papel não atende leads.";
   if (m.includes("apenas administrador")) return "Só o administrador altera esta configuração.";
+  // t_737ad55e: painel "Distribuição" (fila e modos).
+  if (m.includes("corretor fora da fila")) return "Este corretor não pode entrar nesta fila.";
+  if (m.includes("corretor repetido")) return "Corretor repetido na fila.";
+  if (m.includes("modo de distribuicao invalido")) return "Escolha um dos 4 modos de distribuição.";
+  if (m.includes("prazo da equipe")) return "Prazo da equipe entre 5 minutos e 24 horas.";
   // t_badc5082: painel "Origens dos leads" e link do Grupo ZAP (só administrador).
   if (m.includes("apenas o administrador")) return "Só o administrador pode fazer isso.";
   if (m.includes("origem ainda indisponivel")) return "Este portal ainda não está disponível.";
