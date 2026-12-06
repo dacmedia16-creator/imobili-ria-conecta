@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Respostas } from "@/lib/meu-plano-2027/regras";
 import { comGravada } from "./teste-gravada";
+import { ordemDataDaCaptacao, ultimaDefinicao } from "./captacao-mes-migrations";
 import {
+  type CaptacaoRpc,
   montarPainelGestor,
   periodosDoPainel,
   realizadoDoGrupo,
@@ -212,6 +214,24 @@ describe("painel do gestor — realizado da equipe", () => {
     const m = realizadoDoGrupo(real, null, 2027, true);
     expect(m[1].comissao).toBe(5000); // v
     expect(m[2].vgv).toBe(500000);
+  });
+
+  // PR3a (SPEC t_9394be96, ADR 7): a chave do JSON continua `aprovada_em` (o site antigo não quebra), mas o valor
+  // passa a ser a data da ASSINATURA (exclusive_aprovada_em = coalesce(signed_on, último 'aprovar')).
+  it("aprovada_em do RPC é a data da assinatura", () => {
+    const { corpo } = ultimaDefinicao("metas_equipe_realizado");
+    expect(corpo).toMatch(/public\.exclusive_aprovada_em\(c\.id\) AS em/);
+    expect(corpo).toMatch(/'aprovada_em', k\.em/);
+    expect(ordemDataDaCaptacao()).toBe("assinatura");
+    // Assinada 30/09, aprovada 02/10: o RPC manda aprovada_em = 2026-09-30 e o painel conta em setembro.
+    const cap: CaptacaoRpc = { capture_id: "x", user_id: "a", aprovada_em: "2026-09-30" };
+    const m = realizadoDoGrupo(
+      { captacoes_ligadas: true, vendas: [], captacoes: [cap] },
+      new Set(["a"]),
+      2026,
+    );
+    expect(m[8].captacoes).toBe(1);
+    expect(m[9].captacoes).toBe(0);
   });
 });
 

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { ordemDataDaCaptacao, ultimaDefinicao } from "./metas-2027/captacao-mes-migrations";
 import {
+  normalizarRealizado,
   filtrarCaptacoes,
   oportunidadesParaMim,
   ordenarPendencias,
@@ -131,5 +133,19 @@ describe("Oportunidades para mim", () => {
     expect(
       oportunidadesParaMim([post], [c("minha", "eu", "Fulano")], new Set(), "eu", agora),
     ).toHaveLength(0);
+  });
+});
+
+// PR3a (SPEC t_9394be96, cartão t_c9d3794a): meu_realizado conta a captação por exclusive_aprovada_em, que passa a
+// devolver signed_on primeiro. Prova com dados: supabase/tests/run-captacao-mes-assinatura.sh.
+describe("Meu mês / Meu Realizado (PR3a)", () => {
+  it("Meu Realizado conta pelo signed_on", () => {
+    const { corpo } = ultimaDefinicao("meu_realizado");
+    // meu_realizado não muda: continua usando a função única de data...
+    expect(corpo).toMatch(/public\.exclusive_aprovada_em\(c\.id\) BETWEEN _inicio AND _fim/);
+    // ...e a função única agora devolve a data da assinatura (aprovação só como reserva).
+    expect(ordemDataDaCaptacao()).toBe("assinatura");
+    // o número que chega à tela é o do RPC, sem recálculo no navegador
+    expect(normalizarRealizado({ captacoes: 3 }).captacoes).toBe(3);
   });
 });
