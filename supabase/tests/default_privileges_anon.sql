@@ -42,6 +42,7 @@ INSERT INTO r VALUES
   'organization-logos: inalterado');
 
 -- RPC pública atual realmente executa como anon; as 2 antigas negam (42501) para anon.
+GRANT INSERT ON r TO anon;  -- tabela temporária da própria suíte (some no ROLLBACK)
 SET LOCAL ROLE anon;
 DO $$ BEGIN PERFORM * FROM public.list_public_org_specialists('unica-escolha') LIMIT 1; END $$;
 DO $$ BEGIN
