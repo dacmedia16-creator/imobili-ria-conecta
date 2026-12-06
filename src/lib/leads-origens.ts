@@ -13,7 +13,10 @@ export const ORIGENS_PAINEL = [
 export type OrigemPainel = (typeof ORIGENS_PAINEL)[number];
 
 /** Origens que o painel já liga neste PR. As outras ficam "Aguardando o portal" (sem botão de gerar). */
-export const ORIGENS_ATIVAS: readonly OrigemPainel[] = ["grupo_olx", "c2s"];
+export const ORIGENS_ATIVAS: readonly OrigemPainel[] = ["grupo_olx", "chavesnamao", "c2s"];
+
+/** E-mail do atendimento do Chaves na Mão: é ele quem ativa o envio de leads para a URL (não é a URL do XML). */
+export const CHAVESNAMAO_EMAIL_ATENDIMENTO = "atendimento@chavesnamao.com.br";
 /** Portais (não inclui o C2S, que é um CRM intermediário). */
 export const ORIGENS_PORTAL: readonly OrigemPainel[] = [
   "grupo_olx",
@@ -54,7 +57,7 @@ export const ORIGEM_PASSO: Record<OrigemPainel, string> = {
   grupo_olx:
     "No Canal Pro: Integrações → “Receber leads no CRM”. Cole o link gerado e salve. Volte aqui: o contador sobe com o primeiro lead.",
   chavesnamao:
-    "O recebimento direto do Chaves na Mão chega na próxima etapa. Depois, o link é enviado por e-mail ao atendimento do portal, que ativa.",
+    "Gere o link e envie por e-mail a atendimento@chavesnamao.com.br pedindo a “ativação do recebimento de leads no CRM” com esta URL de leads (não é a URL do XML de anúncios). Quem ativa é o atendimento do portal: aguarde a confirmação deles. Volte aqui: o contador sobe com o primeiro lead.",
   imovelweb:
     "O Imovelweb só envia leads por link para integradores cadastrados e não publica o formato. Enquanto isso, continue recebendo pelo e-mail do portal.",
   cliqueimudei:
@@ -103,10 +106,32 @@ export function urlC2s(origem: string, token: string): string {
   return `${origem.replace(/\/+$/, "")}/api/leads/c2s/${token}`;
 }
 
+/** URL de leads do Chaves na Mão que o administrador manda ao atendimento do portal. */
+export function urlChavesNaMao(origem: string, token: string): string {
+  return `${origem.replace(/\/+$/, "")}/api/leads/chavesnamao/${token}`;
+}
+
+/** Assunto e corpo do e-mail ao atendimento do Chaves na Mão (sem dado pessoal; só a URL de leads). */
+export function emailAtivacaoChaves(url: string): {
+  assunto: string;
+  corpo: string;
+  mailto: string;
+} {
+  const assunto = "Ativação do recebimento de leads no CRM";
+  const corpo =
+    "Olá, equipe Chaves na Mão.\n\nPedimos a ativação do recebimento de leads no CRM (webhook de leads de imóveis) " +
+    `para a nossa conta, com a URL abaixo:\n\n${url}\n\nEsta é a URL de LEADS (não é a URL do XML de anúncios).\n\nObrigado.`;
+  const mailto =
+    `mailto:${CHAVESNAMAO_EMAIL_ATENDIMENTO}?subject=${encodeURIComponent(assunto)}` +
+    `&body=${encodeURIComponent(corpo)}`;
+  return { assunto, corpo, mailto };
+}
+
 /** URL completa de uma origem ativa (só existe logo depois de gerar). */
 export function urlDaOrigem(o: OrigemPainel, base: string, token: string): string {
   if (o === "grupo_olx") return urlGrupoOlx(base, token);
   if (o === "c2s") return urlC2s(base, token);
+  if (o === "chavesnamao") return urlChavesNaMao(base, token);
   throw new Error("Origem ainda indisponível");
 }
 

@@ -18,7 +18,17 @@ MIG="$RAIZ/supabase/migrations/20270219120000_leads_origens_painel.sql"
 CFG="$RAIZ/supabase/migrations/20270220120000_leads_origens_eleita_volute.sql"
 RB="$RAIZ/docs/sql/rollback/20270219120000_leads_origens_painel.rollback.sql"
 RBCFG="$RAIZ/docs/sql/rollback/20270220120000_leads_origens_eleita_volute.rollback.sql"
-ESPERADOS=${ESPERADOS:-116}
+MIG2="$RAIZ/supabase/migrations/20270221120000_leads_chavesnamao.sql"
+RB2="$RAIZ/docs/sql/rollback/20270221120000_leads_chavesnamao.rollback.sql"
+ESPERADOS=${ESPERADOS:-218}
+# Funções que o PR2a recria (lead_inserir = produção; as outras duas = PR1): o rollback do PR2a tem de devolvê-las iguais.
+MD5PR1="SELECT string_agg(proname||'='||md5(pg_get_functiondef(oid)), ',' ORDER BY proname) FROM pg_proc
+ WHERE pronamespace='public'::regnamespace AND proname IN ('lead_inserir','lead_grupo_olx_receber','lead_origem_token')"
+# Fixture A como no início (tokens da suíte, aviso desligado, rodízio do começo): a regressão do PR2a roda igual antes/depois.
+RESET_A="UPDATE public.lead_config SET grupo_olx_token_hash = encode(extensions.digest('zapA_' || repeat('a', 40), 'sha256'), 'hex'),
+  c2s_token_hash = encode(extensions.digest('c2sA_' || repeat('c', 40), 'sha256'), 'hex'), c2s_desde = now() - interval '1 day',
+  c2s_aviso_whats = false, portal_aviso_whats = false, rodizio_ultimo_id = NULL, leads_juntar_horas = 24
+  WHERE organization_id = 'a2c00000-0000-4000-8000-0000000000a0';"
 sem_tx() { grep -v -E '^(BEGIN|COMMIT|ROLLBACK);[[:space:]]*$' "$1"; }
 FP="SELECT md5(coalesce((SELECT string_agg(x, ',' ORDER BY x) FROM (
   SELECT 'fn:'||p.oid::regprocedure::text||':'||p.prosecdef::text||':'||coalesce(p.proconfig::text,'')||':'||coalesce(p.proacl::text,'')||':'||md5(p.prosrc) x
@@ -61,6 +71,28 @@ OUT=$({
   echo "INSERT INTO public.organizations (id, slug, nome, status) VALUES ('318bb5db-8c3d-4c40-8b13-e92ec5ad8273', 'teste-ficticia-el', 'Ficticia EL', 'ativa'), ('b775f8ae-4269-471a-93bb-5901ea87e310', 'teste-ficticia-vo', 'Ficticia VO', 'ativa') ON CONFLICT (id) DO NOTHING;"
   sem_tx "$CFG"
   cat "$DIR/test_config_inicial.sql"
+  # PR2a (t_11a77c19): Chaves na Mão + lead_portal_juntar. Reprodução ANTES (deve falhar), regressão ZAP/C2S igual
+  # antes/depois da migration do PR2a (mesma fixture), suíte do Chaves, trava do rollback e rollback -> corpos do PR1.
+  echo "INSERT INTO _t (nome, ok, info) SELECT 'ANTES PR2a (esperado FALHAR) Chaves na Mão recebe lead', to_regprocedure('public.lead_chavesnamao_receber(text,jsonb)') IS NOT NULL, 'ok';"
+  echo "CREATE TEMP TABLE _md5_pr1 AS SELECT ($MD5PR1) AS h;"
+  echo "$RESET_A"
+  echo "CREATE TEMP TABLE _reg2_antes AS SELECT pg_temp.regressao() AS r;"
+  sem_tx "$MIG2"
+  echo "$RESET_A"
+  echo "CREATE TEMP TABLE _reg2_depois AS SELECT pg_temp.regressao() AS r;"
+  echo "INSERT INTO _t (nome, ok, info) SELECT 'PR2a: regressão ZAP/C2S igual antes e depois (' || cardinality(a.r) || ' itens)', a.r = d.r AND cardinality(a.r) = 26, array_to_string(d.r, ' | ') FROM _reg2_antes a, _reg2_depois d;"
+  cat "$DIR/test_chavesnamao.sql"
+  # Trava do rollback: com lead do Chaves na Mão gravado, o rollback PARA (não apaga lead nenhum).
+  printf '%s\n' "\\set rb2 \`grep -v -E '^(BEGIN|COMMIT|ROLLBACK);[[:space:]]*\$' $RB2\`"
+  echo "CREATE TEMP TABLE _rb2 AS SELECT :'rb2'::text AS s;"
+  echo "DO \$x\$ DECLARE _m text; BEGIN BEGIN EXECUTE (SELECT s FROM _rb2); _m := 'rodou'; EXCEPTION WHEN raise_exception THEN _m := SQLERRM; END;
+    PERFORM pg_temp.ok('rollback PR2a: com lead do Chaves gravado, PARA sem apagar', _m LIKE 'Há leads do Chaves na Mão%' AND EXISTS (SELECT 1 FROM public.leads WHERE origem = 'chavesnamao'), _m); END \$x\$;"
+  # Para exercitar o rollback, tira só os leads fictícios do Chaves (transação desfeita no fim).
+  echo "DELETE FROM public.leads WHERE origem = 'chavesnamao' AND organization_id IN ('a2c00000-0000-4000-8000-0000000000a0', 'b2c00000-0000-4000-8000-0000000000b0');"
+  sem_tx "$RB2"
+  echo "INSERT INTO _t (nome, ok, info) SELECT 'rollback PR2a: lead_inserir + ZAP + link voltam ao md5 de produção/PR1', ($MD5PR1) = h, ($MD5PR1) FROM _md5_pr1;"
+  echo "INSERT INTO _t (nome, ok, info) SELECT 'rollback PR2a: funções do Chaves somem e CHECK volta', to_regprocedure('public.lead_chavesnamao_receber(text,jsonb)') IS NULL AND to_regprocedure('public.lead_portal_juntar(uuid,text,text,text,text,text,text)') IS NULL AND (SELECT pg_get_constraintdef(oid) NOT LIKE '%chavesnamao%' FROM pg_constraint WHERE conname = 'leads_origem_check'), 'ok';"
+  echo "INSERT INTO _t (nome, ok, info) SELECT 'rollback PR2a: link do Chaves apagado', NOT EXISTS (SELECT 1 FROM public.lead_origens WHERE origem = 'chavesnamao' AND token_hash IS NOT NULL), 'ok';"
   # Rollbacks na ordem (a config inicial primeiro). Os leads fictícios ficam até o ROLLBACK final.
   sem_tx "$RBCFG"
   sem_tx "$RB"
@@ -74,7 +106,8 @@ OUT=$({
 OUT=$(printf '%s\n' "$OUT" | grep -v NOTICE)
 echo "$OUT"
 echo "$OUT" | grep -q '^FAIL ANTES (esperado FALHAR) painel de origens existe' || { echo "ERRO: a reprodução deveria falhar antes da migration"; exit 1; }
-FALHAS=$(printf '%s\n' "$OUT" | awk '/^FAIL / && !/ANTES \(esperado FALHAR\)/ {n++} END {print n+0}')
+echo "$OUT" | grep -q '^FAIL ANTES PR2a (esperado FALHAR) Chaves na Mão recebe lead' || { echo "ERRO: a reprodução do PR2a deveria falhar antes da migration"; exit 1; }
+FALHAS=$(printf '%s\n' "$OUT" | awk '/^FAIL / && !/\(esperado FALHAR\)/ {n++} END {print n+0}')
 [ "$FALHAS" = 0 ] || { echo "ERRO: $FALHAS falha(s) depois da migration"; exit 1; }
 TOTAL=$(printf '%s\n' "$OUT" | awk '/^(OK|FAIL) / {n++} END {print n+0}')
 [ "$TOTAL" = "$ESPERADOS" ] || { echo "ERRO: esperava $ESPERADOS testes, rodaram $TOTAL"; exit 1; }

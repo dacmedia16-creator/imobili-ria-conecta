@@ -94,6 +94,7 @@ import { Route as ApiLeadsReengajarRouteImport } from './routes/api/leads/reenga
 import { Route as AuthenticatedVendasLancamentoNovaRouteImport } from './routes/_authenticated/vendas.lancamento.nova'
 import { Route as ApiLeadsAquecerTokenRouteImport } from './routes/api/leads/aquecer.$token'
 import { Route as ApiLeadsC2sTokenRouteImport } from './routes/api/leads/c2s.$token'
+import { Route as ApiLeadsChavesnamaoTokenRouteImport } from './routes/api/leads/chavesnamao.$token'
 import { Route as ApiLeadsGrupoOlxTokenRouteImport } from './routes/api/leads/grupo-olx.$token'
 import { Route as ApiLeadsZiontalkTokenRouteImport } from './routes/api/leads/ziontalk.$token'
 
@@ -568,6 +569,12 @@ const ApiLeadsC2sTokenRoute = ApiLeadsC2sTokenRouteImport.update({
   path: '/api/leads/c2s/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiLeadsChavesnamaoTokenRoute =
+  ApiLeadsChavesnamaoTokenRouteImport.update({
+    id: '/api/leads/chavesnamao/$token',
+    path: '/api/leads/chavesnamao/$token',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiLeadsGrupoOlxTokenRoute = ApiLeadsGrupoOlxTokenRouteImport.update({
   id: '/api/leads/grupo-olx/$token',
   path: '/api/leads/grupo-olx/$token',
@@ -664,6 +671,7 @@ export interface FileRoutesByFullPath {
   '/vendas/lancamento/nova': typeof AuthenticatedVendasLancamentoNovaRoute
   '/api/leads/aquecer/$token': typeof ApiLeadsAquecerTokenRoute
   '/api/leads/c2s/$token': typeof ApiLeadsC2sTokenRoute
+  '/api/leads/chavesnamao/$token': typeof ApiLeadsChavesnamaoTokenRoute
   '/api/leads/grupo-olx/$token': typeof ApiLeadsGrupoOlxTokenRoute
   '/api/leads/ziontalk/$token': typeof ApiLeadsZiontalkTokenRoute
 }
@@ -752,6 +760,7 @@ export interface FileRoutesByTo {
   '/vendas/lancamento/nova': typeof AuthenticatedVendasLancamentoNovaRoute
   '/api/leads/aquecer/$token': typeof ApiLeadsAquecerTokenRoute
   '/api/leads/c2s/$token': typeof ApiLeadsC2sTokenRoute
+  '/api/leads/chavesnamao/$token': typeof ApiLeadsChavesnamaoTokenRoute
   '/api/leads/grupo-olx/$token': typeof ApiLeadsGrupoOlxTokenRoute
   '/api/leads/ziontalk/$token': typeof ApiLeadsZiontalkTokenRoute
 }
@@ -842,6 +851,7 @@ export interface FileRoutesById {
   '/_authenticated/vendas/lancamento/nova': typeof AuthenticatedVendasLancamentoNovaRoute
   '/api/leads/aquecer/$token': typeof ApiLeadsAquecerTokenRoute
   '/api/leads/c2s/$token': typeof ApiLeadsC2sTokenRoute
+  '/api/leads/chavesnamao/$token': typeof ApiLeadsChavesnamaoTokenRoute
   '/api/leads/grupo-olx/$token': typeof ApiLeadsGrupoOlxTokenRoute
   '/api/leads/ziontalk/$token': typeof ApiLeadsZiontalkTokenRoute
 }
@@ -932,6 +942,7 @@ export interface FileRouteTypes {
     | '/vendas/lancamento/nova'
     | '/api/leads/aquecer/$token'
     | '/api/leads/c2s/$token'
+    | '/api/leads/chavesnamao/$token'
     | '/api/leads/grupo-olx/$token'
     | '/api/leads/ziontalk/$token'
   fileRoutesByTo: FileRoutesByTo
@@ -1020,6 +1031,7 @@ export interface FileRouteTypes {
     | '/vendas/lancamento/nova'
     | '/api/leads/aquecer/$token'
     | '/api/leads/c2s/$token'
+    | '/api/leads/chavesnamao/$token'
     | '/api/leads/grupo-olx/$token'
     | '/api/leads/ziontalk/$token'
   id:
@@ -1109,6 +1121,7 @@ export interface FileRouteTypes {
     | '/_authenticated/vendas/lancamento/nova'
     | '/api/leads/aquecer/$token'
     | '/api/leads/c2s/$token'
+    | '/api/leads/chavesnamao/$token'
     | '/api/leads/grupo-olx/$token'
     | '/api/leads/ziontalk/$token'
   fileRoutesById: FileRoutesById
@@ -1137,6 +1150,7 @@ export interface RootRouteChildren {
   ApiLeadsReengajarRoute: typeof ApiLeadsReengajarRoute
   ApiLeadsAquecerTokenRoute: typeof ApiLeadsAquecerTokenRoute
   ApiLeadsC2sTokenRoute: typeof ApiLeadsC2sTokenRoute
+  ApiLeadsChavesnamaoTokenRoute: typeof ApiLeadsChavesnamaoTokenRoute
   ApiLeadsGrupoOlxTokenRoute: typeof ApiLeadsGrupoOlxTokenRoute
   ApiLeadsZiontalkTokenRoute: typeof ApiLeadsZiontalkTokenRoute
 }
@@ -1738,6 +1752,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiLeadsC2sTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/leads/chavesnamao/$token': {
+      id: '/api/leads/chavesnamao/$token'
+      path: '/api/leads/chavesnamao/$token'
+      fullPath: '/api/leads/chavesnamao/$token'
+      preLoaderRoute: typeof ApiLeadsChavesnamaoTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/leads/grupo-olx/$token': {
       id: '/api/leads/grupo-olx/$token'
       path: '/api/leads/grupo-olx/$token'
@@ -1921,6 +1942,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiLeadsReengajarRoute: ApiLeadsReengajarRoute,
   ApiLeadsAquecerTokenRoute: ApiLeadsAquecerTokenRoute,
   ApiLeadsC2sTokenRoute: ApiLeadsC2sTokenRoute,
+  ApiLeadsChavesnamaoTokenRoute: ApiLeadsChavesnamaoTokenRoute,
   ApiLeadsGrupoOlxTokenRoute: ApiLeadsGrupoOlxTokenRoute,
   ApiLeadsZiontalkTokenRoute: ApiLeadsZiontalkTokenRoute,
 }

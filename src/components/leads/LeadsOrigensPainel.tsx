@@ -8,7 +8,9 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { errorMessage } from "@/lib/errors";
 import {
   ALERTA_DUPLICADO,
+  CHAVESNAMAO_EMAIL_ATENDIMENTO,
   ESTADO_CARTAO_TEXTO,
+  emailAtivacaoChaves,
   ORIGEM_PAINEL_TITULO,
   ORIGEM_PASSO,
   alertaDuplicado,
@@ -231,6 +233,15 @@ export function LeadsOrigensPainel({ open }: { open: boolean }) {
                       Guarde só no portal: por segurança, este link aparece só agora. Se perder,
                       gere outro.
                     </p>
+                    {o.origem === "chavesnamao" && (
+                      <a
+                        className="text-xs font-medium text-primary underline"
+                        href={emailAtivacaoChaves(url.url).mailto}
+                        data-testid="chavesnamao-email"
+                      >
+                        Abrir e-mail para {CHAVESNAMAO_EMAIL_ATENDIMENTO} pedindo a ativação
+                      </a>
+                    )}
                   </div>
                 )}
                 <div className="flex flex-wrap gap-2">
