@@ -2,7 +2,8 @@
 // org. URL cadastrada na conta Clicksign de cada imobiliária: .../functions/v1/clicksign-webhook/<slug>.
 // Logs: só status e resultado — nunca corpo, segredo ou e-mail.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { handleWebhook } from "./core.ts";
+import { MAX_BODY, handleWebhook } from "./core.ts";
+import { lerCorpoLimitado } from "../_shared/ler-corpo.ts";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -16,7 +17,10 @@ Deno.serve(async (req) => {
     auth: { persistSession: false, autoRefreshToken: false },
   });
   const slug = new URL(req.url).pathname.split("/").filter(Boolean).pop() ?? "";
-  const raw = new Uint8Array(await req.arrayBuffer());
+  // Teto de 1 MB (MAX_BODY do core) conferido ANTES de ler tudo: Content-Length e leitura em fluxo.
+  const lido = await lerCorpoLimitado(req, MAX_BODY);
+  if (!lido.ok) return json(lido.body, lido.status);
+  const raw = lido.bytes;
 
   const result = await handleWebhook(
     {

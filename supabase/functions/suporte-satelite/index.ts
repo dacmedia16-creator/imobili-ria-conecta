@@ -1,5 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { CABECALHO, conferirPrint, receberPedido } from "./protocolo.mjs";
+import { lerTextoLimitado } from "../_shared/ler-corpo.ts";
+import { TETO_CORPO_SUPORTE } from "./teto.ts";
 
 // Ponte servidor-servidor. Sem CORS: só o satélite chama, com HMAC.
 // Secrets já existentes: ESTUDO_SYNC_SECRET e VISITA_SYNC_SECRET. Sem segredo novo.
@@ -17,7 +19,9 @@ function mensagemSegura(bruta: string): string {
 
 Deno.serve(async (req) => {
   if (req.method !== "POST") return resp({ error: "Método não permitido." }, 405);
-  const corpo = await req.text();
+  const lido = await lerTextoLimitado(req, TETO_CORPO_SUPORTE);
+  if (!lido.ok) return resp(lido.body, lido.status);
+  const corpo = lido.texto;
   const agoraSeg = Math.floor(Date.now() / 1000);
   const recebido = await receberPedido({
     corpo,

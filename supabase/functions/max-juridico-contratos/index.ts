@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { TETO_CORPO_PADRAO, lerJsonLimitado } from "../_shared/ler-corpo.ts";
 import { handleJuridicoRequest } from "./core.ts";
 
 const headers = {
@@ -46,7 +47,11 @@ Deno.serve(async (req) => {
   if (!url || !serviceRoleKey || !organizationId)
     return response({ error: "function_not_configured" }, 503);
 
-  const body = await req.json().catch(() => ({}));
+  // Teto de 64 KB: os maiores corpos legítimos têm poucos KB (ver PR do A2-02).
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mesmo tipo que req.json() devolvia
+  const lido = await lerJsonLimitado<any>(req, TETO_CORPO_PADRAO, {});
+  if (!lido.ok) return response(lido.body, lido.status);
+  const body = lido.json;
   const admin = createClient(url, serviceRoleKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });

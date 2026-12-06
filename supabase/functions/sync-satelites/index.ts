@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { TETO_CORPO_PADRAO, lerJsonLimitado } from "../_shared/ler-corpo.ts";
 import {
   processarFila,
   processarProvisionamento,
@@ -51,7 +52,11 @@ Deno.serve(async (req) => {
     },
   };
 
-  const body = await req.json().catch(() => ({}));
+  // Teto de 64 KB: os maiores corpos legítimos têm poucos KB (ver PR do A2-02).
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mesmo tipo que req.json() devolvia
+  const lido = await lerJsonLimitado<any>(req, TETO_CORPO_PADRAO, {});
+  if (!lido.ok) return resp(lido.body, lido.status);
+  const body = lido.json;
   try {
     if (body?.acao === "reconciliar") return resp(await reconciliar(admin, amb, body.adm_org_id));
     // t_d3ea95ad: visitas/pesquisas do Visita MAX para o Feedback (só imobiliárias com visita_visitas).

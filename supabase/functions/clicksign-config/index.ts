@@ -3,6 +3,7 @@
 // (clicksign_config_authorize, com o JWT); depois disso, gravações com service_role pelas funções
 // clicksign_config_*. Logs: só ação e status — nunca chave, segredo ou e-mail.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { TETO_CORPO_PADRAO, lerJsonLimitado } from "../_shared/ler-corpo.ts";
 import { handleConfig } from "./core.ts";
 
 const headers = {
@@ -39,7 +40,11 @@ Deno.serve(async (req) => {
     return data;
   };
 
-  const body = await req.json().catch(() => ({}));
+  // Teto de 64 KB: os maiores corpos legítimos têm poucos KB (ver PR do A2-02).
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mesmo tipo que req.json() devolvia
+  const lido = await lerJsonLimitado<any>(req, TETO_CORPO_PADRAO, {});
+  if (!lido.ok) return json(lido.body, lido.status);
+  const body = lido.json;
   const result = await handleConfig(
     {
       actorId: actor,

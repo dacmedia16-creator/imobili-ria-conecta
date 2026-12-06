@@ -3,6 +3,7 @@
 // mesma org, envelope running) fica no banco (clicksign_manage_authorize).
 // Logs: só ação, status e código HTTP — nunca token, segredo ou e-mail.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { TETO_CORPO_PADRAO, lerJsonLimitado } from "../_shared/ler-corpo.ts";
 import { handleManage } from "./core.ts";
 import { handleReconcile } from "../_shared/clicksign-reconcile.ts";
 import { captureOwnerList } from "../_shared/clicksign.ts";
@@ -35,7 +36,11 @@ Deno.serve(async (req) => {
   const { data: who, error: whoErr } = await user.auth.getUser();
   if (whoErr || !who?.user) return json({ error: "unauthorized" }, 401);
 
-  const body = await req.json().catch(() => ({}));
+  // Teto de 64 KB: os maiores corpos legítimos têm poucos KB (ver PR do A2-02).
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mesmo tipo que req.json() devolvia
+  const lido = await lerJsonLimitado<any>(req, TETO_CORPO_PADRAO, {});
+  if (!lido.ok) return json(lido.body, lido.status);
+  const body = lido.json;
   // "Conferir na Clicksign" (R5): envio da captação que ficou sem confirmação.
   if ((body as { action?: string })?.action === "reconcile") {
     const res = await handleReconcile(
