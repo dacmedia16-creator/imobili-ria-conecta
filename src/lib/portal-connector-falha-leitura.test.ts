@@ -9,12 +9,12 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 // @ts-expect-error módulo JS do serviço da VPS (sem tipos)
 import { metricPayload } from "../../services/portal-connector/metrics.mjs";
-// @ts-expect-error módulo JS do serviço da VPS (sem tipos)
 import {
   createConnector,
   failureReason,
   FAILURE_REASONS,
   safeDetails,
+  // @ts-expect-error módulo JS do serviço da VPS (sem tipos)
 } from "../../services/portal-connector/connector.mjs";
 
 const DIR = fileURLToPath(new URL("../../services/portal-connector/", import.meta.url));

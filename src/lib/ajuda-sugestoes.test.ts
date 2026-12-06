@@ -84,7 +84,7 @@ const lista = [
 
 describe("central da equipe MAX", () => {
   it("filtros: abertos, imobiliária, tipo, #número e texto", () => {
-    const base = { organizacao: "", tipo: "", status: "abertos", busca: "" };
+    const base = { organizacao: "", tipo: "", status: "abertos", busca: "", origem: "" };
     expect(filtrarChamados(lista, base).map((c) => c.numero)).toEqual([1041, 1042, 1043]);
     expect(filtrarChamados(lista, { ...base, organizacao: "B" }).map((c) => c.numero)).toEqual([
       1043,

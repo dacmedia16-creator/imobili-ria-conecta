@@ -105,7 +105,7 @@ const PAPEIS: {
 describe("concordância de verbo por papel", () => {
   for (const p of PAPEIS) {
     it(`${p.papel}: singular masculino`, () => {
-      const args =
+      const args: readonly [string, string, string] =
         p.papel === "locador"
           ? ([p.sm, "LOCATÁRIO", "FIADOR"] as const)
           : p.papel === "locatario"
@@ -120,7 +120,7 @@ describe("concordância de verbo por papel", () => {
       expect(saida).not.toMatch(new RegExp(`${p.sm} assumem`));
     });
     it(`${p.papel}: singular feminino`, () => {
-      const args =
+      const args: readonly [string, string, string] =
         p.papel === "locador"
           ? ([p.sf, "LOCATÁRIO", "FIADOR"] as const)
           : p.papel === "locatario"
@@ -134,7 +134,7 @@ describe("concordância de verbo por papel", () => {
       expect(saida).toContain(`A ${p.sf} declara`);
     });
     it(`${p.papel}: plural misto`, () => {
-      const args =
+      const args: readonly [string, string, string] =
         p.papel === "locador"
           ? ([p.pm, "LOCATÁRIO", "FIADOR"] as const)
           : p.papel === "locatario"
@@ -152,7 +152,7 @@ describe("concordância de verbo por papel", () => {
       expect(saida).not.toMatch(new RegExp(`OS ${p.pm} responderá `));
     });
     it(`${p.papel}: plural feminino`, () => {
-      const args =
+      const args: readonly [string, string, string] =
         p.papel === "locador"
           ? ([p.pf, "LOCATÁRIO", "FIADOR"] as const)
           : p.papel === "locatario"
@@ -166,7 +166,7 @@ describe("concordância de verbo por papel", () => {
       expect(saida).toContain(`AS ${p.pf} declaram`);
     });
     it(`${p.papel}: PJ permanece singular`, () => {
-      const args =
+      const args: readonly [string, string, string] =
         p.papel === "locador"
           ? ([p.sm, "LOCATÁRIO", "FIADOR"] as const)
           : p.papel === "locatario"

@@ -151,7 +151,7 @@ export function LocacaoRegras({ config, onSalvo }: { config: ConfigLocacao; onSa
         <CardContent className="grid gap-4 md:grid-cols-2">
           <div className="space-y-1">
             <Label htmlFor="cfg-coord">
-              % do coordenador sobre a comissão <AConfirmar />
+              % do Gestor/TL sobre a comissão <AConfirmar />
             </Label>
             <Input
               id="cfg-coord"
@@ -166,8 +166,8 @@ export function LocacaoRegras({ config, onSalvo }: { config: ConfigLocacao; onSa
             />
           </div>
           <div className="space-y-2 pt-6">
-            {chk("coordenadorSaiDoCorretor", "Parte do coordenador sai da parte do corretor")}
-            {chk("coordenadorNaParceria", "Coordenador também recebe em parceria")}
+            {chk("coordenadorSaiDoCorretor", "Parte do Gestor/TL sai da parte do corretor")}
+            {chk("coordenadorNaParceria", "Gestor/TL também recebe em parceria")}
             {chk("parceriaDividePorDois", "Parceria: aluguel ÷ 2 × %")}
           </div>
           <div className="space-y-1">

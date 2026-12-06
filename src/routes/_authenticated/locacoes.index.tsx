@@ -42,6 +42,7 @@ import {
   veAbaRegrasLocacao,
 } from "@/lib/locacao-abas";
 import { errorMessage } from "@/lib/errors";
+import { DESCRICAO_TELA_LOCACAO } from "@/lib/locacao-textos";
 import {
   ETAPAS,
   GARANTIA_LABEL,
@@ -168,7 +169,7 @@ function LocacoesPage() {
       <PageHeader
         icon={KeyRound}
         title="Locação"
-        description="Esteira da locação igual à da venda: o corretor preenche e sobe tudo; nada é enviado ao cliente."
+        description={DESCRICAO_TELA_LOCACAO}
         actions={
           soFinanceiro && !ajudaMax ? undefined : (
             <div className="flex flex-wrap gap-2">
@@ -534,7 +535,7 @@ function Comissao({ itens, ctx }: { itens: Locacao[]; ctx: ContextoLocacao }) {
             </select>
             <span className="flex-1" />
             <Pill tom="blue">Corretores {brl(tot.c)}</Pill>
-            <Pill tom="slate">Coordenadores {brl(tot.co)}</Pill>
+            <Pill tom="slate">Gestor/TL {brl(tot.co)}</Pill>
             <Pill tom="slate">Parceiros {brl(tot.pa)}</Pill>
           </div>
           <div className="overflow-x-auto">
@@ -548,7 +549,7 @@ function Comissao({ itens, ctx }: { itens: Locacao[]; ctx: ContextoLocacao }) {
                   <th>Taxa → %</th>
                   <th>Corretor</th>
                   <th>
-                    Coord. <AConfirmar />
+                    Gestor/TL <AConfirmar />
                   </th>
                   <th>Parceiro (½ aluguel)</th>
                   <th>
@@ -650,8 +651,8 @@ function Comissao({ itens, ctx }: { itens: Locacao[]; ctx: ContextoLocacao }) {
                 </tr>
                 <tr>
                   <td>
-                    Coordenador {ctx.config.pctCoordenador}% (
-                    {s.l.coordenadorNome ?? "sem coordenador vinculado"}) <AConfirmar />
+                    Gestor/TL {ctx.config.pctCoordenador}% (
+                    {s.l.coordenadorNome ?? "sem Gestor/TL vinculado"}) <AConfirmar />
                   </td>
                   <td>{brl(s.r.coordenador)}</td>
                 </tr>

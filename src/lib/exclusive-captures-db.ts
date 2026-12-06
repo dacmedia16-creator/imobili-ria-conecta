@@ -350,8 +350,8 @@ export async function downloadCaptureTemplate(template: Template): Promise<Uint8
   // found" da pasta da organização mesmo com o modelo antigo baixado com sucesso.
   if (legacy.data) return new Uint8Array(await legacy.data.arrayBuffer());
   check(legacy.error ?? error);
-  if (!legacy.data) throw new Error("Modelo indisponível");
-  return new Uint8Array(await legacy.data.arrayBuffer());
+  // Aqui legacy.data é sempre null (o caso com dados já retornou acima): sem erro, o modelo falta.
+  throw new Error("Modelo indisponível");
 }
 export async function signedDocuments(
   docs: CaptureDocument[],

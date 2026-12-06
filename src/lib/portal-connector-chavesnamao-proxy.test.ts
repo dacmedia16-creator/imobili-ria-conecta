@@ -4,17 +4,17 @@ import http from "node:http";
 import net from "node:net";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-// @ts-expect-error módulo JS do serviço da VPS (sem tipos)
 import {
   CNM_ALLOWED,
   cnmAllowed,
   createCnmRelay,
+  // @ts-expect-error módulo JS do serviço da VPS (sem tipos)
 } from "../../services/portal-connector/cnm-relay.mjs";
-// @ts-expect-error módulo JS do serviço da VPS (sem tipos)
 import {
   checkCnmNetwork,
   inSubnet24,
   windowRunArgs,
+  // @ts-expect-error módulo JS do serviço da VPS (sem tipos)
 } from "../../services/portal-connector/window-args.mjs";
 
 const CNM = { network: "max-portal-cnm", gateway: "172.31.251.1", subnet: "172.31.251.0/24" };

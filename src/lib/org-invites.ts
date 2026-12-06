@@ -193,42 +193,55 @@ export const inviteEmailSchema = z.string().trim().toLowerCase().email().max(255
 
 const optionalText = (min: number, max: number, msg: string) =>
   z
-    .string()
+    .string({ error: msg })
     .trim()
     .refine((v) => v === "" || (v.length >= min && v.length <= max), msg)
     .optional()
     .nullable();
 
+const COR_INVALIDA = "Cor inválida (use o formato #RRGGBB).";
 const optionalColor = z
-  .string()
+  .string({ error: COR_INVALIDA })
   .trim()
   .toLowerCase()
-  .refine((v) => v === "" || COLOR_RE.test(v), "Cor inválida (use o formato #RRGGBB).")
+  .refine((v) => v === "" || COLOR_RE.test(v), COR_INVALIDA)
   .optional()
   .nullable();
 
+// Toda validação tem mensagem própria em português: a tela convite.cadastro mostra
+// issues[0].message direto, e o texto padrão do zod 4 vem em inglês.
+const NOME_IMOBILIARIA = "Informe o nome da imobiliária.";
+const CIDADE = "Informe a cidade.";
+const UF = "UF com 2 letras (ex.: SP).";
+const NOME_COMPLETO = "Digite seu nome completo.";
+const TELEFONE = "Telefone com DDD (ex.: 15 99999-9999).";
+
 /** Cadastro feito pelo dono: dados da imobiliária + dados pessoais (sem senha). */
 export const selfSignupSchema = z.object({
-  nome: z.string().trim().min(2, "Informe o nome da imobiliária.").max(120),
+  nome: z
+    .string({ error: NOME_IMOBILIARIA })
+    .trim()
+    .min(2, NOME_IMOBILIARIA)
+    .max(120, "Nome da imobiliária: até 120 caracteres."),
   razaoSocial: optionalText(2, 160, "Razão social: de 2 a 160 caracteres."),
-  cnpj: z.string().trim().refine(isValidCnpj, "CNPJ inválido."),
+  cnpj: z.string({ error: "Informe o CNPJ." }).trim().refine(isValidCnpj, "CNPJ inválido."),
   creci: optionalText(3, 50, "CRECI da imobiliária: de 3 a 50 caracteres."),
-  cidade: z.string().trim().min(2, "Informe a cidade.").max(80),
+  cidade: z.string({ error: CIDADE }).trim().min(2, CIDADE).max(80, "Cidade: até 80 caracteres."),
   uf: z
-    .string()
+    .string({ error: UF })
     .trim()
     .toUpperCase()
-    .regex(/^[A-Z]{2}$/, "UF com 2 letras (ex.: SP)."),
+    .regex(/^[A-Z]{2}$/, UF),
   corPrimaria: optionalColor,
   corSecundaria: optionalColor,
   donoNome: z
-    .string()
+    .string({ error: NOME_COMPLETO })
     .trim()
-    .min(2)
-    .max(120)
-    .refine((v) => v.split(/\s+/).filter(Boolean).length >= 2, "Digite seu nome completo."),
+    .min(2, NOME_COMPLETO)
+    .max(120, "Seu nome: até 120 caracteres.")
+    .refine((v) => v.split(/\s+/).filter(Boolean).length >= 2, NOME_COMPLETO),
   donoTelefone: z
-    .string()
+    .string({ error: TELEFONE })
     .trim()
     .refine((v) => {
       const d = v.replace(/\D/g, "");

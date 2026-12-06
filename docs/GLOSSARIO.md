@@ -60,6 +60,7 @@ Quando o código e este glossário divergirem, vale o código; corrija o glossá
 
 **Coordenador** — **Nome antigo** de Team Leader e de Gestor. Não use em telas nem textos. (Denis, 17/11)
 - Código: ainda aparece no enum `app_role` e em `sales.coordenador_id` (legado).
+- Na **comissão da locação**, a fatia antes chamada "Coordenador"/"Coord." é a do **Gestor/TL**; a tela mostra "Gestor/TL". O código continua com os nomes antigos (`coordenador` no cálculo, `pctCoordenador`, `coordenador_sai_do_corretor`, `coordenador_na_parceria`). (Denis, 06/12/2026)
 - Use: "Team Leader" ou "Gestor".
 
 **Líder auxiliar** — Pessoa que co-lidera uma equipe junto com o TL.
@@ -97,14 +98,14 @@ Quando o código e este glossário divergirem, vale o código; corrija o glossá
 **Locação (papel)** — Papel que só dá acesso à área de locação. Dentro dela há papéis próprios: Gestora de locação, Setor de contratos, Vistoria/Seguro, Financeiro da locação.
 - Código: papel `locacao`; tabela `locacao_papeis` (`gestora`, `contratos`, `vistoria`, `financeiro`).
 
-**ID RE/MAX** — Identificador do corretor na rede RE/MAX. Usado para ligar anúncios do XML às captações. **Obrigatório** para corretor, gestor e team leader: 9 dígitos começando com 630, sem repetir entre usuários ativos. Staff e administrativo sem esses papéis não informam.
+**ID RE/MAX** — Identificador do corretor na rede RE/MAX. Usado para ligar anúncios do XML às captações. **Obrigatório** para corretor, gestor e team leader: 9 dígitos, sem repetir entre usuários ativos. O começo depende da agência (cada agência tem o seu número; nem sempre é 630); hoje o sistema aceita 9 dígitos começando com 63 (`^63\d{7}$`). (Denis, 06/12/2026) Staff e administrativo sem esses papéis não informam.
 - Código: `profiles.remax_id`; no contrato, "ID RE/MAX do captador (travado)"; regra em `cadastro_exige_registro` e índice `profiles_remax_id_uniq` (migration `20261029160000_cadastro_completo_ficha.sql`).
 - Evite: "código RE/MAX", "matrícula".
 
 **CRECI** — Registro profissional do corretor. **Opcional**: vazio ou só zeros = sem CRECI. Sem CRECI, o corretor vira testemunha e um gestor/TL assina o contrato.
 - Código: `profiles.creci`; `creciSoZeros`, `validCreci`.
 
-**Completar cadastro** — Tela do 1º acesso: foto, nome, e-mail, telefone e data de nascimento obrigatórios para todos. Para corretor, gestor e team leader, também são **obrigatórios** o CPF válido e o ID RE/MAX (9 dígitos, começa com 630, único entre usuários ativos). Staff e administrativo sem esses papéis não informam CPF nem ID. O CRECI é opcional e nunca bloqueia a ficha.
+**Completar cadastro** — Tela do 1º acesso: foto, nome, e-mail, telefone e data de nascimento obrigatórios para todos. Para corretor, gestor e team leader, também são **obrigatórios** o CPF válido e o ID RE/MAX (9 dígitos, começo conforme a agência, hoje aceito se começar com 63; único entre usuários ativos). Staff e administrativo sem esses papéis não informam CPF nem ID. O CRECI é opcional e nunca bloqueia a ficha.
 - Código: `src/components/CompletarPerfil.tsx`, `src/lib/completar-perfil.ts`.
 
 **Ficha de colaboradores** — Ficha pessoal e de emergência de cada pessoa; visível só para staff e administração.
