@@ -1,6 +1,6 @@
 /**
  * Regra única "captação ativa" (SPEC t_9394be96, PR2b, item 5 / D8; aprovada por Denis em 05/12/2026).
- * Espelho EXATO da função SQL public.captacao_ativa(exclusive_captures, date) — migration 20270219120000.
+ * Espelho EXATO da função SQL public.captacao_ativa(exclusive_captures, date) — migration 20270221120000.
  * As duas implementações rodam as MESMAS fixtures (captacao-ativa.fixtures.json): o vitest confere o TS e a suíte
  * supabase/tests/run-captacao-ativa.sh confere o SQL contra o mesmo "esperado".
  *

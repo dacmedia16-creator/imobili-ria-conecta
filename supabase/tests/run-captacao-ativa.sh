@@ -16,7 +16,7 @@ set -euo pipefail
 DIR=$(cd "$(dirname "$0")" && pwd)
 RAIZ=$(cd "$DIR/../.." && pwd)
 : "${PSQL:?defina PSQL (psql da homologação lendo SQL do stdin, com ON_ERROR_STOP)}"
-V=20270219120000
+V=20270221120000
 MIG="$RAIZ/supabase/migrations/${V}_captacao_ativa_regra_unica.sql"
 RB="$RAIZ/docs/sql/rollback/${V}_captacao_ativa_regra_unica.rollback.sql"
 ESPERADOS=75

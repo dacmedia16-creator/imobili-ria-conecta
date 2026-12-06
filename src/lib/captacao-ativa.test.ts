@@ -137,7 +137,7 @@ describe("captacao-ativa (regra única D8)", () => {
 // ------------------------------------------------------------------------------------------------
 // Migration, rollback e runner (contrato técnico do ADR 3 + regras do APRENDIZADOS).
 const RAIZ = process.cwd();
-const V = "20270219120000_captacao_ativa_regra_unica";
+const V = "20270221120000_captacao_ativa_regra_unica";
 const MIG = readFileSync(resolve(RAIZ, `supabase/migrations/${V}.sql`), "utf8");
 const RB = readFileSync(resolve(RAIZ, `docs/sql/rollback/${V}.rollback.sql`), "utf8");
 const RUNNER = readFileSync(resolve(RAIZ, "supabase/tests/run-captacao-ativa.sh"), "utf8");

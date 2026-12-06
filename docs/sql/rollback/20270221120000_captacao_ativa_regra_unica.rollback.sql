@@ -1,47 +1,10 @@
--- PR2b da SPEC t_9394be96 (item 5 / D8), cartão t_c20f3723. Aprovado por Denis em 05/12/2026 ("Aprovado tudo").
--- Regra única "captação ativa" = status 'aprovada' E não arquivada E não descartada E não finalizada E NÃO VENDIDA
--- (exclusive_captacao_vendida: venda ativa com contrato assinado/ocorrência; venda cancelada/arquivada devolve a
--- captação) E NÃO VENCIDA (signed_on + form_data.condicoes.prazo_dias_numero < hoje em São Paulo). Sem prazo ou sem
--- signed_on = ativa (pergunta 6).
--- 1) Função nova public.captacao_ativa(exclusive_captures, date): STABLE, SECURITY INVOKER, search_path '', sem anon
---    (nem authenticated: só é chamada por dentro das 3 funções).
--- 2) As 3 funções abaixo trocam SÓ o filtro; corpos de partida = pg_get_functiondef da PRODUÇÃO em 06/12/2026
---    (md5: estoque 11f91c5d5edc5eba81b3eb0dcbd1d034, visita a011cd9a8c30b2dd1c05f88b1e13d5ae, mapa 2010e7efca5a4fa6a056e3e4a5369ced).
---    Atributos (SECURITY DEFINER/INVOKER, STABLE, search_path '', dono e ACL) ficam iguais aos de produção.
---    - metas_imobiliaria_estoque: 'exclusivas_ativas' usa captacao_ativa (continua só para admin; resto igual).
---    - visita_captacao_ativa: candidatas a ligar visita NOVA; vínculo antigo continua (pergunta 7, já garantido por
---      visita_visitas_gravar com "OR c.id = v_old_cap" e pelo endereço igual ao guardado — função não muda).
---    - mapa_captacoes_v2: o WHERE passa a ser captacao_ativa(x) (antes contava vencida e finalizada).
--- 3) GRANT EXECUTE em exclusive_captacao_vendida para mt_1b_definer: mapa_captacoes_v2 é SECURITY DEFINER com dono
---    mt_1b_definer e captacao_ativa é INVOKER, então quem chama exclusive_captacao_vendida dentro do mapa é
---    mt_1b_definer (papel interno; authenticated e anon continuam sem acesso direto).
--- Não toca vendas_comerciais_canonicas/validas, tabelas, políticas nem dados.
--- Rollback: docs/sql/rollback/20270219120000_captacao_ativa_regra_unica.rollback.sql (3 corpos de produção + REVOKE + DROP FUNCTION captacao_ativa).
+-- Rollback da migration 20270221120000 (PR2b, t_c20f3723): devolve os 3 corpos que estavam na PRODUÇÃO em 06/12/2026,
+-- copiados literalmente de pg_get_functiondef (md5 em cada bloco), tira o EXECUTE de mt_1b_definer em
+-- exclusive_captacao_vendida e apaga captacao_ativa. Não mexe em dados. O site novo continua funcionando com o
+-- banco antigo (o cartão "Ativas" e o "Em vigor" são calculados no navegador).
 BEGIN;
 
-CREATE FUNCTION public.captacao_ativa(_c public.exclusive_captures, _hoje date DEFAULT ((now() AT TIME ZONE 'America/Sao_Paulo'::text))::date)
- RETURNS boolean
- LANGUAGE sql
- STABLE SECURITY INVOKER
- SET search_path TO ''
-AS $function$
-  -- Regra única "captação ativa" (SPEC t_9394be96, PR2b / D8). Espelho TS: src/lib/captacao-ativa.ts (mesmas fixtures).
-  -- Sem prazo numérico (1 a 4 dígitos) ou sem signed_on = NÃO vencida (pergunta 6 de Denis).
-  SELECT coalesce(
-        _c.status = 'aprovada'
-    AND _c.archived_at IS NULL
-    AND _c.discarded_at IS NULL
-    AND _c.finalizada_at IS NULL
-    AND NOT public.exclusive_captacao_vendida(_c.id) -- REGRA_NAO_VENDIDA
-    AND NOT coalesce(_c.signed_on IS NOT NULL AND coalesce(_c.form_data->'condicoes'->>'prazo_dias_numero', '') ~ '^[0-9]{1,4}$' AND _c.signed_on + (_c.form_data->'condicoes'->>'prazo_dias_numero')::int < _hoje, false) -- REGRA_NAO_VENCIDA
-  , false)
-$function$;
--- Sem anon e sem authenticated: só as funções que a usam (donos postgres e mt_1b_definer) e o service_role.
--- (authenticated também não executa exclusive_captacao_vendida, então a chamada direta falharia de todo jeito.)
-REVOKE ALL ON FUNCTION public.captacao_ativa(public.exclusive_captures, date) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.captacao_ativa(public.exclusive_captures, date) TO service_role, mt_1b_definer;
-GRANT EXECUTE ON FUNCTION public.exclusive_captacao_vendida(uuid) TO mt_1b_definer;
-
+-- metas_imobiliaria_estoque: md5(pg_get_functiondef) produção = 11f91c5d5edc5eba81b3eb0dcbd1d034
 CREATE OR REPLACE FUNCTION public.metas_imobiliaria_estoque()
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -64,10 +27,8 @@ BEGIN
   SELECT jsonb_build_object(
     'captacoes_ligadas', _caps,
     'exclusivas_ativas', CASE WHEN _caps THEN (
-       -- PR2b (t_c20f3723): regra única captacao_ativa (aprovada, não arquivada/descartada/finalizada,
-       -- não vendida, não vencida). Antes contava também vendida e vencida.
        SELECT count(*) FROM public.exclusive_captures c
-        WHERE c.organization_id = _org AND public.captacao_ativa(c, _hoje))
+        WHERE c.organization_id = _org AND c.status = 'aprovada' AND c.discarded_at IS NULL AND c.archived_at IS NULL)
      END,
     'exclusivas_novas_30d', CASE WHEN _caps THEN (
        SELECT count(*) FROM public.exclusive_captures c
@@ -83,18 +44,18 @@ BEGIN
 END $function$
 ;
 
+-- visita_captacao_ativa: md5(pg_get_functiondef) produção = a011cd9a8c30b2dd1c05f88b1e13d5ae
 CREATE OR REPLACE FUNCTION public.visita_captacao_ativa(_c exclusive_captures)
  RETURNS boolean
  LANGUAGE sql
  STABLE
  SET search_path TO ''
 AS $function$
-  -- PR2b (t_c20f3723): candidatas a ligar visita NOVA seguem a regra única (sem vendida nem vencida).
-  -- Visita já ligada continua ligada: visita_visitas_gravar aceita a captação guardada (c.id = v_old_cap).
-  SELECT public.captacao_ativa(_c)
+  SELECT _c.status = 'aprovada' AND _c.finalizada_at IS NULL AND _c.archived_at IS NULL AND _c.discarded_at IS NULL
 $function$
 ;
 
+-- mapa_captacoes_v2: md5(pg_get_functiondef) produção = 2010e7efca5a4fa6a056e3e4a5369ced
 CREATE OR REPLACE FUNCTION public.mapa_captacoes_v2()
  RETURNS TABLE(id uuid, codigo text, tipo_imovel text, bairro text, cidade text, captador text, geo_lat double precision, geo_lon double precision, detalhe boolean, pode_abrir boolean, endereco text, status text, signed_on date, prazo_dias text, estado text, geo_key text, valor_imovel text, captador_id uuid, captador_telefone text, captador_email text, equipe text, negociacao boolean, negociacao_desde date, pode_virar_venda boolean, codigo_remax text)
  LANGUAGE plpgsql
@@ -122,9 +83,10 @@ BEGIN
     FROM public.exclusive_captures x
     LEFT JOIN public.sales v ON v.exclusive_capture_id = x.id AND v.organization_id = _org
       AND v.status NOT IN ('arquivada', 'cancelada')
-    WHERE x.organization_id = _org
-      -- PR2b (t_c20f3723): regra única captacao_ativa — vendida e vencida saem do mapa (finalizada também).
-      AND public.captacao_ativa(x)
+    WHERE x.organization_id = _org AND x.status = 'aprovada'
+      AND x.discarded_at IS NULL AND x.archived_at IS NULL
+      -- vendida (contrato da venda assinado) sai do mapa
+      AND (v.id IS NULL OR public.venda_situacao_captacao(v.status) <> 'vendida')
   ), d AS (
     SELECT c.*, (_amplo OR c.abre) AS det,
            (c.venda_id IS NOT NULL AND public.venda_situacao_captacao(c.venda_status) = 'em_negociacao') AS neg
@@ -175,5 +137,8 @@ BEGIN
   ORDER BY d.created_at DESC;
 END $function$
 ;
+
+REVOKE EXECUTE ON FUNCTION public.exclusive_captacao_vendida(uuid) FROM mt_1b_definer;
+DROP FUNCTION IF EXISTS public.captacao_ativa(public.exclusive_captures, date);
 
 COMMIT;
