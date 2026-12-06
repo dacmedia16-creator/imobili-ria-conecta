@@ -1,8 +1,11 @@
 import { createServerFn } from "@tanstack/react-start";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { ALL_MANAGED_ROLES, type ManagedRole } from "@/lib/user-management-policy";
+import {
+  liberarUnidadeSchema,
+  retirarUnidadeSchema,
+  unidadesDaPessoaSchema,
+} from "@/lib/platform-schemas";
 
 /**
  * Liberação da 2ª unidade (Fase 3 multiunidade, t_bd292506). Só o dono da plataforma.
@@ -20,12 +23,9 @@ async function clients(context: { userId: string; supabase: unknown }) {
   };
 }
 
-const ROLES = ALL_MANAGED_ROLES as [ManagedRole, ...ManagedRole[]];
-const uuid = z.string().uuid();
-
 export const unidadesDaPessoaFn = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .validator((i: unknown) => z.object({ userId: uuid }).parse(i))
+  .validator((i: unknown) => unidadesDaPessoaSchema.parse(i))
   .handler(async ({ data, context }) => {
     const { admin, callerId, server } = await clients(context);
     return server.unidadesDaPessoa(admin, callerId, data.userId);
@@ -33,15 +33,7 @@ export const unidadesDaPessoaFn = createServerFn({ method: "GET" })
 
 export const liberarSegundaUnidadeFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((i: unknown) =>
-    z
-      .object({
-        userId: uuid,
-        orgId: uuid,
-        roles: z.array(z.enum(ROLES)).min(1, "Escolha ao menos um papel.").max(ROLES.length),
-      })
-      .parse(i),
-  )
+  .validator((i: unknown) => liberarUnidadeSchema.parse(i))
   .handler(async ({ data, context }) => {
     const { admin, user, callerId, server } = await clients(context);
     return server.liberarSegundaUnidade(admin, user, callerId, data);
@@ -49,7 +41,7 @@ export const liberarSegundaUnidadeFn = createServerFn({ method: "POST" })
 
 export const retirarSegundaUnidadeFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((i: unknown) => z.object({ userId: uuid, orgId: uuid }).parse(i))
+  .validator((i: unknown) => retirarUnidadeSchema.parse(i))
   .handler(async ({ data, context }) => {
     const { admin, user, callerId, server } = await clients(context);
     return server.retirarSegundaUnidade(admin, user, callerId, data);

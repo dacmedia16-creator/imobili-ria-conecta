@@ -191,6 +191,9 @@ export function inviteErrorMessage(message: string | null | undefined, fallback:
 
 export const inviteEmailSchema = z.string().trim().toLowerCase().email().max(255);
 
+/** Identificador do convite (reenviar/cancelar no painel da Plataforma). */
+export const inviteIdSchema = z.object({ inviteId: z.string().uuid() });
+
 const optionalText = (min: number, max: number, msg: string) =>
   z
     .string({ error: msg })

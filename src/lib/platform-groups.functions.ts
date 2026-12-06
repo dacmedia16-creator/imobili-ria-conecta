@@ -1,7 +1,11 @@
 import { createServerFn } from "@tanstack/react-start";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import {
+  grupoCriarSchema,
+  grupoDaImobiliariaSchema,
+  grupoRenomearSchema,
+} from "@/lib/platform-schemas";
 
 /**
  * Grupos de imobiliárias (t_f96ddf5a). Só o dono da plataforma.
@@ -19,9 +23,6 @@ async function clients(context: { userId: string; supabase: unknown }) {
   };
 }
 
-const uuid = z.string().uuid();
-const nome = z.string().trim().min(2, "Nome muito curto.").max(120, "Nome muito longo.");
-
 export const painelGruposFn = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
@@ -31,7 +32,7 @@ export const painelGruposFn = createServerFn({ method: "GET" })
 
 export const criarGrupoFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((i: unknown) => z.object({ nome }).parse(i))
+  .validator((i: unknown) => grupoCriarSchema.parse(i))
   .handler(async ({ data, context }) => {
     const { admin, user, callerId, server } = await clients(context);
     return server.criarGrupo(admin, user, callerId, data);
@@ -39,7 +40,7 @@ export const criarGrupoFn = createServerFn({ method: "POST" })
 
 export const renomearGrupoFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((i: unknown) => z.object({ groupId: uuid, nome }).parse(i))
+  .validator((i: unknown) => grupoRenomearSchema.parse(i))
   .handler(async ({ data, context }) => {
     const { admin, user, callerId, server } = await clients(context);
     return server.renomearGrupo(admin, user, callerId, data);
@@ -47,7 +48,7 @@ export const renomearGrupoFn = createServerFn({ method: "POST" })
 
 export const definirGrupoDaImobiliariaFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((i: unknown) => z.object({ orgId: uuid, groupId: uuid.nullable() }).parse(i))
+  .validator((i: unknown) => grupoDaImobiliariaSchema.parse(i))
   .handler(async ({ data, context }) => {
     const { admin, user, callerId, server } = await clients(context);
     return server.definirGrupoDaImobiliaria(admin, user, callerId, data);
