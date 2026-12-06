@@ -1,0 +1,158 @@
+-- Lote B2 (t_2566b491, dono t_89181a4f; diagnóstico t_5164ad97 itens 4a e 4b), autorizado por Denis em 06/12/2026
+-- no tópico 6238. PREPARADA: NÃO aplicar em produção sem o "sim" de Denis.
+-- Rollback: supabase/rollback/20261206120000_oraculos_admin_por_org.sql (corpos de produção verbatim).
+--
+-- A1-02: academia.user_role(_user), academia.is_platform_admin(_user), public.is_platform_super_admin(_user) e
+-- public.photo_modulo_ligado(_org) respondiam sobre QUALQUER pessoa/imobiliária. Um usuário logado de outra
+-- imobiliária descobria o papel de um corretor alheio e quem é admin da plataforma (só metadados).
+-- A1-01: public.is_sale_corretor/is_sale_responsavel ficavam protegidas só pela herança (dono mt_1b_definer +
+-- org_isolation). Agora o filtro pela imobiliária atual fica escrito na função.
+--
+-- Regra (decisão do cartão dono): mesma assinatura, mesmo dono, mesmas permissões, STABLE SECURITY DEFINER e
+-- search_path ''. Quando auth.uid() não é nulo E _user IS DISTINCT FROM auth.uid() E quem chama não é admin da
+-- plataforma (public.platform_admins, conferido por auth.uid()):
+--   a) is_platform_admin / is_platform_super_admin devolvem false;
+--   b) user_role devolve NULL, salvo se o alvo for membro ativo da MESMA imobiliária (current_org_id()); nesse caso
+--      o papel é lido só em user_roles da imobiliária atual;
+--   c) photo_modulo_ligado(_org) devolve false se _org IS DISTINCT FROM current_org_id();
+--   d) is_sale_* exigem a venda na imobiliária atual (além da herança, que continua).
+-- Sem usuário (auth.uid() nulo: service_role, gatilhos do servidor, cron) e com _user = auth.uid(): resultado
+-- idêntico ao de hoje. NÃO altera políticas, NÃO revoga EXECUTE (as políticas da Academia dependem destas funções),
+-- NÃO troca dono e NÃO mexe em dados.
+-- Chamadores conferidos em produção (pg_policy, prosrc, src/, supabase/functions): todos passam auth.uid() ou
+-- rodam sem usuário (org_invite_* via service_role). Lista completa no PR.
+BEGIN;
+
+CREATE TEMP TABLE _b2_antes ON COMMIT DROP AS
+  SELECT p.oid, p.oid::regprocedure::text AS sig, p.proowner, coalesce(p.proacl::text, '') AS acl
+    FROM pg_proc p
+   WHERE p.oid IN ('academia.user_role(uuid)'::regprocedure, 'academia.is_platform_admin(uuid)'::regprocedure,
+                   'public.is_platform_super_admin(uuid)'::regprocedure, 'public.photo_modulo_ligado(uuid)'::regprocedure,
+                   'public.is_sale_corretor(uuid,uuid)'::regprocedure, 'public.is_sale_responsavel(uuid,uuid)'::regprocedure);
+
+-- a) admin da plataforma: só sobre si mesmo, salvo quem chama ser da plataforma. Sem usuário: como antes.
+CREATE OR REPLACE FUNCTION academia.is_platform_admin(_user uuid)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+DECLARE _r boolean := false;
+BEGIN
+  IF _user IS NULL OR to_regclass('public.platform_admins') IS NULL THEN RETURN false; END IF;
+  -- t_2566b491 (A1-02): outro usuário só para quem já é admin da plataforma.
+  IF auth.uid() IS NOT NULL AND _user IS DISTINCT FROM auth.uid() THEN
+    EXECUTE 'SELECT EXISTS (SELECT 1 FROM public.platform_admins WHERE user_id = $1)' INTO _r USING auth.uid();
+    IF _r IS NOT TRUE THEN RETURN false; END IF;
+  END IF;
+  EXECUTE 'SELECT EXISTS (SELECT 1 FROM public.platform_admins WHERE user_id = $1)' INTO _r USING _user;
+  RETURN coalesce(_r, false);
+END;
+$function$;
+
+-- b) papel na Academia: outro usuário só da mesma imobiliária (papel lido nesta imobiliária) ou para a plataforma.
+CREATE OR REPLACE FUNCTION academia.user_role(_user uuid)
+ RETURNS text
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  SELECT CASE
+    -- Sem usuário, sobre si mesmo ou pedido da plataforma: exatamente a regra de antes.
+    WHEN auth.uid() IS NULL OR _user IS NOT DISTINCT FROM auth.uid()
+         OR EXISTS (SELECT 1 FROM public.platform_admins pa WHERE pa.user_id = auth.uid()) THEN
+      CASE
+        WHEN academia.is_platform_admin(_user) THEN 'platform'
+        WHEN academia.user_org(_user) IS NULL THEN NULL
+        WHEN EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = _user
+                     AND r.role::text IN ('admin','super_admin')) THEN 'admin'
+        WHEN EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = _user
+                     AND r.role::text IN ('gestor','coordenador','team_leader')) THEN 'manager'
+        ELSE 'student'
+      END
+    -- t_2566b491 (A1-02): outra pessoa só se for membro ativo da imobiliária atual de quem chama.
+    WHEN public.current_org_id() IS NULL
+         OR NOT EXISTS (SELECT 1 FROM public.organization_members m
+                         WHERE m.user_id = _user AND m.ativo
+                           AND m.organization_id = public.current_org_id()) THEN NULL
+    WHEN academia.user_org(_user) IS NULL THEN NULL
+    WHEN EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = _user
+                 AND r.organization_id = public.current_org_id()
+                 AND r.role::text IN ('admin','super_admin')) THEN 'admin'
+    WHEN EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = _user
+                 AND r.organization_id = public.current_org_id()
+                 AND r.role::text IN ('gestor','coordenador','team_leader')) THEN 'manager'
+    ELSE 'student'
+  END
+$function$;
+
+-- a) super admin da plataforma (ADM): mesma regra; o padrão do parâmetro (auth.uid()) continua.
+CREATE OR REPLACE FUNCTION public.is_platform_super_admin(_user uuid DEFAULT auth.uid())
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  SELECT _user IS NOT NULL AND EXISTS (SELECT 1 FROM public.platform_admins WHERE user_id = _user)
+     -- t_2566b491 (A1-02): outro usuário só para quem já é admin da plataforma.
+     AND (auth.uid() IS NULL OR _user IS NOT DISTINCT FROM auth.uid()
+          OR EXISTS (SELECT 1 FROM public.platform_admins pa WHERE pa.user_id = auth.uid()))
+$function$;
+
+-- c) módulo Agendar fotos: só da imobiliária atual (políticas e gatilhos já passam a org atual).
+CREATE OR REPLACE FUNCTION public.photo_modulo_ligado(_org uuid)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  SELECT CASE
+    -- t_2566b491 (A1-02): outra imobiliária responde false para usuário logado que não é da plataforma.
+    WHEN auth.uid() IS NOT NULL AND _org IS DISTINCT FROM public.current_org_id()
+         AND NOT EXISTS (SELECT 1 FROM public.platform_admins pa WHERE pa.user_id = auth.uid()) THEN false
+    ELSE coalesce((SELECT enabled FROM public.organization_modules
+      WHERE organization_id = _org AND module = 'vouchers_fotos'), false)
+  END
+$function$;
+
+-- d) corretor/responsável da venda: com usuário, a venda tem de ser da imobiliária atual (além da herança).
+CREATE OR REPLACE FUNCTION public.is_sale_corretor(_user uuid, _sale_id uuid)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  SELECT _user IS NOT NULL AND EXISTS (SELECT 1 FROM public.sale_corretores(_sale_id) c WHERE c = _user)
+     -- t_2566b491 (A1-01): filtro explícito pela imobiliária atual; sem usuário fica como antes.
+     AND (auth.uid() IS NULL
+          OR EXISTS (SELECT 1 FROM public.sales s
+                      WHERE s.id = _sale_id AND s.organization_id = public.current_org_id()))
+$function$;
+
+CREATE OR REPLACE FUNCTION public.is_sale_responsavel(_user uuid, _sale_id uuid)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  SELECT _user IS NOT NULL AND EXISTS (SELECT 1 FROM public.sale_responsaveis(_sale_id) c WHERE c = _user)
+     -- t_2566b491 (A1-01): filtro explícito pela imobiliária atual; sem usuário fica como antes.
+     AND (auth.uid() IS NULL
+          OR EXISTS (SELECT 1 FROM public.sales s
+                      WHERE s.id = _sale_id AND s.organization_id = public.current_org_id()))
+$function$;
+
+-- Conferência: dono e permissões iguais aos de antes; search_path vazio nas 6.
+DO $$
+DECLARE _dif text;
+BEGIN
+  SELECT string_agg(a.sig, ', ') INTO _dif
+    FROM _b2_antes a JOIN pg_proc p ON p.oid = a.oid
+   WHERE p.proowner <> a.proowner OR coalesce(p.proacl::text, '') <> a.acl
+      OR p.proconfig IS DISTINCT FROM ARRAY['search_path=""']::text[] OR p.provolatile <> 's' OR NOT p.prosecdef;
+  IF _dif IS NOT NULL OR (SELECT count(*) FROM _b2_antes) <> 6 THEN
+    RAISE EXCEPTION 'B2: dono/permissões/config mudaram em: %', coalesce(_dif, 'contagem <> 6');
+  END IF;
+END $$;
+
+COMMIT;
