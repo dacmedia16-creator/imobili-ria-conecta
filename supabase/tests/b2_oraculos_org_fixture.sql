@@ -89,8 +89,10 @@ INSERT INTO _obs_def (grupo, quem, expr, depois, muda) VALUES
   ('outra_org', 'admin_a', 'academia.user_role({corretor_b})', '∅', true),
   ('outra_org', 'admin_a', 'academia.user_role({admin_b})', '∅', true),
   ('outra_org', 'corretor_a', 'public.photo_modulo_ligado({org_b})', 'false', true),
-  ('outra_org', 'admin_a', 'public.is_platform_super_admin({plat_a})', 'false', true),
   ('outra_org', 'admin_b', 'academia.is_platform_admin({plat_a})', 'false', true),
+  -- t_871047b3: admin da plataforma com vínculo na A, consultado da B -> NULL/false.
+  ('outra_org', 'corretor_b', 'academia.user_role({plat_a})', '∅', true),
+  ('outra_org', 'admin_b', 'public.is_platform_super_admin({plat_a})', 'false', true),
   -- Vendas de outra imobiliária: já false hoje pela herança (org_isolation); continua false.
   ('outra_org', 'corretor_b', 'public.is_sale_corretor({corretor_a}, {sale_a})', 'false', false),
   ('outra_org', 'corretor_b', 'public.is_sale_responsavel({corretor_a}, {sale_a})', 'false', false),
@@ -100,10 +102,13 @@ INSERT INTO _obs_def (grupo, quem, expr, depois, muda) VALUES
   ('mesma_org', 'corretor_a', 'academia.user_role({gestor_a})', 'manager', false),
   ('mesma_org', 'admin_a', 'academia.user_role({corretor_a})', 'student', false),
   ('mesma_org', 'corretor_b', 'academia.user_role({admin_b})', 'admin', false),
-  -- plat_a é admin da A e também da plataforma: para a mesma imobiliária, a regra a) esconde "platform" e o papel
-  -- da imobiliária aparece (admin). Em produção nenhum admin da plataforma tem vínculo ativo (conferido 06/12).
-  ('mesma_org', 'corretor_a', 'academia.user_role({plat_a})', 'admin', true),
-  ('mesma_org', 'admin_a', '(SELECT string_agg(l.role, '','' ORDER BY l.user_id) FROM academia.list_org_people() l)', 'student,admin,manager,admin', true),
+  -- t_871047b3: plat_a é admin da A e também da plataforma. Na MESMA imobiliária nada muda: continua 'platform'
+  -- (e true nos oráculos de admin da plataforma), exatamente como em produção.
+  ('mesma_org', 'corretor_a', 'academia.user_role({plat_a})', 'platform', false),
+  ('mesma_org', 'admin_a', 'academia.user_role({plat_a})', 'platform', false),
+  ('mesma_org', 'corretor_a', 'academia.is_platform_admin({plat_a})', 'true', false),
+  ('mesma_org', 'admin_a', 'public.is_platform_super_admin({plat_a})', 'true', false),
+  ('mesma_org', 'admin_a', '(SELECT string_agg(l.role, '','' ORDER BY l.user_id) FROM academia.list_org_people() l)', 'student,admin,manager,platform', false),
   -- _user = auth.uid(): inalterado.
   ('proprio', 'corretor_a', 'academia.user_role({corretor_a})', 'student', false),
   ('proprio', 'admin_a', 'academia.user_role({admin_a})', 'admin', false),

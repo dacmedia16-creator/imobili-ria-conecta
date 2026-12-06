@@ -13,10 +13,12 @@
 -- public.photo_modulo_ligado; 'public' em public.is_platform_super_admin, public.is_sale_corretor e
 -- public.is_sale_responsavel. A única mudança é o filtro por organização.
 -- Quando auth.uid() não é nulo E _user IS DISTINCT FROM auth.uid() E quem chama não é admin da plataforma
--- (public.platform_admins, conferido por auth.uid()):
+-- (public.platform_admins, conferido por auth.uid()) E o alvo NÃO é membro ativo da imobiliária atual de quem chama
+-- (current_org_id()):
 --   a) is_platform_admin / is_platform_super_admin devolvem false;
---   b) user_role devolve NULL, salvo se o alvo for membro ativo da MESMA imobiliária (current_org_id()); nesse caso
---      o papel é lido só em user_roles da imobiliária atual;
+--   b) user_role devolve NULL.
+--   Alvo da MESMA imobiliária: resultado idêntico ao de produção (t_871047b3), inclusive 'platform'/true para quem
+--   também é admin da plataforma;
 --   c) photo_modulo_ligado(_org) devolve false se _org IS DISTINCT FROM current_org_id();
 --   d) is_sale_* exigem a venda na imobiliária atual (além da herança, que continua).
 -- Sem usuário (auth.uid() nulo: service_role, gatilhos do servidor, cron) e com _user = auth.uid(): resultado
@@ -44,17 +46,24 @@ AS $function$
 DECLARE _r boolean := false;
 BEGIN
   IF _user IS NULL OR to_regclass('public.platform_admins') IS NULL THEN RETURN false; END IF;
-  -- t_2566b491 (A1-02): outro usuário só para quem já é admin da plataforma.
+  -- t_2566b491 (A1-02): outro usuário só se for membro ativo da imobiliária atual de quem chama (t_871047b3: a
+  -- mesma imobiliária fica como antes) ou para quem já é admin da plataforma.
   IF auth.uid() IS NOT NULL AND _user IS DISTINCT FROM auth.uid() THEN
     EXECUTE 'SELECT EXISTS (SELECT 1 FROM public.platform_admins WHERE user_id = $1)' INTO _r USING auth.uid();
-    IF _r IS NOT TRUE THEN RETURN false; END IF;
+    IF _r IS NOT TRUE AND NOT EXISTS (SELECT 1 FROM public.organization_members m
+                                       WHERE m.user_id = _user AND m.ativo
+                                         AND m.organization_id = public.current_org_id()) THEN
+      RETURN false;
+    END IF;
   END IF;
   EXECUTE 'SELECT EXISTS (SELECT 1 FROM public.platform_admins WHERE user_id = $1)' INTO _r USING _user;
   RETURN coalesce(_r, false);
 END;
 $function$;
 
--- b) papel na Academia: outro usuário só da mesma imobiliária (papel lido nesta imobiliária) ou para a plataforma.
+-- b) papel na Academia: outra pessoa só se for membro ativo da imobiliária atual de quem chama, ou para a plataforma.
+-- t_871047b3: passado esse portão, o corpo de produção roda sem nenhuma mudança (inclusive 'platform' para quem é
+-- admin da plataforma e o papel lido em qualquer imobiliária, como hoje). O único efeito novo é o NULL do portão.
 CREATE OR REPLACE FUNCTION academia.user_role(_user uuid)
  RETURNS text
  LANGUAGE sql
@@ -62,29 +71,18 @@ CREATE OR REPLACE FUNCTION academia.user_role(_user uuid)
  SET search_path TO ''
 AS $function$
   SELECT CASE
-    -- Sem usuário, sobre si mesmo ou pedido da plataforma: exatamente a regra de antes.
-    WHEN auth.uid() IS NULL OR _user IS NOT DISTINCT FROM auth.uid()
-         OR EXISTS (SELECT 1 FROM public.platform_admins pa WHERE pa.user_id = auth.uid()) THEN
-      CASE
-        WHEN academia.is_platform_admin(_user) THEN 'platform'
-        WHEN academia.user_org(_user) IS NULL THEN NULL
-        WHEN EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = _user
-                     AND r.role::text IN ('admin','super_admin')) THEN 'admin'
-        WHEN EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = _user
-                     AND r.role::text IN ('gestor','coordenador','team_leader')) THEN 'manager'
-        ELSE 'student'
-      END
-    -- t_2566b491 (A1-02): outra pessoa só se for membro ativo da imobiliária atual de quem chama.
-    WHEN public.current_org_id() IS NULL
-         OR NOT EXISTS (SELECT 1 FROM public.organization_members m
-                         WHERE m.user_id = _user AND m.ativo
-                           AND m.organization_id = public.current_org_id()) THEN NULL
+    -- t_2566b491 (A1-02): outra pessoa, fora da imobiliária atual de quem chama, e quem chama não é da plataforma.
+    WHEN auth.uid() IS NOT NULL AND _user IS DISTINCT FROM auth.uid()
+         AND NOT EXISTS (SELECT 1 FROM public.platform_admins pa WHERE pa.user_id = auth.uid())
+         AND NOT EXISTS (SELECT 1 FROM public.organization_members m
+                          WHERE m.user_id = _user AND m.ativo
+                            AND m.organization_id = public.current_org_id()) THEN NULL
+    -- Daqui em diante: o corpo de produção (06/12/2026), literal.
+    WHEN academia.is_platform_admin(_user) THEN 'platform'
     WHEN academia.user_org(_user) IS NULL THEN NULL
     WHEN EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = _user
-                 AND r.organization_id = public.current_org_id()
                  AND r.role::text IN ('admin','super_admin')) THEN 'admin'
     WHEN EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = _user
-                 AND r.organization_id = public.current_org_id()
                  AND r.role::text IN ('gestor','coordenador','team_leader')) THEN 'manager'
     ELSE 'student'
   END
@@ -98,9 +96,11 @@ CREATE OR REPLACE FUNCTION public.is_platform_super_admin(_user uuid DEFAULT aut
  SET search_path TO 'public'
 AS $function$
   SELECT _user IS NOT NULL AND EXISTS (SELECT 1 FROM public.platform_admins WHERE user_id = _user)
-     -- t_2566b491 (A1-02): outro usuário só para quem já é admin da plataforma.
+     -- t_2566b491 (A1-02): outro usuário só da imobiliária atual de quem chama (t_871047b3) ou para a plataforma.
      AND (auth.uid() IS NULL OR _user IS NOT DISTINCT FROM auth.uid()
-          OR EXISTS (SELECT 1 FROM public.platform_admins pa WHERE pa.user_id = auth.uid()))
+          OR EXISTS (SELECT 1 FROM public.platform_admins pa WHERE pa.user_id = auth.uid())
+          OR EXISTS (SELECT 1 FROM public.organization_members m
+                      WHERE m.user_id = _user AND m.ativo AND m.organization_id = public.current_org_id()))
 $function$;
 
 -- c) módulo Agendar fotos: só da imobiliária atual (políticas e gatilhos já passam a org atual).

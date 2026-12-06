@@ -87,12 +87,39 @@ describe("B2 parte A — oráculos de papel/admin por organização (migration 2
 
   it("user_role: outro usuário só se for da MESMA organização (filtro explícito) ou se quem chama for da plataforma", () => {
     const c = corpo(A, FUNCOES[0]);
-    expect(c).toContain("auth.uid() IS NULL OR _user IS NOT DISTINCT FROM auth.uid()");
+    expect(c).toContain("auth.uid() IS NOT NULL AND _user IS DISTINCT FROM auth.uid()");
     expect(c).toMatch(/platform_admins pa WHERE pa\.user_id = auth\.uid\(\)/);
-    expect(c).toContain("r.organization_id = public.current_org_id()");
     expect(c).toContain("m.organization_id = public.current_org_id()");
     expect(c).toContain("m.user_id = _user AND m.ativo");
     expect(c).toMatch(/THEN NULL/);
+  });
+
+  // t_871047b3: na mesma organização o resultado tem de ser o de produção, inclusive 'platform'.
+  const normaliza = (s: string) => semComentarios(s).replace(/\s+/g, " ").trim();
+  const ramosProducao = (sql: string) => {
+    const c = normaliza(corpo(sql, FUNCOES[0]));
+    const i = c.indexOf("WHEN academia.is_platform_admin(_user) THEN 'platform'");
+    return i < 0 ? "" : c.slice(i, c.indexOf("$function$", i));
+  };
+
+  it("user_role: depois do portão, os ramos são os de produção, literais (mesma org mantém 'platform')", () => {
+    const prod = ramosProducao(RB_A);
+    expect(prod, "ramos de produção no rollback").not.toBe("");
+    expect(ramosProducao(MIG_A)).toBe(prod);
+    // O papel continua lido em qualquer organização, como em produção (sem filtro novo por r.organization_id).
+    expect(corpo(A, FUNCOES[0])).not.toContain("r.organization_id");
+    // O portão (único efeito novo) vem ANTES do ramo 'platform'.
+    const c = normaliza(corpo(MIG_A, FUNCOES[0]));
+    expect(c.indexOf("THEN NULL")).toBeLessThan(c.indexOf("THEN 'platform'"));
+    expect(c.match(/THEN 'platform'/g)).toHaveLength(1);
+  });
+
+  it("is_platform_admin/is_platform_super_admin: alvo da mesma organização responde como em produção", () => {
+    for (const f of [FUNCOES[1], FUNCOES[2]]) {
+      const c = corpo(A, f);
+      expect(c, f).toContain("m.organization_id = public.current_org_id()");
+      expect(c, f).toMatch(/m\.user_id = _user AND m\.ativo/);
+    }
   });
 
   it("photo_modulo_ligado: outra imobiliária responde false (salvo admin da plataforma)", () => {
