@@ -50,12 +50,30 @@ describe("B2 parte A — oráculos de papel/admin por organização (migration 2
     expect(A).not.toMatch(/\bGRANT\b/i);
   });
 
-  it("toda função fica com search_path vazio e continua STABLE SECURITY DEFINER", () => {
+  it("cada função mantém o search_path de produção (t_7ac44bd2) e continua STABLE SECURITY DEFINER", () => {
+    // Produção em 06/12/2026: '' em academia.user_role/is_platform_admin e photo_modulo_ligado;
+    // 'public' em is_platform_super_admin e is_sale_corretor/responsavel. A migration não pode trocá-lo.
     for (const f of FUNCOES) {
       const c = corpo(A, f);
-      expect(c, f).toContain("SET search_path TO ''");
+      const sp = (c.match(/SET search_path TO [^\n]*/g) ?? []).map((s) => s.trim());
+      const spRollback = (corpo(RB_A, f).match(/SET search_path TO [^\n]*/g) ?? []).map((s) =>
+        s.trim(),
+      );
+      expect(sp, f).toHaveLength(1);
+      expect(sp, f).toEqual(spRollback);
       expect(c, f).toMatch(/STABLE SECURITY DEFINER/);
     }
+    for (const f of [FUNCOES[2], FUNCOES[4], FUNCOES[5]]) {
+      expect(corpo(A, f), f).toContain("SET search_path TO 'public'");
+    }
+    for (const f of [FUNCOES[0], FUNCOES[1], FUNCOES[3]]) {
+      expect(corpo(A, f), f).toContain("SET search_path TO ''");
+    }
+  });
+
+  it("a conferência final da migration exige o search_path de antes (= produção) em cada função", () => {
+    expect(A).toContain("p.proconfig IS DISTINCT FROM a.proconfig");
+    expect(A).toContain("ARRAY['search_path=public']");
   });
 
   it("is_platform_admin/is_platform_super_admin: outro usuário só para admin da plataforma (auth.uid())", () => {
@@ -108,6 +126,21 @@ describe("B2 parte A — rollback devolve os corpos de produção (06/12/2026)",
     expect(corpo(RB_A, FUNCOES[2])).toContain("SET search_path TO 'public'");
     expect(corpo(RB_A, FUNCOES[4])).toContain("SET search_path TO 'public'");
     expect(corpo(RB_A, FUNCOES[0])).toContain("SET search_path TO ''");
+  });
+
+  it("confere no fim md5 e search_path de produção das 6 funções (t_7ac44bd2)", () => {
+    expect(RB_A).toMatch(/md5\(pg_get_functiondef\(p\.oid\)\) <> x\.m/);
+    expect(RB_A).toContain("p.proconfig IS DISTINCT FROM x.cfg");
+    for (const m of [
+      "ba58ddac01f7b39dd1ff8d8caa8a97ba",
+      "dd94c14fbb0d9217ddf75dd2a8a5c5db",
+      "e9bc84af9842db258529fbd12b2d183b",
+      "4c6bc0268dbba0725d51b54a5c32c77a",
+      "214748591cb5364f5cc2d0edc7dcd7fa",
+      "6610d53263c7bbdf85e499053eebab64",
+    ]) {
+      expect(semComentarios(RB_A), m).toContain(m);
+    }
   });
 
   it("os corpos antigos não têm a trava nova", () => {

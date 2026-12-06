@@ -78,4 +78,26 @@ AS $function$
   SELECT _user IS NOT NULL AND EXISTS (SELECT 1 FROM public.sale_responsaveis(_sale_id) c WHERE c = _user)
 $function$;
 
+-- Conferência (t_7ac44bd2): md5(pg_get_functiondef) e search_path das 6 funções iguais aos de produção (06/12/2026).
+-- Se algum divergir, o rollback inteiro é desfeito.
+DO $$
+DECLARE _dif text;
+BEGIN
+  SELECT string_agg(x.sig || ' (' || md5(pg_get_functiondef(p.oid)) || ' ' || coalesce(p.proconfig::text, '-') || ')', ', ')
+    INTO _dif
+    FROM (VALUES
+      ('academia.is_platform_admin(uuid)', 'ba58ddac01f7b39dd1ff8d8caa8a97ba', ARRAY['search_path=""']),
+      ('academia.user_role(uuid)', 'dd94c14fbb0d9217ddf75dd2a8a5c5db', ARRAY['search_path=""']),
+      ('public.is_platform_super_admin(uuid)', 'e9bc84af9842db258529fbd12b2d183b', ARRAY['search_path=public']),
+      ('public.photo_modulo_ligado(uuid)', '4c6bc0268dbba0725d51b54a5c32c77a', ARRAY['search_path=""']),
+      ('public.is_sale_corretor(uuid,uuid)', '214748591cb5364f5cc2d0edc7dcd7fa', ARRAY['search_path=public']),
+      ('public.is_sale_responsavel(uuid,uuid)', '6610d53263c7bbdf85e499053eebab64', ARRAY['search_path=public'])
+    ) x(sig, m, cfg)
+    JOIN pg_proc p ON p.oid = x.sig::regprocedure
+   WHERE md5(pg_get_functiondef(p.oid)) <> x.m OR p.proconfig IS DISTINCT FROM x.cfg::text[];
+  IF _dif IS NOT NULL THEN
+    RAISE EXCEPTION 'B2 rollback: md5/search_path diferente de produção em: %', _dif;
+  END IF;
+END $$;
+
 COMMIT;

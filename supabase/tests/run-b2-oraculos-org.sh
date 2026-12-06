@@ -28,6 +28,11 @@ PROD="('academia.is_platform_admin(uuid)','ba58ddac01f7b39dd1ff8d8caa8a97ba','{p
  ('public.photo_modulo_ligado(uuid)','4c6bc0268dbba0725d51b54a5c32c77a','{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}'),
  ('public.is_sale_corretor(uuid,uuid)','214748591cb5364f5cc2d0edc7dcd7fa','{mt_1b_definer=X/mt_1b_definer,authenticated=X/mt_1b_definer,service_role=X/mt_1b_definer}'),
  ('public.is_sale_responsavel(uuid,uuid)','6610d53263c7bbdf85e499053eebab64','{mt_1b_definer=X/mt_1b_definer,authenticated=X/mt_1b_definer,service_role=X/mt_1b_definer}')"
+# search_path (proconfig) de PRODUÇÃO em 06/12/2026, lido só leitura: a migration NÃO pode mudá-lo (t_7ac44bd2).
+SP_PROD="(VALUES ('academia.is_platform_admin(uuid)', ARRAY['search_path=\"\"']), ('academia.user_role(uuid)', ARRAY['search_path=\"\"']),
+  ('public.is_platform_super_admin(uuid)', ARRAY['search_path=public']), ('public.photo_modulo_ligado(uuid)', ARRAY['search_path=\"\"']),
+  ('public.is_sale_corretor(uuid,uuid)', ARRAY['search_path=public']), ('public.is_sale_responsavel(uuid,uuid)', ARRAY['search_path=public'])
+  ) sp(sig, cfg) JOIN pg_proc p ON p.oid = sp.sig::regprocedure AND p.proconfig IS NOT DISTINCT FROM sp.cfg::text[]"
 ACL_SET="(SELECT string_agg(coalesce(nullif(a.grantee::regrole::text,'-'),'PUBLIC')||'='||a.privilege_type, ',' ORDER BY coalesce(nullif(a.grantee::regrole::text,'-'),'PUBLIC')) FROM aclexplode(p.proacl) a)"
 ACL_SET_TXT="(SELECT string_agg(coalesce(nullif(a.grantee::regrole::text,'-'),'PUBLIC')||'='||a.privilege_type, ',' ORDER BY coalesce(nullif(a.grantee::regrole::text,'-'),'PUBLIC')) FROM aclexplode(x.acl::aclitem[]) a)"
 estado() { # $1 = rótulo; confere md5 + dono + EXECUTE (como conjunto) das 6 funções contra produção
@@ -43,6 +48,8 @@ OUT=$({
   cat "$DIR/b2_oraculos_espelho_producao.sql"
   cat "$DIR/b2_oraculos_org_fixture.sql"
   estado "base"
+  echo "SELECT pg_temp.ok('base: search_path das 6 = producao', count(*) = 6) FROM $SP_PROD;"
+  echo "CREATE TEMP TABLE _sp_antes AS SELECT p.oid, p.proconfig FROM $SP_PROD;"
   echo "CREATE TEMP TABLE _fp AS SELECT pg_temp.fp() AS h, pg_temp.fp_pol() AS pol, pg_temp.anon_exec() AS anon;"
   echo "SELECT pg_temp.foto('antes');"
   # Reproduções ANTES (devem FALHAR): o diagnóstico A1-02/A1-01 com os corpos de produção.
@@ -73,7 +80,9 @@ OUT=$({
   echo "SELECT pg_temp.ok('DEPOIS dono/EXECUTE das 6 funcoes iguais aos de producao', count(*) = 6, count(*)::text)
           FROM (VALUES $PROD) x(sig, m, acl) JOIN pg_proc p ON p.oid = x.sig::regprocedure
          WHERE $ACL_SET = $ACL_SET_TXT;"
-  echo "SELECT pg_temp.ok('DEPOIS search_path vazio nas 6', count(*) = 6) FROM pg_proc p WHERE p.oid IN ('academia.user_role(uuid)'::regprocedure,'academia.is_platform_admin(uuid)'::regprocedure,'public.is_platform_super_admin(uuid)'::regprocedure,'public.photo_modulo_ligado(uuid)'::regprocedure,'public.is_sale_corretor(uuid,uuid)'::regprocedure,'public.is_sale_responsavel(uuid,uuid)'::regprocedure) AND p.proconfig = ARRAY['search_path=\"\"'];"
+  # search_path de cada função = o de produção (t_7ac44bd2): a migration só acrescenta o filtro por organização.
+  echo "SELECT pg_temp.ok('DEPOIS search_path de producao preservado nas 6 (public: is_platform_super_admin/is_sale_*; vazio: academia.*/photo_modulo_ligado)', count(*) = 6, string_agg(p.oid::regprocedure::text || '=' || coalesce(p.proconfig::text, '-'), ' ')) FROM $SP_PROD;"
+  echo "SELECT pg_temp.ok('DEPOIS search_path igual ao de antes da migration (base = producao)', count(*) = 6) FROM pg_proc p JOIN _sp_antes a ON a.oid = p.oid WHERE p.proconfig IS NOT DISTINCT FROM a.proconfig;"
   # Lista de funções (public+academia) executáveis por anon: tem de ficar IDÊNTICA (comparação por OID::regprocedure,
   # mesma função pg_temp.anon_exec() antes e depois, sem normalizar texto de assinatura).
   echo "SELECT pg_temp.ok('DEPOIS lista de funcoes executaveis por anon identica ao antes', anon = pg_temp.anon_exec(), (SELECT count(*)::text FROM unnest(string_to_array(pg_temp.anon_exec(), ';')))) FROM _fp;"
@@ -81,6 +90,7 @@ OUT=$({
   echo "\\echo [rollback A]"
   sem_tx "$RB_A"
   estado "rollback"
+  echo "SELECT pg_temp.ok('rollback: search_path das 6 = producao', count(*) = 6) FROM $SP_PROD;"
   echo "SELECT pg_temp.ok('rollback: catalogo inteiro (public+academia, corpos, donos, EXECUTE, politicas) igual ao antes', h = pg_temp.fp()) FROM _fp;"
   echo "SELECT pg_temp.ok('rollback: lista anon igual ao antes', anon = pg_temp.anon_exec()) FROM _fp;"
   echo "SELECT pg_temp.foto('rollback');"

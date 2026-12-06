@@ -8,9 +8,12 @@
 -- A1-01: public.is_sale_corretor/is_sale_responsavel ficavam protegidas só pela herança (dono mt_1b_definer +
 -- org_isolation). Agora o filtro pela imobiliária atual fica escrito na função.
 --
--- Regra (decisão do cartão dono): mesma assinatura, mesmo dono, mesmas permissões, STABLE SECURITY DEFINER e
--- search_path ''. Quando auth.uid() não é nulo E _user IS DISTINCT FROM auth.uid() E quem chama não é admin da
--- plataforma (public.platform_admins, conferido por auth.uid()):
+-- Regra (decisão do cartão dono): mesma assinatura, mesmo dono, mesmas permissões, STABLE SECURITY DEFINER e o
+-- MESMO search_path de produção em cada função (t_7ac44bd2): '' em academia.user_role, academia.is_platform_admin e
+-- public.photo_modulo_ligado; 'public' em public.is_platform_super_admin, public.is_sale_corretor e
+-- public.is_sale_responsavel. A única mudança é o filtro por organização.
+-- Quando auth.uid() não é nulo E _user IS DISTINCT FROM auth.uid() E quem chama não é admin da plataforma
+-- (public.platform_admins, conferido por auth.uid()):
 --   a) is_platform_admin / is_platform_super_admin devolvem false;
 --   b) user_role devolve NULL, salvo se o alvo for membro ativo da MESMA imobiliária (current_org_id()); nesse caso
 --      o papel é lido só em user_roles da imobiliária atual;
@@ -24,7 +27,8 @@
 BEGIN;
 
 CREATE TEMP TABLE _b2_antes ON COMMIT DROP AS
-  SELECT p.oid, p.oid::regprocedure::text AS sig, p.proowner, coalesce(p.proacl::text, '') AS acl
+  SELECT p.oid, p.oid::regprocedure::text AS sig, p.proowner, coalesce(p.proacl::text, '') AS acl,
+         p.proconfig, p.provolatile, p.prosecdef
     FROM pg_proc p
    WHERE p.oid IN ('academia.user_role(uuid)'::regprocedure, 'academia.is_platform_admin(uuid)'::regprocedure,
                    'public.is_platform_super_admin(uuid)'::regprocedure, 'public.photo_modulo_ligado(uuid)'::regprocedure,
@@ -91,7 +95,7 @@ CREATE OR REPLACE FUNCTION public.is_platform_super_admin(_user uuid DEFAULT aut
  RETURNS boolean
  LANGUAGE sql
  STABLE SECURITY DEFINER
- SET search_path TO ''
+ SET search_path TO 'public'
 AS $function$
   SELECT _user IS NOT NULL AND EXISTS (SELECT 1 FROM public.platform_admins WHERE user_id = _user)
      -- t_2566b491 (A1-02): outro usuário só para quem já é admin da plataforma.
@@ -120,7 +124,7 @@ CREATE OR REPLACE FUNCTION public.is_sale_corretor(_user uuid, _sale_id uuid)
  RETURNS boolean
  LANGUAGE sql
  STABLE SECURITY DEFINER
- SET search_path TO ''
+ SET search_path TO 'public'
 AS $function$
   SELECT _user IS NOT NULL AND EXISTS (SELECT 1 FROM public.sale_corretores(_sale_id) c WHERE c = _user)
      -- t_2566b491 (A1-01): filtro explícito pela imobiliária atual; sem usuário fica como antes.
@@ -133,7 +137,7 @@ CREATE OR REPLACE FUNCTION public.is_sale_responsavel(_user uuid, _sale_id uuid)
  RETURNS boolean
  LANGUAGE sql
  STABLE SECURITY DEFINER
- SET search_path TO ''
+ SET search_path TO 'public'
 AS $function$
   SELECT _user IS NOT NULL AND EXISTS (SELECT 1 FROM public.sale_responsaveis(_sale_id) c WHERE c = _user)
      -- t_2566b491 (A1-01): filtro explícito pela imobiliária atual; sem usuário fica como antes.
@@ -142,16 +146,22 @@ AS $function$
                       WHERE s.id = _sale_id AND s.organization_id = public.current_org_id()))
 $function$;
 
--- Conferência: dono e permissões iguais aos de antes; search_path vazio nas 6.
+-- Conferência: dono, permissões, search_path (proconfig), volatilidade e SECURITY DEFINER iguais aos de antes,
+-- e o search_path de cada função igual ao de produção (06/12/2026): 'public' nas 3 do ADM, '' nas outras 3.
 DO $$
 DECLARE _dif text;
 BEGIN
   SELECT string_agg(a.sig, ', ') INTO _dif
     FROM _b2_antes a JOIN pg_proc p ON p.oid = a.oid
    WHERE p.proowner <> a.proowner OR coalesce(p.proacl::text, '') <> a.acl
-      OR p.proconfig IS DISTINCT FROM ARRAY['search_path=""']::text[] OR p.provolatile <> 's' OR NOT p.prosecdef;
+      OR p.proconfig IS DISTINCT FROM a.proconfig OR p.provolatile <> a.provolatile OR p.prosecdef <> a.prosecdef
+      OR p.provolatile <> 's' OR NOT p.prosecdef
+      OR p.proconfig IS DISTINCT FROM (CASE WHEN p.oid IN ('public.is_platform_super_admin(uuid)'::regprocedure,
+                                                           'public.is_sale_corretor(uuid,uuid)'::regprocedure,
+                                                           'public.is_sale_responsavel(uuid,uuid)'::regprocedure)
+                                            THEN ARRAY['search_path=public'] ELSE ARRAY['search_path=""'] END)::text[];
   IF _dif IS NOT NULL OR (SELECT count(*) FROM _b2_antes) <> 6 THEN
-    RAISE EXCEPTION 'B2: dono/permissões/config mudaram em: %', coalesce(_dif, 'contagem <> 6');
+    RAISE EXCEPTION 'B2: dono/permissões/search_path/volatilidade mudaram em: %', coalesce(_dif, 'contagem <> 6');
   END IF;
 END $$;
 
