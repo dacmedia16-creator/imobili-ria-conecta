@@ -199,7 +199,7 @@ describe("lote 1 não mexe em quem vê (PR #412/#413/#414)", () => {
   });
 
   it("captação: contadores e 'Vencendo' contam o total; só a lista é paginada", () => {
-    expect(capt).toMatch(/contarPainel\(captures, today\)/);
+    expect(capt).toMatch(/contarPainel\(captures, today, vendidas\)/);
     expect(capt).toMatch(/contarEtapas\(captures, ctxVez\)/);
     expect(capt).toMatch(/captures\.filter\(\(c\) => !c\.archived_at && expiring\(c\)\)\.length/);
     expect(capt).toMatch(/\{visible\.length\} captação\(ões\)/);

@@ -1,4 +1,5 @@
 import { agencyCity, agencyUf } from "./agency-profile";
+import { captacaoAtiva, captacaoVencida } from "./captacao-ativa";
 import {
   captureUnitKey,
   captureUnitLabel,
@@ -28,11 +29,13 @@ export function bairroLabel(c: Capture): string {
   return b.toLowerCase().replace(/(^|\s)\S/g, (x) => x.toUpperCase());
 }
 
-export type Situation = "em_vigor" | "vencendo" | "vencida" | "em_andamento" | "rascunho";
+export type Situation =
+  "em_vigor" | "vencendo" | "vencida" | "vendida" | "em_andamento" | "rascunho";
 export const SITUATION_LABEL: Record<Situation, string> = {
   em_vigor: "Em vigor",
   vencendo: "Vence em até 30 dias",
   vencida: "Vencida",
+  vendida: "Vendida",
   em_andamento: "Em andamento (enviada/assinatura)",
   rascunho: "Rascunho",
 };
@@ -40,14 +43,30 @@ export const SITUATION_COLOR: Record<Situation, string> = {
   em_vigor: "#059669",
   vencendo: "#d97706",
   vencida: "#6b7280",
+  vendida: "#7c3aed",
   em_andamento: "#2563eb",
   rascunho: "#a3a3a3",
 };
-export function situation(c: Capture, today: string): { s: Situation; v: Validity | null } {
+const NENHUMA_VENDIDA: ReadonlySet<string> = new Set();
+/**
+ * Situação da captação no painel. PR2b (D8): aprovada segue a regra única captacaoAtiva —
+ * vendida (venda assinada) vira "Vendida" e vencida usa o MESMO teste do SQL (captacaoVencida);
+ * "Em vigor" + "Vence em até 30 dias" = captações ativas. Sem prazo ou sem assinatura = em vigor.
+ */
+export function situation(
+  c: Capture,
+  today: string,
+  vendidas: ReadonlySet<string> = NENHUMA_VENDIDA,
+): { s: Situation; v: Validity | null } {
   const v = captureValidity(c, today);
   if (c.status === "aprovada") {
-    if (!v) return { s: "em_vigor", v };
-    return { s: v.daysLeft < 0 ? "vencida" : v.daysLeft <= 30 ? "vencendo" : "em_vigor", v };
+    const vendida = vendidas.has(c.id);
+    if (captacaoAtiva({ ...c, vendida }, today))
+      return { s: v && v.daysLeft <= 30 ? "vencendo" : "em_vigor", v };
+    if (vendida) return { s: "vendida", v };
+    if (captacaoVencida(c, today)) return { s: "vencida", v };
+    // Aprovada não ativa por estar arquivada/descartada/finalizada: o painel já tira as arquivadas.
+    return { s: "vencida", v };
   }
   if (c.status === "enviada" || c.status === "em_assinatura") return { s: "em_andamento", v };
   return { s: "rascunho", v };
@@ -83,13 +102,15 @@ export function matchFilters(
   f: Filters,
   today: string,
   units: ExclusiveUnit[] = [],
+  /** PR2b: ids com venda assinada (idsVendidas). Sem ele, nenhuma conta como vendida. */
+  vendidas: ReadonlySet<string> = NENHUMA_VENDIDA,
 ): boolean {
   const days = f.periodo === "tudo" ? null : Number(f.periodo);
   if (days !== null && utc(today) - utc(c.created_on_sp) > days * dayMs) return false;
   if (f.corretor && (c.broker_name || "—") !== f.corretor) return false;
   if (f.unidade && captureUnitKey(c, units) !== f.unidade) return false;
   if (f.bairro && bairroLabel(c) !== f.bairro) return false;
-  if (f.situacao && situation(c, today).s !== f.situacao) return false;
+  if (f.situacao && situation(c, today, vendidas).s !== f.situacao) return false;
   if (f.busca) {
     const i = c.form_data.imovel;
     const hay = fold([i?.endereco, i?.bairro, i?.tipo_imovel, c.broker_name].join(" "));
@@ -108,8 +129,9 @@ export function applyFilters(
   f: Filters,
   today: string,
   units: ExclusiveUnit[] = [],
+  vendidas: ReadonlySet<string> = NENHUMA_VENDIDA,
 ): Capture[] {
-  return list.filter((c) => !c.archived_at && matchFilters(c, f, today, units));
+  return list.filter((c) => !c.archived_at && matchFilters(c, f, today, units, vendidas));
 }
 export const filtersActive = (f: Filters) =>
   (Object.keys(EMPTY_FILTERS) as (keyof Filters)[]).some((k) => f[k] !== EMPTY_FILTERS[k]);
@@ -132,11 +154,13 @@ export function buildDashboard(
   list: Capture[],
   today: string,
   units: ExclusiveUnit[] = [],
+  vendidas: ReadonlySet<string> = NENHUMA_VENDIDA,
 ): Dashboard {
   const porSituacao: Record<Situation, number> = {
     em_vigor: 0,
     vencendo: 0,
     vencida: 0,
+    vendida: 0,
     em_andamento: 0,
     rascunho: 0,
   };
@@ -151,7 +175,7 @@ export function buildDashboard(
   };
   const venc: { c: Capture; v: Validity }[] = [];
   for (const c of list) {
-    const { s, v } = situation(c, today);
+    const { s, v } = situation(c, today, vendidas);
     porSituacao[s]++;
     const valor = parseBRL(c.form_data.imovel?.valor_imovel);
     const vigente = s === "em_vigor" || s === "vencendo";
