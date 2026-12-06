@@ -122,7 +122,7 @@ describe("avisos de aprovação", () => {
     expect(avisoSemAssinado([{ kind: "gerado" }])).toBe(AVISO_SEM_ASSINADO);
     // PR3b: não há aprovação a liberar; o aviso explica a aprovação automática.
     expect(AVISO_SEM_ASSINADO).toBe(
-      "A captação é aprovada automaticamente quando o contrato assinado chegar (Clicksign) ou for anexado com a data.",
+      "A captação é aprovada automaticamente quando o contrato assinado chegar pela Clicksign.",
     );
     expect(avisoSemAssinado([{ kind: "gerado" }, { kind: "assinado" }])).toBeNull();
   });

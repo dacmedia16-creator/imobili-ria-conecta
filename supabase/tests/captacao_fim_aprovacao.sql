@@ -199,25 +199,40 @@ UPDATE _e SET e = pg_temp.faz('GA', format('SELECT public.exclusive_set_signed_o
 SELECT pg_temp.t(true, 'corrigir data: exclusive_set_signed_on nao muda mais a aprovada (sem motivo)',
   e LIKE 'Captação aprovada: corrija a data%' AND pg_temp.st('SD1') = 'aprovada|' || pg_temp.h(30), coalesce(e, 'sem erro')) FROM _e;
 
--- 8) Assinado fora da Clicksign: gestor anexa com a data -> aprovada (porta 'assinatura_externa') ---------------------
-UPDATE _e SET e = pg_temp.faz('GA', format('SELECT public.exclusive_anexar_assinado_externo(%L, %L, ''assinado.pdf'', %L::date)',
-  pg_temp.cap('SX1'), pg_temp.objeto('SX1', 7), pg_temp.h(1)));
-SELECT pg_temp.t(true, 'assinado externo: gestor anexa com a data -> aprovada, signed_on = data, 1 aprovar "fora da Clicksign"',
-  e IS NULL AND pg_temp.st('SX1') = 'aprovada|' || pg_temp.h(1) AND pg_temp.nd('SX1', 'assinado') = 1
-  AND (SELECT count(*) FROM public.exclusive_history WHERE capture_id = pg_temp.cap('SX1') AND action = 'aprovar'
-       AND detail LIKE 'Aprovada automaticamente: contrato assinado fora da Clicksign%') = 1,
-  coalesce(e, '') || ' ' || pg_temp.st('SX1')) FROM _e;
-UPDATE _e SET e = pg_temp.faz('CA', format('SELECT public.exclusive_anexar_assinado_externo(%L, %L, ''assinado.pdf'', %L::date)',
-  pg_temp.cap('SX2'), pg_temp.objeto('SX2', 7), pg_temp.h(1)));
-SELECT pg_temp.t(false, 'assinado externo: corretor recusado e nada anexado', e IS NOT NULL AND pg_temp.nd('SX2', 'assinado') = 0, e) FROM _e;
-UPDATE _e SET e = pg_temp.faz('GA', format('SELECT public.exclusive_anexar_assinado_externo(%L, %L, ''assinado.pdf'', %L::date)',
-  pg_temp.cap('SX2'), pg_temp.pdf(pg_temp.cap('SX2'), 7), pg_temp.h(-1)));
-SELECT pg_temp.t(false, 'assinado externo: data futura recusada e nada anexado',
-  e IS NOT NULL AND pg_temp.nd('SX2', 'assinado') = 0 AND pg_temp.st('SX2') = 'em_assinatura|-', e) FROM _e;
+-- 8) Portas da aprovação: SÓ Clicksign (seção 1) e cadastro manual (seção 4); o gestor não aprova por nenhuma RPC --
+-- (revisão round 1: a porta 'assinatura_externa' saiu; a terceira via da SPEC é a migração, sem ação de pessoa).
 UPDATE _e SET e = pg_temp.faz('GA', format('SELECT public.exclusive_register_document(%L, ''assinado'', 0, %L, ''assinado.pdf'')',
   pg_temp.cap('SX3'), pg_temp.objeto('SX3', 8)));
-SELECT pg_temp.t(true, 'assinado externo: anexo solto do assinado (sem data) recusado no fluxo normal',
-  e LIKE 'Anexe o contrato assinado pelo cartão do gestor%' AND pg_temp.nd('SX3', 'assinado') = 0, coalesce(e, 'sem erro')) FROM _e;
+SELECT pg_temp.t(true, 'portas: gestor nao anexa assinado solto no fluxo normal (nada anexado, nao aprova)',
+  e = 'No fluxo normal o contrato assinado chega pela Clicksign' AND pg_temp.nd('SX3', 'assinado') = 0
+  AND pg_temp.st('SX3') = 'em_assinatura|-', coalesce(e, 'sem erro') || ' ' || pg_temp.st('SX3')) FROM _e;
+UPDATE _e SET e = pg_temp.faz('GA', format('SELECT public.exclusive_anexar_assinado_externo(%L, %L, ''assinado.pdf'', %L::date)',
+  pg_temp.cap('SX1'), pg_temp.objeto('SX1', 7), pg_temp.h(1)));
+SELECT pg_temp.t(false, 'portas: RPC exclusive_anexar_assinado_externo nao existe (gestor nao aprova por ela)',
+  e LIKE 'function public.exclusive_anexar_assinado_externo%does not exist%' AND pg_temp.nd('SX1', 'assinado') = 0
+  AND pg_temp.st('SX1') = 'em_assinatura|-', coalesce(e, 'sem erro')) FROM _e;
+UPDATE _e SET e = pg_temp.faz('AA', format('SELECT public.exclusive_transition(%L, ''aprovar'')', pg_temp.cap('SX2')));
+SELECT pg_temp.t(true, 'portas: admin tambem nao aprova pela transition (fluxo normal, sem assinado)',
+  e = 'Ação não permitida' AND pg_temp.st('SX2') = 'em_assinatura|-', coalesce(e, 'sem erro')) FROM _e;
+-- Quem chama exclusive_aprovar_auto no banco: exatamente clicksign_attach_signed e exclusive_transition (enviar manual).
+CREATE TEMP TABLE _chamadores AS SELECT coalesce(string_agg(p.proname, ',' ORDER BY p.proname), '-') AS lista
+  FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname <> 'exclusive_aprovar_auto'
+   AND p.prosrc ~ 'exclusive_aprovar_auto\(';
+SELECT pg_temp.t(true, 'portas: so clicksign_attach_signed e exclusive_transition chamam exclusive_aprovar_auto',
+  lista = 'clicksign_attach_signed,exclusive_transition', lista) FROM _chamadores;
+-- Chamada direta como dono (sem papel authenticated): simula uma função interna tentando outra origem.
+CREATE OR REPLACE FUNCTION pg_temp.interno(_sql text) RETURNS text LANGUAGE plpgsql AS $c$
+DECLARE _r text;
+BEGIN
+  BEGIN EXECUTE _sql; EXCEPTION WHEN OTHERS THEN _r := coalesce(nullif(SQLERRM, ''), SQLSTATE); END;
+  RETURN _r;
+END $c$;
+CREATE TEMP TABLE _origens AS SELECT
+  pg_temp.interno(format('SELECT public.exclusive_aprovar_auto(%L, ''assinatura_externa'')', pg_temp.cap('SX2'))) AS e1,
+  pg_temp.interno(format('SELECT public.exclusive_aprovar_auto(%L, ''gestor'')', pg_temp.cap('SX2'))) AS e2;
+SELECT pg_temp.t(true, 'portas: exclusive_aprovar_auto recusa origem fora de clicksign/manual (mesmo chamada por dentro)',
+  e1 = 'Origem de aprovação inválida' AND e2 = 'Origem de aprovação inválida' AND pg_temp.st('SX2') = 'em_assinatura|-',
+  concat_ws(' | ', e1, e2)) FROM _origens;
 
 -- 9) 2 organizações (SPEC 7.2), também com a RLS desligada (o filtro tem de estar nas funções DEFINER) ---------------
 DO $$
@@ -231,13 +246,12 @@ BEGIN
       ALTER TABLE public.exclusive_history DISABLE ROW LEVEL SECURITY;
     END IF;
     _e1 := pg_temp.faz('BA', format('SELECT public.exclusive_corrigir_data_assinatura(%L, %L::date, ''x'')', pg_temp.cap('SD1'), pg_temp.h(28)));
-    _e2 := pg_temp.faz('BA', format('SELECT public.exclusive_anexar_assinado_externo(%L, %L, ''a.pdf'', %L::date)',
-      pg_temp.cap('SX2'), pg_temp.pdf(pg_temp.cap('SX2'), 7), pg_temp.h(1)));
+    _e2 := pg_temp.faz('BA', format('SELECT public.exclusive_transition(%L, ''aprovar'')', pg_temp.cap('SX2')));
     _e3 := pg_temp.faz('BA', format('SELECT public.exclusive_transition(%L, ''devolver'', ''x'')', pg_temp.cap('SD1')));
     _ok := _e1 IS NOT NULL AND _e2 IS NOT NULL AND _e3 IS NOT NULL AND pg_temp.st('SD1') = 'aprovada|' || pg_temp.h(30)
       AND pg_temp.nd('SX2', 'assinado') = 0;
     PERFORM pg_temp.t(false, '2 orgs' || CASE WHEN _i = 2 THEN ' + RLS desligada' ELSE '' END
-      || ': admin da B nao corrige data, nao anexa e nao desfaz na A', _ok, concat_ws(' | ', _e1, _e2, _e3));
+      || ': admin da B nao corrige data, nao aprova e nao desfaz na A', _ok, concat_ws(' | ', _e1, _e2, _e3));
   END LOOP;
   _e1 := pg_temp.faz('BA', format('SELECT public.exclusive_corrigir_data_assinatura(%L, %L::date, ''ajuste'')', pg_temp.cap('SDB'), pg_temp.h(9)));
   PERFORM pg_temp.t(false, '2 orgs + RLS desligada: admin da B corrige a data na propria B', _e1 IS NULL
@@ -246,7 +260,7 @@ BEGIN
   ALTER TABLE public.exclusive_documents ENABLE ROW LEVEL SECURITY;
   ALTER TABLE public.exclusive_history ENABLE ROW LEVEL SECURITY;
 END $$;
-DROP TABLE _r, _inj, _e, _acl;
+DROP TABLE _r, _inj, _e, _acl, _chamadores, _origens;
 -- Limpa as captações S* desta fase (a suíte roda de novo na fase "depois" com os mesmos ids e a migração não pode
 -- enxergá-las). Vouchers/fotos da A são todos fictícios desta transação.
 DO $$

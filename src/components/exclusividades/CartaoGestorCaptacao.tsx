@@ -1,13 +1,11 @@
 /**
  * PR3b (SPEC t_9394be96, item 3; cartão t_07a05e76): bloco do gestor na captação, extraído de exclusividades.$id.tsx.
- * Não existe mais botão de aprovação: assinou -> aprovada automaticamente (Clicksign, cadastro manual ou o assinado
- * anexado aqui pelo gestor com a data). Ficam:
- *  - CartaoConferenciaGestor: conferência ANTES da assinatura (pergunta 1): anexar o assinado de fora da Clicksign com
- *    a data (aprova na hora) e devolver ao corretor com motivo;
+ * Não existe mais botão de aprovação: assinou -> aprovada automaticamente (só Clicksign ou cadastro manual; SPEC 4.2).
+ * O gestor não tem nenhuma ação que aprove. Ficam:
+ *  - CartaoConferenciaGestor: conferência ANTES da assinatura (pergunta 1): devolver ao corretor com motivo;
  *  - CartaoDesfazerAprovada: só o ADMIN desfaz uma aprovada (volta a "devolvida"), com motivo e sem venda ativa;
  *  - CartaoCorrigirDataAssinatura: dentro de "Corrigir dados", admin ou gestor/TL da equipe corrige a data, com motivo.
- * O banco decide tudo de novo (exclusive_transition, exclusive_anexar_assinado_externo,
- * exclusive_corrigir_data_assinatura); aqui só mostra o que a pessoa pode fazer.
+ * O banco decide tudo de novo (exclusive_transition, exclusive_corrigir_data_assinatura); aqui só mostra o que a pessoa pode fazer.
  */
 import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
@@ -19,9 +17,7 @@ import { AVISO_SEM_ASSINADO } from "@/lib/captacoes-painel";
 
 export function CartaoConferenciaGestor({
   status,
-  hoje,
   busy,
-  temGerado,
   temAssinado,
   dossieMissing,
   instrucoes,
@@ -30,14 +26,10 @@ export function CartaoConferenciaGestor({
   reason,
   onReason,
   onDevolver,
-  onAnexarExterno,
   onVerPlano,
-  dicaDataPdf,
 }: {
   status: string;
-  hoje: string;
   busy: boolean;
-  temGerado: boolean;
   temAssinado: boolean;
   dossieMissing: boolean;
   instrucoes: ReactNode;
@@ -47,13 +39,8 @@ export function CartaoConferenciaGestor({
   reason: string;
   onReason: (v: string) => void;
   onDevolver: () => void;
-  onAnexarExterno: (arquivo: File, data: string) => void;
   onVerPlano: () => void;
-  dicaDataPdf?: ReactNode;
 }) {
-  const [arquivo, setArquivo] = useState<File | null>(null);
-  const [data, setData] = useState("");
-  const erroData = erroDataAssinatura(data, hoje);
   return (
     <Card data-testid="cartao-gestor-conferencia">
       <CardHeader>
@@ -62,9 +49,8 @@ export function CartaoConferenciaGestor({
       <CardContent className="space-y-3">
         <p className="text-sm">{instrucoes}</p>
         <p className="text-sm text-muted-foreground" data-testid="aprovacao-automatica-info">
-          Quando todos assinarem na Clicksign, a captação é aprovada automaticamente. Se o contrato
-          foi assinado fora da Clicksign, anexe o PDF assinado com a data de assinatura: a captação
-          é aprovada na hora.
+          Quando todos assinarem na Clicksign, a captação é aprovada automaticamente. Não há
+          aprovação pelo gestor.
         </p>
         {dossieMissing && (
           <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900">
@@ -88,44 +74,6 @@ export function CartaoConferenciaGestor({
           >
             {AVISO_SEM_ASSINADO}
           </p>
-        )}
-        {temGerado && !temAssinado && (
-          <div className="space-y-2 rounded-md border p-3" data-testid="anexar-assinado-externo">
-            <p className="text-sm font-medium">Assinado fora da Clicksign</p>
-            <div className="flex flex-wrap items-end gap-2">
-              <div className="space-y-1">
-                <Label htmlFor="assinado-externo">Contrato assinado (PDF)</Label>
-                <Input
-                  id="assinado-externo"
-                  type="file"
-                  accept="application/pdf"
-                  className="w-64"
-                  onChange={(e) => setArquivo(e.target.files?.[0] ?? null)}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="assinado-externo-data">Data de assinatura</Label>
-                <Input
-                  id="assinado-externo-data"
-                  type="date"
-                  className="w-44"
-                  min={DATA_ASSINATURA_MINIMA}
-                  max={hoje}
-                  value={data}
-                  onChange={(e) => setData(e.target.value)}
-                />
-              </div>
-              <Button
-                disabled={busy || !arquivo || !!erroData}
-                title={erroData ?? undefined}
-                onClick={() => onAnexarExterno(arquivo!, data)}
-              >
-                Anexar assinado
-              </Button>
-            </div>
-            {dicaDataPdf}
-            {data && erroData && <p className="text-xs text-destructive">{erroData}</p>}
-          </div>
         )}
         {status === "em_assinatura" && (
           <p className="text-xs text-amber-800">Ao devolver: {avisoClicksign}</p>

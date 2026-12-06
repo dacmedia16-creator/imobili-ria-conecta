@@ -17,11 +17,11 @@ set -euo pipefail
 DIR=$(cd "$(dirname "$0")" && pwd)
 RAIZ=$(cd "$DIR/../.." && pwd)
 : "${PSQL:?defina PSQL (psql da homologação lendo SQL do stdin, com ON_ERROR_STOP)}"
-V=20270224120000
+V=20270225120000
 MIG="$RAIZ/supabase/migrations/${V}_captacao_fim_aprovacao.sql"
 RB="$RAIZ/docs/sql/rollback/${V}_captacao_fim_aprovacao.rollback.sql"
-ESPERADOS=101
-FALHAS_ANTES_ESPERADAS=17
+ESPERADOS=103
+FALHAS_ANTES_ESPERADAS=19
 # md5(pg_get_functiondef) e atributos lidos na PRODUÇÃO em 06/12/2026.
 MD5_PROD="clicksign_attach_signed:ee46ce95fe1a4c10752d9ff880bf8ed8,exclusive_register_document:93283aaf0750fda38543a8940f035892,exclusive_set_signed_on:0fd1c6dd503ad2988d6dac4b25d16cd3,exclusive_transition:0c0e744686abfd685a2230bb912f2bd7"
 NOMES="'exclusive_transition', 'clicksign_attach_signed', 'exclusive_register_document', 'exclusive_set_signed_on'"
@@ -32,7 +32,7 @@ ATRIB="SELECT string_agg(p.proname || ':' || pg_get_userbyid(p.proowner) || ':' 
   || coalesce(p.proconfig::text, '') || ':' || coalesce(p.proacl::text, ''), ' ' ORDER BY p.proname) FROM pg_proc p
   WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ($NOMES)"
 # Funções novas: dono mt_1b_definer (RPCs) e postgres (interna), DEFINER, search_path '' e ACL mínima.
-ATRIB_NOVAS_ESPERADO='exclusive_anexar_assinado_externo:mt_1b_definer:true:v:{"search_path=\"\""}:{mt_1b_definer=X/mt_1b_definer,authenticated=X/mt_1b_definer,service_role=X/mt_1b_definer} exclusive_aprovar_auto:postgres:true:v:{"search_path=\"\""}:{postgres=X/postgres,mt_1b_definer=X/postgres} exclusive_corrigir_data_assinatura:mt_1b_definer:true:v:{"search_path=\"\""}:{mt_1b_definer=X/mt_1b_definer,authenticated=X/mt_1b_definer,service_role=X/mt_1b_definer}'
+ATRIB_NOVAS_ESPERADO='exclusive_aprovar_auto:postgres:true:v:{"search_path=\"\""}:{postgres=X/postgres,mt_1b_definer=X/postgres} exclusive_corrigir_data_assinatura:mt_1b_definer:true:v:{"search_path=\"\""}:{mt_1b_definer=X/mt_1b_definer,authenticated=X/mt_1b_definer,service_role=X/mt_1b_definer}'
 ATRIB_NOVAS="SELECT string_agg(p.proname || ':' || pg_get_userbyid(p.proowner) || ':' || p.prosecdef::text || ':' || p.provolatile::text || ':'
   || coalesce(p.proconfig::text, '') || ':' || coalesce(p.proacl::text, ''), ' ' ORDER BY p.proname) FROM pg_proc p
   WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('exclusive_aprovar_auto', 'exclusive_anexar_assinado_externo',

@@ -20,7 +20,6 @@ import {
   transitionCapture,
   archiveCapture,
   reabrirCaptacao,
-  anexarAssinadoExterno,
   corrigirDataAssinatura,
   addressConflicts,
   type AddressConflict,
@@ -1564,12 +1563,6 @@ function ExclusiveDetail() {
       await corrigirDataAssinatura(id, d, motivo);
       toast.success("Data de assinatura corrigida. A captação passa a contar no mês da nova data.");
     });
-  // PR3b: assinado fora da Clicksign, anexado pelo gestor com a data -> o banco anexa e aprova na mesma transação.
-  const anexarExterno = (file: File, data: string) =>
-    run(async () => {
-      await anexarAssinadoExterno(id, file, data);
-      toast.success("Contrato assinado anexado. Captação aprovada automaticamente.");
-    });
   // Contrato que chegou pela Clicksign (sem upload na tela): lê a data do PDF já anexado.
   const lerDataDoAssinado = () =>
     run(async () => {
@@ -2714,9 +2707,7 @@ function ExclusiveDetail() {
             mostraCartaoGestor({ manager, status: capture.status, manual }) && (
               <CartaoConferenciaGestor
                 status={capture.status}
-                hoje={hojeSaoPaulo()}
                 busy={busy}
-                temGerado={docs.some((d) => d.kind === "gerado")}
                 temAssinado={!!currentSigned}
                 dossieMissing={dossieMissing}
                 instrucoes={
@@ -2739,17 +2730,13 @@ function ExclusiveDetail() {
                 reason={reason}
                 onReason={setReason}
                 onDevolver={() => action("devolver")}
-                onAnexarExterno={anexarExterno}
                 onVerPlano={() => setStep("dossie")}
-                dicaDataPdf={dicaDataPdf}
               />
             )}
           {step === approvalStep && manual && manager && capture.status === "enviada" && (
             <CartaoConferenciaGestor
               status={capture.status}
-              hoje={hojeSaoPaulo()}
               busy={busy}
-              temGerado={false}
               temAssinado
               dossieMissing={dossieMissing}
               instrucoes="Cadastro manual enviado sem data de assinatura válida. Devolva ao corretor para informar a data: com ela, a captação é aprovada no envio."
@@ -2758,7 +2745,6 @@ function ExclusiveDetail() {
               reason={reason}
               onReason={setReason}
               onDevolver={() => action("devolver")}
-              onAnexarExterno={anexarExterno}
               onVerPlano={() => setStep("dossie")}
             />
           )}

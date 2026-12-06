@@ -136,7 +136,7 @@ export const ETAPAS_CAPTACAO: { key: EtapaCaptacao; label: string; chip: string 
   { key: "corretor", label: "Corretor", chip: "Com o corretor" },
   { key: "gestor", label: "Gestor", chip: "Com o gestor" },
   { key: "assinatura", label: "Assinatura", chip: "Em assinatura" },
-  // PR3b: assinou -> aprovada sozinha (Clicksign, cadastro manual ou assinado anexado pelo gestor com a data).
+  // PR3b: assinou -> aprovada sozinha (Clicksign ou cadastro manual; SPEC 4.2).
   { key: "aprovada", label: "Aprovada automaticamente", chip: "Aprovada" },
 ];
 
@@ -233,9 +233,9 @@ export function contarEtapas(list: CaptacaoVez[], ctx: ContextoVez): Record<Filt
   return out;
 }
 
-/** PR3b: sem assinado não há aprovação; ela acontece sozinha quando o assinado chega (ou é anexado com a data). */
+/** PR3b: sem assinado não há aprovação; ela acontece sozinha quando o assinado chega pela Clicksign. */
 export const AVISO_SEM_ASSINADO =
-  "A captação é aprovada automaticamente quando o contrato assinado chegar (Clicksign) ou for anexado com a data.";
+  "A captação é aprovada automaticamente quando o contrato assinado chegar pela Clicksign.";
 
 /** Aviso âmbar no cartão do gestor enquanto não houver documento `assinado`. */
 export function avisoSemAssinado(docs: Pick<CaptureDocument, "kind">[]): string | null {
@@ -318,7 +318,7 @@ export function textoAprovacao(
     .filter((h) => h.action === "aprovar")
     .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
   if (!ultima) return "Captação aprovada";
-  // Aprovada pelo banco (exclusive_aprovar_auto, PR3b): Clicksign, cadastro manual, assinado anexado pelo gestor ou a
+  // Aprovada pelo banco (exclusive_aprovar_auto, PR3b): Clicksign, cadastro manual ou a
   // migração de 04/12/2026. Antes do PR3b só a Clicksign gravava esse prefixo (t_e433a198, t_2cbd375c).
   const d = ultima.detail ?? "";
   if (d.startsWith("Aprovada automaticamente")) {
@@ -326,9 +326,7 @@ export function textoAprovacao(
       ? "mudança de regra de 04/12/2026"
       : d.includes("cadastro manual")
         ? "cadastro manual"
-        : d.includes("fora da Clicksign")
-          ? "contrato assinado fora da Clicksign"
-          : "contrato assinado pela Clicksign";
+        : "contrato assinado pela Clicksign";
     return `Captação aprovada automaticamente em ${dataHoraSaoPaulo(ultima.created_at)} (${origem})`;
   }
   // Histórico antigo (antes do PR3b): aprovada pelo botão do gestor.

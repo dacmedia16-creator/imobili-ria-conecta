@@ -51,6 +51,43 @@ describe("captacao-sem-aprovacao › não existe mais aprovação pelo botão", 
   });
 });
 
+describe("captacao-sem-aprovacao › portas da aprovação (só Clicksign e cadastro manual)", () => {
+  const MIGS = ler("supabase/migrations/20270225120000_captacao_fim_aprovacao.sql");
+  it("exclusive_aprovar_auto aceita só as origens 'clicksign' e 'manual'", () => {
+    const { corpo } = ultimaDefinicao("exclusive_aprovar_auto");
+    expect(corpo).toContain("_origem NOT IN ('clicksign', 'manual')");
+    expect(corpo).not.toContain("assinatura_externa");
+  });
+  it("só clicksign_attach_signed e o enviar do cadastro manual chamam exclusive_aprovar_auto", () => {
+    const chamadas = [
+      ...semComentario(MIGS).matchAll(/PERFORM public\.exclusive_aprovar_auto\(([^)]*)\)/g),
+    ].map((m) => m[1]);
+    expect(chamadas.sort()).toEqual(["_c.id, 'clicksign'", "_id, 'manual'"]);
+  });
+  it("não existe porta do gestor para anexar assinado e aprovar (RPC, cliente e tela)", () => {
+    expect(MIGS).not.toContain("exclusive_anexar_assinado_externo");
+    expect(ler("src/lib/exclusive-captures-db.ts")).not.toContain("anexarAssinadoExterno");
+    expect(ROTA).not.toContain("anexarAssinadoExterno");
+    expect(CARTAO).not.toContain("onAnexarExterno");
+    expect(CARTAO).not.toContain("anexar-assinado-externo");
+  });
+  it("exclusive_aprovar_auto é interna: sem EXECUTE para anon, authenticated e service_role", () => {
+    expect(MIGS).toContain(
+      "REVOKE ALL ON FUNCTION public.exclusive_aprovar_auto(uuid, text) FROM PUBLIC, anon, authenticated, service_role;",
+    );
+    expect(MIGS).not.toMatch(
+      /GRANT EXECUTE ON FUNCTION public\.exclusive_aprovar_auto[^;]*(authenticated|anon|service_role)/,
+    );
+  });
+  it("register_document não aceita o assinado do fluxo normal (sem 'assinado anexado e não aprovado')", () => {
+    const { corpo } = ultimaDefinicao("exclusive_register_document");
+    const ramo = corpo.split("ELSIF _kind = 'assinado' THEN")[1]?.split("ELSIF")[0] ?? "";
+    expect(semComentario(ramo).trim()).toBe(
+      "RAISE EXCEPTION 'No fluxo normal o contrato assinado chega pela Clicksign';",
+    );
+  });
+});
+
 describe("captacao-sem-aprovacao › cadastro manual", () => {
   it("cadastro manual com assinado e data válida vira aprovada na hora", () => {
     expect(
@@ -159,12 +196,10 @@ describe("captacao-sem-aprovacao › cada botão visível executa a ação", () 
       false,
     );
   });
-  it("os botões do cartão chamam a ação certa (enviar, devolver, anexar assinado, desfazer, corrigir data)", () => {
+  it("os botões do cartão chamam a ação certa (devolver, desfazer, corrigir data)", () => {
     expect(CARTAO).toMatch(/onClick=\{\(\) => onDevolver\(\)\}/);
-    expect(CARTAO).toMatch(/onClick=\{\(\) => onAnexarExterno\(arquivo!, data\)\}/);
     expect(CARTAO).toMatch(/onClick=\{\(\) => onDesfazer\(\)\}/);
     expect(CARTAO).toMatch(/onClick=\{\(\) => onCorrigirData\(novaData, motivoData\)\}/);
-    expect(ROTA).toContain("anexarAssinadoExterno(id, file, data)");
     expect(ROTA).toContain("corrigirDataAssinatura(id, d, motivo)");
     expect(ROTA).toContain('transitionCapture(id, "devolver", reason)');
     expect(ROTA).toContain("podeDesfazerAprovada({");

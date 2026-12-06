@@ -3,7 +3,7 @@
  * Assinou -> aprovada, sozinha (exclusive_aprovar_auto no banco). Não existe mais botão "Aprovar".
  * Regras da tela, iguais às do banco (o banco sempre decide; aqui só esconde/explica):
  *  - cadastro manual: contrato assinado anexado + data de assinatura obrigatória (>= 2000-01-01, não futura);
- *  - assinatura fora da Clicksign: o gestor anexa o PDF assinado com a data (exclusive_anexar_assinado_externo);
+ *  - fluxo normal: só a Clicksign aprova; o gestor não tem nenhuma ação que aprove (SPEC 4.2);
  *  - desfazer uma aprovada (volta a "devolvida"): só o ADMIN, com motivo e sem venda ativa (pergunta 2);
  *  - corrigir a data de assinatura da aprovada: admin ou gestor/TL da equipe, com motivo (pergunta 11).
  */
@@ -80,6 +80,6 @@ export function noFiltroOrigem(
 export function autorAprovacaoAutomatica(detail: string | null | undefined): string | null {
   const d = detail ?? "";
   if (!d.startsWith("Aprovada automaticamente")) return null;
-  if (d.includes("Clicksign") && !d.includes("fora da Clicksign")) return "sistema (Clicksign)";
+  if (d.includes("Clicksign")) return "sistema (Clicksign)";
   return "sistema";
 }

@@ -2,16 +2,16 @@
 -- Fim da etapa de aprovação: assinou -> aprovada. Ninguém mais aprova "pelo botão".
 -- 1) exclusive_aprovar_auto(_id, _origem): função INTERNA (sem EXECUTE para anon/authenticated/service_role). Valida e
 --    aprova; grava o histórico 'aprovar' (auditoria). Portas: 'clicksign' (clicksign_attach_signed), 'manual' (cadastro
---    manual ao enviar: contrato em papel anexado + data obrigatória >= 2000-01-01 e não futura — pergunta 3) e
---    'assinatura_externa' (gestor anexa o PDF assinado fora da Clicksign informando a data — mesma regra da pergunta 3).
+--    manual ao enviar: contrato em papel anexado + data obrigatória >= 2000-01-01 e não futura — pergunta 3). Só essas
+--    duas (SPEC 4.2); a terceira via da SPEC é a migração de dados (item 6), que não passa por pessoa.
 -- 2) exclusive_transition: 'aprovar' -> "Ação não permitida" para todos; 'enviar' do cadastro manual aprova na hora;
 --    'devolver' numa aprovada (desfazer) só o ADMIN, com motivo e sem venda ativa (pergunta 2). Devolver antes da
 --    assinatura (enviada/em_assinatura) continua com o gestor (pergunta 1).
 -- 3) clicksign_attach_signed: não engole mais o erro da aprovação (falhou -> a transação desfaz, o webhook tenta de novo).
 --    A condição do Plano de Marketing sai (já é exigida no "Enviar"). Envelope de TESTE, cadastro manual, arquivada e
 --    descartada continuam só anexando (como hoje).
--- 4) exclusive_anexar_assinado_externo (nova): o gestor anexa o assinado fora da Clicksign com a data -> aprovada.
---    exclusive_register_document deixa de aceitar 'assinado' do fluxo normal (evita "assinado anexado e não aprovado").
+-- 4) exclusive_register_document deixa de aceitar 'assinado' do fluxo normal: o assinado do fluxo normal chega só pela
+--    Clicksign (que já aprova). Evita "assinado anexado e não aprovado" (ADR 4). Não há porta de aprovação pelo gestor.
 -- 5) exclusive_corrigir_data_assinatura (nova, pergunta 11): admin ou gestor/TL da equipe corrige a data da APROVADA com
 --    motivo obrigatório e histórico. exclusive_set_signed_on deixa de corrigir aprovada (vale só antes da aprovação).
 -- 6) Migração de dados (seções 4.3 e 4.6), idempotente, com backup em exclusive_migracao_aprovacao_bkp, gatilho de
@@ -21,7 +21,7 @@
 -- clicksign_attach_signed ee46ce95…, exclusive_register_document 93283aaf…, exclusive_set_signed_on 0fd1c6dd…).
 -- Atributos de produção mantidos (dono, SECURITY DEFINER, search_path ''); CREATE OR REPLACE preserva a ACL.
 -- Não toca vendas_comerciais_canonicas/validas.
--- Rollback: docs/sql/rollback/20270224120000_captacao_fim_aprovacao.rollback.sql
+-- Rollback: docs/sql/rollback/20270225120000_captacao_fim_aprovacao.rollback.sql
 BEGIN;
 
 -- 1) Aprovação automática (interna) ----------------------------------------------------------------------------
@@ -34,7 +34,7 @@ AS $function$
 DECLARE _c public.exclusive_captures%ROWTYPE; _d date; _ator uuid; _detalhe text;
   _hoje date := (now() AT TIME ZONE 'America/Sao_Paulo')::date;
 BEGIN
-  IF _origem IS NULL OR _origem NOT IN ('clicksign', 'manual', 'assinatura_externa') THEN
+  IF _origem IS NULL OR _origem NOT IN ('clicksign', 'manual') THEN
     RAISE EXCEPTION 'Origem de aprovação inválida';
   END IF;
   SELECT * INTO _c FROM public.exclusive_captures WHERE id = _id FOR UPDATE;
@@ -57,8 +57,6 @@ BEGIN
       _d := (_c.form_data->>'data_assinatura')::date;
     END IF;
     _d := coalesce(_c.signed_on, _d);
-  ELSIF _origem = 'assinatura_externa' THEN
-    _d := _c.signed_on;
   ELSE
     -- Clicksign: o dia em que o envelope fechou (todos assinaram), como hoje.
     _d := coalesce(_c.signed_on, _hoje);
@@ -66,7 +64,7 @@ BEGIN
   IF _d IS NULL OR _d > _hoje OR _d < date '2000-01-01' THEN
     RAISE EXCEPTION 'Informe a data de assinatura do contrato (não pode ser futura nem anterior a 01/01/2000)';
   END IF;
-  -- Autor: quem agiu (cadastro manual / anexo do gestor). Na Clicksign (sem JWT), como em produção: o captador se ainda
+  -- Autor: quem agiu (cadastro manual). Na Clicksign (sem JWT), como em produção: o captador se ainda
   -- for da imobiliária (gatilho de autoria); senão quem enviou o envelope.
   _ator := CASE WHEN _origem <> 'clicksign' THEN coalesce(auth.uid(), _c.captor_id)
     WHEN EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = _c.captor_id AND p.organization_id = _c.organization_id)
@@ -75,9 +73,7 @@ BEGIN
                     ORDER BY e.created_at DESC LIMIT 1), _c.captor_id) END;
   _detalhe := CASE _origem
     WHEN 'clicksign' THEN 'Aprovada automaticamente: contrato assinado pela Clicksign'
-    WHEN 'manual' THEN 'Aprovada automaticamente: cadastro manual com contrato assinado anexado (assinado em '
-                        || to_char(_d, 'DD/MM/YYYY') || ')'
-    ELSE 'Aprovada automaticamente: contrato assinado fora da Clicksign anexado pelo gestor (assinado em '
+    ELSE 'Aprovada automaticamente: cadastro manual com contrato assinado anexado (assinado em '
          || to_char(_d, 'DD/MM/YYYY') || ')' END;
   UPDATE public.exclusive_captures SET status = 'aprovada', signed_on = _d, updated_at = now() WHERE id = _id;
   INSERT INTO public.exclusive_history (capture_id, actor_id, action, detail) VALUES (_id, _ator, 'aprovar', _detalhe);
@@ -254,9 +250,9 @@ BEGIN
             OR (public.exclusive_is_manager(_id, auth.uid()) AND _status = 'enviada'))
     THEN RAISE EXCEPTION 'Contrato assinado não pode ser anexado agora'; END IF;
   ELSIF _kind = 'assinado' THEN
-    -- PR3b: no fluxo normal o assinado entra pela Clicksign ou por exclusive_anexar_assinado_externo (com a data),
-    -- que já aprova. Aqui não, para não sobrar "assinado anexado e não aprovado".
-    RAISE EXCEPTION 'Anexe o contrato assinado pelo cartão do gestor, informando a data de assinatura';
+    -- PR3b: no fluxo normal o assinado entra só pela Clicksign, que já aprova. Aqui não, para não sobrar
+    -- "assinado anexado e não aprovado" (ADR 4).
+    RAISE EXCEPTION 'No fluxo normal o contrato assinado chega pela Clicksign';
   ELSIF _kind = 'gerado' THEN
     -- Contrato é gerado só por gestor, team leader ou ADM, depois do envio. Manual já vem assinado.
     IF _manual OR NOT public.exclusive_is_manager(_id, auth.uid()) OR _status <> 'enviada'
@@ -279,57 +275,6 @@ BEGIN
     VALUES (_id,auth.uid(),'documento_anexado',_kind || ':' || _owner::text);
 END $function$
 ;
-
--- 4b) Assinatura fora da Clicksign: gestor anexa o PDF assinado + data -> aprovada (nova) ---------------------------
-CREATE OR REPLACE FUNCTION public.exclusive_anexar_assinado_externo(_id uuid, _path text, _file_name text, _data date)
- RETURNS void
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO ''
-AS $function$
-DECLARE _c public.exclusive_captures%ROWTYPE; _mime text; _uid uuid := auth.uid();
-  _hoje date := (now() AT TIME ZONE 'America/Sao_Paulo')::date;
-BEGIN
-  SELECT * INTO _c FROM public.exclusive_captures WHERE id = _id FOR UPDATE;
-  IF NOT FOUND OR _uid IS NULL OR NOT public.exclusive_can_view(_id, _uid) THEN
-    RAISE EXCEPTION 'Captação não disponível';
-  END IF;
-  IF _c.manual OR NOT public.exclusive_is_manager(_id, _uid) OR _c.status NOT IN ('enviada','em_assinatura')
-     OR _c.archived_at IS NOT NULL OR _c.discarded_at IS NOT NULL THEN
-    RAISE EXCEPTION 'Apenas gestor pode anexar contrato assinado';
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM public.exclusive_documents WHERE capture_id = _id AND kind = 'gerado') THEN
-    RAISE EXCEPTION 'Gere o contrato pelo sistema antes de anexar a versão assinada';
-  END IF;
-  IF _file_name IS NULL OR length(trim(_file_name)) NOT BETWEEN 1 AND 180
-     OR _path !~ ('^' || _c.organization_id::text || '/' || _id::text || '/[0-9a-f-]{36}[.]pdf$') THEN
-    RAISE EXCEPTION 'Documento inválido';
-  END IF;
-  IF _data IS NULL OR _data > _hoje OR _data < date '2000-01-01' OR _data < _c.created_on_sp THEN
-    RAISE EXCEPTION 'Data de assinatura inválida (não pode ser futura nem anterior à criação da captação)';
-  END IF;
-  SELECT metadata->>'mimetype' INTO _mime FROM storage.objects
-    WHERE bucket_id = 'exclusive-captures' AND name = _path;
-  IF _mime IS DISTINCT FROM 'application/pdf' THEN RAISE EXCEPTION 'Arquivo ausente ou formato inválido'; END IF;
-  INSERT INTO public.exclusive_documents (capture_id, kind, owner_index, storage_path, file_name, uploaded_by)
-    VALUES (_id, 'assinado', 0, _path, trim(_file_name), _uid)
-    ON CONFLICT (capture_id, kind, owner_index) DO UPDATE
-      SET storage_path = excluded.storage_path, file_name = excluded.file_name,
-          uploaded_by = excluded.uploaded_by, created_at = now();
-  INSERT INTO public.exclusive_history (capture_id, actor_id, action, detail)
-    VALUES (_id, _uid, 'documento_anexado', 'assinado:0 (assinatura fora da Clicksign)');
-  UPDATE public.exclusive_captures SET signed_on = _data, updated_at = now() WHERE id = _id;
-  INSERT INTO public.exclusive_history (capture_id, actor_id, action, detail)
-    VALUES (_id, _uid, 'data_assinatura', to_char(_data, 'DD/MM/YYYY') || ' · informada pelo gestor ao anexar o assinado');
-  PERFORM public.exclusive_aprovar_auto(_id, 'assinatura_externa');
-END $function$
-;
--- Mesmo dono de exclusive_set_signed_on (padrão das RPCs que gravam na captação, como em 20261104140000).
-GRANT CREATE ON SCHEMA public TO mt_1b_definer;
-ALTER FUNCTION public.exclusive_anexar_assinado_externo(uuid, text, text, date) OWNER TO mt_1b_definer;
-REVOKE CREATE ON SCHEMA public FROM mt_1b_definer;
-REVOKE ALL ON FUNCTION public.exclusive_anexar_assinado_externo(uuid, text, text, date) FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.exclusive_anexar_assinado_externo(uuid, text, text, date) TO authenticated, service_role;
 
 -- 5a) exclusive_set_signed_on (produção 0fd1c6dd…, dono mt_1b_definer): só antes da aprovação -------------------------
 CREATE OR REPLACE FUNCTION public.exclusive_set_signed_on(_id uuid, _date date)

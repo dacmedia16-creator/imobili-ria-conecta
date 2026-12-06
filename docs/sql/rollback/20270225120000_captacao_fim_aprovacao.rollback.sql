@@ -1,4 +1,4 @@
--- ROLLBACK do PR3b (20270224120000_captacao_fim_aprovacao.sql, SPEC t_9394be96 seção 4.7, cartão t_07a05e76).
+-- ROLLBACK do PR3b (20270225120000_captacao_fim_aprovacao.sql, SPEC t_9394be96 seção 4.7, cartão t_07a05e76).
 -- Rodar SÓ com autorização de Denis. Ordem: banco primeiro (este arquivo), depois reverter o site.
 -- 1) Dados: devolve status e signed_on APENAS das linhas de exclusive_migracao_aprovacao_bkp e APENAS se a captação não
 --    foi alterada depois da migração (updated_at = migrado_em, status e signed_on iguais aos gravados pela migração).
@@ -282,7 +282,6 @@ BEGIN
 END $function$;
 
 DROP FUNCTION IF EXISTS public.exclusive_corrigir_data_assinatura(uuid, date, text);
-DROP FUNCTION IF EXISTS public.exclusive_anexar_assinado_externo(uuid, text, text, date);
 DROP FUNCTION IF EXISTS public.exclusive_aprovar_auto(uuid, text);
 
 COMMIT;

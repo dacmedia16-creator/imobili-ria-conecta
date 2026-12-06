@@ -232,7 +232,7 @@ export async function abrirDocumentoHerdado(doc: DocumentoHerdado): Promise<stri
   if (!data?.signedUrl) throw new Error("Documento indisponível");
   return data.signedUrl;
 }
-/** RPCs novas do PR3b (20270224120000), ainda fora dos tipos gerados: chamada sem tipagem. */
+/** RPCs novas do PR3b (20270225120000), ainda fora dos tipos gerados: chamada sem tipagem. */
 const rpcSemTipo = db.rpc as unknown as (
   fn: string,
   args: Record<string, unknown>,
@@ -248,29 +248,6 @@ export async function corrigirDataAssinatura(id: string, date: string, motivo: s
     _motivo: motivo,
   });
   check(error);
-}
-/**
- * PR3b: o gestor anexa o contrato assinado FORA da Clicksign informando a data. O banco anexa e aprova na mesma
- * transação (exclusive_anexar_assinado_externo); se algo falhar, nada fica gravado.
- */
-export async function anexarAssinadoExterno(id: string, file: File, date: string) {
-  if (file.type !== "application/pdf" || file.size > 16 * 1024 * 1024 || file.size === 0)
-    throw new Error("Contrato deve ser PDF de até 16 MB");
-  const path = await storageOrganizationPath(`${id}/${crypto.randomUUID()}.pdf`);
-  const { error } = await bucket().upload(path, file, { upsert: false, contentType: file.type });
-  check(error);
-  const { error: e2 } = await rpcSemTipo.call(db, "exclusive_anexar_assinado_externo", {
-    _id: id,
-    _path: path,
-    _file_name: file.name,
-    _data: date,
-  });
-  if (e2)
-    await bucket()
-      .remove([path])
-      .catch(() => undefined);
-  check(e2);
-  return path;
 }
 /**
  * Corretor (antes da aprovação) ou gestor confirma/corrige a data de assinatura sugerida pelo PDF assinado.
