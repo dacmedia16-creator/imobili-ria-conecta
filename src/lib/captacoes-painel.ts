@@ -4,6 +4,7 @@
  * a lista/tela já carregam (RLS decide o que cada pessoa vê); nada aqui fala com o banco.
  */
 import type { Capture, CaptureDocument, CaptureEvent, CaptureStatus } from "./exclusive-captures";
+import { captacaoAtiva, TOOLTIP_CAPTACAO_ATIVA } from "./captacao-ativa";
 import { hojeSaoPaulo } from "./hoje-sao-paulo";
 
 export type PainelCardKey =
@@ -16,6 +17,8 @@ export type PainelCard = {
   frase: string;
   /** Classes do cartão (cor) — destaque laranja para a vez do gestor. */
   classe: string;
+  /** Explicação curta mostrada ao passar o mouse/tocar no cartão (opcional). */
+  info?: string;
 };
 
 export const PAINEL_CARDS: PainelCard[] = [
@@ -43,17 +46,22 @@ export const PAINEL_CARDS: PainelCard[] = [
     frase: "Concluídas: exclusividade valendo.",
     classe: "border-emerald-300 bg-emerald-50 text-emerald-900",
   },
-  // Denis 27/10/2026 (t_7a5f8410): total de aprovadas, sem filtro de data.
+  // Denis 27/10/2026 (t_7a5f8410): total sem filtro de data. PR2b (t_c20f3723, D8): passa a contar só as
+  // captações ATIVAS pela regra única captacaoAtiva (aprovada, não vendida, não vencida). A chave fica igual.
   {
     key: "aprovadas_total",
-    titulo: "Aprovadas (total)",
-    frase: "Exclusividades aprovadas e não arquivadas.",
+    titulo: "Ativas (valendo)",
+    frase: "Exclusividades valendo: aprovadas, sem venda assinada e dentro do prazo.",
     classe: "border-teal-300 bg-teal-50 text-teal-900",
+    info: TOOLTIP_CAPTACAO_ATIVA,
   },
 ];
 
 type CaptureLike = Pick<Capture, "status" | "archived_at" | "signed_on"> & {
+  id?: string;
   discarded_at?: string | null;
+  finalizada_at?: string | null;
+  form_data?: { condicoes?: { prazo_dias_numero?: string | null } | null } | null;
 };
 
 const STATUS_DO_CARD: Record<Exclude<PainelCardKey, "aprovadas_mes">, CaptureStatus> = {
@@ -63,8 +71,11 @@ const STATUS_DO_CARD: Record<Exclude<PainelCardKey, "aprovadas_mes">, CaptureSta
   aprovadas_total: "aprovada",
 };
 
-/** Ativa = não arquivada e não descartada (a lista principal já mostra só essas). */
-export function captacaoAtiva(c: CaptureLike): boolean {
+/**
+ * Visível = não arquivada e não descartada (a lista principal já mostra só essas). Antes se chamava
+ * "captacaoAtiva"; renomeada no PR2b para não confundir com a regra única de captacao-ativa.ts.
+ */
+export function captacaoVisivel(c: CaptureLike): boolean {
   return !c.archived_at && !c.discarded_at;
 }
 
@@ -72,16 +83,28 @@ export function captacaoAtiva(c: CaptureLike): boolean {
  * Captação pertence ao cartão? "Aprovadas no mês" usa signed_on (data de assinatura do contrato,
  * gravada na aprovação) no mês corrente de São Paulo. Aprovada sem signed_on fica de fora: a lista
  * não carrega o histórico de cada captação, e buscar evento por evento custaria uma consulta por
- * item. `hoje` = data civil AAAA-MM-DD em São Paulo.
+ * item. "Ativas (valendo)" usa a regra única captacaoAtiva (PR2b): `vendidas` = ids com venda
+ * assinada (idsVendidas da exclusive_situacao_venda_lista). `hoje` = data civil AAAA-MM-DD em São Paulo.
  */
-export function noCard(c: CaptureLike, key: PainelCardKey, hoje: string): boolean {
-  if (!captacaoAtiva(c)) return false;
+export function noCard(
+  c: CaptureLike,
+  key: PainelCardKey,
+  hoje: string,
+  vendidas: ReadonlySet<string>,
+): boolean {
+  if (!captacaoVisivel(c)) return false;
   if (key === "aprovadas_mes")
     return c.status === "aprovada" && !!c.signed_on && c.signed_on.slice(0, 7) === hoje.slice(0, 7);
+  if (key === "aprovadas_total")
+    return captacaoAtiva({ ...c, vendida: !!c.id && vendidas.has(c.id) }, hoje);
   return c.status === STATUS_DO_CARD[key];
 }
 
-export function contarPainel(list: CaptureLike[], hoje: string): Record<PainelCardKey, number> {
+export function contarPainel(
+  list: CaptureLike[],
+  hoje: string,
+  vendidas: ReadonlySet<string>,
+): Record<PainelCardKey, number> {
   const out = {
     aguardando_gestor: 0,
     em_assinatura: 0,
@@ -90,7 +113,7 @@ export function contarPainel(list: CaptureLike[], hoje: string): Record<PainelCa
     aprovadas_total: 0,
   };
   for (const c of list)
-    for (const card of PAINEL_CARDS) if (noCard(c, card.key, hoje)) out[card.key]++;
+    for (const card of PAINEL_CARDS) if (noCard(c, card.key, hoje, vendidas)) out[card.key]++;
   return out;
 }
 
@@ -175,7 +198,7 @@ export function podeGerirCaptacao(c: Pick<Capture, "captor_id">, ctx: ContextoVe
  * Em assinatura a vez é do proprietário (maquete aprovada), e aprovada já terminou.
  */
 export function captacaoMinhaVez(c: CaptacaoVez, ctx: ContextoVez): boolean {
-  if (!captacaoAtiva(c) || !ctx.userId) return false;
+  if (!captacaoVisivel(c) || !ctx.userId) return false;
   if (c.status === "rascunho" || c.status === "devolvida") return c.captor_id === ctx.userId;
   if (c.status === "enviada") return podeGerirCaptacao(c, ctx);
   return false;
@@ -200,7 +223,7 @@ export function contarEtapas(list: CaptacaoVez[], ctx: ContextoVez): Record<Filt
     aprovada: 0,
   };
   for (const c of list) {
-    if (!captacaoAtiva(c)) continue;
+    if (!captacaoVisivel(c)) continue;
     out.todas++;
     out[etapaCaptacao(c.status)]++;
     if (captacaoMinhaVez(c, ctx)) out.minha_vez++;

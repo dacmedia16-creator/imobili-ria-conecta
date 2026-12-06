@@ -1,0 +1,30 @@
+{
+  "_doc": "Fixtures COMPARTILHADAS da regra captacao_ativa (PR2b, t_c20f3723). Lidas pelo vitest (captacao-ativa.test.ts, espelho TS) e pela suíte SQL (supabase/tests/run-captacao-ativa.sh, função SQL). Datas relativas a hoje (São Paulo): signed = hoje + dias. vendas = status das vendas ligadas. ativa = resultado esperado nos dois lados.",
+  "status_vendida": ["contrato_assinado", "ocorrencia_pendente", "ocorrencia_analise_financeiro", "ocorrencia_devolvida_gestor", "ocorrencia_concluida"],
+  "casos": [
+    { "nome": "F01_aprovada_no_prazo", "status": "aprovada", "signed": -66, "prazo": "180", "vendas": [], "ativa": true },
+    { "nome": "F02_sem_prazo", "status": "aprovada", "signed": -700, "prazo": null, "vendas": [], "ativa": true },
+    { "nome": "F03_prazo_vazio", "status": "aprovada", "signed": -700, "prazo": "", "vendas": [], "ativa": true },
+    { "nome": "F04_sem_signed_on", "status": "aprovada", "signed": null, "prazo": "90", "vendas": [], "ativa": true },
+    { "nome": "F05_prazo_texto", "status": "aprovada", "signed": -2000, "prazo": "noventa", "vendas": [], "ativa": true },
+    { "nome": "F06_prazo_5_digitos", "status": "aprovada", "signed": -2000, "prazo": "12345", "vendas": [], "ativa": true },
+    { "nome": "F07_vencida", "status": "aprovada", "signed": -300, "prazo": "90", "vendas": [], "ativa": false },
+    { "nome": "F08_vence_hoje_ainda_ativa", "status": "aprovada", "signed": -90, "prazo": "90", "vendas": [], "ativa": true },
+    { "nome": "F09_venceu_ontem", "status": "aprovada", "signed": -91, "prazo": "90", "vendas": [], "ativa": false },
+    { "nome": "F10_prazo_zero_assinada_ontem", "status": "aprovada", "signed": -1, "prazo": "0", "vendas": [], "ativa": false },
+    { "nome": "F11_vendida_contrato_assinado", "status": "aprovada", "signed": -30, "prazo": "180", "vendas": ["contrato_assinado"], "ativa": false },
+    { "nome": "F12_vendida_ocorrencia_concluida", "status": "aprovada", "signed": -30, "prazo": "180", "vendas": ["ocorrencia_concluida"], "ativa": false },
+    { "nome": "F13_venda_cancelada_volta", "status": "aprovada", "signed": -30, "prazo": "180", "vendas": ["cancelada"], "ativa": true },
+    { "nome": "F14_venda_arquivada_volta", "status": "aprovada", "signed": -30, "prazo": "180", "vendas": ["arquivada"], "ativa": true },
+    { "nome": "F15_venda_em_negociacao", "status": "aprovada", "signed": -30, "prazo": "180", "vendas": ["aguardando_assinatura"], "ativa": true },
+    { "nome": "F16_venda_rascunho", "status": "aprovada", "signed": -30, "prazo": "180", "vendas": ["rascunho"], "ativa": true },
+    { "nome": "F17_cancelada_e_outra_assinada", "status": "aprovada", "signed": -30, "prazo": "180", "vendas": ["cancelada", "contrato_assinado"], "ativa": false },
+    { "nome": "F18_vendida_e_vencida", "status": "aprovada", "signed": -400, "prazo": "90", "vendas": ["contrato_assinado"], "ativa": false },
+    { "nome": "F19_arquivada", "status": "aprovada", "signed": -30, "prazo": "180", "vendas": [], "arquivada": true, "ativa": false },
+    { "nome": "F20_descartada", "status": "aprovada", "signed": -30, "prazo": "180", "vendas": [], "descartada": true, "ativa": false },
+    { "nome": "F21_finalizada", "status": "aprovada", "signed": -30, "prazo": "180", "vendas": [], "finalizada": true, "ativa": false },
+    { "nome": "F22_enviada", "status": "enviada", "signed": null, "prazo": "180", "vendas": [], "ativa": false },
+    { "nome": "F23_em_assinatura", "status": "em_assinatura", "signed": null, "prazo": "180", "vendas": [], "ativa": false },
+    { "nome": "F24_rascunho_assinatura_antiga", "status": "rascunho", "signed": -10, "prazo": "180", "vendas": [], "ativa": false }
+  ]
+}

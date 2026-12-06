@@ -1,12 +1,15 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import * as painel from "./captacoes-painel";
 import {
   alternarCard,
   avisoSemAssinado,
   AVISO_SEM_ASSINADO,
+  captacaoVisivel,
   contarPainel,
   noCard,
+  PAINEL_CARDS,
   podeCaptadorInformarData,
   PREFIXO_APROVACAO_AUTOMATICA,
   textoAprovacao,
@@ -14,6 +17,7 @@ import {
 import { deveRecarregar, INTERVALO_MIN_RECARGA_MS } from "./use-recarregar-ao-focar";
 
 const HOJE = "2026-10-15";
+const SEM_VENDA: ReadonlySet<string> = new Set();
 const c = (status: string, extra: Record<string, unknown> = {}) =>
   ({ status, archived_at: null, signed_on: null, ...extra }) as never;
 
@@ -31,7 +35,7 @@ describe("painel de contadores", () => {
     c("rascunho"),
   ];
   it("conta só ativas, por status, e aprovadas no mês de São Paulo", () => {
-    expect(contarPainel(lista, HOJE)).toEqual({
+    expect(contarPainel(lista, HOJE, SEM_VENDA)).toEqual({
       aguardando_gestor: 2,
       em_assinatura: 1,
       devolvidas: 1,
@@ -45,17 +49,71 @@ describe("painel de contadores", () => {
       c("aprovada", { archived_at: "2026-10-01T00:00:00Z" }),
       c("aprovada", { discarded_at: "2026-10-01T00:00:00Z" }),
     ];
-    expect(contarPainel(l, HOJE).aprovadas_total).toBe(3);
+    expect(contarPainel(l, HOJE, SEM_VENDA).aprovadas_total).toBe(3);
   });
   it("filtro do cartão bate com o contador", () => {
-    expect(lista.filter((x) => noCard(x, "aguardando_gestor", HOJE))).toHaveLength(2);
-    expect(lista.filter((x) => noCard(x, "aprovadas_mes", HOJE))).toHaveLength(1);
-    expect(lista.filter((x) => noCard(x, "aprovadas_total", HOJE))).toHaveLength(3);
+    expect(lista.filter((x) => noCard(x, "aguardando_gestor", HOJE, SEM_VENDA))).toHaveLength(2);
+    expect(lista.filter((x) => noCard(x, "aprovadas_mes", HOJE, SEM_VENDA))).toHaveLength(1);
+    expect(lista.filter((x) => noCard(x, "aprovadas_total", HOJE, SEM_VENDA))).toHaveLength(3);
   });
   it("clicar de novo limpa o filtro", () => {
     expect(alternarCard(null, "devolvidas")).toBe("devolvidas");
     expect(alternarCard("devolvidas", "devolvidas")).toBeNull();
     expect(alternarCard("devolvidas", "em_assinatura")).toBe("em_assinatura");
+  });
+});
+
+// PR2b (SPEC t_9394be96, D8), cartão t_c20f3723.
+describe("cartão Ativas (valendo) — regra única captacaoAtiva", () => {
+  const prazo = (p: string) => ({ condicoes: { prazo_dias_numero: p } });
+  const ativas = [
+    c("aprovada", { id: "ok", signed_on: "2026-10-01", form_data: prazo("180") }),
+    c("aprovada", { id: "sem-prazo", signed_on: "2025-01-01", form_data: prazo("") }),
+    c("aprovada", { id: "vendida", signed_on: "2026-10-01", form_data: prazo("180") }),
+    c("aprovada", { id: "vencida", signed_on: "2026-01-01", form_data: prazo("90") }),
+    c("aprovada", {
+      id: "finalizada",
+      signed_on: "2026-10-01",
+      finalizada_at: "2026-10-10T00:00:00Z",
+    }),
+  ];
+  const vendidas = new Set(["vendida"]);
+  it('cartão "Ativas" usa captacaoAtiva: vendida e vencida saem', () => {
+    expect(contarPainel(ativas, HOJE, vendidas).aprovadas_total).toBe(2);
+    expect(
+      ativas
+        .filter((x) => noCard(x, "aprovadas_total", HOJE, vendidas))
+        .map((x: { id: string }) => x.id),
+    ).toEqual(["ok", "sem-prazo"]);
+  });
+  it("venda cancelada (não vem como vendida) devolve a captação ao cartão", () => {
+    expect(contarPainel(ativas, HOJE, new Set()).aprovadas_total).toBe(3);
+  });
+  it('título "Ativas (valendo)" com tooltip "aprovada, não vendida, não vencida"', () => {
+    const card = PAINEL_CARDS.find((p) => p.key === "aprovadas_total")!;
+    expect(card.titulo).toBe("Ativas (valendo)");
+    expect(card.info).toBe("aprovada, não vendida, não vencida");
+    expect(PAINEL_CARDS.some((p) => p.titulo === "Aprovadas (total)")).toBe(false);
+  });
+  it("renomeação: captacaoVisivel continua filtrando a lista (arquivada/descartada fora; vendida fica)", () => {
+    expect(captacaoVisivel(c("aprovada"))).toBe(true);
+    expect(captacaoVisivel(c("aprovada", { archived_at: "x" }))).toBe(false);
+    expect(captacaoVisivel(c("enviada", { discarded_at: "x" }))).toBe(false);
+    // a lista não usa a regra de ativa: vendida e vencida continuam visíveis na lista e nos chips
+    expect(ativas.filter(captacaoVisivel)).toHaveLength(5);
+    expect((painel as Record<string, unknown>).captacaoAtiva).toBeUndefined();
+  });
+  it("tela: lista passa as vendidas ao cartão e o tooltip fica fora do botão", () => {
+    const tela = readFileSync(
+      resolve(process.cwd(), "src/routes/_authenticated/exclusividades.index.tsx"),
+      "utf8",
+    );
+    expect(tela).toContain("const vendidas = idsVendidas(vendas.values());");
+    expect(tela).toContain("contarPainel(captures, today, vendidas)");
+    expect(tela).toContain("noCard(c, card, today, vendidas)");
+    expect(tela).toMatch(
+      /\{botao\}\n\s*<InfoDot text=\{p\.info\} label=\{`Sobre \$\{p\.titulo\}`\} \/>/,
+    );
   });
 });
 

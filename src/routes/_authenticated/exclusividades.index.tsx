@@ -56,6 +56,8 @@ import {
   type FiltroEtapa,
   type PainelCardKey,
 } from "@/lib/captacoes-painel";
+import { idsVendidas } from "@/lib/captacao-ativa";
+import { InfoDot } from "@/components/dashboard/shared";
 import { fetchLedMemberIds } from "@/lib/team";
 import { abaDaCaptacao, seloFinalizada, type AbaCaptacoes } from "@/lib/captacao-finalizar";
 import { CaptacaoStepper } from "@/components/exclusividades/CaptacaoStepper";
@@ -133,7 +135,11 @@ function ExclusiveList() {
       .catch(() => undefined);
   }, [transferindoLote]);
   const today = hojeSaoPaulo();
-  const contagem = contarPainel(captures, today);
+  // "Virou venda": selo Em negociação / Vendida por captação (o banco só devolve as que a pessoa vê).
+  const [vendas, setVendas] = useState<Map<string, SituacaoVendaLista>>(new Map());
+  // PR2b (D8): o cartão "Ativas (valendo)" usa a regra única captacaoAtiva, que precisa saber quais estão vendidas.
+  const vendidas = idsVendidas(vendas.values());
+  const contagem = contarPainel(captures, today, vendidas);
   const contagemEtapas = contarEtapas(captures, ctxVez);
   const archivedCount = captures.filter((c) => abaDaCaptacao(c) === "arquivadas").length;
   const finalizadasCount = captures.filter((c) => abaDaCaptacao(c) === "finalizadas").length;
@@ -147,7 +153,7 @@ function ExclusiveList() {
     .filter((c) => abaDaCaptacao(c) === aba)
     .filter((c) => showArchived || !onlyExpiring || expiring(c))
     .filter((c) => matchFilters(c, filters, today, units))
-    .filter((c) => showArchived || !card || noCard(c, card, today))
+    .filter((c) => showArchived || !card || noCard(c, card, today, vendidas))
     .filter((c) => showArchived || noFiltroEtapa(c, etapa, ctxVez))
     .sort((a, b) =>
       onlyExpiring
@@ -171,8 +177,6 @@ function ExclusiveList() {
     void vouchersFotosEnabled().then(setFotosLigado);
   }, []);
   const [summary, setSummary] = useState<Capture | null>(null);
-  // "Virou venda": selo Em negociação / Vendida por captação (o banco só devolve as que a pessoa vê).
-  const [vendas, setVendas] = useState<Map<string, SituacaoVendaLista>>(new Map());
   // Só rascunho; se ele já gerou contrato o banco recusa e orienta a arquivar.
   const removeDraft = async (c: Capture) => {
     if (!window.confirm("Excluir este rascunho? Ele deixará de aparecer na lista.")) return;
@@ -294,7 +298,7 @@ function ExclusiveList() {
         >
           {PAINEL_CARDS.map((p) => {
             const ativo = card === p.key;
-            return (
+            const botao = (
               <button
                 key={p.key}
                 type="button"
@@ -305,10 +309,10 @@ function ExclusiveList() {
                   setEtapa("todas");
                   setCard((atual) => alternarCard(atual, p.key));
                 }}
-                className={`rounded-lg border p-3 text-left transition hover:shadow-sm ${p.classe} ${ativo ? "ring-2 ring-current ring-offset-1" : ""}`}
+                className={`w-full rounded-lg border p-3 text-left transition hover:shadow-sm ${p.classe} ${ativo ? "ring-2 ring-current ring-offset-1" : ""}`}
               >
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-sm font-medium">{p.titulo}</span>
+                  <span className={`text-sm font-medium ${p.info ? "pr-5" : ""}`}>{p.titulo}</span>
                   <span className="text-2xl font-semibold tabular-nums">{contagem[p.key]}</span>
                 </div>
                 <p className="mt-1 text-xs opacity-90">{p.frase}</p>
@@ -316,6 +320,14 @@ function ExclusiveList() {
                   <p className="mt-1 text-[11px] underline">Filtro aplicado: clique para limpar</p>
                 )}
               </button>
+            );
+            // Explicação (PR2b: "Ativas (valendo)") fica FORA do botão do cartão: botão dentro de botão é inválido.
+            if (!p.info) return botao;
+            return (
+              <div key={p.key} className="relative" data-testid={`painel-${p.key}-caixa`}>
+                {botao}
+                <InfoDot text={p.info} label={`Sobre ${p.titulo}`} />
+              </div>
             );
           })}
         </div>
