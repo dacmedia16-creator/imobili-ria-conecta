@@ -33,7 +33,32 @@ import { ListSkeleton } from "@/components/visual/base";
 // último registro do PRÓPRIO usuário feito hoje. Mês anterior é só leitura (soma as próprias linhas, paginando).
 const db = supabase as unknown as SupabaseClient;
 
-type Ultimo = { id: string; tipo: string; quantidade: number; created_at: string };
+type Ultimo = { id: string; dia: string; tipo: string; quantidade: number; created_at: string };
+
+/** Dia de HOJE em São Paulo, lido do relógio no momento da chamada (nunca o da montagem). */
+const hojeSP = () => periodoAtual().hoje;
+
+/** Último registro próprio do dia (o mesmo filtro do Diário: user_id + dia, mais recente). */
+async function lerUltimo(userId: string, dia: string): Promise<Ultimo | null> {
+  const { data, error } = await db
+    .from("carreira_diario")
+    .select("id,tipo,quantidade,created_at")
+    .eq("user_id", userId)
+    .eq("dia", dia)
+    .order("created_at", { ascending: false })
+    .limit(1);
+  if (error) throw error;
+  const r = ((data ?? []) as Record<string, unknown>[])[0];
+  return r
+    ? {
+        id: String(r.id),
+        dia,
+        tipo: String(r.tipo),
+        quantidade: Number(r.quantidade) || 0,
+        created_at: String(r.created_at ?? ""),
+      }
+    : null;
+}
 
 /** Soma as próprias linhas do mês (de 1000 em 1000: um corretor pode passar de 1000 toques no mês). */
 async function lerTotaisMes(userId: string, mes: string): Promise<Record<string, number>> {
@@ -59,10 +84,13 @@ async function lerTotaisMes(userId: string, mes: string): Promise<Record<string,
 }
 
 export function GestaoDiaria({ userId }: { userId: string }) {
-  const hoje = useMemo(() => periodoAtual().hoje, []);
+  // "hoje" acompanha o relógio de São Paulo: confere a cada 30 s e ao voltar para a aba. Na virada do dia,
+  // as contagens recarregam; na virada do mês, o seletor ganha o mês novo e quem estava no mês atual vai junto.
+  const [hoje, setHoje] = useState(hojeSP);
   const meses = useMemo(() => mesesDisponiveis(hoje), [hoje]);
   const atual = mesPadrao(hoje);
   const [mes, setMes] = useState(atual);
+  const atualAnterior = useRef(atual);
   const [novo, setNovo] = useState<boolean | null>(null);
   const [linhas, setLinhas] = useState<Record<string, unknown>[] | null>(null);
   const [ultimo, setUltimo] = useState<Ultimo | null>(null);
@@ -77,50 +105,49 @@ export function GestaoDiaria({ userId }: { userId: string }) {
     void meuPlanoEnabled().then(setNovo);
   }, []);
 
+  useEffect(() => {
+    const conferir = () => setHoje(hojeSP());
+    const id = window.setInterval(conferir, 30_000);
+    window.addEventListener("focus", conferir);
+    document.addEventListener("visibilitychange", conferir);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener("focus", conferir);
+      document.removeEventListener("visibilitychange", conferir);
+    };
+  }, []);
+
+  useEffect(() => {
+    const antes = atualAnterior.current;
+    if (antes === atual) return;
+    atualAnterior.current = atual;
+    setMes((m) => (m === antes ? atual : m));
+  }, [atual]);
+
   const carregar = useCallback(async () => {
-    const [c, u] = await Promise.all([
-      db.rpc("meu_diario_contagens"),
-      db
-        .from("carreira_diario")
-        .select("id,tipo,quantidade,created_at")
-        .eq("user_id", userId)
-        .eq("dia", hoje)
-        .order("created_at", { ascending: false })
-        .limit(1),
-    ]);
-    const e = c.error ?? u.error;
-    if (e) {
+    try {
+      const [c, u] = await Promise.all([db.rpc("meu_diario_contagens"), lerUltimo(userId, hoje)]);
+      if (c.error) throw c.error;
+      setErro(null);
+      setLinhas((c.data as Record<string, unknown>[]) ?? []);
+      setUltimo(u);
+    } catch (e) {
       setErro(errorMessage(e, "Não foi possível carregar a Gestão Diária."));
-      return;
     }
-    setErro(null);
-    setLinhas((c.data as Record<string, unknown>[]) ?? []);
-    const r = ((u.data ?? []) as Record<string, unknown>[])[0];
-    setUltimo(
-      r
-        ? {
-            id: String(r.id),
-            tipo: String(r.tipo),
-            quantidade: Number(r.quantidade) || 0,
-            created_at: String(r.created_at ?? ""),
-          }
-        : null,
-    );
   }, [userId, hoje]);
 
   useEffect(() => {
     void carregar();
   }, [carregar]);
 
-  // Mês anterior: lê as próprias linhas do mês. Mês atual: usa o \"mes\" de meu_diario_contagens (sem ler a tabela).
+  // Mês anterior: lê as próprias linhas do mês. Mês atual: usa o "mes" de meu_diario_contagens (sem ler a tabela).
+  // Falha em qualquer página = total desconhecido ("indisponível"), nunca zero; "Tentar de novo" relê o mês.
+  const [tentativa, setTentativa] = useState(0);
   useEffect(() => {
-    if (mes === atual) {
-      setTotaisMes(null);
-      setErroMes(null);
-      return;
-    }
-    let vivo = true;
     setTotaisMes(null);
+    setErroMes(null);
+    if (mes === atual) return;
+    let vivo = true;
     lerTotaisMes(userId, mes).then(
       (t) => {
         if (!vivo) return;
@@ -134,7 +161,7 @@ export function GestaoDiaria({ userId }: { userId: string }) {
     return () => {
       vivo = false;
     };
-  }, [mes, atual, userId]);
+  }, [mes, atual, userId, tentativa]);
 
   const contagens: Contagens | null = useMemo(
     () => (linhas && novo !== null ? normalizarContagens(linhas, novo) : null),
@@ -146,7 +173,10 @@ export function GestaoDiaria({ userId }: { userId: string }) {
     ocupado.current = true;
     setEnviando(true);
     try {
-      const { error } = await db.from("carreira_diario").insert({ tipo, quantidade: 1, dia: hoje });
+      // O dia é lido AGORA: a aba pode ter ficado aberta desde ontem.
+      const dia = hojeSP();
+      if (dia !== hoje) setHoje(dia);
+      const { error } = await db.from("carreira_diario").insert({ tipo, quantidade: 1, dia });
       if (error) {
         toast.error(errorMessage(error, "Não foi possível registrar a atividade."));
         return;
@@ -160,26 +190,49 @@ export function GestaoDiaria({ userId }: { userId: string }) {
   }
 
   async function desfazer() {
-    if (!ultimo || ocupado.current) return;
-    const nome = nomeAtividade(ultimo.tipo, ultimo.quantidade, novo ?? false);
-    if (
-      ultimo.quantidade > 1 &&
-      !window.confirm(`O último registro de hoje é de ${ultimo.quantidade} ${nome}. Apagar?`)
-    )
-      return;
+    const mostrado = ultimo;
+    if (!mostrado || ocupado.current) return;
     ocupado.current = true;
     setEnviando(true);
     try {
+      // Revalida na hora do toque: o dia de São Paulo e o último registro próprio de HOJE. Se o dia virou ou
+      // o último mudou (outro aparelho, Diário completo), não apaga nada e mostra o que vale agora.
+      const dia = hojeSP();
+      if (dia !== mostrado.dia) {
+        setHoje(dia);
+        setUltimo(null);
+        toast.error("O dia virou. O último toque de ontem não é desfeito por aqui.");
+        return;
+      }
+      let atualUltimo: Ultimo | null;
+      try {
+        atualUltimo = await lerUltimo(userId, dia);
+      } catch (e) {
+        toast.error(errorMessage(e, "Não foi possível desfazer."));
+        return;
+      }
+      if (!atualUltimo || atualUltimo.id !== mostrado.id) {
+        setUltimo(atualUltimo);
+        toast.error("O último registro mudou. Confira o botão e toque de novo.");
+        return;
+      }
+      const nome = nomeAtividade(mostrado.tipo, mostrado.quantidade, novo ?? false);
+      if (
+        mostrado.quantidade > 1 &&
+        !window.confirm(`O último registro de hoje é de ${mostrado.quantidade} ${nome}. Apagar?`)
+      )
+        return;
       const { error } = await db
         .from("carreira_diario")
         .delete()
-        .eq("id", ultimo.id)
-        .eq("user_id", userId);
+        .eq("id", mostrado.id)
+        .eq("user_id", userId)
+        .eq("dia", dia);
       if (error) {
         toast.error(errorMessage(error, "Não foi possível desfazer."));
         return;
       }
-      toast.success(`Desfeito: ${ultimo.quantidade} ${nome}`);
+      toast.success(`Desfeito: ${mostrado.quantidade} ${nome}`);
       await carregar();
     } finally {
       ocupado.current = false;
@@ -187,12 +240,15 @@ export function GestaoDiaria({ userId }: { userId: string }) {
     }
   }
 
-  const doMes = (tipo: string) =>
+  /** Total do mês selecionado; null = ainda não se sabe (carregando ou falhou). Nunca vira zero por erro. */
+  const doMes = (tipo: string): number | null =>
     mes === atual
       ? contagens
         ? contagem(contagens, tipo as TipoHistorico, "mes")
-        : 0
-      : (totaisMes?.[tipo] ?? 0);
+        : null
+      : totaisMes
+        ? (totaisMes[tipo] ?? 0)
+        : null;
   const rotuloMesSel = meses.find((m) => m.valor === mes)?.rotulo ?? mes;
 
   return (
@@ -280,9 +336,20 @@ export function GestaoDiaria({ userId }: { userId: string }) {
             </div>
 
             {erroMes ? (
-              <p className="text-sm text-destructive" role="alert">
-                {erroMes}
-              </p>
+              <div className="flex flex-wrap items-center gap-2" data-testid="gd-erro-mes">
+                <p className="text-sm text-destructive" role="alert">
+                  {erroMes} O total do mês está indisponível.
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setTentativa((n) => n + 1)}
+                  data-testid="gd-mes-tentar"
+                >
+                  Tentar de novo
+                </Button>
+              </div>
             ) : null}
             <div className="overflow-x-auto">
               <table className="w-full text-sm" data-testid="gd-contagens">
@@ -304,7 +371,7 @@ export function GestaoDiaria({ userId }: { userId: string }) {
                         className="py-1.5 text-right tabular-nums"
                         data-testid={`gd-mes-${c.tipo}`}
                       >
-                        {mes !== atual && !totaisMes && !erroMes ? "…" : doMes(c.tipo)}
+                        {doMes(c.tipo) ?? (erroMes ? "indisponível" : "…")}
                       </td>
                     </tr>
                   ))}
