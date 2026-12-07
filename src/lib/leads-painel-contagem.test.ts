@@ -153,15 +153,15 @@ describe("leads-painel-contagem", () => {
     expect(L.avisoLimiteLista(null)).toBeNull();
   });
 
-  it('aviso "Mostrando 500 de N" só aparece quando N > 500', () => {
-    expect(L.avisoLimiteLista(499)).toBeNull();
-    expect(L.avisoLimiteLista(500)).toBeNull();
-    expect(L.avisoLimiteLista(501)).toBe("Mostrando os 500 mais recentes de 501.");
-    expect(L.avisoLimiteLista(882)).toBe("Mostrando os 500 mais recentes de 882.");
-    expect(L.LIMITE_LISTA_LEADS).toBe(500);
-    // O limite da lista continua em listarLeads; o aviso usa a mesma constante.
+  it('aviso "Mostrando N de M" só aparece quando M > teto da lista (2000 desde t_e203fd2f)', () => {
+    expect(L.avisoLimiteLista(882)).toBeNull();
+    expect(L.avisoLimiteLista(2000)).toBeNull();
+    expect(L.avisoLimiteLista(2001)).toBe("Mostrando os 2000 mais recentes de 2.001.");
+    expect(L.LIMITE_LISTA_LEADS).toBe(2000);
+    // O limite da lista vale em listarLeads; o aviso usa a mesma constante.
     const db = readFileSync("src/lib/leads-db.ts", "utf8");
-    expect(db).toContain(".limit(500)");
+    expect(db).toContain("LIMITE_LISTA_LEADS");
+    expect(db).not.toContain(".limit(500)");
   });
 
   it("a tela usa a contagem do banco nos cartões e mostra o aviso", () => {

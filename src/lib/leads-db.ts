@@ -15,6 +15,7 @@ import {
   type LeadContato,
   type LeadSemContato,
   juntarContatos,
+  LIMITE_LISTA_LEADS,
   type LeadEvento,
   type OrigemSimulador,
   type MotivoPerda,
@@ -61,23 +62,79 @@ export async function guardLeadsRoute() {
 export async function listarLeads(
   opts: { responsavel?: string; arquivados?: boolean } = {},
 ): Promise<Lead[]> {
-  const consulta = (cols: string, comArquivo: boolean) => {
-    let q = db.from("leads").select(cols).order("created_at", { ascending: false }).limit(500);
+  // t_e203fd2f: antes era "500 mais novos por created_at" e Venda/responsável filtravam no navegador sobre esse
+  // corte; lead antigo distribuído agora (Reativação) sumia do Painel. Agora a lista traz até LIMITE_LISTA_LEADS
+  // leads em páginas de 1000 (teto do PostgREST) e, acima do teto, ficam os de movimento mais recente
+  // (maior entre created_at e atribuido_em; a distribuição da Reativação grava atribuido_em = now()).
+  // shortcut: reativo_distribuido_em não é legível por authenticated; atribuido_em cobre a distribuição.
+  const consulta = (cols: string, comArquivo: boolean, ordem: string, de: number, ate: number) => {
+    let q = db
+      .from("leads")
+      .select(cols)
+      .order(ordem, { ascending: false, nullsFirst: false })
+      .order("id", { ascending: false })
+      .range(de, ate);
     if (opts.responsavel) q = q.eq("responsavel_id", opts.responsavel);
     if (comArquivo)
       q = opts.arquivados ? q.not("arquivado_em", "is", null) : q.is("arquivado_em", null);
     return q;
   };
-  let { data, error } = await consulta(LEAD_COLS, true);
-  if (error && semColunaDistribuicao(error))
-    ({ data, error } = await consulta(SEM_DIST(LEAD_COLS), true));
+  // Descobre as colunas que o banco tem (site pode sair antes da migration), como antes.
+  let cols = LEAD_COLS;
+  let comArquivo = true;
+  const pagina = (ordem: string, de: number) =>
+    consulta(cols, comArquivo, ordem, de, Math.min(de + PAGINA_PG, LIMITE_LISTA_LEADS) - 1);
+  let { data, error } = await pagina("created_at", 0);
+  if (error && semColunaDistribuicao(error)) {
+    cols = SEM_DIST(LEAD_COLS);
+    ({ data, error } = await pagina("created_at", 0));
+  }
   if (error && semColunaArquivo(error)) {
     if (opts.arquivados) return [];
-    ({ data, error } = await consulta(SEM_DIST(LEAD_COLS_BASE), false));
+    cols = SEM_DIST(LEAD_COLS_BASE);
+    comArquivo = false;
+    ({ data, error } = await pagina("created_at", 0));
   }
   if (error) falha(error);
-  const leads = (data ?? []) as unknown as LeadSemContato[];
+  const lerOrdem = async (ordem: string, primeira: LeadSemContato[] | null) => {
+    const out: LeadSemContato[] = [];
+    let lote = primeira;
+    for (let de = 0; de < LIMITE_LISTA_LEADS; de += PAGINA_PG) {
+      if (!lote) {
+        const r = await pagina(ordem, de);
+        if (r.error) falha(r.error);
+        lote = (r.data ?? []) as unknown as LeadSemContato[];
+      }
+      out.push(...lote);
+      if (lote.length < Math.min(PAGINA_PG, LIMITE_LISTA_LEADS - de))
+        return { leads: out, completo: true };
+      lote = null;
+    }
+    return { leads: out, completo: false };
+  };
+  const porCriacao = await lerOrdem("created_at", (data ?? []) as unknown as LeadSemContato[]);
+  // Coube tudo: não precisa da segunda ordem. Senão, junta com os mais recentes por atribuição.
+  const extra = porCriacao.completo ? [] : (await lerOrdem("atribuido_em", null)).leads;
+  const leads = maisRecentesPorMovimento([...porCriacao.leads, ...extra], LIMITE_LISTA_LEADS);
   return juntarContatos(leads, await lerContatos(leads.map((l) => l.id)));
+}
+
+/** Teto de linhas por pedido do PostgREST do ADM (max_rows = 1000). */
+const PAGINA_PG = 1000;
+/** lead_contatos aceita no máximo 500 ids por chamada. */
+const LOTE_CONTATOS = 500;
+
+const movimento = (l: Pick<Lead, "created_at" | "atribuido_em">) =>
+  l.atribuido_em && l.atribuido_em > l.created_at ? l.atribuido_em : l.created_at;
+
+/** Sem repetidos, do movimento mais recente para o mais antigo, no máximo `n`. */
+export function maisRecentesPorMovimento<
+  T extends Pick<Lead, "id" | "created_at" | "atribuido_em">,
+>(leads: readonly T[], n: number): T[] {
+  const unicos = [...new Map(leads.map((l) => [l.id, l])).values()];
+  return unicos
+    .sort((a, b) => movimento(b).localeCompare(movimento(a)) || b.id.localeCompare(a.id))
+    .slice(0, n);
 }
 
 /**
@@ -110,9 +167,16 @@ export async function contarPainelLeads(
  */
 async function lerContatos(ids: string[]): Promise<LeadContato[]> {
   if (ids.length === 0) return [];
-  const { data, error } = await db.rpc("lead_contatos", { _ids: ids });
-  if (error) falha(error);
-  return (data ?? []) as LeadContato[];
+  const lotes: string[][] = [];
+  for (let i = 0; i < ids.length; i += LOTE_CONTATOS) lotes.push(ids.slice(i, i + LOTE_CONTATOS));
+  const partes = await Promise.all(
+    lotes.map(async (lote) => {
+      const { data, error } = await db.rpc("lead_contatos", { _ids: lote });
+      if (error) falha(error);
+      return (data ?? []) as LeadContato[];
+    }),
+  );
+  return partes.flat();
 }
 
 export async function listarEventos(leadId: string): Promise<LeadEvento[]> {
