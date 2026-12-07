@@ -141,8 +141,16 @@ O envio é **global**, não por imobiliária:
 Tudo numa transação desfeita (nada fica gravado; nenhum WhatsApp sai):
 
 ```bash
-PSQL="bash <dir>/hw.sh" PREREQ=1 bash scripts/leads-origens-test/run.sh
+DUMP=<backup-de-produção.dump> bash scripts/leads-origens-test/banco-descartavel.sh
+PSQL="bash <dir>/hw.sh" PSQL_CONC="docker exec -i leads-conc-pg psql -U supabase_admin -d postgres" PREREQ=1 \
+  bash scripts/leads-origens-test/run.sh
+docker rm -f leads-conc-pg
 ```
+
+- Concorrência real da Cliquei Mudei (S5c, `concorrencia.sh`, 14 testes): duas sessões simultâneas com o mesmo
+  `originLeadId` → 1 lead, 1 `ok` + 1 `duplicado`, 1 aviso. Precisa de dados gravados, então roda num container
+  descartável sem rede com só o **schema** do backup (nenhum dado de cliente); recusa banco sem a marca
+  `max.banco_descartavel=sim`.
 
 - `PREREQ=1` aplica dentro da transação as migrations de leads que a homologação ainda não tem (base = produção; o
   runner confere o md5 das 4 funções recriadas contra a produção de 06/12).

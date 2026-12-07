@@ -95,7 +95,8 @@ BEGIN
   PERFORM pg_temp.ok('S3 cm: contador ok = 1', _j = '{"total": 1, "res": "ok"}'::jsonb, _j::text);
   PERFORM pg_temp.ok('S14 cm: aviso desligado = nenhum aviso portal', NOT EXISTS (SELECT 1 FROM public.lead_avisos_corretor WHERE lead_id = _x.id));
 
-  -- S4/S5: mesmo payload de novo (e com as chaves em outra ordem) -> duplicado, 1 lead.
+  -- S4/S5: mesmo payload de novo (e com as chaves em outra ordem) -> duplicado, 1 lead. Aqui é SEQUENCIAL (mesma
+  -- transação); a concorrência real (2 sessões simultâneas) é o S5c em concorrencia.sh, rodado pelo run.sh.
   PERFORM pg_temp.ok('S4 cm: mesmo payload de novo = duplicado', public.lead_cliqueimudei_receber(_tok, '{"originLeadId":"L4S-100234","name":"Cliente Ficticio Silva","ddd":"15","phone":"988776655"}'::jsonb)->>'r' = 'duplicado');
   PERFORM pg_temp.ok('S5 cm: reenvio com ordem invertida = duplicado', public.lead_cliqueimudei_receber(_tok, '{"phone":"988776655","ddd":"15","originLeadId":"L4S-100234"}'::jsonb)->>'r' = 'duplicado');
   PERFORM pg_temp.ok('S4/S5 cm: continua 1 lead', (SELECT count(*) FROM public.leads WHERE organization_id = A AND externo_id = 'L4S-100234') = 1);

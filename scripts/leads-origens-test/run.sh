@@ -8,7 +8,10 @@
 #      contadores, destinatário/idempotência, dedupe);
 #   5) Eleita/Volute fictícias com os ids de produção -> migration 20270220120000 -> conferência "tudo desligado";
 #   6) rollbacks (na ordem) -> funções voltam ao md5 de produção e o catálogo volta igual (fingerprint).
-# Uso: PSQL="bash <dir>/hw.sh" PREREQ=1 bash scripts/leads-origens-test/run.sh
+#   7) S5c Cliquei Mudei: concorrência real (2 sessões) no banco DESCARTÁVEL (concorrencia.sh), ESPERADOS_CONC=14.
+# Uso: DUMP=<backup-prod.dump> bash scripts/leads-origens-test/banco-descartavel.sh
+#      PSQL="bash <dir>/hw.sh" PSQL_CONC="docker exec -i leads-conc-pg psql -U supabase_admin -d postgres" PREREQ=1 \
+#        bash scripts/leads-origens-test/run.sh
 # Sai com código 1 em erro do psql, asserção falsa, regressão diferente ou número de testes diferente do esperado.
 set -euo pipefail
 DIR=$(cd "$(dirname "$0")" && pwd)
@@ -190,4 +193,15 @@ FALHAS=$(printf '%s\n' "$OUT" | awk '/^FAIL / && !/\(esperado FALHAR\)/ {n++} EN
 [ "$FALHAS" = 0 ] || { echo "ERRO: $FALHAS falha(s) depois da migration"; exit 1; }
 TOTAL=$(printf '%s\n' "$OUT" | awk '/^(OK|FAIL) / {n++} END {print n+0}')
 [ "$TOTAL" = "$ESPERADOS" ] || { echo "ERRO: esperava $ESPERADOS testes, rodaram $TOTAL"; exit 1; }
-echo "SUITE: OK (falhou antes / passa depois / regressão ZAP-C2S igual / 2 organizações / config inicial desligada / rollback volta igual)"
+echo "RESULTADO HOMOLOGAÇÃO: $TOTAL testes, ESPERADOS=$ESPERADOS"
+# S5 da Cliquei Mudei com CONCORRÊNCIA REAL (2 sessões simultâneas, dados gravados): não cabe na transação desfeita da
+# homologação, roda no banco descartável (banco-descartavel.sh). Obrigatório; só se pula com SEM_CONC=1 (e avisa).
+if [ "${SEM_CONC:-0}" = "1" ]; then
+  echo "AVISO: concorrência (S5c) NÃO rodada (SEM_CONC=1) — a suíte não está completa"
+else
+  : "${PSQL_CONC:?defina PSQL_CONC (banco descartável de banco-descartavel.sh) ou SEM_CONC=1}"
+  ESPERADOS_CONC=${ESPERADOS_CONC:-14}
+  PSQL_CONC="$PSQL_CONC" ESPERADOS_CONC=$ESPERADOS_CONC bash "$DIR/concorrencia.sh" || { echo "ERRO: concorrência (S5c) falhou"; exit 1; }
+  echo "RESULTADO TOTAL: $((TOTAL + ESPERADOS_CONC))/$((ESPERADOS + ESPERADOS_CONC)) (homologação $TOTAL + concorrência $ESPERADOS_CONC)"
+fi
+echo "SUITE: OK (falhou antes / passa depois / regressão ZAP-C2S igual / 2 organizações / config inicial desligada / rollback volta igual / concorrência real 1 lead)"
