@@ -22,6 +22,7 @@ import { LeadDetalhe } from "@/components/leads/LeadDetalhe";
 import { separarArquivados } from "@/lib/leads-arquivo";
 import { NovoLeadDialog } from "@/components/leads/NovoLeadDialog";
 import { CrmQuadro } from "@/components/crm/CrmQuadro";
+import { BotaoNovoLead } from "@/components/crm/BotaoNovoLead";
 import { CrmMoverDialog, type PedidoMover } from "@/components/crm/CrmMoverDialog";
 import {
   aguardandoMeuAceite,
@@ -427,14 +428,7 @@ export function CrmPagina() {
         icon={KanbanSquare}
         title="CRM"
         description="Funil de Venda (compradores), Funil de Captação (proprietários) e Funil de Locação (aluguel). Todo lead em andamento precisa de um próximo contato."
-        actions={
-          gestor ? (
-            <Button onClick={() => setNovo(true)} className="max-sm:h-9 max-sm:w-9 max-sm:p-0">
-              <Plus className="h-4 w-4 sm:mr-1" aria-hidden />
-              <span className="max-sm:sr-only">Novo lead</span>
-            </Button>
-          ) : undefined
-        }
+        actions={gestor ? <BotaoNovoLead onClick={() => setNovo(true)} /> : undefined}
       />
 
       <Tabs value={aba} onValueChange={setAba}>
