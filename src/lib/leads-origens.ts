@@ -13,10 +13,17 @@ export const ORIGENS_PAINEL = [
 export type OrigemPainel = (typeof ORIGENS_PAINEL)[number];
 
 /** Origens que o painel já liga neste PR. As outras ficam "Aguardando o portal" (sem botão de gerar). */
-export const ORIGENS_ATIVAS: readonly OrigemPainel[] = ["grupo_olx", "chavesnamao", "c2s"];
+export const ORIGENS_ATIVAS: readonly OrigemPainel[] = [
+  "grupo_olx",
+  "chavesnamao",
+  "cliqueimudei",
+  "c2s",
+];
 
 /** E-mail do atendimento do Chaves na Mão: é ele quem ativa o envio de leads para a URL (não é a URL do XML). */
 export const CHAVESNAMAO_EMAIL_ATENDIMENTO = "atendimento@chavesnamao.com.br";
+/** E-mail da Leads4Sales (plataforma da Cliquei Mudei): ativa o webhook de leads para a URL (t_9da5244f). */
+export const CLIQUEIMUDEI_EMAIL_ATIVACAO = "contato@leads4sales.com.br";
 /** Portais (não inclui o C2S, que é um CRM intermediário). */
 export const ORIGENS_PORTAL: readonly OrigemPainel[] = [
   "grupo_olx",
@@ -61,7 +68,7 @@ export const ORIGEM_PASSO: Record<OrigemPainel, string> = {
   imovelweb:
     "O Imovelweb só envia leads por link para integradores cadastrados e não publica o formato. Enquanto isso, continue recebendo pelo e-mail do portal.",
   cliqueimudei:
-    "Sem documentação pública do envio de leads. Estamos pedindo ao suporte do portal. Enquanto isso, continue recebendo pelo e-mail do portal.",
+    "Gere o link e envie por e-mail a contato@leads4sales.com.br pedindo a ativação do webhook de leads para esta URL (peça 1 lead de teste no nome da atendente). Volte aqui: o contador sobe com o primeiro lead.",
   c2s: "No C2S, cole o link na configuração de webhook (evento on_create_lead). Só entram leads criados depois de gerar o link.",
 };
 
@@ -127,11 +134,34 @@ export function emailAtivacaoChaves(url: string): {
   return { assunto, corpo, mailto };
 }
 
+/** URL de leads da Cliquei Mudei que o administrador manda à Leads4Sales. */
+export function urlCliqueiMudei(origem: string, token: string): string {
+  return `${origem.replace(/\/+$/, "")}/api/leads/cliqueimudei/${token}`;
+}
+
+/** Assunto e corpo do e-mail à Leads4Sales (sem dado pessoal; só a URL de leads). */
+export function emailAtivacaoCliqueiMudei(url: string): {
+  assunto: string;
+  corpo: string;
+  mailto: string;
+} {
+  const assunto = "Ativação do webhook de leads (Cliquei Mudei)";
+  const corpo =
+    "Olá, equipe Leads4Sales.\n\nPedimos a ativação do webhook de leads da Cliquei Mudei para a nossa conta, " +
+    `com a URL abaixo (POST JSON, 1 lead por requisição):\n\n${url}\n\n` +
+    "Por favor, enviem 1 lead de teste depois de ativar.\n\nObrigado.";
+  const mailto =
+    `mailto:${CLIQUEIMUDEI_EMAIL_ATIVACAO}?subject=${encodeURIComponent(assunto)}` +
+    `&body=${encodeURIComponent(corpo)}`;
+  return { assunto, corpo, mailto };
+}
+
 /** URL completa de uma origem ativa (só existe logo depois de gerar). */
 export function urlDaOrigem(o: OrigemPainel, base: string, token: string): string {
   if (o === "grupo_olx") return urlGrupoOlx(base, token);
   if (o === "c2s") return urlC2s(base, token);
   if (o === "chavesnamao") return urlChavesNaMao(base, token);
+  if (o === "cliqueimudei") return urlCliqueiMudei(base, token);
   throw new Error("Origem ainda indisponível");
 }
 

@@ -65,13 +65,39 @@ Como funciona a recepção (`/api/leads/chavesnamao/<token>`, `lead_chavesnamao_
 Central do Anunciante → Corretor/Imobiliária → Integração de leads → integrador + URL Callback. Só depois do cadastro
 do ADM MAX como integrador (o formato do envio não é público). Até lá, continue recebendo pelo e-mail do portal.
 
-### Cliquei Mudei — aguardando o portal
+### Cliquei Mudei — disponível
 
-Sem documentação pública do envio de leads; depende da resposta do suporte do portal. Até lá, e-mail do portal.
+Cartão t_9da5244f (SPEC t_44f532fc). Plataforma **Leads4Sales**, manual "Integração de Leads JSON". Sem custo: a
+Leads4Sales cadastra a URL que enviarmos.
+
+1. No painel, no cartão _Cliquei Mudei_, clique em **Gerar link** e em **Copiar** (ou em **Abrir e-mail…**, que já
+   monta a mensagem com a URL).
+2. **Envie por e-mail a contato@leads4sales.com.br** pedindo a ativação do webhook de leads para essa URL e **1 lead de
+   teste no nome da atendente**. O lead de teste entra como lead **real** (é distribuído; pode gerar o aviso no
+   WhatsApp e a 1ª mensagem da IA, conforme o que estiver ligado): depois, descarte-o no CRM.
+3. Volte ao painel: o contador sobe com o primeiro lead.
+
+Como funciona a recepção (`/api/leads/cliqueimudei/<token>`, `lead_cliqueimudei_receber`):
+
+- `POST` JSON, 1 lead por envio. **Só o código HTTP vale** (o corpo da resposta é ignorado). **2xx = recebido**; o
+  resto = falha: a Leads4Sales tenta 3 vezes e guarda até 14 dias. Reenvio do mesmo lead volta 200 `duplicado`;
+  erro nosso volta 503.
+- A imobiliária é identificada **só pelo token da URL** (hash em `lead_origens`). Qualquer cabeçalho que chegue
+  (`Authorization` etc.) é ignorado: não é lido, guardado, repassado ao banco nem registrado em log.
+- Códigos: `ok`/`duplicado`/`juntado`/`sem_contato` → 200; token ausente/errado/desligado → 401; módulo de leads
+  desligado ou imobiliária inativa → 404; sem `originLeadId` ou corpo que não é objeto JSON → 400; corpo acima de
+  20 KB → 413; 600 leads/h **da Cliquei Mudei** → 429; erro do banco → 503.
+- Campos: `originLeadId`→id externo (texto ou número); `name`; `ddd`+`phone` (se inválido, `phoneNumber`; o 55 do
+  país é retirado); `email`; `message`; `clientListingId`→código do anúncio; `originListingId`→anúncio no portal.
+  `timestamp`, `leadOrigin` e `phoneNumber` não viram coluna (o lead usa a hora de recebimento). Lead **sem
+  `clientListingId` é aceito** (decisão D1, diferente do manual: recusar faria o contato sumir depois de 14 dias); o
+  vínculo com a captação tenta `clientListingId` e depois `originListingId`; sem captação = rodízio.
+- Distribuição pela regra da imobiliária (`lead_distribuir`), aviso `portal` igual ao do Grupo ZAP (mesma chave) e
+  dedupe entre portais por `lead_portal_juntar`.
 
 ## Mesmo cliente por mais de um portal (`lead_portal_juntar`)
 
-- Função compartilhada pelos receptores de portal (Grupo ZAP e Chaves na Mão). Mesmo telefone, lead **aberto** (fora de
+- Função compartilhada pelos receptores de portal (Grupo ZAP, Chaves na Mão e Cliquei Mudei). Mesmo telefone, lead **aberto** (fora de
   ganho/perdido), não simulado, criado dentro da janela da imobiliária (`leads_juntar_horas`, padrão **24 h**, 0 =
   desligado) → **não cria lead novo**: grava o aviso juntado (com a origem), a nota "aviso juntado" no lead (com o
   portal e o código do anúncio) e responde `juntado` (200).
@@ -128,7 +154,12 @@ PSQL="bash <dir>/hw.sh" PREREQ=1 bash scripts/leads-origens-test/run.sh
   migration `20270223120000`, negativos de papel, token (gerar/validar/gerar de novo/desligar, cross-org), campos da
   doc, códigos, veículos `ignorado` (segmento desconhecido = `invalido`), limite por origem, aviso `portal`, dedupe entre origens dentro/fora da janela,
   matriz de acesso do lead/nota, trava do rollback com lead gravado e rollback (md5 de produção/PR1).
-- Esperado: `RESULTADO 221/223` (os 2 são as reproduções) e `SUITE: OK`.
+- Cliquei Mudei (t_9da5244f): reprodução S1 "antes não existe / lead_inserir recusa" (falhas esperadas), base = md5 de
+  produção pós-PR2a, regressão ZAP/C2S (26) e Chaves (11) iguais antes/depois de `20270303120000`, S3–S19 (campos do
+  manual, D1 sem `clientListingId`, captação e negativo cross-org, contatos, `originLeadId`, dedupe entre portais,
+  limite por origem, módulo/imobiliária inativa, aviso `portal`, matriz de papéis, painel, RLS, cadastro manual
+  recusado, atributos) e S20 rollback (para com lead gravado; preserva ZAP/Chaves/C2S; md5 pós-PR2a; catálogo igual).
+- Esperado: `RESULTADO 355/359` (os 4 são as reproduções) e `SUITE: OK`.
 
 Com dado real (opcional, cópia/transação desfeita): mesmo princípio — `BEGIN; <migration>; <cliente fictício>;
 conferir lead, evento, aviso pendente; ROLLBACK;`. Nunca expor nome/telefone em print, PR ou log.
@@ -141,12 +172,19 @@ conferir lead, evento, aviso pendente; ROLLBACK;`. Nunca expor nome/telefone em 
 4. PR2a (depois do PR1): `20270223120000_leads_chavesnamao.sql` (`chavesnamao` no CHECK de origem e em `lead_inserir`,
    `lead_portal_juntar`, receptor do Chaves) + deploy. Nenhuma imobiliária fica com o Chaves ligado: o admin gera o
    link e manda ao atendimento do portal.
+5. Cliquei Mudei (depois do PR2a, já em produção): `20270303120000_leads_cliqueimudei.sql` (`cliqueimudei` no CHECK
+   de origem e em `lead_inserir`, ramo em `lead_origem_token`, receptor `lead_cliqueimudei_receber`) + deploy. Nasce
+   desligado em todas as imobiliárias; o admin gera o link e manda a contato@leads4sales.com.br.
 
 Antes de ligar portais na Volute: desligar o C2S dela (senão chega duplicado) e cadastrar o celular do corretor que
 falta (prontidão = 1).
 
 ## Desfazer
 
+00. `docs/sql/rollback/20270303120000_leads_cliqueimudei.rollback.sql` (Cliquei Mudei; antes de todos). Derruba o
+    receptor, **para com erro** se já houver lead `cliqueimudei` (o CHECK antigo não os aceita), apaga só avisos e
+    recebimentos técnicos `origem = 'cliqueimudei'`, zera o link e volta CHECK, `lead_inserir` e `lead_origem_token` ao
+    md5 pós-PR2a. Reverter o código junto (senão o painel mostra o cartão ativo e "Gerar" falha).
 0. `docs/sql/rollback/20270223120000_leads_chavesnamao.rollback.sql` (PR2a; primeiro). Volta `lead_inserir` e o CHECK
    ao estado de produção e o ZAP/link ao corpo do PR1 (md5 conferido) e apaga o link do Chaves. **Para com erro** se já
    houver lead do Chaves na Mão (o CHECK antigo não os aceita): decidir antes de desfazer. Apaga somente os avisos e
