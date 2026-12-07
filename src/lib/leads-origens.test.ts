@@ -53,8 +53,9 @@ describe("painel: regras da tela", () => {
     // t_11a77c19 (PR2a): o Chaves na Mão sai de "Aguardando o portal".
     expect(estadoCartao({ origem: "chavesnamao", ligado: false })).toBe("desligado");
     expect(estadoCartao({ origem: "chavesnamao", ligado: true })).toBe("ligado");
-    for (const o of ["imovelweb", "cliqueimudei"] as const)
-      expect(estadoCartao({ origem: o, ligado: true })).toBe("aguardando");
+    // t_9da5244f: a Cliquei Mudei sai de "Aguardando o portal"; só o Imovelweb continua.
+    expect(estadoCartao({ origem: "imovelweb", ligado: true })).toBe("aguardando");
+    expect(estadoCartao({ origem: "cliqueimudei", ligado: true })).toBe("ligado");
   });
   it("alerta de duplicado só com C2S E algum portal ligados", () => {
     const l = (o: string, ligado: boolean) => ({ origem: o as "c2s", ligado });

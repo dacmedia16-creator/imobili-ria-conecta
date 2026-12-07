@@ -286,7 +286,8 @@ describe("painel e rótulos", () => {
     expect(DOC).toContain("atendimento@chavesnamao.com.br");
     expect(DOC).toMatch(/não é a URL do XML/);
     expect(DOC).toMatch(/### Imovelweb — aguardando o portal/);
-    expect(DOC).toMatch(/### Cliquei Mudei — aguardando o portal/);
+    // t_9da5244f: a Cliquei Mudei passou a disponível (asserção própria em leads-cliqueimudei.test.ts).
+    expect(DOC).toMatch(/### Cliquei Mudei — disponível/);
   });
 });
 
