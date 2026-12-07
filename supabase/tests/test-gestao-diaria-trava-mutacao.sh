@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Teste de MUTAÇÃO da suíte da trava D2 (t_3fb22707): cada mutante da migration 20270305120000 TEM de derrubar
+# Teste de MUTAÇÃO da suíte da trava D2 (t_3fb22707): cada mutante da migration 20270307120000 TEM de derrubar
 # run-gestao-diaria-trava.sh. Se algum mutante passar, a suíte não protege a regra -> sai 1.
 # Homologação (mesmo PSQL do runner), tudo em BEGIN … ROLLBACK. Uso: PSQL="bash <dir>/hw.sh" bash <este arquivo>
 set -euo pipefail
 DIR=$(cd "$(dirname "$0")" && pwd)
 RAIZ=$(cd "$DIR/../.." && pwd)
 : "${PSQL:?defina PSQL}"
-MIG="$RAIZ/supabase/migrations/20270305120000_diario_admin_nao_lanca.sql"
+MIG="$RAIZ/supabase/migrations/20270307120000_diario_admin_nao_lanca.sql"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 # nome|expressão sed aplicada à migration

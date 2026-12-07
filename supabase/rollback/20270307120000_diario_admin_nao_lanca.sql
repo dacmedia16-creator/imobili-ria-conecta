@@ -1,4 +1,4 @@
--- ROLLBACK de 20270305120000 (t_3fb22707): volta o corpo de PRODUÇÃO literal de carreira_diario_validar()
+-- ROLLBACK de 20270307120000 (t_3fb22707): volta o corpo de PRODUÇÃO literal de carreira_diario_validar()
 -- (pg_get_functiondef de 07/12/2026, md5(prosrc) = 55d34e5d31fcc5473ff2a12f58f8b941). Nenhum dado é tocado.
 -- Aborta se o corpo, o search_path ou o SECURITY DEFINER não voltarem iguais aos de produção.
 BEGIN;

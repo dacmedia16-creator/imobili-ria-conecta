@@ -5,7 +5,7 @@
 -- (md5(prosrc) de produção = 55d34e5d31fcc5473ff2a12f58f8b941). Atributos copiados: plpgsql, SECURITY DEFINER,
 -- search_path='' , VOLATILE; dono, ACL e o trigger trg_carreira_diario_validar (BEFORE INSERT) não mudam.
 -- auth.uid() NULL (serviço/importação) passa como hoje. Nenhum dado é lido para alterar, apagado ou editado.
--- Rollback: supabase/rollback/20270305120000_diario_admin_nao_lanca.sql.
+-- Rollback: supabase/rollback/20270307120000_diario_admin_nao_lanca.sql.
 CREATE OR REPLACE FUNCTION public.carreira_diario_validar()
  RETURNS trigger
  LANGUAGE plpgsql

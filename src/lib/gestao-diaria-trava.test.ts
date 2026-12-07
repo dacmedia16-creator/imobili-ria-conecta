@@ -1,11 +1,11 @@
-// Trava D2 (t_3fb22707, Denis 07/12, opção 2): a migration 20270305120000 = corpo de PRODUÇÃO literal de
+// Trava D2 (t_3fb22707, Denis 07/12, opção 2): a migration 20270307120000 = corpo de PRODUÇÃO literal de
 // carreira_diario_validar() + SÓ o bloco do portão; o rollback = corpo de produção literal com os mesmos atributos.
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
-const MIG = readFileSync("supabase/migrations/20270305120000_diario_admin_nao_lanca.sql", "utf8");
-const RB = readFileSync("supabase/rollback/20270305120000_diario_admin_nao_lanca.sql", "utf8");
+const MIG = readFileSync("supabase/migrations/20270307120000_diario_admin_nao_lanca.sql", "utf8");
+const RB = readFileSync("supabase/rollback/20270307120000_diario_admin_nao_lanca.sql", "utf8");
 const PROD_MD5 = "55d34e5d31fcc5473ff2a12f58f8b941"; // md5(prosrc) de produção, lido em 07/12/2026
 
 const corpo = (sql: string) => sql.match(/AS \$function\$(\n[\s\S]*?)\$function\$;/)![1];
@@ -14,7 +14,7 @@ const cabecalho = (sql: string) =>
 // O portão: do comentário "-- t_3fb22707 (D2" até o primeiro END IF; inclusive.
 const PORTAO = /  -- t_3fb22707 \(D2[\s\S]*?\n  END IF;\n/;
 
-describe("migration 20270305120000 (trava D2)", () => {
+describe("migration 20270307120000 (trava D2)", () => {
   it("rollback = corpo de produção literal (md5 de produção)", () => {
     expect(createHash("md5").update(corpo(RB)).digest("hex")).toBe(PROD_MD5);
   });
