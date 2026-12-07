@@ -191,9 +191,12 @@ describe("item 9 — celular: cabeçalho baixo e explicação recolhida", () => 
   it("título numa linha no celular", () => {
     expect(base).toContain("truncate text-lg font-semibold");
   });
-  it("CRM: Novo lead vira ícone com nome acessível e abas com contador pequeno", () => {
+  it("CRM: Novo lead com texto visível também no celular (t_ffbfc13c) e abas com contador pequeno", () => {
     const crm = readFileSync("src/components/crm/CrmPagina.tsx", "utf8");
-    expect(crm).toContain('<span className="max-sm:sr-only">Novo lead</span>');
+    const botao = readFileSync("src/components/crm/BotaoNovoLead.tsx", "utf8");
+    expect(crm).toContain("<BotaoNovoLead onClick=");
+    expect(botao).toContain("<span>Novo lead</span>");
+    expect(botao + crm).not.toContain('max-sm:sr-only">Novo lead');
     expect(crm).toContain("aria-label={`${a.longo} (${a.n})`}");
     expect(crm).toContain("grid h-auto w-full grid-cols-4");
   });
