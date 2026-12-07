@@ -405,6 +405,14 @@ export type NovoLeadForm = {
   responsavelId: string;
 };
 
+/**
+ * Quem vê o botão "Novo lead" do CRM (t_b9bc4578, Denis 07/12). Corretor e team leader cadastram para si (o banco força
+ * o responsável); admin, gestor e super_admin como antes. Os demais papéis não cadastram.
+ */
+export function podeCadastrarLead<R extends string>(hasAny: (roles: R[]) => boolean): boolean {
+  return hasAny(["admin", "super_admin", "gestor", "team_leader", "corretor"] as R[]);
+}
+
 /** Validação da tela (o banco valida de novo). Devolve a mensagem de erro ou null. */
 export function validarNovoLead(f: NovoLeadForm): string | null {
   if (!f.nome.trim()) return "Informe o nome do cliente.";
@@ -658,6 +666,11 @@ export function mensagemErroLead(msg: string): string {
   if (m.includes("motivo da perda")) return "Escolha o motivo da perda.";
   if (m.includes("so gestor ou administrador reabre"))
     return "Lead encerrado: só gestor ou administrador reabre.";
+  // t_b9bc4578: cadastro de lead pelo próprio corretor/TL (frases do ramo novo de lead_criar).
+  if (m.includes("já existe um lead com esse contato"))
+    return "Já existe um lead com esse contato. Fale com o gestor.";
+  if (m.includes("corretor so cadastra lead para si"))
+    return "Você só pode cadastrar lead para você.";
   if (m.includes("apenas gestor")) return "Só gestor ou administrador pode fazer isso.";
   if (m.includes("lead nao encontrado")) return "Lead não encontrado ou sem acesso.";
   if (m.includes("responsavel invalido")) return "Responsável inválido para esta imobiliária.";

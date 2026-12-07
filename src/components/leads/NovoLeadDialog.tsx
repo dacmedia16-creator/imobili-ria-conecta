@@ -37,19 +37,25 @@ const VAZIO: NovoLeadForm = {
   responsavelId: "",
 };
 
-/** Cadastro manual de lead (gestor/admin). Nenhuma mensagem é enviada ao cliente. */
+/**
+ * Cadastro manual de lead. Nenhuma mensagem é enviada ao cliente.
+ * `gestor` (padrão true, como na LeadsPagina): escolhe responsável e imóvel. `gestor=false` (corretor/team leader,
+ * t_b9bc4578): sem Responsável e sem Imóvel de interesse; o lead fica com quem cadastrou (o banco força isso).
+ */
 export function NovoLeadDialog({
   open,
   onOpenChange,
   pessoas,
   capturas,
   onCreated,
+  gestor = true,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   pessoas: Pessoa[];
   capturas: CapturaOpcao[];
   onCreated: () => void;
+  gestor?: boolean;
 }) {
   const [f, setF] = useState<NovoLeadForm>(VAZIO);
   const [busy, setBusy] = useState(false);
@@ -64,7 +70,8 @@ export function NovoLeadDialog({
     }
     setBusy(true);
     try {
-      await criarLead(f);
+      // Não gestor: nunca envia responsável nem captação (o banco também recusa responsável alheio).
+      await criarLead(gestor ? f : { ...f, captureId: "", responsavelId: "" });
       toast.success("Lead cadastrado.");
       setF(VAZIO);
       onOpenChange(false);
@@ -134,39 +141,45 @@ export function NovoLeadDialog({
               ))}
             </select>
           </div>
-          <div className="grid gap-1">
-            <Label htmlFor="lead-imovel">Imóvel de interesse (captação)</Label>
-            <select
-              id="lead-imovel"
-              className={SELECT}
-              value={f.captureId}
-              onChange={(e) => escolherCaptura(e.target.value)}
-            >
-              <option value="">Sem imóvel</option>
-              {capturas.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {[c.tipo, c.bairro].filter(Boolean).join(" · ") || "Captação"} —{" "}
-                  {c.captador ?? "captador"}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="grid gap-1">
-            <Label htmlFor="lead-resp">Responsável</Label>
-            <select
-              id="lead-resp"
-              className={SELECT}
-              value={f.responsavelId}
-              onChange={(e) => set("responsavelId", e.target.value)}
-            >
-              <option value="">Distribuição automática (captador do imóvel ou rodízio)</option>
-              {pessoas.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.nome}
-                </option>
-              ))}
-            </select>
-          </div>
+          {gestor ? (
+            <>
+              <div className="grid gap-1">
+                <Label htmlFor="lead-imovel">Imóvel de interesse (captação)</Label>
+                <select
+                  id="lead-imovel"
+                  className={SELECT}
+                  value={f.captureId}
+                  onChange={(e) => escolherCaptura(e.target.value)}
+                >
+                  <option value="">Sem imóvel</option>
+                  {capturas.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {[c.tipo, c.bairro].filter(Boolean).join(" · ") || "Captação"} —{" "}
+                      {c.captador ?? "captador"}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid gap-1">
+                <Label htmlFor="lead-resp">Responsável</Label>
+                <select
+                  id="lead-resp"
+                  className={SELECT}
+                  value={f.responsavelId}
+                  onChange={(e) => set("responsavelId", e.target.value)}
+                >
+                  <option value="">Distribuição automática (captador do imóvel ou rodízio)</option>
+                  {pessoas.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.nome}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </>
+          ) : (
+            <p className="text-sm text-muted-foreground">O lead fica com você.</p>
+          )}
           <div className="grid gap-1">
             <Label htmlFor="lead-msg">Mensagem do cliente</Label>
             <Textarea
