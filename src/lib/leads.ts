@@ -217,7 +217,7 @@ export type LeadEvento = {
     // Arquivar (migration 20270121120000, t_8be64394). "para" = nome do motivo; "nota" = observação.
     | "arquivado"
     | "desarquivado"
-    // "✅ Feito" (migration 20270305120000, t_32c9eb41). "para" = resultado; "nota" = observação.
+    // "✅ Feito" (migration 20270308120000, t_32c9eb41). "para" = resultado; "nota" = observação.
     | "contato_feito";
   de: string | null;
   para: string | null;

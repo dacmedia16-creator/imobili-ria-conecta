@@ -10,7 +10,7 @@
 --    trava otimista _visto_em (aba antiga) e o evento 'contato_feito'. Mesmos atributos de crm_proximo_contato:
 --    plpgsql, VOLATILE, SECURITY DEFINER, search_path '', EXECUTE só para authenticated e service_role.
 -- crm_proximo_contato ("Editar data/motivo"), crm_mover, RLS e demais funções NÃO mudam.
--- Rollback: docs/sql/rollback/20270305120000_crm_contato_feito.rollback.sql (aborta se já houver evento contato_feito).
+-- Rollback: docs/sql/rollback/20270308120000_crm_contato_feito.rollback.sql (aborta se já houver evento contato_feito).
 BEGIN;
 
 -- Trava (SPEC §14 / APRENDIZADOS 06/12): se outra migration já recriou o CHECK, aborta em vez de apagar tipo novo.

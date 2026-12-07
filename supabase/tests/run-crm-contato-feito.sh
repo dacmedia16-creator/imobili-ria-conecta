@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Suíte do "✅ Feito" do CRM (t_32c9eb41, SPEC t_cdb7bcae S1–S10). Uma transação só, DESFEITA no fim (ROLLBACK):
-# migration 20270305120000 -> test_crm_contato_feito.sql -> rollback SQL da migration (confere que tudo volta ao
+# migration 20270308120000 -> test_crm_contato_feito.sql -> rollback SQL da migration (confere que tudo volta ao
 # estado de produção). Nada fica gravado. Base: cópia isolada do public de produção (sem rede) ou homologação atual.
 # Uso: PSQL="docker exec -i crm-feito-pg psql -U supabase_admin -h localhost -d postgres" bash supabase/tests/run-crm-contato-feito.sh
 #      MODO=antes ... -> NÃO aplica a migration (prova que a suíte falha antes; sai != 0)
@@ -10,8 +10,8 @@ DIR=$(cd "$(dirname "$0")" && pwd)
 RAIZ=$(cd "$DIR/../.." && pwd)
 : "${PSQL:?defina PSQL (psql lendo SQL do stdin)}"
 TOTAL_ESPERADO=55
-MIG="$RAIZ/supabase/migrations/20270305120000_crm_contato_feito.sql"
-RB="$RAIZ/docs/sql/rollback/20270305120000_crm_contato_feito.rollback.sql"
+MIG="$RAIZ/supabase/migrations/20270308120000_crm_contato_feito.sql"
+RB="$RAIZ/docs/sql/rollback/20270308120000_crm_contato_feito.rollback.sql"
 sem_tx() { grep -v -E '^(BEGIN|COMMIT|ROLLBACK);[[:space:]]*$' "$1"; }
 set +e
 OUT=$({

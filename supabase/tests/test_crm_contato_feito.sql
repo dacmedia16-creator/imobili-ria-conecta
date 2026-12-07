@@ -1,5 +1,5 @@
 -- Suíte do "✅ Feito" do CRM (t_32c9eb41, SPEC t_cdb7bcae §12 S1–S10). Roda DEPOIS da migration
--- 20270305120000, dentro da transação do runner (run-crm-contato-feito.sh), que termina em ROLLBACK.
+-- 20270308120000, dentro da transação do runner (run-crm-contato-feito.sh), que termina em ROLLBACK.
 -- Base: cópia isolada (sem rede) do public de produção, ou homologação atualizada. Leads 100% fictícios
 -- (e-mail @exemplo.invalid), criados aqui; usuários escolhidos POR PAPEL só pelo id (nenhum nome é lido/impresso).
 -- Pré-requisito: temp _t (n, nome, ok, info) criada pelo runner.
