@@ -89,7 +89,10 @@ export function GestaoDiaria({ userId }: { userId: string }) {
   const [hoje, setHoje] = useState(hojeSP);
   const meses = useMemo(() => mesesDisponiveis(hoje), [hoje]);
   const atual = mesPadrao(hoje);
-  const [mes, setMes] = useState(atual);
+  const [mesEscolhido, setMes] = useState(atual);
+  // Seleção sempre dentro da janela: se o calendário virou e o mês escolhido saiu dos 12 meses, vale o atual
+  // já neste render (seletor, título, consulta e total coerentes, sem um quadro com o mês expirado).
+  const mes = meses.some((m) => m.valor === mesEscolhido) ? mesEscolhido : atual;
   const atualAnterior = useRef(atual);
   const [novo, setNovo] = useState<boolean | null>(null);
   const [linhas, setLinhas] = useState<Record<string, unknown>[] | null>(null);
@@ -121,8 +124,10 @@ export function GestaoDiaria({ userId }: { userId: string }) {
     const antes = atualAnterior.current;
     if (antes === atual) return;
     atualAnterior.current = atual;
-    setMes((m) => (m === antes ? atual : m));
-  }, [atual]);
+    // Quem estava no mês atual vai junto; quem estava num mês que saiu da janela volta ao atual; um mês
+    // anterior ainda válido fica como estava.
+    setMes((m) => (m === antes || !mesesDisponiveis(hoje).some((x) => x.valor === m) ? atual : m));
+  }, [atual, hoje]);
 
   const carregar = useCallback(async () => {
     try {
@@ -222,6 +227,15 @@ export function GestaoDiaria({ userId }: { userId: string }) {
         !window.confirm(`O último registro de hoje é de ${mostrado.quantidade} ${nome}. Apagar?`)
       )
         return;
+      // Revalida o dia DE NOVO, logo antes da exclusão: a consulta e a confirmação podem ter atravessado a
+      // meia-noite. Se virou, nenhum DELETE sai (o registro de ontem fica).
+      const diaAgora = hojeSP();
+      if (diaAgora !== dia) {
+        setHoje(diaAgora);
+        setUltimo(null);
+        toast.error("O dia virou. O último toque de ontem não é desfeito por aqui.");
+        return;
+      }
       const { error } = await db
         .from("carreira_diario")
         .delete()

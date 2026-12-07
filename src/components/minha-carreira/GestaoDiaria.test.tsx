@@ -405,6 +405,96 @@ describe("virada do dia/mês de São Paulo com a aba aberta (devolução 1, item
   });
 });
 
+describe("desfazer atravessando a meia-noite (devolução 2, item 2)", () => {
+  const deletes = () => calls.filter((c) => c.op === "delete");
+
+  it("confirmação aberta às 23:59 e aceita depois de 00:00: nenhum DELETE", async () => {
+    vi.setSystemTime(new Date("2026-12-08T02:59:00Z")); // 23:59 de 07/12 em SP
+    ultimoHoje = [
+      { id: "r-3", tipo: "ligacao", quantidade: 3, created_at: "2026-12-08T02:58:00Z" },
+    ];
+    await montar();
+    const confirmar = vi.spyOn(window, "confirm").mockImplementation(() => {
+      vi.setSystemTime(new Date("2026-12-08T03:00:20Z")); // aceitou às 00:00:20 de 08/12
+      return true;
+    });
+    fireEvent.click(screen.getByTestId("gd-desfazer"));
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(confirmar).toHaveBeenCalledTimes(1);
+    expect(deletes()).toHaveLength(0);
+    confirmar.mockRestore();
+  });
+
+  it("consulta do último pendente que atravessa 00:00: nenhum DELETE", async () => {
+    vi.setSystemTime(new Date("2026-12-08T02:59:30Z")); // 23:59:30 de 07/12 em SP
+    ultimoHoje = [{ id: "r-1", tipo: "v1", quantidade: 1, created_at: "2026-12-08T02:59:00Z" }];
+    await montar();
+    const base = resolver;
+    resolver = (c) => {
+      // A releitura do último volta só depois da meia-noite.
+      if (arg(c, "limit").length) vi.setSystemTime(new Date("2026-12-08T03:00:40Z"));
+      return base(c);
+    };
+    fireEvent.click(screen.getByTestId("gd-desfazer"));
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(deletes()).toHaveLength(0);
+  });
+
+  it("controle no mesmo dia: confirma e apaga só a linha própria apresentada (id + user_id + dia)", async () => {
+    ultimoHoje = [{ id: "r-9", tipo: "acm", quantidade: 2, created_at: "2026-12-07T14:00:00Z" }];
+    await montar();
+    const confirmar = vi.spyOn(window, "confirm").mockReturnValue(true);
+    fireEvent.click(screen.getByTestId("gd-desfazer"));
+    await waitFor(() => expect(deletes()).toHaveLength(1));
+    expect(arg(deletes()[0], "eq")).toStrictEqual([
+      ["id", "r-9"],
+      ["user_id", "u-eu"],
+      ["dia", HOJE],
+    ]);
+    confirmar.mockRestore();
+  });
+});
+
+describe("mês que sai da janela de 12 meses (devolução 2, item 3)", () => {
+  const sel = () => screen.getByTestId("gd-mes") as HTMLSelectElement;
+  const leiturasMes = () => calls.filter((c) => arg(c, "range").length);
+
+  it("dez/2025 escolhido em dez/2026; virou para jan/2027: seletor, título, consulta e total no mês atual", async () => {
+    vi.setSystemTime(new Date("2027-01-01T02:59:00Z")); // 23:59 de 31/12/2026 em SP
+    await montar();
+    fireEvent.change(sel(), { target: { value: "2025-12" } });
+    await waitFor(() => expect(sel().value).toBe("2025-12"));
+    await waitFor(() => expect(leiturasMes().length).toBeGreaterThan(0));
+    vi.setSystemTime(new Date("2027-01-01T03:00:30Z")); // 00:00:30 de 01/01/2027
+    const antes = leiturasMes().length;
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => expect(sel().querySelectorAll("option")[0].value).toBe("2027-01"));
+    expect([...sel().querySelectorAll("option")].map((o) => o.value)).not.toContain("2025-12");
+    expect(sel().value).toBe("2027-01");
+    expect(screen.getByTestId("gd-contagens").textContent).toContain("janeiro de 2027");
+    expect(screen.queryByTestId("gd-so-leitura")).toBeNull();
+    // Mês atual vem de meu_diario_contagens: nenhuma leitura nova do mês expirado.
+    expect(leiturasMes().length).toBe(antes);
+    expect(screen.getByTestId("gd-mes-ligacao").textContent).toBe("9");
+  });
+
+  it("mês anterior ainda válido (jun/2026) é preservado na virada do ano", async () => {
+    vi.setSystemTime(new Date("2027-01-01T02:59:00Z"));
+    await montar();
+    fireEvent.change(sel(), { target: { value: "2026-06" } });
+    await waitFor(() => expect(sel().value).toBe("2026-06"));
+    vi.setSystemTime(new Date("2027-01-01T03:00:30Z"));
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => expect(sel().querySelectorAll("option")[0].value).toBe("2027-01"));
+    expect(sel().value).toBe("2026-06");
+    expect(screen.getByTestId("gd-contagens").textContent).toContain("junho de 2026");
+    expect(screen.getByTestId("gd-so-leitura")).toBeTruthy();
+    const ult = leiturasMes().at(-1)!;
+    expect(arg(ult, "gte")[0]).toStrictEqual(["dia", "2026-06-01"]);
+    expect(arg(ult, "lte")[0]).toStrictEqual(["dia", "2026-06-30"]);
+  });
+});
+
 describe("mês anterior: falha de leitura não vira zero (devolução 1, item 3)", () => {
   it("falha na 2ª página: células 'indisponível', nunca 0; Tentar de novo recupera", async () => {
     let falhar = true;
