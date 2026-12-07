@@ -86,7 +86,8 @@ describe("venda-distrato", () => {
     const semComentario = MIG.replace(/--.*$/gm, "");
     expect(semComentario).not.toMatch(/vendas_comerciais_(canonicas|validas)/);
     expect(MIG).not.toMatch(/ALTER\s+TYPE|ALTER\s+TABLE|UPDATE\s|INSERT\s|DELETE\s/i);
-    const doPr = readdirSync("supabase/migrations").filter((f) => f >= V);
+    // shortcut: só a versão deste PR (migrations de PRs seguintes, com versão maior, não contam).
+    const doPr = readdirSync("supabase/migrations").filter((f) => f.startsWith(V));
     expect(doPr).toEqual([`${V}_venda_tipo_encerramento.sql`]);
     // Função de leitura (STABLE, INVOKER) sem anon, com filtro de org explícito; rollback = DROP.
     expect(MIG).toMatch(/STABLE\s+SECURITY INVOKER\s+SET search_path TO ''/);
