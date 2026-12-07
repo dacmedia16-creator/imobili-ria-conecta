@@ -9,7 +9,7 @@ Xvnc :1 -geometry 1280x800 -depth 24 -rfbport 5901 -localhost -SecurityTypes Non
 PROXY_ARG=""
 if [ -n "${PORTAL_PROXY:-}" ]; then PROXY_ARG="--proxy-server=${PORTAL_PROXY}"; fi
 # shellcheck disable=SC2086
-chromium --no-sandbox --disable-dev-shm-usage --no-first-run --no-default-browser-check \
+chromium --disable-dev-shm-usage --no-first-run --no-default-browser-check \
   --password-store=basic --disable-sync --disable-extensions --user-data-dir=/home/portal/chrome \
   --remote-debugging-address=127.0.0.1 --remote-debugging-port=9224 $PROXY_ARG \
   --kiosk "$PORTAL_LOGIN_URL" >/dev/null 2>&1 &

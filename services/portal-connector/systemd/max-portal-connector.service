@@ -1,0 +1,36 @@
+[Unit]
+Description=MAX - Conecte seus portais: janela segura (piloto Unica, 127.0.0.1:8187) (t_fe39de48)
+After=docker.service max-portal-firewall.service network-online.target
+Requires=docker.service max-portal-firewall.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/max-portal-connector/app
+EnvironmentFile=/opt/max-portal-connector/connector.env
+ExecStart=/usr/bin/node /opt/max-portal-connector/app/server.mjs
+# Ao parar o serviço, nenhuma janela fica aberta.
+ExecStopPost=/usr/bin/bash -c 'ids=$(docker ps -q --filter label=max.portal.connector=1); [ -z "$ids" ] || docker stop --time 2 $ids'
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+# t_5fae315f (achado A3): disco todo só leitura e /root, /home invisíveis. ReadWritePaths vazio de propósito: o
+# conector não grava em disco (log vai ao journal; docker fala pelo socket /run/docker.sock). Testado com janela real.
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

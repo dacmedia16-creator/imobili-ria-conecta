@@ -102,6 +102,17 @@ Consumo medido em 04/12, abrindo a janela só até a tela de login, sem credenci
 A coleta semanal atual (Chrome 9224 do Denis, `coleta-semanal.sh`) **não foi alterada** e continua funcionando em
 paralelo. Se as duas gravarem no mesmo dia, vale a última. O `portal_ingest` substitui o dia inteiro daquele portal.
 
+## Instalar no servidor e endurecimento (t_5fae315f, t_ebb1d94d)
+A fonte de `/opt/max-portal-connector` é `services/portal-connector/`: app, `firewall.sh`, `seccomp-chromium.json`
+(gerado por `seccomp-gerar.py`) e as units em `systemd/`. Use sempre o instalador:
+- `bash services/portal-connector/instalar.sh --conferir`: só compara o servidor com o repositório, sem mudar nada.
+- `bash services/portal-connector/instalar.sh`: copia o que mudou (backup `.bak-<data>`), fixa o cloudflared em
+  2026.12.0 (sha256 conferido) e faz `daemon-reload`. Não reinicia.
+- `--reiniciar`: além disso, reconstrói `max-portal-browser:pilot` e reinicia os 3 serviços. Fecha as janelas abertas.
+
+Travas do instalador: ele para se o `browser.sh` voltar a usar `--no-sandbox`, se o seccomp não for JSON válido ou se a
+unit perder `ProtectSystem=strict`. Segredos (`connector.env` e o token do túnel) ficam só no servidor.
+
 ## Reversão
 Parar o serviço, rodar `supabase/rollback/20261204010000_portal_login_tickets.sql` e reverter o PR. Os snapshots
 já gravados não são apagados.

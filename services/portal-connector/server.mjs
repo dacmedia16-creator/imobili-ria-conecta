@@ -21,6 +21,9 @@ const cnmState = async () => (cnmStateFile ? JSON.parse(await readFile(cnmStateF
 const network = env.PORTAL_EGRESS_NETWORK;
 const image = env.PORTAL_BROWSER_IMAGE || 'max-portal-browser:pilot';
 const port = Number(env.CONNECTOR_PORT || '8187');
+// Perfil seccomp do sandbox do Chromium (t_5fae315f). A imagem não usa mais --no-sandbox: sem o perfil, não abre janela.
+const seccomp = env.PORTAL_SECCOMP_PROFILE || '/opt/max-portal-connector/seccomp-chromium.json';
+JSON.parse(await readFile(seccomp, 'utf8')); // ilegível ou ausente = o serviço não sobe
 const httpsOrigin = v => { try { const u = new URL(v); return u.protocol === 'https:' && u.pathname === '/' && !u.search; } catch { return false; } };
 if (!httpsOrigin(origin) || !httpsOrigin(appOrigin) || !api?.startsWith('https://') || !anonKey || !serviceKey ||
     allowedOrgs.length < 1 || (allowedOrgs.includes('*') && allowedOrgs.length > 1) ||
@@ -56,7 +59,7 @@ const docker = {
   async start({ portal, loginUrl, sid }) {
     const name = `max-portal-${sid.slice(0, 24)}`;
     const viaProxy = portal === 'chavesnamao' && !!cnm;
-    await run(windowRunArgs({ name, portal, loginUrl, image, network, cnm }));
+    await run(windowRunArgs({ name, portal, loginUrl, image, network, cnm, seccomp }));
     try {
       let host = '127.0.0.1'; let portNum;
       if (viaProxy) { // rede interna: sem porta publicada; só o host alcança o IP do contêiner
