@@ -56,6 +56,10 @@ describe("NovoLeadDialog para corretor e team leader (gestor=false)", () => {
     )[0];
     expect(f.responsavelId).toBe("");
     expect(f.captureId).toBe("");
+    // Sem a chave no payload RPC (provado em src/lib/leads-criar-payload.test.ts).
+    expect(
+      (criarLead.mock.calls[0] as unknown as [unknown, { comResponsavel?: boolean }])[1],
+    ).toEqual({ comResponsavel: false });
   });
 });
 
@@ -85,5 +89,7 @@ describe("NovoLeadDialog para gestor (comportamento de antes)", () => {
     expect(
       (criarLead.mock.calls[0] as unknown as [{ responsavelId: string }])[0].responsavelId,
     ).toBe("p-outro");
+    // Gestor: contrato de produção (sem opções => envia _responsavel_id).
+    expect((criarLead.mock.calls[0] as unknown[])[1]).toBeUndefined();
   });
 });

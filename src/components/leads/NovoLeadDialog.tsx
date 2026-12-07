@@ -71,7 +71,9 @@ export function NovoLeadDialog({
     setBusy(true);
     try {
       // Não gestor: nunca envia responsável nem captação (o banco também recusa responsável alheio).
-      await criarLead(gestor ? f : { ...f, captureId: "", responsavelId: "" });
+      await (gestor
+        ? criarLead(f)
+        : criarLead({ ...f, captureId: "", responsavelId: "" }, { comResponsavel: false }));
       toast.success("Lead cadastrado.");
       setF(VAZIO);
       onOpenChange(false);
