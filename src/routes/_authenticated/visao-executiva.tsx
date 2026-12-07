@@ -61,6 +61,7 @@ import {
 } from "@/lib/desempenho-visao";
 import { formatBRL } from "@/lib/formato-moeda";
 import { RankingClubesPainel } from "@/components/ranking/RankingClubes";
+import { BlocoVisitas } from "@/components/desempenho/BlocoVisitas";
 import {
   ID_SEM_EQUIPE,
   INFO_PREMIO_LANCAMENTO,
@@ -594,6 +595,15 @@ function VisaoExecutiva() {
           />
         </div>
       </section>
+
+      {/* PR4b (SPEC t_9394be96 item 6): comprovadas × declaradas, lado a lado e sem soma. O escopo (imobiliária ou
+          equipe que lidera) vem da RPC; o corretor não vê o bloco. */}
+      <BlocoVisitas
+        roles={roles}
+        de={periodo.de}
+        ate={periodo.ate}
+        periodoLabel={periodoDesempenhoLabel(periodo)}
+      />
 
       <section>
         <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-muted-foreground">

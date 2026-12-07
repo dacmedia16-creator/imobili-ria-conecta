@@ -4005,6 +4005,10 @@ export type Database = {
         Args: { _sale: string };
         Returns: string | null;
       };
+      visitas_resumo_periodo: {
+        Args: { _de: string; _ate: string };
+        Returns: Json;
+      };
       vendas_comerciais_validas: {
         Args: never;
         Returns: {
