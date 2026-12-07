@@ -87,16 +87,16 @@ afterEach(() => {
 });
 
 describe("Painel de leads: cartões do banco e aviso de limite", () => {
-  it("cartões mostram o número do banco (882 na lista do banco), não os 500 da lista", async () => {
+  it("cartões mostram o número do banco, não o tamanho da lista; aviso acima do teto (2000, t_e203fd2f)", async () => {
     st.lista = lista500;
-    st.contagem = contagem(700, 50, 120, 12);
+    st.contagem = contagem(2700, 50, 120, 12);
     render(<LeadsPagina modo="painel" />);
     await waitFor(() => expect(screen.getAllByTestId("lead-linha").length).toBeGreaterThan(0));
-    expect(valorDo("Total")).toContain("870");
-    expect(valorDo("Em aberto")).toContain("700");
+    expect(valorDo("Total")).toContain("2870");
+    expect(valorDo("Em aberto")).toContain("2700");
     expect(valorDo("Ganhos")).toContain("50");
     expect(screen.getByTestId("aviso-limite-lista").textContent).toContain(
-      "Mostrando os 500 mais recentes de 882.",
+      "Mostrando os 2000 mais recentes de 2.882.",
     );
     expect(screen.getByTestId("cartao-no-banco").textContent).toContain("No banco: 12");
     expect(st.chamadas).toEqual([{}]);
