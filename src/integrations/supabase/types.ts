@@ -4001,6 +4001,10 @@ export type Database = {
           vgv_proprio: number;
         }[];
       };
+      venda_tipo_encerramento: {
+        Args: { _sale: string };
+        Returns: string | null;
+      };
       vendas_comerciais_validas: {
         Args: never;
         Returns: {

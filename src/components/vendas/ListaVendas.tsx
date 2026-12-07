@@ -13,6 +13,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { StatusBadge } from "@/components/StatusBadge";
+import { useTiposEncerramento } from "@/hooks/use-tipos-encerramento";
 import { AgingBadge } from "@/components/AgingBadge";
 import { FinanciadaBadge } from "@/components/FinanciadaBadge";
 import {
@@ -95,6 +96,7 @@ export function ListaVendas<T extends LinhaListaVendas>({
   acao?: (s: T, tela: "celular" | "computador") => ReactNode;
 }) {
   const datas = (s: T) => datasDaVendaNaLista(s, assinadaNoHistorico(s));
+  const tiposEncerramento = useTiposEncerramento(vendas);
   return (
     <>
       {/* Mobile: cards empilhados — a tabela força colunas largas demais e corta o texto
@@ -123,7 +125,10 @@ export function ListaVendas<T extends LinhaListaVendas>({
                 {acao?.(s, "celular")}
               </div>
               <div className="mt-2 flex flex-wrap items-center gap-2">
-                <StatusBadge status={s.status as SaleStatus} />
+                <StatusBadge
+                  status={s.status as SaleStatus}
+                  tipoEncerramento={tiposEncerramento[s.id]}
+                />
                 <VezDeAgirBadge status={s.status as SaleStatus} />
                 <FinanciadaBadge
                   tipo={s.pagamento_tipo}
@@ -228,7 +233,10 @@ export function ListaVendas<T extends LinhaListaVendas>({
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-2">
-                      <StatusBadge status={s.status as SaleStatus} />
+                      <StatusBadge
+                        status={s.status as SaleStatus}
+                        tipoEncerramento={tiposEncerramento[s.id]}
+                      />
                       <FinanciadaBadge
                         tipo={s.pagamento_tipo}
                         banco={s.pagamento_banco}

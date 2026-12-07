@@ -38,6 +38,12 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { CurrencyInput } from "@/components/vendas/shared";
 import { STATUS_LABEL, type SaleStatus } from "@/lib/status";
 import { exportCsv } from "@/lib/csv";
+import { useTiposEncerramento } from "@/hooks/use-tipos-encerramento";
+import {
+  colunaTipoEncerramento,
+  rotuloStatusVenda,
+  type TipoEncerramento,
+} from "@/lib/venda-distrato";
 import {
   AlertTriangle,
   BarChart3,
@@ -182,6 +188,8 @@ function RelatoriosPage() {
   const [carregouUmaVez, setCarregouUmaVez] = useState(false);
   const loadVersion = useRef(0);
   const [sales, setSales] = useState<ReportSale[]>([]);
+  // PR4a: distrato × cancelamento das vendas canceladas (coluna tipo_encerramento e chip). Fail-closed.
+  const tiposEncerramento = useTiposEncerramento(sales);
   const [occs, setOccs] = useState<ReportOccurrence[]>([]);
   const [comms, setComms] = useState<OccurrenceCommissionRow[]>([]);
   const [partners, setPartners] = useState<OccurrencePartnerRow[]>([]);
@@ -542,6 +550,7 @@ function RelatoriosPage() {
             {!incluirCanceladas && " Vendas canceladas/arquivadas não entram nos totais."}
           </p>
           <FluxoCaixaTab
+            tiposEncerramento={tiposEncerramento}
             occs={occsAtivas}
             saleById={saleById}
             saleLabel={saleLabel}
@@ -559,6 +568,7 @@ function RelatoriosPage() {
             {!incluirCanceladas && " Vendas canceladas/arquivadas não entram nos totais."}
           </p>
           <ComissoesTab
+            tiposEncerramento={tiposEncerramento}
             occs={occsAtivas}
             comms={comms}
             partners={partners}
@@ -577,6 +587,7 @@ function RelatoriosPage() {
             {!incluirCanceladas && " Vendas canceladas/arquivadas não entram nos totais."}
           </p>
           <FinanciamentosTab
+            tiposEncerramento={tiposEncerramento}
             occs={occsAtivas}
             saleById={saleById}
             saleLabel={saleLabel}
@@ -591,6 +602,7 @@ function RelatoriosPage() {
             "Período" aqui filtra pela <b>última atualização</b> da venda.
           </p>
           <FunilTab
+            tiposEncerramento={tiposEncerramento}
             sales={sales}
             occs={occs}
             saleLabel={saleLabel}
@@ -625,6 +637,7 @@ function ExportButton({ onClick }: { onClick: () => void }) {
 }
 
 function FluxoCaixaTab({
+  tiposEncerramento,
   occs,
   saleById,
   saleLabel,
@@ -634,6 +647,7 @@ function FluxoCaixaTab({
   dateTo,
   onChange,
 }: {
+  tiposEncerramento: Record<string, TipoEncerramento>;
   occs: ReportOccurrence[];
   saleById: Record<string, ReportSale>;
   saleLabel: (s: ReportSale | undefined) => string;
@@ -735,6 +749,7 @@ function FluxoCaixaTab({
         Situacao: situacao(r),
         RecebidoEm: r.recebidoEm ?? "",
         ValorRecebido: r.recebidoValor != null ? r.recebidoValor.toFixed(2) : "",
+        tipo_encerramento: colunaTipoEncerramento(r.sale?.status, tiposEncerramento[r.sale?.id]),
       })),
     );
 
@@ -1029,6 +1044,7 @@ function FluxoCaixaTab({
 }
 
 function ComissoesTab({
+  tiposEncerramento,
   occs,
   comms,
   partners,
@@ -1040,6 +1056,7 @@ function ComissoesTab({
   dateFrom,
   dateTo,
 }: {
+  tiposEncerramento: Record<string, TipoEncerramento>;
   occs: ReportOccurrence[];
   comms: OccurrenceCommissionRow[];
   partners: OccurrencePartnerRow[];
@@ -1115,6 +1132,7 @@ function ComissoesTab({
         Percentual: r.percentual ?? "",
         Valor: r.valor.toFixed(2),
         DataVendaComercial: dataCivilSaoPaulo(vendaComercialEm[r.occ.sale_id]) ?? "",
+        tipo_encerramento: colunaTipoEncerramento(r.sale?.status, tiposEncerramento[r.sale?.id]),
       })),
     );
 
@@ -1204,6 +1222,7 @@ function ComissoesTab({
 }
 
 function FinanciamentosTab({
+  tiposEncerramento,
   occs,
   saleById,
   saleLabel,
@@ -1212,6 +1231,7 @@ function FinanciamentosTab({
   dateFrom,
   dateTo,
 }: {
+  tiposEncerramento: Record<string, TipoEncerramento>;
   occs: ReportOccurrence[];
   saleById: Record<string, ReportSale>;
   saleLabel: (s: ReportSale | undefined) => string;
@@ -1255,7 +1275,10 @@ function FinanciamentosTab({
         ValorFinanciado: Number(r.occ.financiamento_valor ?? 0).toFixed(2),
         ObaCredito: r.occ.oba_credito ? "Sim" : "Não",
         PrevisaoLiberacao: r.occ.financiamento_previsao ?? "",
-        StatusVenda: r.sale ? STATUS_LABEL[r.sale.status as SaleStatus] : "",
+        StatusVenda: r.sale
+          ? rotuloStatusVenda(r.sale.status as SaleStatus, tiposEncerramento[r.sale.id])
+          : "",
+        tipo_encerramento: colunaTipoEncerramento(r.sale?.status, tiposEncerramento[r.sale?.id]),
       })),
     );
 
@@ -1356,7 +1379,9 @@ function FinanciamentosTab({
                   <TableCell className="text-muted-foreground">
                     {r.occ.financiamento_correspondente ?? "—"}
                   </TableCell>
-                  <TableCell className="text-right tabular-nums">{money(r.occ.financiamento_valor)}</TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {money(r.occ.financiamento_valor)}
+                  </TableCell>
                   <TableCell>
                     {r.occ.oba_credito ? (
                       <Badge variant="secondary">Oba Crédito</Badge>
@@ -1366,7 +1391,14 @@ function FinanciamentosTab({
                   </TableCell>
                   <TableCell>{dateBR(r.occ.financiamento_previsao)}</TableCell>
                   <TableCell>
-                    {r.sale ? <StatusBadge status={r.sale.status as SaleStatus} /> : "—"}
+                    {r.sale ? (
+                      <StatusBadge
+                        status={r.sale.status as SaleStatus}
+                        tipoEncerramento={tiposEncerramento[r.sale.id]}
+                      />
+                    ) : (
+                      "—"
+                    )}
                   </TableCell>
                 </TableRow>
               ))}
@@ -1379,6 +1411,7 @@ function FinanciamentosTab({
 }
 
 function FunilTab({
+  tiposEncerramento,
   sales,
   occs,
   saleLabel,
@@ -1387,6 +1420,7 @@ function FunilTab({
   dateFrom,
   dateTo,
 }: {
+  tiposEncerramento: Record<string, TipoEncerramento>;
   sales: ReportSale[];
   occs: ReportOccurrence[];
   saleLabel: (s: ReportSale | undefined) => string;
@@ -1428,6 +1462,7 @@ function FunilTab({
         AtualizadoEm: r.sale.updated_at,
         Reaberta: r.occ?.reopened_at ? "Sim" : "Não",
         MotivoReabertura: r.occ?.reopen_reason ?? "",
+        tipo_encerramento: colunaTipoEncerramento(r.sale.status, tiposEncerramento[r.sale.id]),
       })),
     );
 
