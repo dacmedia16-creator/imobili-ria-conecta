@@ -275,6 +275,7 @@ describe("T8 salvar: sucesso, erro do banco e clique duplo", () => {
       expect(toast.error).toHaveBeenCalledWith("Este contato já foi alterado. Atualizei a tela."),
     );
     expect(d.onDone).toHaveBeenCalledTimes(1);
+    expect(d.onClose).toHaveBeenCalledTimes(1);
   });
 
   it("clique duplo = 1 chamada ao banco", async () => {

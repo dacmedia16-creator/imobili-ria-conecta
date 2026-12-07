@@ -13,6 +13,16 @@
 -- Rollback: docs/sql/rollback/20270305120000_crm_contato_feito.rollback.sql (aborta se já houver evento contato_feito).
 BEGIN;
 
+-- Trava (SPEC §14 / APRENDIZADOS 06/12): se outra migration já recriou o CHECK, aborta em vez de apagar tipo novo.
+DO $$
+BEGIN
+  IF (SELECT md5(pg_get_constraintdef(oid)) FROM pg_constraint
+       WHERE conname = 'lead_eventos_tipo_check' AND conrelid = 'public.lead_eventos'::regclass)
+     IS DISTINCT FROM 'ee13a34e163a9c2b6eaddd0a6023420b' THEN
+    RAISE EXCEPTION 'lead_eventos_tipo_check diferente do lido em producao (07/12): rever a lista antes de aplicar';
+  END IF;
+END $$;
+
 ALTER TABLE public.lead_eventos DROP CONSTRAINT lead_eventos_tipo_check;
 ALTER TABLE public.lead_eventos ADD CONSTRAINT lead_eventos_tipo_check
   CHECK (tipo IN ('criado', 'etapa', 'atribuido', 'nota', 'vinculo', 'aceite', 'devolvido_banco',

@@ -187,11 +187,11 @@ BEGIN
   INSERT INTO _t (nome, ok, info) VALUES ('S4 outro corretor: P0002 Lead nao encontrado, nada gravado',
     _x = 'P0002 Lead nao encontrado' AND pg_temp.intacto(LA2), _x);
   _x := pg_temp.feito(pg_temp.f('LOC'), LA2, 'falei', NULL, hoje + 1, 'x');
-  INSERT INTO _t (nome, ok, info) VALUES ('S4 gestora de locacao (locacao+staff): erro (42501 ou P0002), nada gravado',
-    _x NOT LIKE 'OK %' AND (_x LIKE '42501 %' OR _x LIKE 'P0002 %') AND pg_temp.intacto(LA2), _x);
+  INSERT INTO _t (nome, ok, info) VALUES ('S4 gestora de locacao (locacao+staff): P0002 Lead nao encontrado, nada gravado',
+    _x = 'P0002 Lead nao encontrado' AND pg_temp.intacto(LA2), _x);
   _x := pg_temp.feito(pg_temp.f('FIN'), LA2, 'falei', NULL, hoje + 1, 'x');
-  INSERT INTO _t (nome, ok, info) VALUES ('S4 papel staff (sem Leads): erro, nada gravado',
-    _x NOT LIKE 'OK %' AND (_x LIKE '42501 %' OR _x LIKE 'P0002 %') AND pg_temp.intacto(LA2), _x);
+  INSERT INTO _t (nome, ok, info) VALUES ('S4 papel staff (sem Leads): P0002 Lead nao encontrado, nada gravado',
+    _x = 'P0002 Lead nao encontrado' AND pg_temp.intacto(LA2), _x);
   INSERT INTO _t (nome, ok, info) VALUES ('S4 anon sem EXECUTE; authenticated e service_role com EXECUTE; PUBLIC sem',
     NOT has_function_privilege('anon', 'public.crm_contato_feito(uuid,text,text,date,text,date)', 'EXECUTE')
     AND has_function_privilege('authenticated', 'public.crm_contato_feito(uuid,text,text,date,text,date)', 'EXECUTE')
@@ -221,7 +221,8 @@ BEGIN
         _x = '42501 Lead encerrado' AND pg_temp.intacto(pg_temp.f(_k)), _x);
     END LOOP;
   END LOOP;
-  -- Corretor (não gestor) em lead sem responsável: barrado já no lead_pega (não vê o lead).
+  -- Corretor (não gestor) em lead sem responsável: barrado já no lead_pega (não vê o lead). O ramo 'Lead sem responsavel'
+  -- de crm_proximo_contato (copiado literal) só é alcançável por quem passa no lead_pega sem ser gestor: hoje ninguém.
   _x := pg_temp.feito(pg_temp.f('CA'), pg_temp.f('L0'), 'falei', NULL, hoje + 1, 'x');
   INSERT INTO _t (nome, ok, info) VALUES ('S5 corretor em lead sem responsavel: barrado (P0002), nada novo gravado',
     _x = 'P0002 Lead nao encontrado' AND pg_temp.nev(pg_temp.f('L0')) = 2, _x);

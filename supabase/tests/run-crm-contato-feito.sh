@@ -9,7 +9,7 @@ set -euo pipefail
 DIR=$(cd "$(dirname "$0")" && pwd)
 RAIZ=$(cd "$DIR/../.." && pwd)
 : "${PSQL:?defina PSQL (psql lendo SQL do stdin)}"
-TOTAL_ESPERADO=54
+TOTAL_ESPERADO=55
 MIG="$RAIZ/supabase/migrations/20270305120000_crm_contato_feito.sql"
 RB="$RAIZ/docs/sql/rollback/20270305120000_crm_contato_feito.rollback.sql"
 sem_tx() { grep -v -E '^(BEGIN|COMMIT|ROLLBACK);[[:space:]]*$' "$1"; }
@@ -24,6 +24,17 @@ OUT=$({
   echo "  FROM pg_constraint WHERE conname = 'lead_eventos_tipo_check';"
   [ "${MODO:-}" = "antes" ] || sem_tx "$MIG"
   cat "$DIR/test_crm_contato_feito.sql"
+  if [ "${MODO:-}" != "antes" ]; then
+    # Trava da migration (1º bloco DO literal do arquivo): com o CHECK já trocado, reaplicar TEM de abortar.
+    TRAVA=$(sed -n '0,/^END \$\$;/{/^DO \$\$/,/^END \$\$;/p}' "$MIG")
+    [ -n "$TRAVA" ] || { echo "ERRO: trava da migration não encontrada" >&2; exit 1; }
+    echo "DO \$m\$ DECLARE _e text; BEGIN"
+    echo "  BEGIN EXECUTE \$q\$${TRAVA%;}\$q\$; _e := 'nao abortou';"
+    echo "  EXCEPTION WHEN raise_exception THEN _e := SQLERRM; END;"
+    echo "  INSERT INTO _t (nome, ok, info) VALUES ('migration aborta se o CHECK nao for o de producao (md5)',"
+    echo "    _e LIKE 'lead_eventos_tipo_check diferente%', _e);"
+    echo "END \$m\$;"
+  fi
   # Rollback da migration na mesma transação: com eventos contato_feito gravados pela suíte, ele TEM de abortar.
   # A trava do rollback (bloco DO literal do arquivo) roda via EXECUTE e tem de levantar a exceção.
   GUARDA=$(sed -n '/^DO \$\$/,/^END \$\$;/p' "$RB")
