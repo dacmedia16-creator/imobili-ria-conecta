@@ -8,6 +8,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Download, Landmark } from "lucide-react";
 import { KpiGridSkeleton, ListSkeleton, PageHeader } from "@/components/visual/base";
 import { exportCsv } from "@/lib/csv";
+import { useTiposEncerramento } from "@/hooks/use-tipos-encerramento";
+import { colunaTipoEncerramento } from "@/lib/venda-distrato";
 import {
   aplicarFiltrosComissoes,
   aplicarFiltrosEfetivacao,
@@ -83,6 +85,16 @@ function CentralFinanceiraPage() {
     () => (bundle ? aplicarFiltrosComissoes(bundle.comissoes, filtros) : []),
     [bundle, filtros],
   );
+  // PR4a: coluna tipo_encerramento. Parcela "cancelada" cobre cancelada e arquivada; a função devolve rótulo
+  // só para a cancelada (arquivada fica sem rótulo). Fail-closed.
+  const vendasEncerradas = useMemo(
+    () =>
+      (bundle?.parcelas ?? [])
+        .filter((p) => p.cancelada)
+        .map((p) => ({ id: p.saleId, status: "cancelada" })),
+    [bundle],
+  );
+  const tiposEncerramento = useTiposEncerramento(vendasEncerradas);
   const efetivadasFiltradas = useMemo(
     () => (bundle ? aplicarFiltrosEfetivacao(bundle.efetivadas, filtros) : []),
     [bundle, filtros],
@@ -144,6 +156,9 @@ function CentralFinanceiraPage() {
         ValorRecebido: p.valorRecebido != null ? p.valorRecebido.toFixed(2) : "",
         Diferenca: p.diferenca != null ? p.diferenca.toFixed(2) : "",
         Situacao: SITUACAO_PARCELA_LABEL[p.situacao],
+        tipo_encerramento: p.cancelada
+          ? colunaTipoEncerramento("cancelada", tiposEncerramento[p.saleId])
+          : "",
       })),
     );
 

@@ -49,6 +49,7 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { StatusBadge } from "@/components/StatusBadge";
+import { useTiposEncerramento } from "@/hooks/use-tipos-encerramento";
 import { SaleFlowStepper } from "@/components/SaleFlowStepper";
 import { FinanciadaBadge } from "@/components/FinanciadaBadge";
 import { AcoesDaVenda } from "@/components/vendas/AcoesDaVenda";
@@ -432,6 +433,8 @@ function SaleDetail() {
   const { id } = Route.useParams();
   const { user, hasAny, hasRole, roles } = useAuth();
   const [sale, setSale] = useState<SaleRow | null>(null);
+  // PR4a: "Distrato" no chip quando a venda cancelada já tinha sido assinada (fail-closed: "Cancelada").
+  const tiposEncerramento = useTiposEncerramento(sale ? [sale] : null);
   const [parties, setParties] = useState<Record<string, PartyRow>>({});
   const [payment, setPayment] = useState<PaymentRow | null>(null);
   // Uma conta bancária por vendedor/proprietário (parte "vendedor_N"), não mais uma por venda.
@@ -4596,7 +4599,11 @@ function SaleDetail() {
             <h1 className="break-words text-xl font-semibold tracking-tight sm:text-2xl">
               {sale.imovel_id || sale.codigo_interno || `Venda #${sale.id.slice(0, 8)}`}
             </h1>
-            <StatusBadge status={status} label={rotuloAssinatura} />
+            <StatusBadge
+              status={status}
+              label={rotuloAssinatura}
+              tipoEncerramento={tiposEncerramento[sale.id]}
+            />
             <FinanciadaBadge
               tipo={payment?.tipo_pagamento}
               banco={payment?.financiamento_banco}

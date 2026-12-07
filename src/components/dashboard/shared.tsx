@@ -38,7 +38,11 @@ export function InfoDot({
   const [open, setOpen] = useState(false);
   const id = useId();
   return (
-    <div className={inline ? "group/info inline-flex align-middle" : "group/info absolute right-1.5 top-1.5"}>
+    <div
+      className={
+        inline ? "group/info inline-flex align-middle" : "group/info absolute right-1.5 top-1.5"
+      }
+    >
       <button
         type="button"
         aria-label={label}
@@ -141,12 +145,15 @@ export function MovimentacaoCard({
   quantidade,
   vgv,
   info,
+  detalhe,
 }: {
   icon: LucideIcon;
   label: string;
   quantidade: number;
   vgv?: number;
   info?: string;
+  /** Linha extra abaixo do rótulo (ex.: "3 canceladas · 1 distrato"). */
+  detalhe?: string | null;
 }) {
   return (
     <Card className="relative">
@@ -164,10 +171,16 @@ export function MovimentacaoCard({
             {quantidade}
           </div>
           <div className="mt-1 text-xs text-muted-foreground pr-4">{label}</div>
-          {vgv !== undefined && (
-            <div className="mt-0.5 text-xs text-muted-foreground">
-              VGV: {formatBRL(vgv)}
+          {detalhe && (
+            <div
+              className="mt-0.5 text-xs text-muted-foreground"
+              data-testid="movimentacao-detalhe"
+            >
+              {detalhe}
             </div>
+          )}
+          {vgv !== undefined && (
+            <div className="mt-0.5 text-xs text-muted-foreground">VGV: {formatBRL(vgv)}</div>
           )}
         </div>
       </CardContent>

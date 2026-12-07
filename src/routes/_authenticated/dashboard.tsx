@@ -57,6 +57,7 @@ import {
   fetchMovimentacaoPeriodo,
   type MovimentacaoPeriodo,
 } from "@/lib/dashboard-movimentacao-query";
+import { contarDistratosPeriodo, detalheEncerradas, separarEncerradas } from "@/lib/venda-distrato";
 import {
   InfoDot,
   KpiCard,
@@ -1142,6 +1143,8 @@ function MovimentacaoPeriodoSection() {
   const periodoResolvido = resolverPeriodo(search, new Date());
 
   const [dado, setDado] = useState<MovimentacaoPeriodo | null>(null);
+  // PR4a: distratos dentro das encerradas. Falha de leitura = 0 (o cartão mostra o total, como antes).
+  const [distratos, setDistratos] = useState(0);
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [tentativa, setTentativa] = useState(0);
@@ -1156,9 +1159,29 @@ function MovimentacaoPeriodoSection() {
     let cancelado = false;
     setCarregando(true);
     setErro(null);
+    setDistratos(0);
     fetchMovimentacaoPeriodo(periodoResolvido.inicioUtc, periodoResolvido.fimExclusivoUtc)
       .then((r) => {
         if (!cancelado) setDado(r);
+        if (r.encerradasQuantidade > 0) {
+          contarDistratosPeriodo(
+            async () => {
+              const { data, error } = await supabase
+                .from("sale_status_history")
+                .select("sale_id")
+                .eq("para", "cancelada")
+                .gte("created_at", periodoResolvido.inicioUtc)
+                .lt("created_at", periodoResolvido.fimExclusivoUtc);
+              if (error) throw error;
+              return (data ?? []).map((h) => h.sale_id);
+            },
+            (fn, args) => supabase.rpc(fn, args),
+          )
+            .then((n) => {
+              if (!cancelado) setDistratos(n);
+            })
+            .catch((e: unknown) => console.error("venda_tipo_encerramento:", e));
+        }
       })
       .catch((e: unknown) => {
         // A mensagem técnica (erro do Postgres/Supabase) só vai pro console — o usuário só vê a
@@ -1285,8 +1308,12 @@ function MovimentacaoPeriodoSection() {
                 icon={Archive}
                 label="Foram encerradas no período"
                 quantidade={dado?.encerradasQuantidade ?? 0}
-                info="Vendas canceladas ou arquivadas dentro do período. Não entram no VGV ativo
-                  nem no percentual de vendas em andamento — não viraram negócio."
+                detalhe={detalheEncerradas(
+                  separarEncerradas(dado?.encerradasQuantidade ?? 0, distratos),
+                )}
+                info="Vendas canceladas ou arquivadas dentro do período. Distrato = venda cancelada
+                  depois de assinada; conta dentro das encerradas, sem mudar o total. Não entram no
+                  VGV ativo nem no percentual de vendas em andamento — não viraram negócio."
               />
             </div>
             <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
