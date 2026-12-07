@@ -1,5 +1,5 @@
 -- Respostas de Denis 07/12 (t_bfdac791): 1 = sem IA, 3 = "Você já tem esse lead" (opção A), 4 = sem prazo.
--- Roda DEPOIS da migration 20270302120000 (base + fase 1 + migration + fase 2 + lead_criar_corretor.sql), na transação
+-- Roda DEPOIS da migration 20270304120000 (base + fase 1 + migration + fase 2 + lead_criar_corretor.sql), na transação
 -- DESFEITA do runner. Dados 100% fictícios (telefones 159000[89]xxxxx). Pré-requisitos: _t, _ids, pg_temp.como, pg_temp.cria.
 
 -- Fixtures extras (sem gatilhos, como na base): leads do próprio C1 para a resposta 3 e um lead SEM dono.

@@ -1,4 +1,4 @@
--- Casos que rodam só DEPOIS da migration 20270302120000 (t_b9bc4578). Pré-requisitos: base + fase 1 + migration + fase 2.
+-- Casos que rodam só DEPOIS da migration 20270304120000 (t_b9bc4578). Pré-requisitos: base + fase 1 + migration + fase 2.
 DO $$
 DECLARE
   A uuid := (SELECT v FROM _ids WHERE k = 'A'); B uuid := (SELECT v FROM _ids WHERE k = 'B');

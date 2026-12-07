@@ -33,7 +33,7 @@ describe("mensagemErroLead (frases do ramo novo de lead_criar)", () => {
     ));
 });
 
-const V = "20270302120000_crm_novo_lead_corretor";
+const V = "20270304120000_crm_novo_lead_corretor";
 const mig = readFileSync(`supabase/migrations/${V}.sql`, "utf8");
 const rb = readFileSync(`docs/sql/rollback/${V}.rollback.sql`, "utf8");
 const corpo = (s: string) =>
@@ -136,5 +136,53 @@ describe("migration: respostas 1, 3 e 4 (conferência estática)", () => {
   it("rollback de lead_ia_iniciar = corpo de produção de 07/12 (md5 bada19ee...)", () => {
     const def = corpoIa(rb).replace(/;$/, "").replace("END $function$", "END $function$\n");
     expect(createHash("md5").update(def).digest("hex")).toBe("bada19eed4282c10c419d751374f1b1e");
+  });
+});
+
+// t_bfdac791 rodada 3 (Denis 07/12, opção A): WhatsApp da transferência de lead manual do corretor/TL sem "C2S".
+const corpoAviso = (s: string) => {
+  const i = s.indexOf("CREATE OR REPLACE FUNCTION public.lead_c2s_aviso_texto(");
+  return i < 0 ? "" : s.slice(i, s.indexOf("END $function$;", i) + 15);
+};
+const ROTULO_INI =
+  "  -- t_bfdac791 (Denis 07/12, opção A): lead cadastrado à mão por corretor/TL (o evento abaixo só é gravado pelo ramo\n";
+const ROTULO_FIM =
+  "                 WHEN 'site' THEN ' · Site' WHEN 'outro' THEN ' · Outro' ELSE '' END;\n  END IF;\n";
+
+describe("migration: aviso de transferência do lead manual (conferência estática)", () => {
+  const novo = corpoAviso(mig);
+  const prod = corpoAviso(rb);
+
+  it("lead_c2s_aviso_texto da migration = produção (rollback) + só o bloco do rótulo manual, antes do rodapé", () => {
+    expect(prod.length).toBeGreaterThan(100);
+    const ini = novo.indexOf(ROTULO_INI);
+    const fim = novo.indexOf(ROTULO_FIM) + ROTULO_FIM.length;
+    expect(ini).toBeGreaterThan(0);
+    expect(fim).toBeGreaterThan(ini);
+    expect(novo.slice(0, ini) + novo.slice(fim)).toBe(prod);
+    expect(fim).toBeLessThan(novo.indexOf("_rod := '📍 ' || coalesce(_origem, 'C2S')"));
+    expect(novo).toMatch(/\n STABLE SECURITY DEFINER\n SET search_path TO ''\n/);
+  });
+
+  it("o bloco só reconhece o evento que apenas o ramo novo de lead_criar grava, e nunca escreve 'C2S'", () => {
+    const bloco = novo.slice(
+      novo.indexOf(ROTULO_INI),
+      novo.indexOf(ROTULO_FIM) + ROTULO_FIM.length,
+    );
+    expect(bloco).toContain("e.nota = 'cadastrado pelo próprio corretor'");
+    expect(bloco).toContain("_origem := 'Cadastro manual'");
+    // só o código (o comentário cita "C2S" para explicar a regra)
+    const codigo = bloco
+      .split("\n")
+      .filter((l) => !l.trim().startsWith("--"))
+      .join("\n");
+    expect(codigo).toContain("_origem := 'Cadastro manual'");
+    expect(codigo).not.toMatch(/C2S/);
+    expect(corpo(mig)).toContain("'cadastrado pelo próprio corretor', _me);");
+  });
+
+  it("rollback de lead_c2s_aviso_texto = corpo de produção de 07/12 (md5 1aa57016...)", () => {
+    const def = prod.replace(/;$/, "").replace("END $function$", "END $function$\n");
+    expect(createHash("md5").update(def).digest("hex")).toBe("1aa570166d57185ef64719dbc5990817");
   });
 });

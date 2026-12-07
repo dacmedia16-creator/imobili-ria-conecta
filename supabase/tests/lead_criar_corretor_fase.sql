@@ -1,4 +1,4 @@
--- Casos que rodam ANTES (fase 1) e DEPOIS (fase 2) da migration 20270302120000 (t_b9bc4578).
+-- Casos que rodam ANTES (fase 1) e DEPOIS (fase 2) da migration 20270304120000 (t_b9bc4578).
 -- 'cr:' = corretor/TL cadastram (esperado FALHAR antes; passar depois).
 -- 'ge:' = gestor/admin/corretor+gestor: resultado guardado em _g para comparar antes x depois (nada muda).
 -- Telefones fictícios por fase (1590008F...), para não cair na checagem de contato repetido.
