@@ -24,6 +24,7 @@ import { NovoLeadDialog } from "@/components/leads/NovoLeadDialog";
 import { CrmQuadro } from "@/components/crm/CrmQuadro";
 import { BotaoNovoLead } from "@/components/crm/BotaoNovoLead";
 import { CrmMoverDialog, type PedidoMover } from "@/components/crm/CrmMoverDialog";
+import { CrmFeitoDialog } from "@/components/crm/CrmFeitoDialog";
 import {
   aguardandoMeuAceite,
   CONFIG_PADRAO,
@@ -109,6 +110,7 @@ export function CrmPagina() {
   const [aba, setAba] = useState<string>("venda");
   const [abertoId, setAbertoId] = useState<string | null>(null);
   const [pedido, setPedido] = useState<Pedido>(null);
+  const [feito, setFeito] = useState<Lead | null>(null);
   const [novo, setNovo] = useState(false);
   const [busy, setBusy] = useState(false);
   // Filtros rápidos por funil (t_29b7cd5e): só filtram o que já veio da mesma consulta.
@@ -256,15 +258,31 @@ export function CrmPagina() {
         )}
         {mexe && (
           <div className="space-y-2">
-            {aberta && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setPedido({ lead: l, para: null, tipo: "proximo" })}
-              >
-                {l.proximo_contato_em ? "Remarcar próximo contato" : "Definir próximo contato"}
-              </Button>
-            )}
+            {/* t_32c9eb41: com próximo contato, "Feito" (registra + novo próximo) e "Editar" lado a lado; sem
+                próximo contato não há o que dar como feito: só "Definir próximo contato" (decisão 1). */}
+            {aberta &&
+              (l.proximo_contato_em ? (
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" onClick={() => setFeito(l)}>
+                    ✅ Feito
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setPedido({ lead: l, para: null, tipo: "proximo" })}
+                  >
+                    ✏️ Editar data/motivo
+                  </Button>
+                </div>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setPedido({ lead: l, para: null, tipo: "proximo" })}
+                >
+                  Definir próximo contato
+                </Button>
+              ))}
             <div className="flex items-center gap-1">
               <select
                 className={SELECT}
@@ -642,6 +660,7 @@ export function CrmPagina() {
         onClose={() => setPedido(null)}
         onDone={() => void carregar()}
       />
+      <CrmFeitoDialog lead={feito} onClose={() => setFeito(null)} onDone={() => void carregar()} />
       {podeNovo && (
         <NovoLeadDialog
           open={novo}
