@@ -229,8 +229,8 @@ export function GestaoDiaria({ userId }: { userId: string }) {
                   data-testid={`gd-mais1-${a.tipo}`}
                   title={a.dica}
                 >
-                  <span className="inline-flex items-center font-semibold">
-                    <Plus className="mr-1 h-4 w-4" aria-hidden />1 {a.rotulo}
+                  <span className="text-center font-semibold leading-tight">
+                    <Plus className="mr-0.5 inline h-4 w-4 align-[-2px]" aria-hidden />1 {a.rotulo}
                   </span>
                   <span className="text-xs font-normal text-muted-foreground">
                     hoje: <b className="tabular-nums">{contagem(contagens, a.tipo, "hoje")}</b>
@@ -289,9 +289,9 @@ export function GestaoDiaria({ userId }: { userId: string }) {
                 <thead>
                   <tr className="text-xs text-muted-foreground">
                     <th className="py-1 text-left font-normal">Atividade</th>
-                    <th className="py-1 text-right font-normal">Hoje</th>
-                    <th className="py-1 text-right font-normal">Semana</th>
-                    <th className="py-1 text-right font-normal">{rotuloMesSel}</th>
+                    <th className="py-1 pl-3 text-right font-normal">Hoje</th>
+                    <th className="py-1 pl-3 text-right font-normal">Semana</th>
+                    <th className="py-1 pl-3 text-right font-normal">{rotuloMesSel}</th>
                   </tr>
                 </thead>
                 <tbody>
