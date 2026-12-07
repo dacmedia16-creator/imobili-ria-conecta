@@ -4,7 +4,9 @@
 //   O navegador só alcança o repassador no gateway dessa rede (cnm-relay.mjs), que leva ao proxy 127.0.0.1:8899.
 export const CNM_RELAY_PORT = 8898;
 
-export function windowRunArgs({ name, portal, loginUrl, image, network, cnm = null }) {
+// seccomp (t_5fae315f, achado A1): perfil próprio = padrão do Docker + clone/unshare/setns/chroot sem capability, para o
+// sandbox do Chromium (user namespace) funcionar sem --no-sandbox e sem cap-add. Sem ele o navegador não sobe.
+export function windowRunArgs({ name, portal, loginUrl, image, network, cnm = null, seccomp = null }) {
   const viaProxy = portal === "chavesnamao" && !!cnm;
   const base = [
     "run",
@@ -19,6 +21,7 @@ export function windowRunArgs({ name, portal, loginUrl, image, network, cnm = nu
     "--read-only",
     "--cap-drop=ALL",
     "--security-opt=no-new-privileges",
+    ...(seccomp ? [`--security-opt=seccomp=${seccomp}`] : []),
     "--memory=1500m",
     "--memory-swap=1500m",
     "--pids-limit=256",

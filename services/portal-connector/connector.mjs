@@ -76,7 +76,7 @@ export function safeDetails(err) {
 
 export function createConnector(config, deps) {
   const { origin, appOrigin, allowedOrgs, loginTimeoutMs = 10 * 60_000, collectTimeoutMs = 35 * 60_000,
-    pollMs = 4000, disabledPortals = {}, maxWindows = 3 } = config;
+    pollMs = 4000, disabledPortals = {}, maxWindows = 3, openPerIp = 10, openPerOrg = 6, rateWindowMs = 10 * 60_000 } = config;
   const { docker, db, now = () => Date.now(), log = (line) => console.log(line), cnmState = async () => null } = deps;
   // '*' = todas as imobiliárias (t_57203a51). A org vem do ticket, que o banco só emite para o admin ativo da própria
   // org (current_org_id) com o módulo Feedback ligado; aqui não há como escolher outra org.
@@ -113,6 +113,22 @@ export function createConnector(config, deps) {
   const session = req => {
     const sid = req.headers.cookie?.match(/(?:^|;\s*)__Host-portal_sid=([a-f0-9]{64})(?:;|$)/)?.[1];
     return sid ? jobs.get(sid) : null;
+  };
+  // Limite de /open (t_5fae315f, achado A4): por IP ANTES de chamar o banco (cada tentativa custa uma chamada ao
+  // Supabase) e por imobiliária depois do ticket validado. Janela deslizante em memória; zera no restart.
+  // IP: o conector só escuta no loopback e o único caminho público é o túnel Cloudflare, que grava CF-Connecting-IP.
+  const hits = { ip: new Map(), org: new Map() };
+  const overLimit = (kind, key, max) => {
+    const t = now(); const m = hits[kind];
+    const list = (m.get(key) || []).filter(x => t - x < rateWindowMs);
+    if (list.length >= max) { m.set(key, list); return true; }
+    list.push(t); m.delete(key); m.set(key, list);
+    if (m.size > 5000) m.delete(m.keys().next().value); // teto de memória: descarta a chave mais antiga
+    return false;
+  };
+  const clientIp = req => {
+    const cf = req.headers['cf-connecting-ip'];
+    return typeof cf === 'string' && /^[0-9a-f.:]{3,45}$/i.test(cf) ? cf.toLowerCase() : (req.socket.remoteAddress || '?');
   };
   const busyOrg = org => [...jobs.values()].some(j => j.organization_id === org && !FINAL.has(j.state));
   const openCount = () => [...jobs.values()].filter(j => !FINAL.has(j.state)).length;
@@ -248,6 +264,10 @@ poll();})();`;
       const url = new URL(req.url, 'http://local');
       if (req.method === 'POST' && url.pathname === '/open') {
         if (req.headers.origin !== appOrigin || req.headers['content-type']?.split(';')[0] !== 'application/x-www-form-urlencoded') return fail(res);
+        if (overLimit('ip', clientIp(req), openPerIp)) {
+          log(`janela recusada motivo=limite_por_ip`);
+          return fail(res, 429, 'Muitas tentativas. Aguarde alguns minutos e tente de novo.');
+        }
         const form = await readForm(req);
         const token = form.get('ticket'); const jwt = form.get('jwt');
         if (!/^[0-9a-f]{64}$/.test(token || '') || !jwt || jwt.length > 5000) return fail(res);
@@ -268,6 +288,10 @@ poll();})();`;
             await failTicket(ticket, quota.reason);
             return fail(res, 429, quota.message);
           }
+        }
+        if (overLimit('org', ticket.organization_id, openPerOrg)) {
+          await failTicket(ticket, 'limite_de_janelas');
+          return fail(res, 429, 'Muitas janelas abertas por esta imobiliária agora. Aguarde alguns minutos e tente de novo.');
         }
         if (busyOrg(ticket.organization_id)) await reapOrg(ticket.organization_id); // janela substituída fecha já
         if (busyOrg(ticket.organization_id)) {
