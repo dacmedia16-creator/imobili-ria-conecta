@@ -2,7 +2,8 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/lib/auth";
+import { PapeisRestritos, useAuth } from "@/lib/auth";
+import { papeisNaCarreira, podeVerMinhaCarreira } from "@/lib/minha-imobiliaria/acesso";
 import { guardaMinhaCarreira } from "@/lib/minha-carreira-guarda";
 import { errorMessage } from "@/lib/errors";
 import { opportunitiesEnabled } from "@/lib/oportunidades-module";
@@ -91,10 +92,31 @@ const num = (v: number | string | null) => (v == null ? null : Number(v));
 type Estado<T> = { data: T | null; error: string | null };
 const CARREGANDO = { data: null, error: null };
 
+/**
+ * Devolução 2 da revisão (t_3fb22707): dentro de Minha carreira valem só os papéis de carreira. Quem acumula
+ * admin/super_admin com corretor não herda aqui a visão de equipe (Diário da equipe, 1:1, planos da equipe);
+ * gestor/TL continuam com o escopo deles. Minha imobiliária segue com os papéis inteiros.
+ */
 function MinhaCarreiraPage() {
-  const { user } = useAuth();
+  const { roles, loading } = useAuth();
+  const restritos = useMemo(() => papeisNaCarreira(roles), [roles]);
+  // Papéis ainda carregando: nada monta (nem a Gestão Diária, nem o conteúdo de "Mais").
+  if (loading) return <ListSkeleton />;
+  return (
+    <PapeisRestritos roles={restritos}>
+      <MinhaCarreiraConteudo />
+    </PapeisRestritos>
+  );
+}
+
+function MinhaCarreiraConteudo() {
+  const { user, roles } = useAuth();
   const userId = user?.id ?? null;
-  const aba = abaCarreira(Route.useSearch().aba);
+  // A Gestão Diária só existe para quem tem corretor, gestor ou TL na org atual. Os demais papéis que a rota
+  // já deixava entrar (ex.: financeiro) seguem só com o conteúdo de antes ("Mais"), mesmo com ?aba=gestao.
+  const temGestao = podeVerMinhaCarreira(roles);
+  const abaUrl = abaCarreira(Route.useSearch().aba);
+  const aba: AbaCarreira = temGestao ? abaUrl : "mais";
   const navigate = useNavigate();
   const [pend, setPend] = useState<Estado<Pendencia[]>>(CARREGANDO);
   const [caps, setCaps] = useState<Estado<MinhaCaptacao[]>>(CARREGANDO);
@@ -201,17 +223,23 @@ function MinhaCarreiraPage() {
           void navigate({ to: ".", search: { aba: abaCarreira(v) }, replace: true })
         }
       >
-        <TabsList className="grid w-full grid-cols-2 sm:inline-flex sm:w-auto">
-          <TabsTrigger value="gestao" data-testid="aba-gestao">
-            Gestão Diária
-          </TabsTrigger>
+        <TabsList
+          className={`grid w-full sm:inline-flex sm:w-auto ${temGestao ? "grid-cols-2" : "grid-cols-1"}`}
+        >
+          {temGestao ? (
+            <TabsTrigger value="gestao" data-testid="aba-gestao">
+              Gestão Diária
+            </TabsTrigger>
+          ) : null}
           <TabsTrigger value="mais" data-testid="aba-mais">
             Mais
           </TabsTrigger>
         </TabsList>
-        <TabsContent value="gestao" className="mt-4">
-          {userId ? <GestaoDiaria userId={userId} /> : null}
-        </TabsContent>
+        {temGestao ? (
+          <TabsContent value="gestao" className="mt-4">
+            {userId ? <GestaoDiaria userId={userId} /> : null}
+          </TabsContent>
+        ) : null}
         <TabsContent value="mais" className="mt-4 space-y-6">
           <Card className="relative">
             <InfoDot label="O que é este quadro" text={EXPLICA_QUADRO.oQueFazerHoje} />

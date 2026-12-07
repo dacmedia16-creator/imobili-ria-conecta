@@ -26,6 +26,16 @@ export function podeVerMinhaCarreira(roles: readonly string[]): boolean {
 }
 
 /**
+ * Papéis que valem DENTRO de /minha-carreira (devolução 2 da revisão, t_3fb22707): admin/super_admin não
+ * herdam ali a visão de equipe/imobiliária (Diário da equipe, 1:1 da equipe, planos da equipe, faixas do clube).
+ * Quem acumula admin com corretor vê só o próprio; a visão de equipe vem só de gestor/TL, com o escopo deles.
+ * Minha imobiliária não muda: lá os papéis de admin continuam valendo inteiros.
+ */
+export function papeisNaCarreira<T extends string>(roles: readonly T[]): T[] {
+  return roles.filter((r) => !(PAPEIS_MINHA_IMOBILIARIA as readonly string[]).includes(r));
+}
+
+/**
  * Guarda de /minha-carreira: admin/super_admin PURO vai para /minha-imobiliaria. Quem tem papel de carreira
  * fica (mesmo acumulando admin). Os demais papéis seguem como antes (a rota não os mandava para lá).
  */

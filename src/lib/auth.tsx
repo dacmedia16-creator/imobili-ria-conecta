@@ -56,6 +56,8 @@ type AuthCtx = {
 };
 
 const Ctx = createContext<AuthCtx | undefined>(undefined);
+/** Só para testes montarem a tela com um login falso (nada muda no app). */
+export const AuthContextParaTeste = Ctx;
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
@@ -148,6 +150,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     platformContext,
     platformReady,
     refreshPlatform: async () => loadRoles(session?.user.id, true),
+  };
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+/**
+ * Repassa aos filhos o mesmo contexto de login, mas com OUTROS papéis (só restringe; nada é gravado).
+ * Usado em /minha-carreira para que admin/super_admin não herdem ali a visão de equipe (t_3fb22707).
+ */
+export function PapeisRestritos({ roles, children }: { roles: AppRole[]; children: ReactNode }) {
+  const c = useAuth();
+  const value: AuthCtx = {
+    ...c,
+    roles,
+    hasRole: (r) => roles.includes(r),
+    hasAny: (rs) => rs.some((r) => roles.includes(r)),
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
