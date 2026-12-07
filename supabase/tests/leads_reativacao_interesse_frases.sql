@@ -37,7 +37,15 @@ SELECT 'tipo: "' || f || '" = ' || esp, public.lead_aquecer_resposta_tipo(f) = e
     ('por enquanto não achei nada, ainda procuro', 'sim'),
     ('agora não posso falar, me chama a noite', 'outro'),
     ('Ainda não comprei', 'sim'),
-    ('estou procurando casa, apartamento já comprei', 'nao')
+    -- revisão do PR #529: intenção de busca explícita no mesmo texto ganha de "já comprei"
+    ('estou procurando casa, apartamento já comprei', 'sim'),
+    ('Apartamento já comprei, mas ainda procuro uma casa', 'sim'),
+    ('já comprei um, agora quero comprar outro para investir', 'sim'),
+    ('Já comprei, não estou procurando', 'nao'),
+    ('não estou mais procurando, já encontrei', 'nao'),
+    ('Já encontrei, não procuro mais', 'nao'),
+    ('não quero comprar, já tenho casa', 'nao'),
+    ('Não estou procurando', 'nao')
   ) v(f, esp);
 
 INSERT INTO _t (nome, ok, info)
@@ -57,5 +65,6 @@ SELECT 'desist: "' || f || '" = ' || esp, public.lead_aquecer_desistencia(f) = e
   FROM (VALUES
     ('Já encontrei um', true), ('Desculpe, já finalizei a compra', true), ('Comprei no pizza um sobrado', false),
     ('não estamos mais a procura', true), ('desisti', true), ('Ainda não comprei', false), ('Não quero', false),
-    ('Estava vendo um AP no Cecília mas não deu certo', false), ('No momento não', false), ('SAIR', false)
+    ('Estava vendo um AP no Cecília mas não deu certo', false), ('No momento não', false), ('SAIR', false),
+    ('estou procurando casa, apartamento já comprei', false), ('já encontrei, não estou mais procurando', true)
   ) v(f, esp);

@@ -44,6 +44,20 @@ AS $function$
   FROM (SELECT coalesce(_n, '') AS n) x
 $function$;
 
+-- Intenção de busca explícita e NÃO negada ("estou procurando casa", "ainda procuro", "quero comprar") ganha de um
+-- "já comprei" na mesma mensagem (ex.: "estou procurando casa, apartamento já comprei" = ainda quer comprar).
+-- "não estou (mais) procurando", "não procuro mais", "não quero comprar" não contam: o trecho negado sai antes.
+-- Recebe o texto JÁ normalizado (lead_ia_norm).
+CREATE OR REPLACE FUNCTION public.lead_aquecer_busca_ativa(_n text)
+ RETURNS boolean
+ LANGUAGE sql
+ IMMUTABLE
+ SET search_path TO ''
+AS $function$
+  SELECT m ~ '(^|\W)(ainda (estou |to |tou |estamos )?(procurando|buscando|procuro|busco)|(estou|to|tou|estamos) (procurando|buscando|a procura|na procura)|(ainda )?(quero|queremos|pretendo|pretendemos) comprar|(procuro|busco|procuramos|buscamos) (uma |um )?(casa|apartamento|apto|ap|imovel|terreno|sobrado|chacara))\M'
+  FROM (SELECT regexp_replace(coalesce(_n, ''), '\mnao( \w+){1,3}', ' ', 'g') AS m) x
+$function$;
+
 CREATE OR REPLACE FUNCTION public.lead_aquecer_resposta_tipo(_t text)
  RETURNS text
  LANGUAGE sql
@@ -52,6 +66,8 @@ CREATE OR REPLACE FUNCTION public.lead_aquecer_resposta_tipo(_t text)
 AS $function$
   SELECT CASE
     WHEN public.lead_ia_e_optout(_t) THEN 'optout'
+    -- Revisão do PR #529: intenção de busca explícita ganha de "já comprei" no mesmo texto (falso "não" perde cliente).
+    WHEN public.lead_aquecer_busca_ativa(n) THEN 'sim'
     WHEN n ~ '(ja (comprei|compramos|comprou|aluguei|alugamos|achei|encontrei|encontramos|fechei|fechamos|consegui|resolvi|resolvemos)|nao (estou|to|tou|esta|estamos) (mais )?procurando|nao procuro mais|nao (estou|to) mais (procurando|buscando)|desisti|desistimos|nao (tenho|temos) mais interesse|sem interesse|nao preciso mais|nao quero mais|nao tenho interesse)' THEN 'nao'
     -- t_467ba5ff: recusas que antes viravam "outro".
     WHEN public.lead_aquecer_recusa(n) THEN 'nao'
@@ -70,6 +86,7 @@ CREATE OR REPLACE FUNCTION public.lead_aquecer_desistencia(_t text)
  SET search_path TO ''
 AS $function$
   SELECT NOT public.lead_ia_e_optout(_t)
+     AND NOT public.lead_aquecer_busca_ativa(n)
      AND (n ~ '(^|\W)ja (comprei|compramos|achei|encontrei|encontramos|fechei|fechamos|finalizei|finalizamos|adquiri|adquirimos|resolvi|resolvemos|consegui)\M'
        OR n ~ '(acabei|acabamos) de (comprar|fechar|adquirir)|(finalizei|finalizamos) a compra|fech(ei|amos) (o )?negocio'
        OR n ~ 'nao procuro mais|nao (estou|to|tou|esta|estamos) mais (procurando|buscando|a procura|na procura|a busca)|desisti|desistimos'
@@ -390,9 +407,10 @@ BEGIN
     'ctx', _ctx);
 END $function$;
 
-REVOKE ALL ON FUNCTION public.lead_aquecer_recusa(text), public.lead_aquecer_desistencia(text), public.lead_aquecer_neutra(text)
+REVOKE ALL ON FUNCTION public.lead_aquecer_recusa(text), public.lead_aquecer_desistencia(text), public.lead_aquecer_neutra(text),
+  public.lead_aquecer_busca_ativa(text)
   FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.lead_aquecer_recusa(text), public.lead_aquecer_desistencia(text), public.lead_aquecer_neutra(text)
+GRANT EXECUTE ON FUNCTION public.lead_aquecer_busca_ativa(text), public.lead_aquecer_recusa(text), public.lead_aquecer_desistencia(text), public.lead_aquecer_neutra(text)
   TO service_role;
 
 COMMIT;

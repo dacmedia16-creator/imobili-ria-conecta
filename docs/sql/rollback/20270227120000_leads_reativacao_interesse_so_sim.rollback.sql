@@ -262,6 +262,7 @@ BEGIN
 END $function$;
 
 DROP FUNCTION IF EXISTS public.lead_aquecer_recusa(text);
+DROP FUNCTION IF EXISTS public.lead_aquecer_busca_ativa(text);
 DROP FUNCTION IF EXISTS public.lead_aquecer_desistencia(text);
 DROP FUNCTION IF EXISTS public.lead_aquecer_neutra(text);
 

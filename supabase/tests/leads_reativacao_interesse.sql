@@ -11,7 +11,7 @@ DECLARE
 BEGIN
   -- Leads criados com a assistente DESLIGADA (o gatilho de 1ª mensagem não roda).
   UPDATE public.lead_config SET ia_ativa = false WHERE organization_id = A;
-  FOR i IN 1..7 LOOP
+  FOR i IN 1..9 LOOP
     INSERT INTO public.leads (organization_id, nome, telefone, origem, externo_id, etapa, funil, sem_prazo, created_at)
     VALUES (A, 'Teste Reativa Interesse ' || i, '1590000' || RUN || lpad(i::text, 3, '0'), 'outro',
             'c2s-reativ:teste-' || RUN || '-' || i || '-t467ba5ff', 'novo', 'venda', true, now() - interval '400 days')
@@ -95,4 +95,22 @@ BEGIN
   _j := public.lead_aquecer_retorno_receber(TOK, jsonb_build_object('id', RUN || '-7a', 'telefone', '55' || '1590000' || RUN || '007', 'texto', 'Qual valor'));
   SELECT * INTO _a FROM public.lead_aquecer WHERE lead_id = LL[7];
   INSERT INTO _t (nome, ok, info) VALUES ('pergunta sobre o imovel ("Qual valor") continua interesse', _a.estado = 'retomado', _a.estado);
+
+  -- 8) Revisão do PR #529: 1ª resposta com intenção de busca + "já comprei" no MESMO texto -> interesse (não descarta).
+  _j := public.lead_aquecer_retorno_receber(TOK, jsonb_build_object('id', RUN || '-8a', 'telefone', '55' || '1590000' || RUN || '008', 'texto', 'estou procurando casa, apartamento já comprei'));
+  SELECT * INTO _a FROM public.lead_aquecer WHERE lead_id = LL[8];
+  INSERT INTO _t (nome, ok, info) VALUES ('1a resposta "estou procurando casa, apartamento ja comprei" = interesse (nao descarta)',
+    _a.estado = 'retomado' AND _a.motivo IS NULL, _a.estado || '/' || coalesce(_a.motivo, '-'));
+
+  -- 9) Revisão do PR #529: já em interesse (não distribuído), manda a MESMA frase -> continua em interesse.
+  UPDATE public.lead_aquecer SET estado = 'retomado', respondeu_em = now() - interval '2 hours', retomado_em = now() - interval '2 hours'
+   WHERE lead_id = LL[9];
+  UPDATE public.lead_conversas SET estado = 'ativa', passo = 'interesse', encerrada_em = NULL WHERE lead_id = LL[9];
+  INSERT INTO public.lead_mensagens (organization_id, conversa_id, autor, texto, status, created_at)
+  SELECT A, conversa_id, 'cliente', 'Boa tarde', 'recebida', now() - interval '2 hours' FROM public.lead_aquecer WHERE lead_id = LL[9];
+  _j := public.lead_aquecer_retorno_receber(TOK, jsonb_build_object('id', RUN || '-9a', 'telefone', '55' || '1590000' || RUN || '009', 'texto', 'estou procurando casa, apartamento já comprei'));
+  SELECT * INTO _a FROM public.lead_aquecer WHERE lead_id = LL[9];
+  INSERT INTO _t (nome, ok, info) VALUES ('ja em interesse + "estou procurando casa, apartamento ja comprei" = continua em interesse',
+    _a.estado = 'retomado' AND (SELECT estado FROM public.lead_conversas WHERE id = _a.conversa_id) = 'ativa',
+    _a.estado || ' ' || _j::text);
 END $$;
