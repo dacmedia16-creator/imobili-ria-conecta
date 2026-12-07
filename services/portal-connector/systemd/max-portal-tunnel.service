@@ -1,0 +1,16 @@
+[Unit]
+Description=MAX - Cloudflare Tunnel da janela segura (portais.somosunihub.com.br -> 127.0.0.1:8187) (t_fe39de48)
+After=network-online.target max-portal-connector.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/root/.local/bin/cloudflared --no-autoupdate tunnel run --token-file /etc/cloudflared/max-portal-connector.token
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

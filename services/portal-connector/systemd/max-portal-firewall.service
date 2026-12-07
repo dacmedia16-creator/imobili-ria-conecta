@@ -1,0 +1,13 @@
+[Unit]
+Description=MAX - isolamento de rede das janelas "Conecte seus portais" (t_fe39de48)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/bash /opt/max-portal-connector/firewall.sh up
+ExecStop=/usr/bin/bash /opt/max-portal-connector/firewall.sh down
+
+[Install]
+WantedBy=multi-user.target
