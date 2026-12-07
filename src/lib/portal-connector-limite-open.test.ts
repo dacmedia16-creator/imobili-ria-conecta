@@ -108,7 +108,9 @@ describe("sandbox do Chromium (t_5fae315f, achado A1)", () => {
   it("docker run leva o perfil seccomp próprio, sem cap-add e sem perder cap-drop/no-new-privileges", () => {
     const args: string[] = windowRunArgs({ ...base, portal: "zap", seccomp: "/opt/p.json" });
     expect(args).toContain("--security-opt=seccomp=/opt/p.json");
-    expect(args).toEqual(expect.arrayContaining(["--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only"]));
+    expect(args).toEqual(
+      expect.arrayContaining(["--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only"]),
+    );
     expect(args.join(" ")).not.toMatch(/cap-add|privileged|unconfined/);
   });
   it("browser.sh não usa mais --no-sandbox", () => {
@@ -118,11 +120,22 @@ describe("sandbox do Chromium (t_5fae315f, achado A1)", () => {
   it("perfil seccomp: padrão do Docker (nega por padrão) + só clone/unshare/setns/chroot liberados sem capability", () => {
     const p = JSON.parse(readFileSync("services/portal-connector/seccomp-chromium.json", "utf8"));
     expect(p.defaultAction).toBe("SCMP_ACT_ERRNO");
-    const extra = p.syscalls.filter((s: { includes?: object; excludes?: object; args?: unknown }) =>
-      s.names.includes("unshare") && !s.includes?.["caps" as never] && !s.args);
-    expect(extra.map((s: { names: string[] }) => s.names.sort())).toEqual([["chroot", "clone", "setns", "unshare"]]);
-    const livres = p.syscalls.filter((s: { includes?: Record<string, unknown> }) => !s.includes || Object.keys(s.includes).length === 0)
-      .flatMap((s: { names: string[]; action: string }) => (s.action === "SCMP_ACT_ALLOW" ? s.names : []));
-    for (const proibida of ["mount", "bpf", "ptrace", "keyctl", "perf_event_open", "pivot_root"]) expect(livres).not.toContain(proibida);
+    const extra = p.syscalls.filter(
+      (s: { includes?: object; excludes?: object; args?: unknown }) =>
+        s.names.includes("unshare") && !s.includes?.["caps" as never] && !s.args,
+    );
+    expect(extra.map((s: { names: string[] }) => s.names.sort())).toEqual([
+      ["chroot", "clone", "setns", "unshare"],
+    ]);
+    const livres = p.syscalls
+      .filter(
+        (s: { includes?: Record<string, unknown> }) =>
+          !s.includes || Object.keys(s.includes).length === 0,
+      )
+      .flatMap((s: { names: string[]; action: string }) =>
+        s.action === "SCMP_ACT_ALLOW" ? s.names : [],
+      );
+    for (const proibida of ["mount", "bpf", "ptrace", "keyctl", "perf_event_open", "pivot_root"])
+      expect(livres).not.toContain(proibida);
   });
 });
