@@ -98,6 +98,8 @@ const MOTIVO: Record<string, string> = {
   ja_comprou: "já comprou",
   desistiu: "desistiu",
   sem_interesse: "sem interesse",
+  // t_7e41ecca: a pessoa se identificou como corretor/colega (não é comprador).
+  corretor: "é corretor",
 };
 
 /** Etiqueta da situação de cada cliente (texto + cor do Pill). */
