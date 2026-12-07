@@ -15,6 +15,8 @@ import {
   type LeadContato,
   type LeadSemContato,
   juntarContatos,
+  LeadJaSeuErro,
+  leadJaSeuId,
   LIMITE_LISTA_LEADS,
   type LeadEvento,
   type OrigemSimulador,
@@ -209,17 +211,32 @@ export async function carregarOpcoes(): Promise<{
   return { responsaveis: d.responsaveis ?? [], capturas: d.capturas ?? [] };
 }
 
-export async function criarLead(f: NovoLeadForm): Promise<string> {
-  const { data, error } = await db.rpc("lead_criar", {
+/**
+ * `comResponsavel` (padrão true = gestor, contrato de produção): envia `_responsavel_id` (escolhido ou null =
+ * distribuição). Corretor/team leader (t_b9bc4578, D-e) passa `false`: a chave NÃO vai no payload e o banco
+ * força o responsável = quem cadastrou.
+ */
+export async function criarLead(
+  f: NovoLeadForm,
+  opts: { comResponsavel?: boolean } = {},
+): Promise<string> {
+  const comResponsavel = opts.comResponsavel ?? true;
+  const args: Record<string, unknown> = {
     _nome: f.nome.trim(),
     _telefone: normalizarTelefone(f.telefone) || null,
     _email: f.email.trim() || null,
     _origem: f.origem,
     _mensagem: f.mensagem.trim() || null,
     _capture_id: f.captureId || null,
-    _responsavel_id: f.responsavelId || null,
-  });
-  if (error) falha(error);
+  };
+  if (comResponsavel) args._responsavel_id = f.responsavelId || null;
+  const { data, error } = await db.rpc("lead_criar", args);
+  if (error) {
+    // t_bfdac791 (resposta 3): contato de lead do próprio autor -> a tela abre o lead existente (id no hint).
+    const existente = leadJaSeuId(error);
+    if (existente) throw new LeadJaSeuErro(existente);
+    falha(error);
+  }
   return data as string;
 }
 

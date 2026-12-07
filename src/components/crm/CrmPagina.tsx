@@ -27,6 +27,7 @@ import { CrmMoverDialog, type PedidoMover } from "@/components/crm/CrmMoverDialo
 import {
   aguardandoMeuAceite,
   CONFIG_PADRAO,
+  podeCadastrarLead,
   ORIGEM_LABEL,
   type CapturaOpcao,
   type Lead,
@@ -93,6 +94,8 @@ type Pedido = PedidoMover | { lead: Lead; para: null; tipo: "proximo" } | null;
 export function CrmPagina() {
   const { user, hasAny } = useAuth();
   const gestor = hasAny(["admin", "super_admin", "gestor"]);
+  // t_b9bc4578: corretor e team leader também cadastram lead (para si); o diálogo esconde o Responsável.
+  const podeNovo = podeCadastrarLead(hasAny);
   const meuId = user?.id;
   const [leads, setLeads] = useState<Lead[] | null>(null);
   const [tarefas, setTarefas] = useState<Map<string, ResumoTarefas>>(() => new Map());
@@ -428,7 +431,7 @@ export function CrmPagina() {
         icon={KanbanSquare}
         title="CRM"
         description="Funil de Venda (compradores), Funil de Captação (proprietários) e Funil de Locação (aluguel). Todo lead em andamento precisa de um próximo contato."
-        actions={gestor ? <BotaoNovoLead onClick={() => setNovo(true)} /> : undefined}
+        actions={podeNovo ? <BotaoNovoLead onClick={() => setNovo(true)} /> : undefined}
       />
 
       <Tabs value={aba} onValueChange={setAba}>
@@ -519,7 +522,7 @@ export function CrmPagina() {
                   icon={Trophy}
                   action={
                     <div className="flex flex-wrap justify-center gap-2">
-                      {gestor && (
+                      {podeNovo && (
                         <Button size="sm" onClick={() => setNovo(true)}>
                           <Plus className="mr-1 h-4 w-4" /> Novo lead
                         </Button>
@@ -639,13 +642,19 @@ export function CrmPagina() {
         onClose={() => setPedido(null)}
         onDone={() => void carregar()}
       />
-      {gestor && (
+      {podeNovo && (
         <NovoLeadDialog
           open={novo}
           onOpenChange={setNovo}
           pessoas={pessoas}
           capturas={capturas}
+          gestor={gestor}
           onCreated={() => void carregar()}
+          // t_bfdac791 (resposta 3): "Você já tem esse lead" abre o lead existente pelo mesmo caminho dos cartões.
+          onLeadExistente={(id) => {
+            setAbertoId(id);
+            void carregar();
+          }}
         />
       )}
       {/* Na fila do dia o estado vazio é um só, com botões (t_7bd432c2). */}
