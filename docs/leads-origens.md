@@ -147,6 +147,11 @@ PSQL="bash <dir>/hw.sh" PSQL_CONC="docker exec -i leads-conc-pg psql -U supabase
 docker rm -f leads-conc-pg
 ```
 
+- `banco-descartavel.sh` falha fechado: só aceita o `pg_restore` com código 0 e sem erro, ou com código 1 cujo único
+  erro seja o conflito conhecido `schema "public" already exists`, com a contagem "errors ignored" batendo. Depois do
+  restore, confere que os objetos-chave existem. Em qualquer outro caso sai com código diferente de 0 e não imprime
+  "banco descartável pronto". `test-banco-descartavel.sh` (12 casos, com docker simulado e saída vazia inclusa) prova
+  isso e roda dentro do `run.sh`.
 - Concorrência real da Cliquei Mudei (S5c, `concorrencia.sh`, 14 testes): duas sessões simultâneas com o mesmo
   `originLeadId` → 1 lead, 1 `ok` + 1 `duplicado`, 1 aviso. Precisa de dados gravados, então roda num container
   descartável sem rede com só o **schema** do backup (nenhum dado de cliente); recusa banco sem a marca

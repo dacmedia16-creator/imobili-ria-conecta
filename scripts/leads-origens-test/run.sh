@@ -200,6 +200,8 @@ if [ "${SEM_CONC:-0}" = "1" ]; then
   echo "AVISO: concorrência (S5c) NÃO rodada (SEM_CONC=1) — a suíte não está completa"
 else
   : "${PSQL_CONC:?defina PSQL_CONC (banco descartável de banco-descartavel.sh) ou SEM_CONC=1}"
+  # O setup do banco descartável tem de falhar fechado (pg_restore com erro não autorizado/saída vazia => sem "pronto").
+  bash "$DIR/test-banco-descartavel.sh" || { echo "ERRO: teste do banco-descartavel.sh falhou"; exit 1; }
   ESPERADOS_CONC=${ESPERADOS_CONC:-14}
   PSQL_CONC="$PSQL_CONC" ESPERADOS_CONC=$ESPERADOS_CONC bash "$DIR/concorrencia.sh" || { echo "ERRO: concorrência (S5c) falhou"; exit 1; }
   echo "RESULTADO TOTAL: $((TOTAL + ESPERADOS_CONC))/$((ESPERADOS + ESPERADOS_CONC)) (homologação $TOTAL + concorrência $ESPERADOS_CONC)"
