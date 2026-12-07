@@ -17,7 +17,7 @@
 --   NA FUNÇÃO, não na RLS. Demais atributos iguais aos de resumo_desempenho_periodo em produção: STABLE,
 --   search_path 'public', dono postgres, EXECUTE para authenticated, service_role e mt_1b_definer (sem anon).
 -- Só leitura: não toca tabela, dado nem vendas_comerciais_*.
--- Rollback: docs/sql/rollback/20270227120000_visitas_resumo_periodo.rollback.sql (DROP FUNCTION; o bloco da tela
+-- Rollback: docs/sql/rollback/20270301120000_visitas_resumo_periodo.rollback.sql (DROP FUNCTION; o bloco da tela
 -- mostra o aviso de erro amigável — fail-closed).
 BEGIN;
 

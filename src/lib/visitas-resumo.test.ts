@@ -26,7 +26,7 @@ afterEach(cleanup);
 
 const raiz = process.cwd();
 const ler = (p: string) => readFileSync(path.resolve(raiz, p), "utf8");
-const MIGRATION = ler("supabase/migrations/20270227120000_visitas_resumo_periodo.sql");
+const MIGRATION = ler("supabase/migrations/20270301120000_visitas_resumo_periodo.sql");
 const COMPONENTE = ler("src/components/desempenho/BlocoVisitas.tsx");
 const MODULO = ler("src/lib/visitas-resumo.ts");
 const TELA = ler("src/routes/_authenticated/visao-executiva.tsx");
@@ -158,7 +158,7 @@ describe("visitas-resumo.test.ts", () => {
       /REVOKE ALL ON FUNCTION public\.visitas_resumo_periodo\(date, date\) FROM PUBLIC, anon;/,
     );
     expect(semComentario).not.toMatch(/GRANT[^;]*\banon\b/);
-    const rb = ler("docs/sql/rollback/20270227120000_visitas_resumo_periodo.rollback.sql");
+    const rb = ler("docs/sql/rollback/20270301120000_visitas_resumo_periodo.rollback.sql");
     expect(rb).toMatch(/DROP FUNCTION IF EXISTS public\.visitas_resumo_periodo\(date, date\);/);
   });
 
