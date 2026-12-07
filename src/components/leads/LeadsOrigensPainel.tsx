@@ -9,8 +9,10 @@ import { errorMessage } from "@/lib/errors";
 import {
   ALERTA_DUPLICADO,
   CHAVESNAMAO_EMAIL_ATENDIMENTO,
+  CLIQUEIMUDEI_EMAIL_ATIVACAO,
   ESTADO_CARTAO_TEXTO,
   emailAtivacaoChaves,
+  emailAtivacaoCliqueiMudei,
   ORIGEM_PAINEL_TITULO,
   ORIGEM_PASSO,
   alertaDuplicado,
@@ -240,6 +242,15 @@ export function LeadsOrigensPainel({ open }: { open: boolean }) {
                         data-testid="chavesnamao-email"
                       >
                         Abrir e-mail para {CHAVESNAMAO_EMAIL_ATENDIMENTO} pedindo a ativação
+                      </a>
+                    )}
+                    {o.origem === "cliqueimudei" && (
+                      <a
+                        className="text-xs font-medium text-primary underline"
+                        href={emailAtivacaoCliqueiMudei(url.url).mailto}
+                        data-testid="cliqueimudei-email"
+                      >
+                        Abrir e-mail para {CLIQUEIMUDEI_EMAIL_ATIVACAO} pedindo a ativação
                       </a>
                     )}
                   </div>

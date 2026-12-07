@@ -61,19 +61,20 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("LeadsOrigensPainel", () => {
-  it("estado inicial: tudo desligado, prontidão só com números, 2 portais aguardando sem botão", async () => {
+  it("estado inicial: tudo desligado, prontidão só com números, Imovelweb aguardando sem botão", async () => {
     render(React.createElement(LeadsOrigensPainel, { open: true }));
     await screen.findByTestId("origens-painel");
     expect(screen.getByTestId("origens-prontidao").textContent).toMatch(
       /corretores aptos 13 · sem celular cadastrado 0/,
     );
     expect(screen.getByTestId("origens-prontidao").textContent).toMatch(/Nenhum aviso sai/);
-    for (const o of ["imovelweb", "cliqueimudei"]) {
+    // t_9da5244f: a Cliquei Mudei passou para a lista dos ativos.
+    for (const o of ["imovelweb"]) {
       const c = screen.getByTestId(`origem-${o}`);
       expect(within(c).getByText("Aguardando o portal")).toBeTruthy();
       expect(within(c).queryByRole("button")).toBeNull();
     }
-    for (const o of ["grupo_olx", "chavesnamao", "c2s"]) {
+    for (const o of ["grupo_olx", "chavesnamao", "cliqueimudei", "c2s"]) {
       const c = screen.getByTestId(`origem-${o}`);
       expect(within(c).getByText("Desligado")).toBeTruthy();
       expect(within(c).getByRole("button", { name: "Gerar link" })).toBeTruthy();
@@ -129,6 +130,42 @@ describe("LeadsOrigensPainel", () => {
       expect(within(screen.getByTestId("origem-chavesnamao")).getByText("Ligado")).toBeTruthy(),
     );
     expect(document.body.innerHTML).not.toContain("T".repeat(43));
+  });
+
+  it("Cliquei Mudei (t_9da5244f, V10): cartão ativo, passo a passo, URL só ao gerar e botão Abrir e-mail", async () => {
+    const { rerender } = render(React.createElement(LeadsOrigensPainel, { open: true }));
+    const cm = await screen.findByTestId("origem-cliqueimudei");
+    expect(within(cm).getByText("Desligado")).toBeTruthy();
+    expect(within(cm).queryByText("Aguardando o portal")).toBeNull();
+    expect(cm.textContent).toMatch(/contato@leads4sales\.com\.br/);
+    expect(cm.textContent).toMatch(/lead de teste no nome da atendente/);
+    expect(within(cm).queryByTestId("cliqueimudei-email")).toBeNull();
+    fireEvent.click(within(cm).getByRole("button", { name: "Gerar link" }));
+    const campo = (await within(cm).findByLabelText(
+      "Link para colar no portal",
+    )) as HTMLInputElement;
+    expect(campo.value).toMatch(new RegExp(`/api/leads/cliqueimudei/${"T".repeat(43)}$`));
+    expect(st.chamadas).toContain("token:cliqueimudei:gerar");
+    fireEvent.click(within(cm).getByRole("button", { name: "Copiar" }));
+    await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledWith(campo.value));
+    const mail = within(cm).getByTestId("cliqueimudei-email") as HTMLAnchorElement;
+    expect(mail.textContent).toMatch(/Abrir e-mail/);
+    expect(mail.getAttribute("href")).toMatch(/^mailto:contato@leads4sales\.com\.br\?subject=/);
+    expect(decodeURIComponent(mail.getAttribute("href")!)).toContain(campo.value);
+    expect(screen.getAllByTestId("cliqueimudei-email")).toHaveLength(1);
+    expect(screen.queryByTestId("chavesnamao-email")).toBeNull();
+    rerender(React.createElement(LeadsOrigensPainel, { open: false }));
+    rerender(React.createElement(LeadsOrigensPainel, { open: true }));
+    await waitFor(() =>
+      expect(within(screen.getByTestId("origem-cliqueimudei")).getByText("Ligado")).toBeTruthy(),
+    );
+    expect(document.body.innerHTML).not.toContain("T".repeat(43));
+    // Ligado: Desligar pede confirmação e chama o banco.
+    const cm2 = screen.getByTestId("origem-cliqueimudei");
+    fireEvent.click(within(cm2).getByRole("button", { name: "Desligar" }));
+    expect(await screen.findByText("Desligar o recebimento?")).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "Desligar" }).at(-1)!);
+    await waitFor(() => expect(st.chamadas).toContain("token:cliqueimudei:desligar"));
   });
 
   it("gerar link novo e desligar pedem confirmação", async () => {
