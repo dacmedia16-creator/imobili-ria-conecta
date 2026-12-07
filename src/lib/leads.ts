@@ -321,8 +321,8 @@ export function resumoPainel(leads: Lead[]): ResumoPainel {
   };
 }
 
-/** Limite da lista do Painel/Meus leads (listarLeads). Os cartões não têm limite (contam no banco). */
-export const LIMITE_LISTA_LEADS = 500;
+/** Limite da lista do Painel/Meus leads (listarLeads, em páginas de 1000; t_e203fd2f subiu de 500). Os cartões contam no banco. */
+export const LIMITE_LISTA_LEADS = 2000;
 
 /** Resposta de leads_painel_contagem já em camelCase; por transação para o filtro Todos | Venda | Locação. */
 export type ContagemPainel = {
