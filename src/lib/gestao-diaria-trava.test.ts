@@ -12,7 +12,7 @@ const corpo = (sql: string) => sql.match(/AS \$function\$(\n[\s\S]*?)\$function\
 const cabecalho = (sql: string) =>
   sql.match(/CREATE OR REPLACE FUNCTION[\s\S]*?AS \$function\$/)![0];
 // O portão: do comentário "-- t_3fb22707 (D2" até o primeiro END IF; inclusive.
-const PORTAO = /  -- t_3fb22707 \(D2[\s\S]*?\n  END IF;\n/;
+const PORTAO = / {2}-- t_3fb22707 \(D2[\s\S]*?\n {2}END IF;\n/;
 
 describe("migration 20270307120000 (trava D2)", () => {
   it("rollback = corpo de produção literal (md5 de produção)", () => {
