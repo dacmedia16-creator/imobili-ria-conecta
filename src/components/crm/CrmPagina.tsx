@@ -111,6 +111,8 @@ export function CrmPagina() {
   const [abertoId, setAbertoId] = useState<string | null>(null);
   const [pedido, setPedido] = useState<Pedido>(null);
   const [feito, setFeito] = useState<Lead | null>(null);
+  // Sobe a cada "✅ Feito" salvo: o painel aberto relê a linha do tempo sem fechar/reabrir (revisão t_32c9eb41).
+  const [eventosVersao, setEventosVersao] = useState(0);
   const [novo, setNovo] = useState(false);
   const [busy, setBusy] = useState(false);
   // Filtros rápidos por funil (t_29b7cd5e): só filtram o que já veio da mesma consulta.
@@ -651,6 +653,7 @@ export function CrmPagina() {
         onClose={() => setAbertoId(null)}
         onChanged={() => void carregar()}
         crm={aberto ? blocoCrm(aberto) : undefined}
+        eventosVersao={eventosVersao}
       />
       <CrmMoverDialog
         pedido={pedido}
@@ -660,7 +663,14 @@ export function CrmPagina() {
         onClose={() => setPedido(null)}
         onDone={() => void carregar()}
       />
-      <CrmFeitoDialog lead={feito} onClose={() => setFeito(null)} onDone={() => void carregar()} />
+      <CrmFeitoDialog
+        lead={feito}
+        onClose={() => setFeito(null)}
+        onDone={() => {
+          setEventosVersao((v) => v + 1);
+          void carregar();
+        }}
+      />
       {podeNovo && (
         <NovoLeadDialog
           open={novo}

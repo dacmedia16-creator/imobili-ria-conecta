@@ -56,17 +56,24 @@ OUT=$({
   echo "  md5(pg_get_constraintdef(c.oid)) FROM pg_constraint c WHERE c.conname = 'lead_eventos_tipo_check';"
   echo "INSERT INTO _t (nome, ok, info) SELECT 'rollback: crm_proximo_contato segue = producao (md5)',"
   echo "  md5(pg_get_functiondef('public.crm_proximo_contato(uuid,date,text)'::regprocedure)) = 'fe948123163fa67476f9f231d824bad8', 'ok';"
-  echo "SELECT CASE WHEN ok THEN 'OK   ' ELSE 'FAIL ' END || n || ' ' || nome || ' [' || coalesce(info, '') || ']' FROM _t ORDER BY n;"
-  echo "SELECT 'TOTAL ' || count(*) || ' OK ' || count(*) FILTER (WHERE ok) || ' FALHA ' || count(*) FILTER (WHERE NOT ok) FROM _t;"
+  # Assertiva NULL (não verdadeira) conta como FALHA: só "ok IS TRUE" é OK.
+  echo "SELECT CASE WHEN ok IS TRUE THEN 'OK   ' ELSE 'FAIL ' END || n || ' ' || nome || ' [' || coalesce(info, '') || ']' FROM _t ORDER BY n;"
+  echo "SELECT 'TOTAL ' || count(*) || ' OK ' || count(*) FILTER (WHERE ok IS TRUE) || ' FALHA ' || count(*) FILTER (WHERE ok IS NOT TRUE) FROM _t;"
   echo "ROLLBACK;"
 } | $PSQL -X -q -At 2>&1)
 RC=$?
 set -e
 echo "$OUT"
 [ "$RC" = 0 ] || { echo "ERRO: psql saiu com $RC"; exit 1; }
-LINHA=$(echo "$OUT" | grep -E '^TOTAL [0-9]+ OK [0-9]+ FALHA [0-9]+$' | tail -1)
+LINHA=$(echo "$OUT" | awk '/^TOTAL [0-9]+ OK [0-9]+ FALHA [0-9]+$/{l=$0} END{print l}')
 [ -n "$LINHA" ] || { echo "ERRO: linha TOTAL ausente"; exit 1; }
-TOTAL=$(echo "$LINHA" | awk '{print $2}'); FALHAS=$(echo "$LINHA" | awk '{print $6}')
+TOTAL=$(echo "$LINHA" | awk '{print $2}'); OKS=$(echo "$LINHA" | awk '{print $4}'); FALHAS=$(echo "$LINHA" | awk '{print $6}')
 [ "$FALHAS" = 0 ] || { echo "ERRO: $FALHAS falha(s)"; exit 1; }
 [ "$TOTAL" = "$TOTAL_ESPERADO" ] || { echo "ERRO: TOTAL $TOTAL diferente do esperado $TOTAL_ESPERADO"; exit 1; }
-echo "SUITE OK: $TOTAL/$TOTAL_ESPERADO"
+[ "$OKS" = "$TOTAL_ESPERADO" ] || { echo "ERRO: OK $OKS diferente do esperado $TOTAL_ESPERADO"; exit 1; }
+# Conferência independente da linha TOTAL: conta as linhas impressas (awk sempre imprime um número).
+N_OK=$(echo "$OUT" | awk '/^OK   [0-9]+ /{c++} END{print c+0}')
+N_FAIL=$(echo "$OUT" | awk '/^FAIL [0-9]+ /{c++} END{print c+0}')
+[ "$N_FAIL" = 0 ] || { echo "ERRO: $N_FAIL linha(s) FAIL"; exit 1; }
+[ "$N_OK" = "$TOTAL_ESPERADO" ] || { echo "ERRO: $N_OK linhas OK, esperado $TOTAL_ESPERADO"; exit 1; }
+echo "SUITE OK: $OKS/$TOTAL_ESPERADO"
