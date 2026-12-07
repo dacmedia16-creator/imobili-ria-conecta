@@ -78,3 +78,63 @@ describe("migration lead_criar (conferência estática)", () => {
     expect(createHash("md5").update(def).digest("hex")).toBe("3a5eb5eccd84e80ddc2fda359714e45b");
   });
 });
+
+// t_bfdac791: respostas de Denis 1 (sem IA), 3 ("Você já tem esse lead") e 4 (sem prazo).
+const GUC =
+  "    IF coalesce(current_setting('app.lead_sem_ia', true), '') = 'on' THEN RETURN NULL; END IF;\n";
+const corpoIa = (s: string) => {
+  const i = s.indexOf("CREATE OR REPLACE FUNCTION public.lead_ia_iniciar()");
+  return s.slice(i, s.indexOf("END $function$;", i) + 15);
+};
+
+describe("migration: respostas 1, 3 e 4 (conferência estática)", () => {
+  const m = corpo(mig);
+  const ramo = m.slice(
+    m.indexOf("IF NOT public.leads_gestor() THEN"),
+    m.indexOf("RETURN _id;  -- sem lead_distribuir"),
+  );
+
+  it("resposta 1: marca a transação só em volta do lead_inserir (liga antes, desliga logo depois)", () => {
+    const liga = ramo.indexOf("PERFORM set_config('app.lead_sem_ia', 'on', true);");
+    const ins = ramo.indexOf("_id := public.lead_inserir(");
+    const desliga = ramo.indexOf("PERFORM set_config('app.lead_sem_ia', '', true);");
+    expect(liga).toBeGreaterThan(0);
+    expect(ins).toBeGreaterThan(liga);
+    expect(desliga).toBeGreaterThan(ins);
+    expect(ramo.slice(liga, desliga).split("\n").length).toBe(3);
+    // o caminho do gestor não toca na marca
+    expect(m.slice(m.indexOf("RETURN _id;  -- sem lead_distribuir"))).not.toContain("lead_sem_ia");
+  });
+
+  it("resposta 4: o ramo novo grava sem_prazo = true", () => {
+    expect(ramo).toMatch(/UPDATE public\.leads SET responsavel_id = _me,[^;]*sem_prazo = true/);
+  });
+
+  it("resposta 3: 'Voce ja tem esse lead' (só leads do autor, hint = id) vem ANTES da frase genérica", () => {
+    const seu = ramo.indexOf(
+      "RAISE EXCEPTION 'Voce ja tem esse lead' USING ERRCODE = 'PT409', HINT = _id::text;",
+    );
+    const gen = ramo.indexOf(
+      "'Já existe um lead com esse contato. Fale com o gestor.' USING ERRCODE = 'PT409';",
+    );
+    expect(seu).toBeGreaterThan(0);
+    expect(gen).toBeGreaterThan(seu);
+    expect(ramo.slice(0, seu)).toContain("AND l.responsavel_id = _me");
+    // a genérica continua sem HINT
+    expect(ramo.slice(gen, ramo.indexOf("\n", gen))).not.toContain("HINT");
+  });
+
+  it("lead_ia_iniciar da migration = produção (rollback) + só a 1ª linha do bloco (GUC)", () => {
+    const novo = corpoIa(mig);
+    const prod = corpoIa(rb);
+    expect(prod.length).toBeGreaterThan(100);
+    expect(novo.indexOf(GUC)).toBe(novo.indexOf("BEGIN\n  BEGIN\n") + "BEGIN\n  BEGIN\n".length);
+    expect(novo.replace(GUC, "")).toBe(prod);
+    expect(novo).toMatch(/\n SECURITY DEFINER\n SET search_path TO ''\n/);
+  });
+
+  it("rollback de lead_ia_iniciar = corpo de produção de 07/12 (md5 bada19ee...)", () => {
+    const def = corpoIa(rb).replace(/;$/, "").replace("END $function$", "END $function$\n");
+    expect(createHash("md5").update(def).digest("hex")).toBe("bada19eed4282c10c419d751374f1b1e");
+  });
+});

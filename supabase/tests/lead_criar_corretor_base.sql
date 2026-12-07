@@ -70,7 +70,7 @@ SET LOCAL session_replication_role = origin;
 -- _uid NULL = sem sessão.
 CREATE OR REPLACE FUNCTION pg_temp.cria(_uid uuid, _tel text, _email text, _origem text DEFAULT 'manual',
                                         _cap uuid DEFAULT NULL, _resp uuid DEFAULT NULL, _papel text DEFAULT 'authenticated',
-                                        OUT id uuid, OUT st text, OUT msg text)
+                                        OUT id uuid, OUT st text, OUT msg text, OUT hint text)
 LANGUAGE plpgsql AS $c$
 BEGIN
   IF _uid IS NULL THEN
@@ -86,5 +86,6 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     RESET ROLE;
     st := SQLSTATE; msg := SQLERRM;
+    GET STACKED DIAGNOSTICS hint = PG_EXCEPTION_HINT;
   END;
 END $c$;

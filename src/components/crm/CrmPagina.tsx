@@ -650,6 +650,11 @@ export function CrmPagina() {
           capturas={capturas}
           gestor={gestor}
           onCreated={() => void carregar()}
+          // t_bfdac791 (resposta 3): "Você já tem esse lead" abre o lead existente pelo mesmo caminho dos cartões.
+          onLeadExistente={(id) => {
+            setAbertoId(id);
+            void carregar();
+          }}
         />
       )}
       {/* Na fila do dia o estado vazio é um só, com botões (t_7bd432c2). */}

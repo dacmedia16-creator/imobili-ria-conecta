@@ -4,7 +4,10 @@
 #   1) ANTES da migration 20270302120000: reprodução -> casos 'cr:' (corretor/TL cadastram) devem FALHAR;
 #      casos 'ge:' (gestor/admin/corretor+gestor) passam e o resultado é guardado;
 #   2) migration -> os mesmos casos de novo (todos passam) + gestor igual a ANTES + negativos (N1..N12);
-#   3) rollback SQL -> lead_criar volta ao md5 de PRODUÇÃO (3a5eb5ec...), mesmo proconfig/ACL, e corretor volta a 42501.
+#   3) respostas de Denis 07/12 (t_bfdac791): lead_criar_corretor_respostas.sql (R1 sem IA, R3 "Voce ja tem esse lead",
+#      R4 sem prazo, D-f (b) transferência manual, D-g marca da transação);
+#   4) rollback SQL -> lead_criar (3a5eb5ec...) e lead_ia_iniciar (bada19ee...) voltam ao md5 de PRODUÇÃO, mesmo
+#      proconfig/ACL, e corretor volta a 42501.
 # Uso: PSQL="bash <dir>/hw.sh" bash supabase/tests/run-lead-criar-corretor.sh
 #      PREREQ=1 ... (homologação atrasada: aplica antes, na mesma transação desfeita, as migrations de leads que faltam)
 #      MIG=<outra migration> ... (prova de mutação: com uma migration adulterada a suíte TEM de falhar)
@@ -17,8 +20,11 @@ V=20270302120000
 MIG="${MIG:-$RAIZ/supabase/migrations/${V}_crm_novo_lead_corretor.sql}"
 RB="$RAIZ/docs/sql/rollback/${V}_crm_novo_lead_corretor.rollback.sql"
 PROD_MD5=3a5eb5eccd84e80ddc2fda359714e45b
-ESPERADOS=90
+PROD_MD5_IA=bada19eed4282c10c419d751374f1b1e
+ESPERADOS=${ESPERADOS:-137}
+REPRO_ESPERADAS=14
 FN="'public.lead_criar(text,text,text,text,text,uuid,uuid)'::regprocedure"
+FNIA="'public.lead_ia_iniciar()'::regprocedure"
 sem_tx() { grep -v -E '^(BEGIN|COMMIT|ROLLBACK);[[:space:]]*$' "$1"; }
 OUT=$({
   echo "BEGIN;"
@@ -48,8 +54,12 @@ OUT=$({
   echo "      WHERE q.pronamespace = 'public'::regnamespace AND q.proname IN ('leads_gestor', 'lead_inserir', 'lead_pode_ser_responsavel',"
   echo "            'lead_ctx', 'lead_distribuir', 'lead_notificar', 'lead_atribuir', 'leads_responsaveis_visiveis', 'lead_contatos')"
   echo "     UNION ALL SELECT policyname || cmd || coalesce(qual, '') || coalesce(with_check, '') FROM pg_policies WHERE schemaname = 'public' AND tablename = 'leads') s) AS h"
+  echo "  , (SELECT q.proconfig::text FROM pg_proc q WHERE q.oid = $FNIA) AS ia_cfg,"
+  echo "    (SELECT coalesce(q.proacl::text, '') FROM pg_proc q WHERE q.oid = $FNIA) AS ia_acl,"
+  echo "    (SELECT md5(pg_get_functiondef(q.oid)) FROM pg_proc q WHERE q.oid = $FNIA) AS ia_antes"
   echo "  FROM pg_proc p WHERE p.oid = $FN;"
   echo "INSERT INTO _t (nome, ok, info) SELECT 'controle: lead_criar ANTES = corpo de producao (md5 $PROD_MD5)', antes = '$PROD_MD5', antes FROM _ddl;"
+  echo "INSERT INTO _t (nome, ok, info) SELECT 'controle: lead_ia_iniciar ANTES = corpo de producao (md5 $PROD_MD5_IA)', ia_antes = '$PROD_MD5_IA', ia_antes FROM _ddl;"
   cat "$DIR/lead_criar_corretor_base.sql"
   echo "SET LOCAL t.fase = '1';"
   cat "$DIR/lead_criar_corretor_fase.sql"
@@ -72,11 +82,15 @@ OUT=$({
   echo "  eventos NOT LIKE '%cadastrado pelo próprio corretor%' AND eventos LIKE '%entrada manual%', eventos"
   echo "  FROM _g WHERE fase = '2' AND caso = 'corretor+gestor sem responsavel';"
   cat "$DIR/lead_criar_corretor.sql"
+  cat "$DIR/lead_criar_corretor_respostas.sql"
   # Rollback: corpo de produção, mesmos atributos, e corretor volta a ser barrado.
   sem_tx "$RB"
   echo "INSERT INTO _t (nome, ok, info) SELECT 'rollback: lead_criar volta ao md5 de producao, mesmo search_path/SECURITY DEFINER/ACL',"
   echo "  md5(pg_get_functiondef(p.oid)) = '$PROD_MD5' AND p.prosecdef AND p.proconfig::text = d.cfg AND coalesce(p.proacl::text, '') = d.acl,"
   echo "  md5(pg_get_functiondef(p.oid)) FROM pg_proc p, _ddl d WHERE p.oid = $FN;"
+  echo "INSERT INTO _t (nome, ok, info) SELECT 'rollback: lead_ia_iniciar volta ao md5 de producao, mesmo search_path/SECURITY DEFINER/ACL',"
+  echo "  md5(pg_get_functiondef(p.oid)) = '$PROD_MD5_IA' AND p.prosecdef AND p.proconfig::text = d.ia_cfg AND coalesce(p.proacl::text, '') = d.ia_acl,"
+  echo "  md5(pg_get_functiondef(p.oid)) FROM pg_proc p, _ddl d WHERE p.oid = $FNIA;"
   echo "DO \$r\$ DECLARE r record; BEGIN"
   echo "  r := pg_temp.cria((SELECT v FROM _ids WHERE k = 'C1'), '15900089001', NULL);"
   echo "  INSERT INTO _t (nome, ok, info) SELECT 'rollback: corretor volta a receber 42501', r.st = '42501', r.st || ' ' || coalesce(r.msg, '');"
@@ -89,7 +103,7 @@ echo "$OUT"
 TOTAL=$(echo "$OUT" | awk '/^RESULTADO /{split($2, a, "/"); print a[2]} END{}')
 [ "${TOTAL:-0}" = "$ESPERADOS" ] || { echo "ERRO: esperado $ESPERADOS testes, veio '${TOTAL:-nenhum}'"; exit 1; }
 REPRO=$(echo "$OUT" | awk '/^FAIL ANTES \(esperado FALHAR\) cr: /{n++} END{print n+0}')
-[ "$REPRO" = 12 ] || { echo "ERRO: as 12 reproduções (corretor/TL) deveriam falhar antes da migration; falharam $REPRO"; exit 1; }
+[ "$REPRO" = "$REPRO_ESPERADAS" ] || { echo "ERRO: as $REPRO_ESPERADAS reproduções (corretor/TL) deveriam falhar antes da migration; falharam $REPRO"; exit 1; }
 RUINS=$(echo "$OUT" | awk '/^FAIL / && !/^FAIL ANTES \(esperado FALHAR\) /{n++} END{print n+0}')
 [ "$RUINS" = 0 ] || { echo "ERRO: $RUINS falha(s) fora da reprodução"; exit 1; }
 echo "SUITE: OK (falhou antes / passa depois / gestor igual / rollback volta ao corpo de producao)"

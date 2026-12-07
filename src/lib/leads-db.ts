@@ -15,6 +15,8 @@ import {
   type LeadContato,
   type LeadSemContato,
   juntarContatos,
+  LeadJaSeuErro,
+  leadJaSeuId,
   LIMITE_LISTA_LEADS,
   type LeadEvento,
   type OrigemSimulador,
@@ -229,7 +231,12 @@ export async function criarLead(
   };
   if (comResponsavel) args._responsavel_id = f.responsavelId || null;
   const { data, error } = await db.rpc("lead_criar", args);
-  if (error) falha(error);
+  if (error) {
+    // t_bfdac791 (resposta 3): contato de lead do próprio autor -> a tela abre o lead existente (id no hint).
+    const existente = leadJaSeuId(error);
+    if (existente) throw new LeadJaSeuErro(existente);
+    falha(error);
+  }
   return data as string;
 }
 

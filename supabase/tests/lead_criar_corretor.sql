@@ -35,12 +35,11 @@ BEGIN
       ('e-mail em MAIUSCULAS do lead de outro corretor (X1)', NULL, ' DONO-X1@Exemplo.TEST '),
       ('telefone de lead ARQUIVADO de outro (X2)', '15900077002', NULL),
       ('e-mail de lead PERDIDO de outro (X3)', NULL, 'dono-x3@exemplo.test'),
-      ('telefone do PROPRIO lead (X4), com DDI 55', '+55 15 90007-7004', NULL),
       ('telefone recem cadastrado pelo TL (F22) tentado pelo corretor', '(15) 90008-2201', NULL)) v(n, tel, em) LOOP
     nl := (SELECT count(*) FROM public.leads); n0 := (SELECT count(*) FROM public.notifications);
     r := pg_temp.cria(C1, caso.tel, caso.em);
-    INSERT INTO _t (nome, ok, info) SELECT 'N3 contato repetido: ' || caso.n || ' -> PT409 com a frase exata, nada criado',
-      r.st = 'PT409' AND r.msg = 'Já existe um lead com esse contato. Fale com o gestor.'
+    INSERT INTO _t (nome, ok, info) SELECT 'N3 contato repetido: ' || caso.n || ' -> PT409 com a frase exata, sem hint, nada criado',
+      r.st = 'PT409' AND r.msg = 'Já existe um lead com esse contato. Fale com o gestor.' AND coalesce(r.hint, '') = ''
       AND (SELECT count(*) FROM public.leads) = nl AND (SELECT count(*) FROM public.notifications) = n0,
       r.st || ' ' || coalesce(r.msg, '');
     INSERT INTO _t (nome, ok, info) SELECT 'N3 a recusa nao revela dono (nome, id, e-mail, telefone) - ' || caso.n,

@@ -27,6 +27,8 @@ BEGIN
       ('cr: ' || caso.papel || ': nasce aceito (aceito_em e atribuido_em), tentativas_aceite = 1, fora do banco',
         l.aceito_em IS NOT NULL AND l.atribuido_em IS NOT NULL AND l.tentativas_aceite = 1 AND l.no_banco_desde IS NULL
         AND l.distribuir_apos IS NULL, coalesce(l.aceito_em::text, 'sem aceite')),
+      ('cr: ' || caso.papel || ': sem_prazo = true (resposta 4: fica fixo com o autor)',
+        l.sem_prazo IS TRUE, coalesce(l.sem_prazo::text, 'sem lead')),
       ('cr: ' || caso.papel || ': eventos = 1 criado + 1 atribuido "cadastrado pelo próprio corretor" (sem distribuicao)',
         ev IS NOT DISTINCT FROM 'atribuido:cadastrado pelo próprio corretor,criado:', coalesce(ev, '-')),
       ('cr: ' || caso.papel || ': 0 notifications novas (ninguem avisado, nem gestor)',

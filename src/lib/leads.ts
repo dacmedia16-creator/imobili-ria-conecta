@@ -413,6 +413,34 @@ export function podeCadastrarLead<R extends string>(hasAny: (roles: R[]) => bool
   return hasAny(["admin", "super_admin", "gestor", "team_leader", "corretor"] as R[]);
 }
 
+/** t_bfdac791 (resposta 3 de Denis, opção A): contato repetido de um lead do próprio corretor/TL. */
+export const MSG_LEAD_JA_SEU = "Você já tem esse lead";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Erro do `lead_criar` quando o contato já é de um lead do PRÓPRIO autor (PT409 'Voce ja tem esse lead'): o banco
+ * manda o id desse lead no `hint` (só nesse caso; lead de outro dono cai na frase genérica, sem id). A tela fecha o
+ * diálogo e abre o lead existente.
+ */
+export class LeadJaSeuErro extends Error {
+  readonly leadId: string;
+  constructor(leadId: string) {
+    super(MSG_LEAD_JA_SEU);
+    this.name = "LeadJaSeuErro";
+    this.leadId = leadId;
+  }
+}
+
+/** Id do lead do próprio autor no erro do PostgREST, ou null (outra frase, sem hint ou hint que não é uuid). */
+export function leadJaSeuId(
+  error: { message?: string | null; hint?: string | null } | null,
+): string | null {
+  if (!error || !(error.message ?? "").toLowerCase().includes("voce ja tem esse lead")) return null;
+  const id = (error.hint ?? "").trim();
+  return UUID_RE.test(id) ? id : null;
+}
+
 /** Validação da tela (o banco valida de novo). Devolve a mensagem de erro ou null. */
 export function validarNovoLead(f: NovoLeadForm): string | null {
   if (!f.nome.trim()) return "Informe o nome do cliente.";
@@ -667,6 +695,8 @@ export function mensagemErroLead(msg: string): string {
   if (m.includes("so gestor ou administrador reabre"))
     return "Lead encerrado: só gestor ou administrador reabre.";
   // t_b9bc4578: cadastro de lead pelo próprio corretor/TL (frases do ramo novo de lead_criar).
+  // t_bfdac791 (resposta 3 de Denis): contato de lead do próprio autor.
+  if (m.includes("voce ja tem esse lead")) return MSG_LEAD_JA_SEU;
   if (m.includes("já existe um lead com esse contato"))
     return "Já existe um lead com esse contato. Fale com o gestor.";
   if (m.includes("corretor so cadastra lead para si"))

@@ -14,6 +14,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { errorMessage } from "@/lib/errors";
 import {
+  LeadJaSeuErro,
+  MSG_LEAD_JA_SEU,
   ORIGEM_LABEL,
   ORIGENS,
   validarNovoLead,
@@ -49,6 +51,7 @@ export function NovoLeadDialog({
   capturas,
   onCreated,
   gestor = true,
+  onLeadExistente,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
@@ -56,6 +59,8 @@ export function NovoLeadDialog({
   capturas: CapturaOpcao[];
   onCreated: () => void;
   gestor?: boolean;
+  /** t_bfdac791: contato repetido de lead do próprio autor -> abre esse lead (id vindo do banco). */
+  onLeadExistente?: (leadId: string) => void;
 }) {
   const [f, setF] = useState<NovoLeadForm>(VAZIO);
   const [busy, setBusy] = useState(false);
@@ -79,6 +84,14 @@ export function NovoLeadDialog({
       onOpenChange(false);
       onCreated();
     } catch (e) {
+      // t_bfdac791 (resposta 3): o contato já é de um lead DELE -> avisa, fecha e abre o lead existente.
+      if (e instanceof LeadJaSeuErro && onLeadExistente) {
+        toast.info(MSG_LEAD_JA_SEU);
+        setF(VAZIO);
+        onOpenChange(false);
+        onLeadExistente(e.leadId);
+        return;
+      }
       toast.error(errorMessage(e, "Não foi possível cadastrar."));
     } finally {
       setBusy(false);
