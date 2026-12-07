@@ -22,9 +22,13 @@ const fn = (nome: string) => {
 // Espelho JS das regras de lead_aquecer_corretor (mesmas regex, texto normalizado como lead_ia_norm).
 function regraCorretor(): (t: string) => boolean {
   const corpo = fn("lead_aquecer_corretor");
-  const res = [...corpo.matchAll(/n ~ '((?:[^']|'')*)'/g)].map((m) =>
-    m[1].replace(/\\M/g, "\\b").replace(/\(\^\|\\W\)/g, "(?:^|\\W)"),
+  const js = (r: string) => r.replace(/\\M/g, "\\b").replace(/\(\^\|\\W\)/g, "(?:^|\\W)");
+  // Exceção (antes do 1º "AND (n ~"): busca ativa E (sem "client" OU intenção de compra para si).
+  const corte = corpo.indexOf("\n     AND (n ~");
+  const propria = [...corpo.slice(0, corte).matchAll(/n ~ '((?:[^']|'')*)'/g)].map(
+    (m) => new RegExp(js(m[1])),
   );
+  const res = [...corpo.slice(corte).matchAll(/n ~ '((?:[^']|'')*)'/g)].map((m) => js(m[1]));
   const busca =
     /(^|\W)(ainda (estou |to |tou |estamos )?(procurando|buscando|procuro|busco)|(estou|to|tou|estamos) (procurando|buscando|a procura|na procura)|(ainda )?(quero|queremos|pretendo|pretendemos) comprar|(procuro|busco|procuramos|buscamos) (uma |um )?(casa|apartamento|apto|ap|imovel|terreno|sobrado|chacara))\b/;
   return (t: string) => {
@@ -33,7 +37,7 @@ function regraCorretor(): (t: string) => boolean {
       .replace(/[\u0300-\u036f]/g, "")
       .toLowerCase();
     const m = n.replace(/\bnao( \w+){1,3}/g, " ");
-    if (busca.test(m) && !/client/.test(n)) return false;
+    if (busca.test(m) && (!/client/.test(n) || propria.some((r) => r.test(n)))) return false;
     return res.some((r) => new RegExp(r).test(n));
   };
 }
@@ -42,6 +46,10 @@ const FRASE_REAL =
   "Bom dia Victoria. Obrigado por sua mensagem.  Sou seu colega, corretor, admirador da sua empresa Única Escolha. " +
   "Trabalho Cidade Um e região de Cidade Dois. Se precisar de imóvel aqui me chame.  Devo ter pego um imóvel seu em " +
   "pesquisa,  não lembro qual foi este imóvel. Grande abraço.";
+
+// Revisão do PR #530 (t_c214f8ab): busca para si + "cliente" em outro trecho NÃO é corretor.
+const FRASE_PARA_MIM_E_CLIENTE =
+  "Sou corretor, trabalho com imóveis e estou procurando casa para mim; meu cliente também quer apartamento";
 
 describe("Reativação — corretor/colega que responde não vira interesse", () => {
   it("migration e rollback existem", () => {
@@ -56,6 +64,20 @@ describe("Reativação — corretor/colega que responde não vira interesse", ()
     expect(e("Sou corretor, mas estou procurando casa para mim")).toBe(false);
     expect(e("Já tenho corretor")).toBe(false);
     expect(e("Sou da imobiliária Casa Boa")).toBe(true);
+  });
+
+  it("revisão PR #530: busca PARA SI vale mesmo com 'cliente' em outro trecho", () => {
+    const e = regraCorretor();
+    expect(e(FRASE_PARA_MIM_E_CLIENTE)).toBe(false);
+    expect(
+      e("Sou corretora e estou procurando apartamento pra minha família, tenho clientes também"),
+    ).toBe(false);
+    expect(
+      e("Sou corretor, procuro um terreno para uso próprio; meus clientes atendo à parte"),
+    ).toBe(false);
+    // sem intenção para si, "cliente" continua indicando corretor; adiar continua fora da regra
+    expect(e("Sou corretor, estou procurando casa para um cliente")).toBe(true);
+    expect(e("Vou deixar pro ano que vem, obrigado")).toBe(false);
   });
 
   it("na reativação, corretor fecha como 'nao' (motivo corretor), sem convite e com despedida", () => {

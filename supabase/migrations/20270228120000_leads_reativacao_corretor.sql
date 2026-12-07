@@ -16,13 +16,17 @@ ALTER TABLE public.lead_aquecer ADD CONSTRAINT lead_aquecer_motivo_check
 -- t_7e41ecca: a pessoa se apresenta como corretor/colega/imobiliária (não é comprador). Recebe o texto CRU.
 -- Exceção: busca ativa para si no mesmo texto ("sou corretor e estou procurando casa para mim") NÃO conta; busca
 -- "para cliente" conta como corretor. Só 1ª pessoa: "meu corretor", "já tenho corretor", "Corretor?" não contam.
+-- Revisão do PR #530: intenção explícita de compra PARA SI ("para mim", "uso próprio", "pra minha família") vale mesmo
+-- que "cliente" apareça em outro trecho ("... casa para mim; meu cliente também quer apartamento" = não é corretor).
 CREATE OR REPLACE FUNCTION public.lead_aquecer_corretor(_t text)
  RETURNS boolean
  LANGUAGE sql
  IMMUTABLE
  SET search_path TO ''
 AS $function$
-  SELECT NOT (public.lead_aquecer_busca_ativa(n) AND n !~ 'client')
+  SELECT NOT (public.lead_aquecer_busca_ativa(n)
+              AND (n !~ 'client'
+                OR n ~ '(^|\W)((para|pra|pro) (mim|nos|eu morar|a gente( morar)?|(o |a )?(meu|minha|nosso|nossa) (proprio uso|uso|familia|moradia|filho|filha|esposa|marido|mae|pai))|(para |pra )?(uso|moradia) propri[oa])\M'))
      AND (n ~ '(^|\W)sou (o |a |um |uma |seu |sua |tambem |tb )?(colega|corretor|corretora|parceir[oa]|agente imobiliari[oa]|consultora? imobiliari[oa])\M'
        OR n ~ '(^|\W)(sou|trabalho|atuo) (d[ao]|na|no|pela|pelo) (imobiliaria|re ?max)\M'
        OR n ~ '(^|\W)sou d[ao] (\w+ ){1,3}(imoveis|imobiliaria)\M'

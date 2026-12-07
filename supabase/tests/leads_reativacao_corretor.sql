@@ -13,7 +13,7 @@ DECLARE
             || 'pesquisa,  não lembro qual foi este imóvel. Grande abraço.';
 BEGIN
   UPDATE public.lead_config SET ia_ativa = false WHERE organization_id = A;
-  FOR i IN 1..4 LOOP
+  FOR i IN 1..5 LOOP
     INSERT INTO public.leads (organization_id, nome, telefone, origem, externo_id, etapa, funil, sem_prazo, created_at)
     VALUES (A, 'Teste Reativa Corretor ' || i, '1580000' || RUN || lpad(i::text, 3, '0'), 'outro',
             'c2s-reativ:teste-' || RUN || '-' || i || '-t7e41ecca', 'novo', 'venda', true, now() - interval '400 days')
@@ -63,4 +63,11 @@ BEGIN
   SELECT * INTO _a FROM public.lead_aquecer WHERE lead_id = LL[4];
   INSERT INTO _t (nome, ok, info) VALUES ('"Sim, sou da imobiliaria X, CRECI" = nao/corretor',
     _a.estado = 'nao' AND _a.motivo IS NOT DISTINCT FROM 'corretor', _a.estado || '/' || coalesce(_a.motivo, '-'));
+
+  -- 5) Revisão do PR #530: busca PARA SI com "cliente" em outro trecho = interesse (retomado), não corretor.
+  _j := public.lead_aquecer_retorno_receber(TOK, jsonb_build_object('id', RUN || '-c5', 'telefone', '55' || '1580000' || RUN || '005',
+          'texto', 'Sou corretor, trabalho com imóveis e estou procurando casa para mim; meu cliente também quer apartamento'));
+  SELECT * INTO _a FROM public.lead_aquecer WHERE lead_id = LL[5];
+  INSERT INTO _t (nome, ok, info) VALUES ('corretor que procura casa para si e cita cliente = interesse (retomado)',
+    _a.estado = 'retomado', _a.estado || '/' || coalesce(_a.motivo, '-'));
 END $$;
