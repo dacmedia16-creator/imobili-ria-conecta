@@ -1,11 +1,10 @@
-import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import { podeVerMinhaImobiliaria } from "@/lib/minha-imobiliaria/acesso";
+import { guardaMinhaCarreira } from "@/lib/minha-carreira-guarda";
 import { errorMessage } from "@/lib/errors";
-import { exclusiveEnabled } from "@/lib/exclusive-captures-db";
 import { opportunitiesEnabled } from "@/lib/oportunidades-module";
 import {
   captureCandidate,
@@ -65,16 +64,9 @@ export const Route = createFileRoute("/_authenticated/minha-carreira")({
   validateSearch: (s: Record<string, unknown>): { aba?: AbaCarreira } => ({
     aba: abaCarreira(s.aba),
   }),
-  beforeLoad: async ({ context }) => {
-    const { data } = await supabase.auth.getSession();
-    if (!data.session) throw redirect({ to: "/dashboard" });
-    // Dono e admin usam "Minha imobiliária" (t_f7f1b3e4, Denis 20/11); gestor, TL e corretor seguem aqui.
-    // O Meu Plano 2027 (/minha-carreira/plano, inclusive a visão da equipe) continua aberto para eles.
-    const acesso = await context.auth.getAccess();
-    if (acesso && podeVerMinhaImobiliaria(acesso.roles))
-      throw redirect({ to: "/minha-imobiliaria" });
-    if (!(await exclusiveEnabled())) throw redirect({ to: "/dashboard" });
-  },
+  // Admin/super_admin puro vai para "Minha imobiliária"; quem acumula admin com corretor/gestor/TL fica
+  // (D1 de Denis 07/12, t_3fb22707). Regra em guardaMinhaCarreira (testada executando).
+  beforeLoad: guardaMinhaCarreira,
   component: MinhaCarreiraPage,
 });
 
