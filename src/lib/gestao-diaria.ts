@@ -3,12 +3,38 @@
 // seletor de mês (mês atual até 12 meses atrás) e soma do mês a partir das próprias linhas de carreira_diario.
 // "Hoje" sempre vem de periodoAtual() (America/Sao_Paulo).
 
-/** Subabas de Minha carreira no PR A. "mais" = todo o conteúdo que a página tinha antes, sem mexer. */
-export const ABAS_CARREIRA = ["gestao", "mais"] as const;
+/**
+ * Subabas de Minha carreira (PR B, t_15372fcf, ordem D6 da spec). Só números e blocos da PRÓPRIA pessoa: o painel
+ * de equipe NÃO fica aqui (Denis 08/12: fica em /painel-equipe e em Minha imobiliária). Nada foi removido: o
+ * conteúdo da antiga aba "Mais" foi repartido entre as subabas abaixo.
+ */
+export const ABAS_CARREIRA = [
+  "gestao",
+  "semana",
+  "metas",
+  "dinheiro",
+  "conquistas",
+  "plano",
+  "pendencias",
+] as const;
 export type AbaCarreira = (typeof ABAS_CARREIRA)[number];
 
-/** `?aba=` da URL: ausente ou inválido abre sempre a Gestão Diária. */
+export const ROTULO_ABA: Record<AbaCarreira, string> = {
+  gestao: "Gestão Diária",
+  semana: "Minha semana",
+  metas: "Metas",
+  dinheiro: "Meu dinheiro",
+  conquistas: "Conquistas",
+  plano: "Meu Plano",
+  pendencias: "Pendências e captações",
+};
+
+/**
+ * `?aba=` da URL: ausente ou inválido abre sempre a Gestão Diária. O link antigo `?aba=mais` (PR A, "Ver diário
+ * completo") abre "Minha semana", onde está o Diário completo.
+ */
 export function abaCarreira(v: unknown): AbaCarreira {
+  if (v === "mais") return "semana";
   return (ABAS_CARREIRA as readonly unknown[]).includes(v) ? (v as AbaCarreira) : "gestao";
 }
 

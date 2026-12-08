@@ -395,7 +395,7 @@ export function GestaoDiaria({ userId }: { userId: string }) {
             <p className="text-xs text-muted-foreground">Semana: de segunda a domingo.</p>
 
             <Button asChild variant="link" className="px-0">
-              <Link to="/minha-carreira" search={{ aba: "mais" }} data-testid="gd-ver-diario">
+              <Link to="/minha-carreira" search={{ aba: "semana" }} data-testid="gd-ver-diario">
                 Ver diário completo (histórico, dias anteriores e equipe)
               </Link>
             </Button>

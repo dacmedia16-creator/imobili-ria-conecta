@@ -57,6 +57,7 @@ import {
   type VezFunil,
 } from "@/lib/painel-equipe-calc";
 
+import { PainelGestaoDiaria } from "@/components/gestao-diaria/PainelGestaoDiaria";
 import {
   FarolEquipe,
   PrevisaoTrimestre,
@@ -489,6 +490,15 @@ function PainelEquipePage() {
           </div>
         </div>
       </header>
+
+      {/* Gestão diária por corretor (t_15372fcf, Denis 08/12): só leitura, só as equipes que este papel já vê aqui
+          (painel_equipe_equipes); a RPC gestao_diaria_painel recusa equipe alheia. Sem "Empresa toda". */}
+      <section aria-label="Gestão diária por corretor" data-testid="painel-equipe-gestao-diaria">
+        <PainelGestaoDiaria
+          modo="equipe"
+          equipes={equipes ? equipes.map((e) => ({ id: e.id, nome: e.nome })) : null}
+        />
+      </section>
 
       {carregando || !dados ? (
         <PainelSkeleton />

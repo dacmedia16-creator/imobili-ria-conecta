@@ -307,13 +307,14 @@ describe("rota Minha carreira", () => {
   const rota = readFileSync("src/routes/_authenticated/minha-carreira.tsx", "utf8");
   it("Gestão Diária é a 1ª subaba e o ?aba= passa por abaCarreira (padrão gestao)", () => {
     expect(rota).toMatch(/validateSearch:[\s\S]*aba: abaCarreira\(s\.aba\)/);
-    const gestao = rota.indexOf('value="gestao"');
-    const mais = rota.indexOf('value="mais"');
+    const gestao = rota.indexOf('<TabsContent value="gestao"');
+    const semana = rota.indexOf('<TabsContent value="semana"');
     expect(gestao).toBeGreaterThan(0);
-    expect(mais).toBeGreaterThan(gestao);
+    expect(semana).toBeGreaterThan(gestao);
   });
-  it("nada some: a aba Mais mantém Meu Plano, Metas, Diário completo, captações e oportunidades", () => {
-    const mais = rota.slice(rota.indexOf('<TabsContent value="mais"'));
+  it("nada some: as subabas mantêm Meu Plano, Metas, Diário completo, captações e oportunidades", () => {
+    // PR B (t_15372fcf): o conteúdo da antiga aba "Mais" foi repartido nas subabas, depois da Gestão Diária.
+    const mais = rota.slice(rota.indexOf('<TabsContent value="semana"'));
     for (const bloco of [
       "<MeuPlanoCartao",
       "<PainelMetasCorretor",

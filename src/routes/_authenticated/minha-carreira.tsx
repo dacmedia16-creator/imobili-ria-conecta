@@ -40,7 +40,7 @@ import { MeuDinheiro } from "@/components/minha-carreira/MeuDinheiro";
 import { Conquistas } from "@/components/minha-carreira/Conquistas";
 import { Diario } from "@/components/minha-carreira/Diario";
 import { GestaoDiaria } from "@/components/minha-carreira/GestaoDiaria";
-import { abaCarreira, type AbaCarreira } from "@/lib/gestao-diaria";
+import { ABAS_CARREIRA, ROTULO_ABA, abaCarreira, type AbaCarreira } from "@/lib/gestao-diaria";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { VouchersCarreira } from "@/components/fotos/VouchersCarreira";
 import {
@@ -113,10 +113,12 @@ function MinhaCarreiraConteudo() {
   const { user, roles } = useAuth();
   const userId = user?.id ?? null;
   // A Gestão Diária só existe para quem tem corretor, gestor ou TL na org atual. Os demais papéis que a rota
-  // já deixava entrar (ex.: financeiro) seguem só com o conteúdo de antes ("Mais"), mesmo com ?aba=gestao.
+  // já deixava entrar (ex.: financeiro) seguem com o conteúdo de antes (as outras subabas), mesmo com ?aba=gestao.
+  // PR B (t_15372fcf, Denis 08/12): NENHUMA subaba de equipe aqui, para nenhum papel; só os números da pessoa.
   const temGestao = podeVerMinhaCarreira(roles);
+  const abas = useMemo(() => ABAS_CARREIRA.filter((a) => temGestao || a !== "gestao"), [temGestao]);
   const abaUrl = abaCarreira(Route.useSearch().aba);
-  const aba: AbaCarreira = temGestao ? abaUrl : "mais";
+  const aba: AbaCarreira = abas.includes(abaUrl) ? abaUrl : abas[0];
   const navigate = useNavigate();
   const [pend, setPend] = useState<Estado<Pendencia[]>>(CARREGANDO);
   const [caps, setCaps] = useState<Estado<MinhaCaptacao[]>>(CARREGANDO);
@@ -224,23 +226,54 @@ function MinhaCarreiraConteudo() {
         }
       >
         <TabsList
-          className={`grid w-full sm:inline-flex sm:w-auto ${temGestao ? "grid-cols-2" : "grid-cols-1"}`}
+          className="flex h-auto w-full justify-start overflow-x-auto sm:inline-flex sm:w-auto"
+          data-testid="abas-carreira"
         >
-          {temGestao ? (
-            <TabsTrigger value="gestao" data-testid="aba-gestao">
-              Gestão Diária
+          {abas.map((a) => (
+            <TabsTrigger key={a} value={a} data-testid={`aba-${a}`} className="shrink-0">
+              {ROTULO_ABA[a]}
             </TabsTrigger>
-          ) : null}
-          <TabsTrigger value="mais" data-testid="aba-mais">
-            Mais
-          </TabsTrigger>
+          ))}
         </TabsList>
         {temGestao ? (
           <TabsContent value="gestao" className="mt-4">
             {userId ? <GestaoDiaria userId={userId} /> : null}
           </TabsContent>
         ) : null}
-        <TabsContent value="mais" className="mt-4 space-y-6">
+
+        {/* Minha semana: Diário completo (histórico, dias anteriores) + termômetro e 1:1 da própria pessoa. */}
+        <TabsContent value="semana" className="mt-4 space-y-6">
+          {/* Inteligência de gestão (t_01d580b6): só com o módulo inteligencia_gestao ligado. */}
+          {gestao.on && gestao.linha ? <MeuTermometro linha={gestao.linha} /> : null}
+          {gestao.on ? <MinhaProxima1a1 ultima={gestao.ultima} hoje={periodoAtual().hoje} /> : null}
+          {userId ? (
+            <Diario
+              userId={userId}
+              extraSemana={gestao.gargalo ? <OndePerdeMais g={gestao.gargalo} /> : undefined}
+            />
+          ) : null}
+        </TabsContent>
+
+        {/* Painel de metas 2027 (t_2fa76ce2): substitui o "Meu mês" (decisão de Denis, 19/11). */}
+        <TabsContent value="metas" className="mt-4 space-y-6">
+          {userId ? <PainelMetasCorretor userId={userId} /> : null}
+        </TabsContent>
+
+        <TabsContent value="dinheiro" className="mt-4 space-y-6">
+          {userId ? <MeuDinheiro userId={userId} /> : null}
+        </TabsContent>
+
+        <TabsContent value="conquistas" className="mt-4 space-y-6">
+          {userId ? <Conquistas userId={userId} /> : null}
+        </TabsContent>
+
+        {/* Meu Plano 2027 (t_1ac2e95d): só com o módulo meu_plano_2027 ligado. */}
+        <TabsContent value="plano" className="mt-4 space-y-6">
+          {userId ? <MeuPlanoCartao userId={userId} /> : null}
+        </TabsContent>
+
+        {/* Pendências e captações: O que fazer hoje, Minhas captações, Oportunidades e vouchers de fotos. */}
+        <TabsContent value="pendencias" className="mt-4 space-y-6">
           <Card className="relative">
             <InfoDot label="O que é este quadro" text={EXPLICA_QUADRO.oQueFazerHoje} />
             <CardHeader>
@@ -324,29 +357,8 @@ function MinhaCarreiraConteudo() {
             </CardContent>
           </Card>
 
-          {/* Inteligência de gestão (t_01d580b6): só com o módulo inteligencia_gestao ligado. */}
-          {gestao.on && gestao.linha ? <MeuTermometro linha={gestao.linha} /> : null}
-          {gestao.on ? <MinhaProxima1a1 ultima={gestao.ultima} hoje={periodoAtual().hoje} /> : null}
-
-          {/* Meu Plano 2027 (t_1ac2e95d): só com o módulo meu_plano_2027 ligado. */}
-          {userId ? <MeuPlanoCartao userId={userId} /> : null}
-
-          {/* Painel de metas 2027 (t_2fa76ce2): substitui o "Meu mês" (decisão de Denis, 19/11). */}
-          {userId ? <PainelMetasCorretor userId={userId} /> : null}
-
           {/* Vouchers de fotos (t_d86ab990): só com o módulo Agendar fotos ligado. */}
           {userId ? <VouchersCarreira /> : null}
-
-          {userId ? <MeuDinheiro userId={userId} /> : null}
-
-          {userId ? <Conquistas userId={userId} /> : null}
-
-          {userId ? (
-            <Diario
-              userId={userId}
-              extraSemana={gestao.gargalo ? <OndePerdeMais g={gestao.gargalo} /> : undefined}
-            />
-          ) : null}
 
           <Card>
             <CardHeader>
