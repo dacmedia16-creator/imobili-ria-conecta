@@ -9,8 +9,8 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 : "${PSQL_CONC:?defina PSQL_CONC (psql do banco DESCARTÁVEL lendo SQL do stdin)}"
-MIG="$ROOT/supabase/migrations/20270315120000_captacao_cancelar_corrigir.sql"
-RB="$ROOT/supabase/rollback/20270315120000_captacao_cancelar_corrigir.sql"
+MIG="$ROOT/supabase/migrations/20270316120000_captacao_cancelar_corrigir.sql"
+RB="$ROOT/supabase/rollback/20270316120000_captacao_cancelar_corrigir.sql"
 APLICOU=0
 [ "$(echo "SELECT to_regprocedure('public.clicksign_capture_canceled_corrigir(uuid,uuid,text)') IS NULL;" | $PSQL_CONC -X -q -At)" = "t" ] && APLICOU=1
 q() { $PSQL_CONC -X -q -At -v ON_ERROR_STOP=1; }
@@ -25,6 +25,9 @@ CAP=c0cc0000-0000-4000-8000-0000000000c1
 TMPD=$(mktemp -d)
 limpar() {
   echo "SET session_replication_role = replica;
+    DELETE FROM public.clicksign_whatsapp_fila WHERE envelope_id IN (SELECT id FROM public.clicksign_envelopes WHERE capture_id = '$CAP');
+    DELETE FROM public.clicksign_avisos WHERE envelope_id IN (SELECT id FROM public.clicksign_envelopes WHERE capture_id = '$CAP');
+    DELETE FROM public.notifications WHERE exclusive_capture_id = '$CAP';
     DELETE FROM public.exclusive_history WHERE capture_id = '$CAP';
     DELETE FROM public.clicksign_envelopes WHERE capture_id = '$CAP';
     DELETE FROM public.exclusive_documents WHERE capture_id = '$CAP';

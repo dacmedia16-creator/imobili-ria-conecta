@@ -1,7 +1,7 @@
 -- Captação: "Cancelar envio e corrigir" (SPEC t_b5013681, cartão t_56fe674e; migration aprovada pelo MAX Principal,
 -- aditiva, com rollback). Envelope enviado à Clicksign, ninguém assinou, há dado errado: cancela o envio, a captação
 -- volta para "Devolvida" (já editável, sem status novo) com todos os dados, e o fluxo normal recomeça.
--- Rollback: supabase/rollback/20270315120000_captacao_cancelar_corrigir.sql
+-- Rollback: supabase/rollback/20270316120000_captacao_cancelar_corrigir.sql
 --
 -- 1) clicksign_capture_cancel_authorize(_id) (NOVA, authenticated, chamada pela edge clicksign-manage com o JWT do
 --    usuário): quem pode = quem já envia (clicksign_capture_sender_ok) OU o corretor captador que vê a captação
@@ -13,11 +13,17 @@
 --    em_assinatura -> devolvida; envelope canceled/corrigir; apaga só o PDF 'gerado'; histórico com o motivo.
 --    Idempotente (FOR UPDATE no envelope e na captação): fora de em_assinatura devolve 'already' sem mudar nada.
 -- 3) exclusive_transition (Fatia 2, decisão 4): 'devolver' recusa enquanto houver envio running/sending na Clicksign.
---    Corpo = pg_get_functiondef de PRODUÇÃO (md5 d1694227e1c42eae02d4eba80eadce4c, igual a 20270225120000) + 6 linhas
---    no ramo 'devolver' (TRAVA_DEVOLVER). Atributos de produção mantidos (SECURITY DEFINER, search_path '', VOLATILE);
---    CREATE OR REPLACE preserva dono (mt_1b_definer) e ACL.
--- Nada muda em tabela, CHECK, RLS ou nas demais funções.
+--    Corpo = pg_get_functiondef da F1 (md5 d1fcacac1a2211676dd71f81e737baad, após
+--    20270311120000_captacao_auto_medir.sql) + TRAVA_DEVOLVER no ramo 'devolver'. Atributos mantidos
+--    (SECURITY DEFINER, search_path '', VOLATILE); CREATE OR REPLACE preserva dono e ACL.
+-- Nenhuma coluna, política RLS ou função legada além de exclusive_transition muda; o CHECK da fila inclui 'corrigir'.
 BEGIN;
+
+-- A fila Clicksign existente (rotina Nitro a cada 5 minutos) passa a aceitar a transição de correção.
+-- A chave por envelope + destinatário evita dois avisos em retry/webhook; texto externo não leva motivo.
+ALTER TABLE public.clicksign_whatsapp_fila DROP CONSTRAINT clicksign_whatsapp_fila_evento_check;
+ALTER TABLE public.clicksign_whatsapp_fila ADD CONSTRAINT clicksign_whatsapp_fila_evento_check
+  CHECK (evento IN ('enviado','finalizado','recusado','prazo_perto','aprovada_auto','corrigir'));
 
 -- 1) Autorização (JWT do usuário) ------------------------------------------------------------------------------
 CREATE FUNCTION public.clicksign_capture_cancel_authorize(_id uuid) RETURNS jsonb
@@ -28,6 +34,12 @@ BEGIN
   IF _uid IS NULL OR _org IS NULL THEN RAISE EXCEPTION 'Sem acesso a esta captação'; END IF;
   SELECT * INTO _c FROM public.exclusive_captures WHERE id = _id AND organization_id = _org;
   IF NOT FOUND THEN RAISE EXCEPTION 'Captação não disponível'; END IF;
+  IF NOT public.exclusive_actor_active(_uid) OR NOT (
+    coalesce(public.exclusive_can_view(_id, _uid), false)
+    OR (public.has_any_role(_uid, ARRAY['juridico']::public.app_role[])
+        AND coalesce(public.clicksign_capture_sender_ok(_uid, _id), false))) THEN
+    RAISE EXCEPTION 'Captação não disponível';
+  END IF;
   IF NOT (coalesce(public.clicksign_capture_sender_ok(_uid, _id), false)
       OR (_c.captor_id = _uid AND coalesce(public.exclusive_can_view(_id, _uid), false))) THEN
     RAISE EXCEPTION 'Só o gestor, o team leader, o jurídico, o ADM ou o corretor captador cancelam o envio';
@@ -48,20 +60,26 @@ BEGIN
         AND h.detail LIKE 'Cancelado para correção: %' AND h.created_at >= _e.created_at)
      AND NOT EXISTS (SELECT 1 FROM public.exclusive_history h WHERE h.capture_id = _id
         AND h.action IN ('enviar', 'devolver') AND h.created_at > _e.updated_at) THEN
-    RETURN jsonb_build_object('org', _org, 'envelope', _e.id, 'already', true);
+    RETURN jsonb_build_object('org', _org, 'envelope', _e.id, 'created_at', _e.created_at, 'already', true);
   END IF;
   IF _c.status <> 'em_assinatura' THEN
     RAISE EXCEPTION 'Só dá para cancelar o envio de uma captação em assinatura';
   END IF;
-  IF NOT FOUND OR _e.status <> 'running' OR _e.envelope_key IS NULL OR _e.document_key IS NULL THEN
+  IF NOT FOUND OR _e.status NOT IN ('running', 'canceled') OR _e.envelope_key IS NULL OR _e.document_key IS NULL THEN
     RAISE EXCEPTION 'Não há contrato em assinatura na Clicksign para esta captação';
+  END IF;
+  -- canceled local só é recuperável se o documento remoto também estiver canceled; a edge verifica.
+  -- Se houve assinatura/recusa, a edge recusa e NUNCA chama a RPC de gravação.
+  IF _e.status = 'canceled' AND _e.last_event NOT IN ('cancel', 'corrigir') THEN
+    RAISE EXCEPTION 'Envio cancelado por outro motivo';
   END IF;
   SELECT created_at INTO _gerado FROM public.exclusive_documents WHERE capture_id = _id AND kind = 'gerado';
   IF _gerado IS NOT NULL AND EXISTS (SELECT 1 FROM public.exclusive_documents
       WHERE capture_id = _id AND kind = 'assinado' AND created_at >= _gerado) THEN
     RAISE EXCEPTION 'Já existe contrato assinado anexado.';
   END IF;
-  RETURN jsonb_build_object('org', _org, 'envelope', _e.id);
+  RETURN jsonb_build_object('org', _org, 'envelope', _e.id, 'created_at', _e.created_at,
+    'recover', _e.status = 'canceled');
 END $$;
 REVOKE ALL ON FUNCTION public.clicksign_capture_cancel_authorize(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.clicksign_capture_cancel_authorize(uuid) TO authenticated;
@@ -103,18 +121,49 @@ BEGIN
   INSERT INTO public.exclusive_history (capture_id, actor_id, action, detail)
     VALUES (_c.id, coalesce(_actor, _e.created_by), 'clicksign_cancelado',
       'Cancelado para correção: ' || _m || CASE WHEN _e.is_test THEN ' (TESTE)' ELSE '' END);
+  -- A confirmação persiste o aviso no SERVIDOR, na mesma transação que a devolução. Se a aba fechar,
+  -- a fila continua. Só corretor captador avisa seus líderes/TLs (não quem está em outra equipe).
+  IF _actor = _c.captor_id THEN
+    INSERT INTO public.clicksign_avisos (envelope_id, chave) VALUES (_e.id, 'corrigir')
+      ON CONFLICT DO NOTHING;
+    IF FOUND THEN
+      WITH destinos AS (
+        SELECT d.id FROM (
+          SELECT t.lider_id AS id FROM public.team_members tm JOIN public.teams t
+            ON t.id = tm.team_id AND t.organization_id = _c.organization_id
+            WHERE tm.membro_id = _c.captor_id AND tm.organization_id = _c.organization_id
+          UNION
+          SELECT co.user_id FROM public.team_members tm JOIN public.team_co_leaders co
+            ON co.team_id = tm.team_id AND co.organization_id = _c.organization_id
+            WHERE tm.membro_id = _c.captor_id AND tm.organization_id = _c.organization_id
+        ) d JOIN public.profiles p ON p.id = d.id AND p.organization_id = _c.organization_id AND p.ativo IS NOT FALSE
+        WHERE d.id <> _actor AND EXISTS (SELECT 1 FROM public.user_roles r
+          WHERE r.user_id = d.id AND r.organization_id = _c.organization_id
+            AND r.role IN ('gestor', 'team_leader'))
+      ), notificadas AS (
+        INSERT INTO public.notifications (user_id, organization_id, exclusive_capture_id, tipo, titulo, mensagem)
+          SELECT d.id, _c.organization_id, _c.id, 'captacao_cancelada_corrigir',
+            'Captação: envio cancelado para correção',
+            'O corretor cancelou o envio para corrigir. Abra a captação e aguarde o reenvio.'
+          FROM destinos d RETURNING user_id
+      )
+      INSERT INTO public.clicksign_whatsapp_fila (organization_id, envelope_id, evento, user_id)
+        SELECT _c.organization_id, _e.id, 'corrigir', n.user_id FROM notificadas n
+        ON CONFLICT DO NOTHING;
+    END IF;
+  END IF;
   RETURN 'canceled';
 END $$;
 REVOKE ALL ON FUNCTION public.clicksign_capture_canceled_corrigir(uuid, uuid, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.clicksign_capture_canceled_corrigir(uuid, uuid, text) TO service_role;
 
--- 3) Fatia 2: "Devolver" com envio ativo (produção d1694227… + TRAVA_DEVOLVER) -----------------------------------
--- Falha FECHADO: se a exclusive_transition no banco não for a de produção conhecida (ex.: outro PR que também a
+-- 3) Fatia 2: "Devolver" com envio ativo (F1 d1fcacac… + TRAVA_DEVOLVER) -----------------------------------
+-- Falha FECHADO: se a exclusive_transition no banco não for a de F1 conhecida (ex.: outro PR que também a
 -- recria, como o #543, entrou antes), aborta em vez de apagar a mudança do outro. Aí rebase e recopie o corpo.
 DO $guard$ BEGIN
   IF md5(pg_get_functiondef('public.exclusive_transition(uuid,text,text)'::regprocedure))
-     <> 'd1694227e1c42eae02d4eba80eadce4c' THEN
-    RAISE EXCEPTION 'exclusive_transition diferente da produção conhecida (d1694227…): outra migration a mudou; refaça a partir do pg_get_functiondef atual';
+     <> 'd1fcacac1a2211676dd71f81e737baad' THEN
+    RAISE EXCEPTION 'exclusive_transition diferente da F1 conhecida (d1fcacac…): outra migration a mudou; refaça a partir do pg_get_functiondef atual';
   END IF;
 END $guard$;
 CREATE OR REPLACE FUNCTION public.exclusive_transition(_id uuid, _action text, _detail text DEFAULT NULL::text)
@@ -139,6 +188,8 @@ BEGIN
     UPDATE public.exclusive_captures SET status='enviada', updated_at=now() WHERE id=_id;
     INSERT INTO public.exclusive_history(capture_id,actor_id,action,detail)
       VALUES (_id,auth.uid(),_action,nullif(trim(coalesce(_detail,'')),''));
+    -- t_5e4d5f24 F1: mede o que a aprovação automática com travas faria (modo so_registrar); o envio segue igual.
+    PERFORM public.exclusive_auto_registrar(_id, false); -- AUTO_REGISTRA
     PERFORM public.exclusive_aprovar_auto(_id, 'manual');
     RETURN;
   ELSIF _action = 'enviar' THEN
@@ -186,6 +237,8 @@ BEGIN
       VALUES (_id,auth.uid(),'aprovacao_desfeita',
         'Aprovada antes' || coalesce(' (assinada em ' || to_char(_c.signed_on,'DD/MM/YYYY') || ')','')
         || '; contrato assinado mantido como histórico');
+    -- t_5e4d5f24 F1: a medição guarda que o admin desfez esta aprovação.
+    IF _c.manual THEN PERFORM public.exclusive_auto_decisao(_id, 'desfeita'); END IF; -- AUTO_DESFEITA
   ELSIF _action = 'devolver' THEN
     IF _c.status NOT IN ('enviada','em_assinatura') OR NOT public.exclusive_is_manager(_id,auth.uid())
       OR nullif(trim(coalesce(_detail,'')),'') IS NULL OR length(_detail) > 1000

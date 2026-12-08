@@ -2728,9 +2728,6 @@ function ExclusiveDetail() {
                 onTestemunhas={setTestemunhas}
                 podeCorrigirContato={capture.captor_id === user?.id || manager}
                 ehCaptador={!!user?.id && capture.captor_id === user.id}
-                onCancelarCorrigir={() =>
-                  void avisarTransicao("cancelar_corrigir", capture.id, notifyCaptureTransition)
-                }
               />
             )}
           {/* PR3b: não há mais aprovação pelo gestor; assinou -> aprovada automaticamente. */}
@@ -2767,7 +2764,11 @@ function ExclusiveDetail() {
                 onDevolver={() => action("devolver")}
                 onVerPlano={() => setStep("dossie")}
                 devolverBloqueado={
-                  clicksignModo.envelopeAtivo ? CORRIGIR_TEXTOS.devolverBloqueado : null
+                  clicksignModo.envelopeAtivo
+                    ? currentSigned
+                      ? CORRIGIR_TEXTOS.devolverAssinado
+                      : CORRIGIR_TEXTOS.devolverBloqueado
+                    : null
                 }
               />
             )}

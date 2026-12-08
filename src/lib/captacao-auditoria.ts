@@ -179,7 +179,7 @@ export function textoAvisoCaptacao(p: {
     return {
       titulo: `Captação #${codigo}: envio cancelado para correção`,
       mensagem: `${corretor} cancelou o envio da Clicksign para corrigir dados.${motivo ? ` Motivo: ${motivo}` : ""} Quando ele reenviar, gere o PDF e envie de novo.`,
-      whatsapp: `*Envio cancelado para correção*\n\nCaptação: #${codigo}\nCorretor: ${corretor}\nMotivo: ${motivo || "abra a captação para ver"}\nQuando a captação voltar corrigida, gere o PDF e envie de novo pela Clicksign.\n\nAcesse: ${link}`,
+      whatsapp: `*Envio cancelado para correção*\n\nCaptação: #${codigo}\nCorretor: ${corretor}\nAbra a captação para ver o motivo. Quando ela voltar corrigida, gere o PDF e envie de novo pela Clicksign.\n\nAcesse: ${link}`,
     };
   if (p.evento === "aprovada_manual")
     return {

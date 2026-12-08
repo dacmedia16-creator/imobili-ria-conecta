@@ -109,7 +109,13 @@ export type ManageDeps = {
    * Captação, ação cancel_corrigir (t_56fe674e): clicksign_capture_cancel_authorize com o JWT do usuário
    * (gestor/TL/jurídico/ADM que envia ou o corretor captador). already = este cancelamento já valeu (2ª aba).
    */
-  authorizeCancel?(id: string): Promise<{ org: string; envelope: string; already?: boolean }>;
+  authorizeCancel?(id: string): Promise<{
+    org: string;
+    envelope: string;
+    created_at: string;
+    already?: boolean;
+    recover?: boolean;
+  }>;
   /**
    * Captação, ação cancel_corrigir: clicksign_capture_canceled_corrigir (service_role) DEPOIS que a Clicksign
    * confirmou o cancelamento. A captação volta para devolvida. Retorna canceled | already.
@@ -207,7 +213,7 @@ export async function handleManage(
     return fail(400, "Ação inválida");
   }
   if (action === "cancel_papel" && !deps.markCanceledPapel) return fail(501, "Ação indisponível");
-  if (action === "cancel_corrigir") return cancelCorrigir(deps, id, b.motivo);
+  if (action === "cancel_corrigir") return cancelCorrigir(deps, id, b.motivo, b.envio);
   const editable = EDITABLE[kind];
 
   // Leitura (status) aceita quem só acompanha; escrita (notify/edit/cancel) segue no authorize.
@@ -540,6 +546,36 @@ async function documentStatus(client: ClicksignClient, ctx: ManageContext) {
   return typeof st === "string" ? st : undefined;
 }
 
+/** Lê TODOS os eventos do documento. Lista ausente/truncada não prova ausência de assinatura. */
+async function unsignedDocument(client: ClicksignClient, ctx: ManageContext): Promise<boolean> {
+  const path = `/envelopes/${ctx.envelopeKey}/documents/${ctx.documentKey}/events`;
+  for (let page = 1; page <= 5; page++) {
+    const resp = await client.call(
+      "list_events",
+      "GET",
+      `${path}?page[size]=50&page[number]=${page}`,
+    );
+    if (
+      !Array.isArray(resp?.data) ||
+      resp.data.some(
+        (event: { attributes?: { name?: unknown } }) => typeof event?.attributes?.name !== "string",
+      )
+    )
+      throw new Error("events_incomplete");
+    if (
+      resp.data.some(
+        (event: { attributes?: { name?: string } }) => event?.attributes?.name === "sign",
+      )
+    )
+      return false; // inclusive assinatura sem signatário correspondente no cadastro local
+    if (resp.data.length < 50) {
+      if (resp?.links?.next) throw new Error("events_incomplete");
+      return true;
+    }
+  }
+  throw new Error("events_truncated");
+}
+
 /**
  * "Cancelar envio e corrigir" da captação (SPEC t_b5013681, cartão t_56fe674e). Ordem (R1, R7, R8):
  * motivo → autorização (JWT) → trava → confere na Clicksign que ninguém assinou e o documento segue
@@ -550,18 +586,29 @@ async function cancelCorrigir(
   deps: ManageDeps,
   id: string,
   rawMotivo: unknown,
+  envio: unknown,
 ): Promise<CoreResult> {
+  if (typeof envio !== "string" || !Number.isFinite(Date.parse(envio)))
+    return fail(400, "Envio inválido");
   const motivoErr = motivoCorrigirErro(rawMotivo);
   if (motivoErr) return fail(422, motivoErr);
   const motivo = (rawMotivo as string).trim();
   if (!deps.authorizeCancel || !deps.markCanceledCorrigir) return fail(501, "Ação indisponível");
 
-  let auth: { org: string; envelope: string; already?: boolean };
+  let auth: {
+    org: string;
+    envelope: string;
+    created_at: string;
+    already?: boolean;
+    recover?: boolean;
+  };
   try {
     auth = await deps.authorizeCancel(id);
   } catch (e) {
     return fail(403, e instanceof Error ? e.message : "Ação não autorizada");
   }
+  if (!auth.created_at || auth.created_at !== envio)
+    return fail(409, "Este envio mudou. Atualize a página antes de continuar.");
   if (auth.already) {
     return {
       status: 200,
@@ -572,15 +619,24 @@ async function cancelCorrigir(
   if (!ctx.token) return fail(503, "Chave da Clicksign não configurada para esta imobiliária");
   const client = new ClicksignClient(ctx.token, deps.fetch, deps.clicksignBase);
 
-  // A trava só existe para envio running: se outra aba acabou de cancelar, cai aqui (409, nada muda).
-  const lock = await deps.lock(auth.envelope, "edit").catch(() => "busy" as const);
-  if (lock !== "ok")
-    return fail(409, "Outra ação está em andamento neste envio. Aguarde e atualize a página.");
-  const release = () => deps.done(auth.envelope, { action: null }).catch(() => undefined);
+  // O webhook pode ter gravado canceled ANTES da RPC. Nesse caso não há lock running;
+  // o envio é ligado pelo created_at e o banco revalida o ID sob FOR UPDATE.
+  const locked = !auth.recover;
+  if (locked) {
+    const lock = await deps.lock(auth.envelope, "edit").catch(() => "busy" as const);
+    if (lock !== "ok")
+      return fail(409, "Outra ação está em andamento neste envio. Aguarde e atualize a página.");
+  }
+  const release = () =>
+    locked ? deps.done(auth.envelope, { action: null }).catch(() => undefined) : Promise.resolve();
 
   // R1: ninguém assinou e o documento ainda está rodando (ou já cancelado lá: duas abas / webhook).
   let docSt: string | undefined;
   try {
+    if (!(await unsignedDocument(client, ctx))) {
+      await release();
+      return fail(409, CORRIGIR_TEXTOS.jaAssinou);
+    }
     const states = await readStates(client, ctx);
     if (states.some((s) => s.signed)) {
       await release();
@@ -597,9 +653,17 @@ async function cancelCorrigir(
     return fail(409, CORRIGIR_TEXTOS.jaAssinou, { code: `document:${docSt ?? "?"}` });
   }
 
+  if (auth.recover && docSt !== "canceled") {
+    return fail(502, CORRIGIR_TEXTOS.falhaClicksign);
+  }
   if (docSt === "running") {
     try {
       await client.cancelDocument(ctx.envelopeKey, ctx.documentKey);
+      // Um PATCH 2xx não é confirmação de mudança de estado (a API pode devolver running).
+      if ((await documentStatus(client, ctx)) !== "canceled") {
+        await release();
+        return fail(502, CORRIGIR_TEXTOS.falhaClicksign);
+      }
     } catch (e) {
       // Pode ter sido cancelado agora por outra aba: confere antes de desistir (R7/R8).
       const st = await documentStatus(client, ctx).catch(() => undefined);

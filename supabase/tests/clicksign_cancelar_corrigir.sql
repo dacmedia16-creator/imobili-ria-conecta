@@ -30,6 +30,8 @@ CREATE FUNCTION pg_temp.as_service() RETURNS void LANGUAGE sql AS $$
 \set loc 'a0000000-0000-4000-8000-000000000009'
 \set foto 'a0000000-0000-4000-8000-00000000000a'
 \set adm_b 'b0000000-0000-4000-8000-000000000001'
+\set super 'a0000000-0000-4000-8000-00000000000b'
+\set inativo 'a0000000-0000-4000-8000-00000000000c'
 \set team 'a0000000-0000-4000-8000-0000000000f1'
 \set team2 'a0000000-0000-4000-8000-0000000000f2'
 \set unit 'a0000000-0000-4000-8000-0000000000e1'
@@ -53,19 +55,20 @@ INSERT INTO public.organizations (id, slug, nome, status, cnpj, cor_primaria, co
 INSERT INTO public.organization_modules (organization_id, module, enabled) VALUES
   (:'org_a', 'captacao_exclusiva', true), (:'org_b', 'captacao_exclusiva', true);
 INSERT INTO auth.users (id) SELECT unnest(ARRAY[:'admin', :'gestor', :'gestor2', :'tl', :'tl2', :'jur', :'c1', :'c2',
-  :'loc', :'foto', :'adm_b']::uuid[]);
+  :'loc', :'foto', :'adm_b', :'super', :'inativo']::uuid[]);
 INSERT INTO public.profiles (id, nome, email, ativo, organization_id)
-  SELECT u, 'Pessoa Exemplo ' || right(u::text, 2), right(u::text, 2) || '@exemplo.test', true,
+  SELECT u, 'Pessoa Exemplo ' || right(u::text, 2), right(u::text, 2) || '@exemplo.test', u <> :'inativo'::uuid,
     CASE WHEN u = :'adm_b'::uuid THEN :'org_b'::uuid ELSE :'org_a'::uuid END
   FROM unnest(ARRAY[:'admin', :'gestor', :'gestor2', :'tl', :'tl2', :'jur', :'c1', :'c2', :'loc', :'foto',
-    :'adm_b']::uuid[]) u;
+    :'adm_b', :'super', :'inativo']::uuid[]) u;
 INSERT INTO public.organization_members (organization_id, user_id, ativo)
-  SELECT organization_id, id, true FROM public.profiles WHERE organization_id IN (:'org_a', :'org_b');
+  SELECT organization_id, id, id <> :'inativo'::uuid FROM public.profiles WHERE organization_id IN (:'org_a', :'org_b');
 INSERT INTO public.user_roles (user_id, role, organization_id) VALUES
   (:'admin', 'admin', :'org_a'), (:'gestor', 'gestor', :'org_a'), (:'gestor2', 'gestor', :'org_a'),
   (:'tl', 'team_leader', :'org_a'), (:'tl2', 'team_leader', :'org_a'), (:'jur', 'juridico', :'org_a'),
   (:'c1', 'corretor', :'org_a'), (:'c2', 'corretor', :'org_a'), (:'loc', 'locacao', :'org_a'),
-  (:'foto', 'fotografo', :'org_a'), (:'adm_b', 'admin', :'org_b');
+  (:'foto', 'fotografo', :'org_a'), (:'adm_b', 'admin', :'org_b'),
+  (:'super', 'super_admin', :'org_a'), (:'inativo', 'admin', :'org_a');
 -- Cada corretor está em 1 equipe só (team_members_membro_id_key): o TL é co-líder da equipe do C1 e o TL2 da do C2.
 INSERT INTO public.teams (id, lider_id, nome, organization_id) VALUES
   (:'team', :'gestor', 'Equipe do C1', :'org_a'), (:'team2', :'gestor2', 'Outra equipe', :'org_a');
@@ -149,6 +152,7 @@ CREATE TEMP TABLE antes AS SELECT id, md5(form_data::text) AS fd, md5(coalesce(b
 -- S1..S5: quem pode autorizar (positivos) --------------------------------------------------------
 SELECT pg_temp.ok((pg_temp.autoriza(:'admin', :'cap')::jsonb->>'envelope')::uuid = pg_temp.env(:'cap'),
   'S1 admin da imobiliária: autoriza (envelope running mais recente)');
+SELECT pg_temp.ok((pg_temp.autoriza(:'super', :'cap')::jsonb->>'org')::uuid = :'org_a', 'S1b administrador principal: autoriza');
 SELECT pg_temp.ok((pg_temp.autoriza(:'gestor', :'cap')::jsonb->>'org')::uuid = :'org_a', 'S2 gestor da equipe: autoriza');
 SELECT pg_temp.ok((pg_temp.autoriza(:'tl', :'cap')::jsonb->>'org')::uuid = :'org_a', 'S3 team leader da equipe: autoriza');
 SELECT pg_temp.ok((pg_temp.autoriza(:'jur', :'cap')::jsonb->>'org')::uuid = :'org_a', 'S4 jurídico: autoriza');
@@ -156,14 +160,15 @@ SELECT pg_temp.ok((pg_temp.autoriza(:'c1', :'cap')::jsonb->>'org')::uuid = :'org
 SELECT pg_temp.ok(pg_temp.autoriza(:'c1', :'cap') !~ '@' AND NOT (pg_temp.autoriza(:'c1', :'cap')::jsonb ? 'envelope_key'),
   'S5b autorização não devolve chave da Clicksign nem e-mail');
 -- S6..S9: negativos ------------------------------------------------------------------------------
-SELECT pg_temp.ok(pg_temp.autoriza(:'c2', :'cap') LIKE 'ERRO Só o gestor%', 'S6 outro corretor (não captador): recusa');
-SELECT pg_temp.ok(pg_temp.autoriza(:'tl2', :'cap') LIKE 'ERRO Só o gestor%', 'S7 team leader de OUTRA equipe: recusa');
+SELECT pg_temp.ok(pg_temp.autoriza(:'c2', :'cap') LIKE 'ERRO Captação não disponível%', 'S6 outro corretor (não captador): recusa');
+SELECT pg_temp.ok(pg_temp.autoriza(:'tl2', :'cap') LIKE 'ERRO Captação não disponível%', 'S7 team leader de OUTRA equipe: recusa');
 SELECT pg_temp.ok(pg_temp.autoriza(:'adm_b', :'cap') LIKE 'ERRO Captação não disponível%', 'S8 admin de OUTRA imobiliária: recusa');
-SELECT pg_temp.ok(pg_temp.autoriza(:'loc', :'cap') LIKE 'ERRO Só o gestor%', 'S9 locação: recusa');
-SELECT pg_temp.ok(pg_temp.autoriza(:'foto', :'cap') LIKE 'ERRO Só o gestor%', 'S9b fotógrafo: recusa');
--- Regra existente de quem envia: gestor da mesma imobiliária envia qualquer captação (clicksign_capture_sender_ok).
-SELECT pg_temp.ok((pg_temp.autoriza(:'gestor2', :'cap')::jsonb->>'org')::uuid = :'org_a',
-  'S7b gestor de outra equipe da MESMA imobiliária segue a regra de envio existente (sender_ok): autoriza');
+SELECT pg_temp.ok(pg_temp.autoriza(:'loc', :'cap') LIKE 'ERRO Captação não disponível%', 'S9 locação: recusa');
+SELECT pg_temp.ok(pg_temp.autoriza(:'foto', :'cap') LIKE 'ERRO Captação não disponível%', 'S9b fotógrafo: recusa');
+SELECT pg_temp.ok(pg_temp.autoriza(:'inativo', :'cap') LIKE 'ERRO Sem acesso a esta captação%', 'S9c usuário inativo: recusa');
+-- Regra de envio legada aceita gestor de qualquer equipe, mas esta ação respeita a visibilidade da matriz.
+SELECT pg_temp.ok(pg_temp.autoriza(:'gestor2', :'cap') LIKE 'ERRO Captação não disponível%',
+  'S7b gestor de outra equipe sem visibilidade: recusa');
 -- S10/S11: privilégios ---------------------------------------------------------------------------
 SELECT pg_temp.ok(NOT has_function_privilege('anon', 'public.clicksign_capture_cancel_authorize(uuid)', 'EXECUTE')
   AND NOT has_function_privilege('anon', 'public.clicksign_capture_canceled_corrigir(uuid,uuid,text)', 'EXECUTE'),
@@ -204,11 +209,31 @@ SELECT pg_temp.ok(count(*) = 1 AND bool_and(actor_id = :'c1') AND bool_and(detai
   FROM public.exclusive_history WHERE capture_id = :'cap' AND action = 'clicksign_cancelado';
 SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM public.clicksign_envelopes WHERE capture_id = :'cap' AND status IN ('sending','running')),
   'S12 R6 nenhum envio ativo: índice um_ativo liberado');
+SELECT pg_temp.ok((SELECT count(*) FROM public.clicksign_whatsapp_fila f
+    WHERE f.envelope_id = pg_temp.env(:'cap') AND f.evento = 'corrigir') = 2
+  AND (SELECT count(*) FROM public.notifications n
+    WHERE n.exclusive_capture_id = :'cap' AND n.tipo = 'captacao_cancelada_corrigir') = 2,
+  'AV1 corretor: dois avisos persistidos no servidor (sino + fila)');
+SELECT pg_temp.ok((SELECT array_agg(f.user_id ORDER BY f.user_id) FROM public.clicksign_whatsapp_fila f
+    WHERE f.envelope_id = pg_temp.env(:'cap') AND f.evento = 'corrigir') = ARRAY[:'gestor', :'tl']::uuid[]
+  AND NOT EXISTS (SELECT 1 FROM public.notifications n WHERE n.exclusive_capture_id = :'cap'
+    AND n.tipo = 'captacao_cancelada_corrigir' AND (n.mensagem LIKE '%Valor do imóvel%' OR n.mensagem LIKE '%@%')),
+  'AV2 só gestor/TL da equipe, sem motivo livre no aviso');
+
+SELECT pg_temp.ok((SELECT count(*) FROM public.clicksign_whatsapp_pendentes(200) p
+    WHERE p.ref_id = :'cap' AND p.evento = 'corrigir' AND p.env_status = 'canceled') = 2,
+  'AV2b rotina de fila enxerga ambos os avisos após cancelamento');
+
 -- S13: idempotência (mesma conexão; a concorrência real está no runner de concorrência) ------------
 SELECT pg_temp.ok(pg_temp.marcar(:'cap', :'c1', 'Valor do imóvel errado') = 'already', 'S13 segunda chamada: already');
 SELECT pg_temp.ok(pg_temp.hist(:'cap') = 1, 'S13 sem 2ª linha de histórico');
+SELECT pg_temp.ok((SELECT count(*) FROM public.clicksign_whatsapp_fila f
+    WHERE f.envelope_id = pg_temp.env(:'cap') AND f.evento = 'corrigir') = 2
+  AND (SELECT count(*) FROM public.notifications n WHERE n.exclusive_capture_id = :'cap'
+    AND n.tipo = 'captacao_cancelada_corrigir') = 2,
+  'AV3 duas chamadas: fila e sino sem duplicação');
 SELECT pg_temp.ok((pg_temp.autoriza(:'c1', :'cap')::jsonb->>'already')::bool, 'S13 2ª aba: authorize devolve already=true');
-SELECT pg_temp.ok(pg_temp.autoriza(:'c2', :'cap') LIKE 'ERRO Só o gestor%', 'S13b already não vaza para quem não pode');
+SELECT pg_temp.ok(pg_temp.autoriza(:'c2', :'cap') LIKE 'ERRO Captação não disponível%', 'S13b already não vaza para quem não pode');
 -- O webhook 'cancel' da própria Clicksign chega depois e troca last_event (clicksign-webhook updateEnvelope).
 SET LOCAL session_replication_role = replica;
 UPDATE public.clicksign_envelopes SET last_event = 'cancel' WHERE id = pg_temp.env(:'cap');
@@ -217,10 +242,13 @@ SELECT pg_temp.ok((pg_temp.autoriza(:'c1', :'cap')::jsonb->>'already')::bool,
   'S13c webhook cancel depois do nosso cancelamento: 2ª aba continua recebendo already');
 
 -- S14: webhook 'cancel' chegou antes (envelope canceled, captação ainda em assinatura) --------------
-SELECT pg_temp.ok(pg_temp.autoriza(:'gestor', :'capw') LIKE 'ERRO Não há contrato em assinatura%',
-  'S14a sem envio running, a tela não oferece (authorize recusa)');
+SELECT pg_temp.ok((pg_temp.autoriza(:'gestor', :'capw')::jsonb->>'recover')::bool,
+  'S14a webhook adiantado: ação recuperável sobre o mesmo envio');
 SELECT pg_temp.ok(pg_temp.marcar(:'capw', :'gestor', 'Endereço do imóvel errado') = 'canceled'
   AND pg_temp.st(:'capw') = 'devolvida', 'S14 RPC decide pela captação: devolvida mesmo com envelope já canceled');
+SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM public.clicksign_whatsapp_fila f WHERE f.envelope_id = pg_temp.env(:'capw') AND f.evento = 'corrigir')
+  AND NOT EXISTS (SELECT 1 FROM public.notifications n WHERE n.exclusive_capture_id = :'capw' AND n.tipo = 'captacao_cancelada_corrigir'),
+  'AV4 gestor cancela: não gera aviso ao gestor');
 
 -- S15: captação fora de em_assinatura / manual / arquivada -------------------------------------------
 SELECT pg_temp.ok(pg_temp.autoriza(:'gestor', :'capd') LIKE 'ERRO Só dá para cancelar%', 'S15a devolvida (sem cancelamento): authorize recusa');

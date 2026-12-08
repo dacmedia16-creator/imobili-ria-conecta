@@ -1,17 +1,22 @@
--- Rollback de 20270315120000_captacao_cancelar_corrigir.sql (cartão t_56fe674e). Remove as 2 funções novas e devolve
--- exclusive_transition à definição de PRODUÇÃO anterior (md5 d1694227e1c42eae02d4eba80eadce4c, cópia literal).
+-- Rollback de 20270316120000_captacao_cancelar_corrigir.sql (cartão t_56fe674e). Remove as 2 funções novas e devolve
+-- exclusive_transition à definição do F1 anterior (md5 d1fcacac1a2211676dd71f81e737baad, cópia literal).
 -- Não apaga histórico, envelopes nem captações: as que foram canceladas para correção ficam "Devolvidas" (estado
 -- normal e editável). O cancelamento na Clicksign não se desfaz (envia-se de novo). Publicar junto o frontend
 -- anterior (sem o botão "Cancelar envio e corrigir").
 BEGIN;
--- Só desfaz a exclusive_transition se ela ainda for a desta migration (md5 1b98ce4fda4ca7b504df7aa3e41e3fc0); senão aborta.
+-- Só desfaz a exclusive_transition se ela ainda for a desta migration (md5 82070059f5826e8ecbff1fb883e46a20); senão aborta.
 DO $guard$ BEGIN
-  IF md5(pg_get_functiondef('public.exclusive_transition(uuid,text,text)'::regprocedure)) <> '1b98ce4fda4ca7b504df7aa3e41e3fc0' THEN
+  IF md5(pg_get_functiondef('public.exclusive_transition(uuid,text,text)'::regprocedure)) <> '82070059f5826e8ecbff1fb883e46a20' THEN
     RAISE EXCEPTION 'exclusive_transition não é a desta migration: outra migration a mudou depois; rollback manual';
   END IF;
 END $guard$;
 DROP FUNCTION IF EXISTS public.clicksign_capture_cancel_authorize(uuid);
 DROP FUNCTION IF EXISTS public.clicksign_capture_canceled_corrigir(uuid, uuid, text);
+-- Só a fila desta ação é revertida; avisos internos/histórico de cancelamentos já feitos permanecem.
+DELETE FROM public.clicksign_whatsapp_fila WHERE evento = 'corrigir';
+ALTER TABLE public.clicksign_whatsapp_fila DROP CONSTRAINT clicksign_whatsapp_fila_evento_check;
+ALTER TABLE public.clicksign_whatsapp_fila ADD CONSTRAINT clicksign_whatsapp_fila_evento_check
+  CHECK (evento IN ('enviado','finalizado','recusado','prazo_perto','aprovada_auto'));
 CREATE OR REPLACE FUNCTION public.exclusive_transition(_id uuid, _action text, _detail text DEFAULT NULL::text)
  RETURNS void
  LANGUAGE plpgsql
@@ -34,6 +39,8 @@ BEGIN
     UPDATE public.exclusive_captures SET status='enviada', updated_at=now() WHERE id=_id;
     INSERT INTO public.exclusive_history(capture_id,actor_id,action,detail)
       VALUES (_id,auth.uid(),_action,nullif(trim(coalesce(_detail,'')),''));
+    -- t_5e4d5f24 F1: mede o que a aprovação automática com travas faria (modo so_registrar); o envio segue igual.
+    PERFORM public.exclusive_auto_registrar(_id, false); -- AUTO_REGISTRA
     PERFORM public.exclusive_aprovar_auto(_id, 'manual');
     RETURN;
   ELSIF _action = 'enviar' THEN
@@ -81,6 +88,8 @@ BEGIN
       VALUES (_id,auth.uid(),'aprovacao_desfeita',
         'Aprovada antes' || coalesce(' (assinada em ' || to_char(_c.signed_on,'DD/MM/YYYY') || ')','')
         || '; contrato assinado mantido como histórico');
+    -- t_5e4d5f24 F1: a medição guarda que o admin desfez esta aprovação.
+    IF _c.manual THEN PERFORM public.exclusive_auto_decisao(_id, 'desfeita'); END IF; -- AUTO_DESFEITA
   ELSIF _action = 'devolver' THEN
     IF _c.status NOT IN ('enviada','em_assinatura') OR NOT public.exclusive_is_manager(_id,auth.uid())
       OR nullif(trim(coalesce(_detail,'')),'') IS NULL OR length(_detail) > 1000

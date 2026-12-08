@@ -34,6 +34,8 @@ export const CORRIGIR_TEXTOS = {
     "Cancelado na Clicksign, mas o registro no ADM MAX falhou. Toque de novo em “Cancelar envio e corrigir”; se continuar, avise o suporte.",
   devolverBloqueado:
     "Há um envio em andamento na Clicksign. Para devolver, use “Cancelar envio e corrigir”.",
+  devolverAssinado:
+    "Já há assinatura neste contrato. Não dá para cancelar o envio nem devolver a captação; fale com o gestor.",
 } as const;
 
 /** Prefixo gravado no histórico (exclusive_history.detail) pelo banco. */

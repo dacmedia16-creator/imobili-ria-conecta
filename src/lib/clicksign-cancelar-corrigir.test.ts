@@ -18,8 +18,10 @@ const people = [
   { papel: "testemunha", nome: "Tânia Testemunha", email: "tania@example.com" },
 ] as const;
 const MOTIVO = "Valor do imóvel errado";
+const ENVIO = "2026-12-08T00:00:00.000Z";
 const body = (extra: Record<string, unknown> = {}) => ({
   capture_id: CAP,
+  envio: ENVIO,
   action: "cancel_corrigir",
   motivo: MOTIVO,
   ...extra,
@@ -35,6 +37,12 @@ type Opts = {
   already?: boolean;
   markFails?: boolean;
   markResult?: string;
+  remoteSign?: string;
+  malformedEvents?: boolean;
+  fullEvents?: boolean;
+  partialEvents?: boolean;
+  patchStatus?: string;
+  webhookBeforeMark?: boolean;
 };
 
 async function setup(opts: Opts = {}) {
@@ -46,7 +54,7 @@ async function setup(opts: Opts = {}) {
     })),
   );
   const calls: string[] = [];
-  const docSeq = [...(opts.docStatus ?? ["running"])];
+  const docSeq = [...(opts.docStatus ?? ["running", "canceled"])];
   const fetch = vi.fn(async (url: string, init: RequestInit) => {
     const path = url.replace(/^https:\/\/[^/]+\/api\/v3/, "").replace(/\?.*$/, "");
     const key = `${init.method} ${path.replace(/[0-9a-f-]{36}/g, ":id")}`;
@@ -61,11 +69,30 @@ async function setup(opts: Opts = {}) {
       });
     }
     if (key === "GET /envelopes/:id/documents/:id/events")
-      return Response.json({
-        data: (opts.signed ?? []).map((e) => ({
-          attributes: { name: "sign", data: { signer: { email: e } } },
-        })),
-      });
+      return Response.json(
+        opts.malformedEvents
+          ? {}
+          : {
+              ...(opts.partialEvents ? { links: { next: "https://example.test/page/2" } } : {}),
+              data: opts.fullEvents
+                ? Array.from({ length: 50 }, () => ({ attributes: { name: "view" } }))
+                : [
+                    ...(opts.signed ?? []).map((e) => ({
+                      attributes: { name: "sign", data: { signer: { email: e } } },
+                    })),
+                    ...(opts.remoteSign
+                      ? [
+                          {
+                            attributes: {
+                              name: "sign",
+                              data: { signer: { email: opts.remoteSign } },
+                            },
+                          },
+                        ]
+                      : []),
+                  ],
+            },
+      );
     if (key === "GET /envelopes/:id/events") return Response.json({ data: [] });
     if (key === "GET /envelopes/:id/documents/:id") {
       const st = docSeq.length > 1 ? docSeq.shift() : docSeq[0];
@@ -74,7 +101,7 @@ async function setup(opts: Opts = {}) {
     if (key === "PATCH /envelopes/:id/documents/:id") {
       if (opts.cancelFails)
         return new Response(JSON.stringify({ errors: [{ detail: "x" }] }), { status: 422 });
-      return Response.json({ data: { attributes: { status: "canceled" } } });
+      return Response.json({ data: { attributes: { status: opts.patchStatus ?? "canceled" } } });
     }
     return Response.json({ data: {} });
   });
@@ -83,11 +110,20 @@ async function setup(opts: Opts = {}) {
     if (opts.markFails) throw new Error("cancel_record_failed");
     return opts.markResult ?? "canceled";
   });
-  const authorizeCancel = vi.fn(async () => ({
-    org: "org",
-    envelope: "row-1",
-    ...(opts.already ? { already: true } : {}),
-  }));
+  const authorizeCancel = vi.fn(
+    async (): Promise<{
+      org: string;
+      envelope: string;
+      created_at: string;
+      already?: boolean;
+      recover?: boolean;
+    }> => ({
+      org: "org",
+      envelope: "row-1",
+      created_at: ENVIO,
+      ...(opts.already ? { already: true } : {}),
+    }),
+  );
   const lock = vi.fn(async () => opts.lock ?? "ok");
   const deps: ManageDeps = {
     actorId: "actor",
@@ -115,6 +151,76 @@ async function setup(opts: Opts = {}) {
 }
 
 describe("cancel_corrigir — servidor (T1..T10)", () => {
+  it("R1 evento remoto de outro signatário bloqueia cancelamento", async () => {
+    const t = await setup({ remoteSign: "fora@example.com" });
+    const r = await handleManage(t.deps, body());
+    expect(r.status).toBe(409);
+    expect(t.cancels()).toBe(0);
+    expect(t.markCanceledCorrigir).not.toHaveBeenCalled();
+  });
+
+  it.each([{ malformedEvents: true }, { fullEvents: true }, { partialEvents: true }])(
+    "R1 consulta incompleta falha fechada (%j)",
+    async (o) => {
+      const t = await setup(o);
+      const r = await handleManage(t.deps, body());
+      expect(r.status).toBe(502);
+      expect(t.cancels()).toBe(0);
+      expect(t.markCanceledCorrigir).not.toHaveBeenCalled();
+    },
+  );
+
+  it("R7 PATCH sem canceled e GET running não grava", async () => {
+    const t = await setup({ patchStatus: "running", docStatus: ["running", "running"] });
+    const r = await handleManage(t.deps, body());
+    expect(r.status).toBe(502);
+    expect(t.markCanceledCorrigir).not.toHaveBeenCalled();
+  });
+
+  it("R8 aba obsoleta não cancela envio novo", async () => {
+    const t = await setup();
+    t.authorizeCancel.mockResolvedValueOnce({
+      org: "org",
+      envelope: "row-new",
+      created_at: "2026-12-09T00:00:00Z",
+    });
+    const r = await handleManage(t.deps, body());
+    expect(r.status).toBe(409);
+    expect(t.fetch).not.toHaveBeenCalled();
+    expect(t.lock).not.toHaveBeenCalled();
+  });
+
+  it("R9 webhook antes da gravação, falha na RPC, retry sobre o mesmo canceled conclui", async () => {
+    const t = await setup({ docStatus: ["running", "canceled"] });
+    t.markCanceledCorrigir.mockRejectedValueOnce(new Error("db_failed"));
+    const first = await handleManage(t.deps, body());
+    expect(first.body.result).toBe("unrecorded");
+    t.authorizeCancel.mockResolvedValueOnce({
+      org: "org",
+      envelope: "row-1",
+      created_at: ENVIO,
+      recover: true,
+    });
+    const second = await handleManage(t.deps, body());
+    expect(second.body.result).toBe("canceled");
+    expect(t.cancels()).toBe(1);
+    expect(t.markCanceledCorrigir).toHaveBeenCalledTimes(2);
+  });
+
+  it("R9 retry depois de webhook não toca outro envio e só altera o mesmo", async () => {
+    const t = await setup({ docStatus: ["canceled"] });
+    t.authorizeCancel.mockResolvedValueOnce({
+      org: "org",
+      envelope: "row-1",
+      created_at: ENVIO,
+      recover: true,
+    });
+    const r = await handleManage(t.deps, body());
+    expect(r.body.result).toBe("canceled");
+    expect(t.lock).not.toHaveBeenCalled();
+    expect(t.cancels()).toBe(0);
+  });
+
   it("T1 ninguém assinou: cancela 1x na Clicksign e grava 1x com o motivo", async () => {
     const t = await setup();
     const r = await handleManage(t.deps, body());

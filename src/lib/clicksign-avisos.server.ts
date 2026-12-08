@@ -9,7 +9,8 @@ import { normalizePhone, whatsappText } from "./room-reservation-reminders";
  * prazo perto de vencer. Texto sem CPF, e-mail ou nome de cliente.
  */
 /** aprovada_auto: todos assinaram e a captação já foi aprovada automaticamente (t_e433a198/t_2cbd375c). */
-export type EventoWhats = "enviado" | "finalizado" | "recusado" | "prazo_perto" | "aprovada_auto";
+export type EventoWhats =
+  "enviado" | "finalizado" | "recusado" | "prazo_perto" | "aprovada_auto" | "corrigir";
 
 export type PendenteWhats = {
   id: number;
@@ -35,6 +36,10 @@ export function textoWhatsClicksign(
   const corpo = (titulo: string, linhas: string[]) =>
     `*${titulo}*${teste}\n\n${p.rotulo}\n${linhas.join("\n")}\n\nAcesse: ${link}`;
   switch (p.evento) {
+    case "corrigir":
+      return corpo("Envio cancelado para correção", [
+        "O corretor vai corrigir a captação. Quando ela voltar, gere o PDF e envie um link novo pela Clicksign.",
+      ]);
     case "enviado":
       return corpo("Contrato enviado para assinatura", [
         `Enviado pela Clicksign.${p.prazo ? ` Prazo para assinar: ${p.prazo}.` : ""}`,
@@ -95,13 +100,18 @@ export async function runClicksignAvisos(
     const chave = `${phone}|${p.ref_id}|${p.evento}`;
     if (!phone || resolvido || usados.has(chave)) {
       out.ignorados++;
-      await db.marcar(p.id, "ignorado", resolvido ? "prazo_resolvido" : phone ? "duplicado" : "sem_whatsapp");
+      await db.marcar(
+        p.id,
+        "ignorado",
+        resolvido ? "prazo_resolvido" : phone ? "duplicado" : "sem_whatsapp",
+      );
       continue;
     }
     usados.add(chave);
     let erro: string | null = null;
     try {
-      if (!(await send(phone, whatsappText(textoWhatsClicksign(p, appUrl))))) erro = "ziontalk_send_failed";
+      if (!(await send(phone, whatsappText(textoWhatsClicksign(p, appUrl)))))
+        erro = "ziontalk_send_failed";
     } catch {
       erro = "ziontalk_request_failed";
     }

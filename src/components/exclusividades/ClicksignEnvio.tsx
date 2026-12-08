@@ -72,12 +72,9 @@ export function ClicksignEnvio({
   onTestemunhas,
   podeCorrigirContato = false,
   ehCaptador = false,
-  onCancelarCorrigir,
 }: {
   /** Quem vê é o corretor captador: também pode "Cancelar envio e corrigir" (t_56fe674e, decisão 1). */
   ehCaptador?: boolean;
-  /** Depois de um "Cancelar envio e corrigir" feito agora por esta pessoa (aviso ao gestor). */
-  onCancelarCorrigir?: () => void;
   /** Corretor captador ou gestor da captação: "Corrigir contato" em Signatários (t_867f464c). */
   podeCorrigirContato?: boolean;
   captureId: string;
@@ -113,9 +110,12 @@ export function ClicksignEnvio({
   useEffect(() => {
     onModo?.({
       disponivel: config.enabled && config.can_send,
-      envelopeAtivo: config.enabled && !canStartEnvelope(config.envelope),
+      envelopeAtivo:
+        config.enabled &&
+        (!canStartEnvelope(config.envelope) ||
+          (status === "em_assinatura" && config.envelope?.status === "canceled")),
     });
-  }, [config, onModo]);
+  }, [config, onModo, status]);
 
   const errors = useMemo(
     () =>
@@ -228,6 +228,24 @@ export function ClicksignEnvio({
             Conferir na Clicksign
           </Button>
         )}
+        {envelope?.status === "canceled" && podeCancelarCorrigir(config, status, ehCaptador) && (
+          <div className="space-y-2">
+            <p className="text-sm text-amber-800">
+              O envio foi cancelado na Clicksign, mas a captação ainda está em assinatura. Confirme
+              abaixo para concluir a correção.
+            </p>
+            <CancelarEnvioCorrigir
+              db={db}
+              captureId={captureId}
+              envio={envelope.created_at}
+              algumAssinou={false}
+              onCanceled={async () => {
+                await refresh();
+                await onSent();
+              }}
+            />
+          </div>
+        )}
         {envelope && canFollowEnvelope(config) && (
           <ClicksignGestaoEnvelope
             db={db}
@@ -248,11 +266,11 @@ export function ClicksignEnvio({
                     <CancelarEnvioCorrigir
                       db={db}
                       captureId={captureId}
+                      envio={envelope.created_at}
                       algumAssinou={algumAssinou}
-                      onCanceled={async (r) => {
+                      onCanceled={async () => {
                         await refresh();
                         await onSent();
-                        if (!r.already) onCancelarCorrigir?.();
                       }}
                     />
                   )

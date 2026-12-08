@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# "Cancelar envio e corrigir" (migration 20270315120000, cartão t_56fe674e) numa ÚNICA transação revertida:
-#   0) ponto de partida = exclusive_transition de PRODUÇÃO (md5 d1694227…) e as 2 funções novas ainda não existem;
+# "Cancelar envio e corrigir" (migration 20270316120000, cartão t_56fe674e) numa ÚNICA transação revertida:
+#   0) ponto de partida = exclusive_transition depois da F1 #543 (md5 d1fcacac…) e as 2 funções novas ainda não existem;
 #   1) ANTES da migration a suíte TEM de falhar (as funções não existem: "falhou antes");
 #   2) migration -> atributos das 3 funções -> suíte (TOTAL fixo, nenhuma FALHA);
 #   3) rollback -> funções novas somem, exclusive_transition volta ao md5 de produção e o catálogo de funções
@@ -12,12 +12,12 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 PSQL="${PSQL:?defina PSQL (banco local descartável ou homologação; nunca produção)}"
-V=20270315120000
+V=20270316120000
 MIG="$ROOT/supabase/migrations/${V}_captacao_cancelar_corrigir.sql"
 RB="$ROOT/supabase/rollback/${V}_captacao_cancelar_corrigir.sql"
 SUITE="$HERE/clicksign_cancelar_corrigir.sql"
-ESPERADOS=51
-MD5_PROD_ET=d1694227e1c42eae02d4eba80eadce4c
+ESPERADOS=58
+MD5_PROD_ET=d1fcacac1a2211676dd71f81e737baad
 strip() { grep -v -E '^(BEGIN|COMMIT|ROLLBACK);[[:space:]]*$' "$1"; }
 MD5_ET="SELECT 'md5_et=' || md5(pg_get_functiondef('public.exclusive_transition(uuid,text,text)'::regprocedure));"
 NOVAS="SELECT 'novas=' || count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace
@@ -60,7 +60,7 @@ OUT=$({
   echo "ROLLBACK;"
 } | $PSQL -X -q -At -v ON_ERROR_STOP=1 2>&1) || { echo "$OUT" | grep -v -E '^(ok   )' ; echo "ERRO: psql falhou"; exit 1; }
 
-echo "$OUT" | grep -E '^\[|^(ok|FALHA|TOTAL=|md5_et=|novas=|fp=|atrib=|antes_existe=)|ERROR' | sed 's/^/  /'
+echo "$OUT" | grep -E '^\[|^(ok|FALHA|TOTAL=|md5_et=|novas=|fp=|atrib=|antes_existe=|inactive_result=)|ERROR' | sed 's/^/  /'
 linha() { echo "$OUT" | grep -E "^$1" | sed -n "${2}p"; }
 falha() { echo "ERRO: $*"; exit 1; }
 

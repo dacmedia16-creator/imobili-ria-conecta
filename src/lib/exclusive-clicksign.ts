@@ -824,7 +824,7 @@ export function podeCancelarCorrigir(
   return (
     config.enabled &&
     status === "em_assinatura" &&
-    config.envelope?.status === "running" &&
+    (config.envelope?.status === "running" || config.envelope?.status === "canceled") &&
     (config.can_send || ehCaptador)
   );
 }
@@ -832,11 +832,16 @@ export function podeCancelarCorrigir(
 /** Cancela o envio na Clicksign e devolve a captação para correção (edge clicksign-manage). */
 export async function cancelarEnvioCorrigir(
   db: SupabaseClient,
-  input: { captureId: string; motivo: string },
+  input: { captureId: string; motivo: string; envio: string },
 ): Promise<{ result: string; already: boolean; warning?: string }> {
   const d = await invokeManage(
     db,
-    { capture_id: input.captureId, action: "cancel_corrigir", motivo: input.motivo.trim() },
+    {
+      capture_id: input.captureId,
+      action: "cancel_corrigir",
+      motivo: input.motivo.trim(),
+      envio: input.envio,
+    },
     "A Clicksign não confirmou o cancelamento. Nada mudou; tente de novo.",
   );
   return {

@@ -30,11 +30,14 @@ import {
 export function CancelarEnvioCorrigir({
   db,
   captureId,
+  envio,
   algumAssinou,
   onCanceled,
 }: {
   db: SupabaseClient;
   captureId: string;
+  /** Identidade do envio exibido: uma aba antiga não pode cancelar o envio novo. */
+  envio: string;
   algumAssinou: boolean;
   /** Recarrega a tela (a captação volta Devolvida). already = outra aba já tinha cancelado. */
   onCanceled: (r: { already: boolean }) => Promise<unknown> | void;
@@ -56,7 +59,11 @@ export function CancelarEnvioCorrigir({
     if (erro || busy) return;
     setBusy(true);
     try {
-      const r = await cancelarEnvioCorrigir(db, { captureId, motivo });
+      const r = await cancelarEnvioCorrigir(db, { captureId, motivo, envio });
+      if (r.result === "unrecorded") {
+        toast.warning(r.warning ?? CORRIGIR_TEXTOS.registroFalhou, { duration: 12000 });
+        return; // Mantém motivo/identidade do envio para repetir a gravação idempotente.
+      }
       if (r.warning) toast.warning(r.warning, { duration: 12000 });
       else if (r.already) toast.info(CORRIGIR_TEXTOS.ja);
       else toast.success(CORRIGIR_TEXTOS.sucesso);

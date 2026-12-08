@@ -34,6 +34,7 @@ const CAP = "11111111-1111-4111-8111-111111111111";
 const env = {
   id: "e",
   status: "running",
+  created_at: "2026-12-08T00:00:00.000Z",
   last_notified_at: null,
 } as unknown as ClicksignEnvelopeInfo;
 const signer = (signed: boolean) => ({
@@ -84,7 +85,8 @@ describe("U1 quem vê o botão", () => {
     expect(podeCancelarCorrigir(config({ can_send: false }), "em_assinatura", false)).toBe(false);
     expect(podeCancelarCorrigir(config(), "enviada", false)).toBe(false);
     expect(podeCancelarCorrigir(config(), "devolvida", true)).toBe(false);
-    expect(podeCancelarCorrigir(config({ status: "canceled" }), "em_assinatura", true)).toBe(false);
+    expect(podeCancelarCorrigir(config({ status: "canceled" }), "em_assinatura", true)).toBe(true); // recuperação após webhook
+    expect(podeCancelarCorrigir(config({ status: "closed" }), "em_assinatura", true)).toBe(false);
     expect(podeCancelarCorrigir({ enabled: false }, "em_assinatura", true)).toBe(false);
   });
 
@@ -102,6 +104,7 @@ describe("U1 quem vê o botão", () => {
           createElement(CancelarEnvioCorrigir, {
             db,
             captureId: CAP,
+            envio: env.created_at,
             algumAssinou: algum,
             onCanceled: vi.fn(),
           }),
@@ -139,7 +142,13 @@ describe("U1 quem vê o botão", () => {
 describe("U2/U3 diálogo, payload e resultado", () => {
   const abrir = (db: SupabaseClient, onCanceled = vi.fn()) => {
     render(
-      createElement(CancelarEnvioCorrigir, { db, captureId: CAP, algumAssinou: false, onCanceled }),
+      createElement(CancelarEnvioCorrigir, {
+        db,
+        captureId: CAP,
+        envio: env.created_at,
+        algumAssinou: false,
+        onCanceled,
+      }),
     );
     fireEvent.click(screen.getByTestId("cancelar-envio-corrigir"));
     return onCanceled;
@@ -169,6 +178,7 @@ describe("U2/U3 diálogo, payload e resultado", () => {
       capture_id: CAP,
       action: "cancel_corrigir",
       motivo: "Valor do imóvel errado",
+      envio: env.created_at,
     });
     expect(toast.success).toHaveBeenCalledWith(CORRIGIR_TEXTOS.sucesso);
   });
@@ -204,6 +214,23 @@ describe("U2/U3 diálogo, payload e resultado", () => {
     fireEvent.click(screen.getByTestId("corrigir-confirmar"));
     await waitFor(() => expect(onCanceled).toHaveBeenCalledWith({ already: true }));
     expect(toast.info).toHaveBeenCalledWith(CORRIGIR_TEXTOS.ja);
+  });
+
+  it("registro falhou após cancelamento: mantém diálogo para repetir com o mesmo envio", async () => {
+    const { db, invoke } = fakeDb({
+      cancel: { ok: true, result: "unrecorded", warning: CORRIGIR_TEXTOS.registroFalhou },
+    });
+    const onCanceled = abrir(db);
+    fireEvent.change(screen.getByLabelText("Por que está corrigindo?"), {
+      target: { value: "Prazo errado no contrato" },
+    });
+    fireEvent.click(screen.getByTestId("corrigir-confirmar"));
+    await waitFor(() => expect(toast.warning).toHaveBeenCalled());
+    expect(onCanceled).not.toHaveBeenCalled();
+    expect(screen.getByTestId("corrigir-confirmar")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("corrigir-confirmar"));
+    await waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
+    expect(invoke.mock.calls[1][1].body.envio).toBe(env.created_at);
   });
 
   it("registro falhou depois do cancelamento: toast de aviso", async () => {
@@ -282,8 +309,13 @@ describe("aviso ao gestor (decisão 3) e Fatia 2 na tela", () => {
       appUrl: "https://app.exemplo",
     });
     expect(t.whatsapp).toContain("Envio cancelado para correção");
-    expect(t.whatsapp).toContain("Motivo: Valor errado");
+    expect(t.whatsapp).not.toContain("Valor errado");
     expect(t.whatsapp).not.toMatch(/@/);
+  });
+
+  it("Devolver com assinatura não indica cancelamento impossível", () => {
+    expect(CORRIGIR_TEXTOS.devolverAssinado).toContain("Já há assinatura");
+    expect(CORRIGIR_TEXTOS.devolverAssinado).not.toContain("Cancelar envio e corrigir");
   });
 
   it("Devolver travado com envio ativo, com a orientação", () => {
