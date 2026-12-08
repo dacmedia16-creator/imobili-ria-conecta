@@ -66,7 +66,10 @@ export function LeadDetalhe({
   onClose,
   onChanged,
   crm,
+  eventosVersao = 0,
 }: {
+  /** Muda quando a tela de fora grava eventos no lead aberto (ex.: "✅ Feito" do CRM): relê a linha do tempo. */
+  eventosVersao?: number;
   /** Tela do CRM: bloco próprio (funil, próximo contato, converter); a etapa muda pelo quadro. */
   crm?: ReactNode;
   lead: Lead | null;
@@ -113,7 +116,7 @@ export function LeadDetalhe({
     return () => {
       alive = false;
     };
-  }, [leadId, versao]);
+  }, [leadId, versao, eventosVersao]);
 
   if (!lead) return null;
   const nomeDe = (id: string | null) =>
@@ -491,7 +494,8 @@ export function LeadDetalhe({
                       {dataHora(e.created_at)} · {nomeDe(e.autor_id)}
                     </div>
                     <div>{textoEvento(e, nomeDe)}</div>
-                    {e.nota && (
+                    {/* contato_feito: a observação já vem no texto do evento (textoEvento); não repetir. */}
+                    {e.nota && e.tipo !== "contato_feito" && (
                       <div className="whitespace-pre-wrap text-muted-foreground">{e.nota}</div>
                     )}
                   </li>
