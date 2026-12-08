@@ -2,7 +2,7 @@
 # Concorrência REAL (duas sessões psql) entre a reserva do envelope (edge clicksign-send, service_role) e
 # a edição das testemunhas extras (RPC da tela), t_e0053841 / revisão 1 item 1. Sem Clicksign: só banco.
 # Só roda em banco DESCARTÁVEL marcado (ALTER DATABASE postgres SET max.banco_descartavel = 'sim') e com as
-# migrations 20270318120000 + 20270319120000 aplicadas (o runner aplica e desfaz dentro do próprio banco).
+# migrations 20270324120000 + 20270325120000 aplicadas (o runner aplica e desfaz dentro do próprio banco).
 # Ordens provadas:
 #   1a edição (adicionar) segura a trava -> reserva com a lista LIDA ANTES espera -> recusada (testemunhas_mudaram)
 #   1b edição (remover) segura a trava   -> reserva com a lista antiga espera -> recusada (a removida não recebe)
@@ -48,8 +48,8 @@ limpar() {
     echo "DELETE FROM public.organizations WHERE id = '$ORG';"
   } | Q >/dev/null 2>&1 || { echo "ERRO: limpeza da fixture falhou"; rc=1; }
   if [ "${APLICADA:-0}" = 1 ]; then
-    { strip "$ROOT/supabase/rollback/20270319120000_captacao_testemunhas_digitadas_sem_cpf.rollback.sql"
-      strip "$ROOT/supabase/rollback/20270318120000_captacao_testemunhas_extras.rollback.sql"; } | Q >/dev/null 2>&1 \
+    { strip "$ROOT/supabase/rollback/20270325120000_captacao_testemunhas_digitadas_sem_cpf.rollback.sql"
+      strip "$ROOT/supabase/rollback/20270324120000_captacao_testemunhas_extras.rollback.sql"; } | Q >/dev/null 2>&1 \
       || { echo "ERRO: rollback das migrations falhou"; rc=1; }
   fi
   rm -rf "$TMPD"
@@ -59,8 +59,8 @@ trap limpar EXIT
 
 # Migrations (se ainda não estão) + fixture fictícia commitada.
 if [ "$(echo "SELECT to_regclass('public.exclusive_capture_witnesses') IS NULL;" | Q)" = "t" ]; then
-  { echo "BEGIN;"; strip "$ROOT/supabase/migrations/20270318120000_captacao_testemunhas_extras.sql"
-    strip "$ROOT/supabase/migrations/20270319120000_captacao_testemunhas_digitadas_sem_cpf.sql"; echo "COMMIT;"; } \
+  { echo "BEGIN;"; strip "$ROOT/supabase/migrations/20270324120000_captacao_testemunhas_extras.sql"
+    strip "$ROOT/supabase/migrations/20270325120000_captacao_testemunhas_digitadas_sem_cpf.sql"; echo "COMMIT;"; } \
     | Q >/dev/null 2>"$TMPD/mig.err" || falha "migrations não aplicaram ($(grep -c ERROR "$TMPD/mig.err") erros)"
   APLICADA=1
 fi

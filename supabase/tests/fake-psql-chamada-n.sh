@@ -54,7 +54,7 @@ aprovado_suite() { # $1 = rótulo do bloco, $2 = total
 aprovado() {
   case "$1" in
     sequencia_transacao)
-      printf '%s\n' "[#543 aplicada]" "[#544 aplicada]" "[318 aplicada]" "[319 aplicada]" \
+      printf '%s\n' "[#543 aplicada]" "[#544 aplicada]" "[324 aplicada]" "[325 aplicada]" \
         "seq: gatilhos_reserva=clicksign_envelope_captacao_reserva,exclusive_capture_witnesses_envelope_ck"
       aprovado_suite nova 91
       printf '%s\n' "[rollback ok]" "rollback: diferentes=0" "rollback: faltando=0" "rollback: trava_b1=1" \
@@ -65,7 +65,7 @@ aprovado() {
     suite_principal_transacao)
       A="captador_creci_corretor clicksign_testemunhas_auto captacao_corretor_sem_creci creci_so_zeros_sem_creci"
       for s in $A; do aprovado_suite "antes $s" 2; done
-      echo "[migration 318 ok]"; echo "[migration 319 ok]"; aprovado_suite nova 91
+      echo "[migration 324 ok]"; echo "[migration 325 ok]"; aprovado_suite nova 91
       for s in $A; do aprovado_suite "com $s" 2; done
       printf '%s\n' "[rollback ok]" "rollback: funcoes_diferentes=0" "rollback: funcoes_faltando=0" \
         "rollback: tabela=0" "rollback: gatilho=0"

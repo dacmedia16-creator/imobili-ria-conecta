@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Testemunhas extras (20270318120000) + testemunhas digitadas sem CPF (20270319120000), t_e0053841, numa
+# Testemunhas extras (20270324120000) + testemunhas digitadas sem CPF (20270325120000), t_e0053841, numa
 # ÚNICA transação revertida, sobre um banco que já está no estado de produção (20270126120000 aplicada):
 #   suítes antigas de testemunhas ANTES -> aplica as 2 -> suíte nova -> suítes antigas COM as 2
-#   -> rollback 319 e 318 -> confere funções/permissões iguais às de antes -> suítes antigas de novo -> reaplica.
+#   -> rollback 325 e 324 -> confere funções/permissões iguais às de antes -> suítes antigas de novo -> reaplica.
 # Regressão: COM as 2, cada suíte antiga tem de dar EXATAMENTE o mesmo resultado de ANTES (mesmo total,
 # mesmo número de assertivas verdadeiras e as mesmas falhas — as que já falhavam no banco base, por
 # regras de PRs posteriores que a suíte antiga não conhece). Nenhuma falha nova é tolerada (os 2 oráculos
@@ -14,10 +14,10 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 PSQL="${PSQL:?defina PSQL (banco local descartável ou homologação; nunca produção)}"
-M1="$ROOT/supabase/migrations/20270318120000_captacao_testemunhas_extras.sql"
-M2="$ROOT/supabase/migrations/20270319120000_captacao_testemunhas_digitadas_sem_cpf.sql"
-R1="$ROOT/supabase/rollback/20270318120000_captacao_testemunhas_extras.rollback.sql"
-R2="$ROOT/supabase/rollback/20270319120000_captacao_testemunhas_digitadas_sem_cpf.rollback.sql"
+M1="$ROOT/supabase/migrations/20270324120000_captacao_testemunhas_extras.sql"
+M2="$ROOT/supabase/migrations/20270325120000_captacao_testemunhas_digitadas_sem_cpf.sql"
+R1="$ROOT/supabase/rollback/20270324120000_captacao_testemunhas_extras.rollback.sql"
+R2="$ROOT/supabase/rollback/20270325120000_captacao_testemunhas_digitadas_sem_cpf.rollback.sql"
 NOVA="$HERE/captacao_testemunhas_extras.sql"
 TOTAL_NOVA=91
 ANTIGAS=(captador_creci_corretor clicksign_testemunhas_auto captacao_corretor_sem_creci creci_so_zeros_sem_creci)
@@ -32,9 +32,9 @@ trap 'rm -f "$OUT"' EXIT
   echo "CREATE TEMP TABLE fp_antes ON COMMIT DROP AS $FP;"
   for s in "${ANTIGAS[@]}"; do suite "$HERE/$s.sql" "antes $s"; done
   strip "$M1"
-  echo "\\echo [migration 318 ok]"
+  echo "\\echo [migration 324 ok]"
   strip "$M2"
-  echo "\\echo [migration 319 ok]"
+  echo "\\echo [migration 325 ok]"
   suite "$NOVA" "nova"
   for s in "${ANTIGAS[@]}"; do suite "$HERE/$s.sql" "com $s"; done
   strip "$R2"
@@ -61,7 +61,7 @@ SUITES_RE="$(IFS='|'; echo "${ANTIGAS[*]}")"
 # Regex EXATA da linha inteira: toda linha que começa como saída deste runner ([marca], TOTAL=, rollback:)
 # tem de casar inteira com um formato permitido e aparecer no máximo uma vez; senão, código fixo e saída != 0.
 # Só se imprime a linha RECONSTRUÍDA (nomes fixos + números), nunca a linha lida.
-MARCA_RE="^\\[((antes|com|depois) ($SUITES_RE)|nova|migration 31[89] ok|rollback ok|reaplicada ok)\\]\$"
+MARCA_RE="^\\[((antes|com|depois) ($SUITES_RE)|nova|migration 32[45] ok|rollback ok|reaplicada ok)\\]\$"
 TOTAL_RE='^TOTAL=([0-9]+) ok=([0-9]+) falhas=([0-9]+)$'
 RB_RE='^rollback: (funcoes_diferentes|funcoes_faltando|tabela|gatilho)=([0-9]+)$'
 declare -A VISTA=()

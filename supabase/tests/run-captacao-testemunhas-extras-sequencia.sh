@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Sequência da fila (t_e0053841, revisão 2): #543 (20270315120000) -> #544 (20270316120000) -> este PR
-# (20270318120000 + 20270319120000) -> suíte nova -> rollback 319 e 318 -> o banco tem de voltar EXATAMENTE ao
+# Sequência da fila (t_e0053841, revisão 2): #543 (20270315120000) -> #544 (20270323120000) -> este PR
+# (20270324120000 + 20270325120000) -> suíte nova -> rollback 325 e 324 -> o banco tem de voltar EXATAMENTE ao
 # predecessor (estado depois do #544): mesmas funções (md5 do corpo + ACL) e mesmos gatilhos em todo o schema
 # public, sem a tabela nova, com a trava do B1 (clicksign_envelope_captacao_reserva) intacta. Depois reaplica.
 # Tudo numa ÚNICA transação revertida: nada fica gravado. Nunca usar com produção.
@@ -37,22 +37,22 @@ case "$SEM_543" in t|f) ;; *) echo "RESULTADO: erro_sql_preliminar resposta_inva
   if [ "$SEM_543" = "t" ]; then
     strip "$M/20270315120000_captacao_auto_medir.sql"; echo "\\echo [#543 aplicada]"
   else echo "\\echo [#543 já no banco]"; fi
-  strip "$M/20270316120000_captacao_assinado_papel.sql"; echo "\\echo [#544 aplicada]"
+  strip "$M/20270323120000_captacao_assinado_papel.sql"; echo "\\echo [#544 aplicada]"
   echo "CREATE TEMP TABLE fp_pred ON COMMIT DROP AS $FP;"
-  strip "$M/20270318120000_captacao_testemunhas_extras.sql"; echo "\\echo [318 aplicada]"
-  strip "$M/20270319120000_captacao_testemunhas_digitadas_sem_cpf.sql"; echo "\\echo [319 aplicada]"
+  strip "$M/20270324120000_captacao_testemunhas_extras.sql"; echo "\\echo [324 aplicada]"
+  strip "$M/20270325120000_captacao_testemunhas_digitadas_sem_cpf.sql"; echo "\\echo [325 aplicada]"
   echo "SELECT 'seq: gatilhos_reserva=' || string_agg(tgname, ',' ORDER BY tgname) FROM pg_trigger
     WHERE tgrelid = 'public.clicksign_envelopes'::regclass AND tgname IN ('clicksign_envelope_captacao_reserva', 'exclusive_capture_witnesses_envelope_ck');"
   echo "SAVEPOINT s;"; echo "\\echo [nova]"; strip "$HERE/captacao_testemunhas_extras.sql"; echo "RESET ROLE;"; echo "ROLLBACK TO SAVEPOINT s;"
-  strip "$R/20270319120000_captacao_testemunhas_digitadas_sem_cpf.rollback.sql"
-  strip "$R/20270318120000_captacao_testemunhas_extras.rollback.sql"
+  strip "$R/20270325120000_captacao_testemunhas_digitadas_sem_cpf.rollback.sql"
+  strip "$R/20270324120000_captacao_testemunhas_extras.rollback.sql"
   echo "\\echo [rollback ok]"
   echo "SELECT 'rollback: diferentes=' || count(*) FROM (($FP) EXCEPT SELECT * FROM fp_pred) x;"
   echo "SELECT 'rollback: faltando=' || count(*) FROM (SELECT * FROM fp_pred EXCEPT ($FP)) x;"
   echo "SELECT 'rollback: trava_b1=' || count(*) FROM pg_trigger WHERE tgname = 'clicksign_envelope_captacao_reserva';"
   echo "SELECT 'rollback: tabela=' || count(*) FROM pg_class WHERE relname = 'exclusive_capture_witnesses';"
-  strip "$M/20270318120000_captacao_testemunhas_extras.sql"
-  strip "$M/20270319120000_captacao_testemunhas_digitadas_sem_cpf.sql"
+  strip "$M/20270324120000_captacao_testemunhas_extras.sql"
+  strip "$M/20270325120000_captacao_testemunhas_digitadas_sem_cpf.sql"
   echo "\\echo [reaplicada ok]"
   echo "ROLLBACK;"
 } | $PSQL -X -q -At -v ON_ERROR_STOP=1 > "$OUT" 2>&1 && rc=0 || rc=$?
@@ -66,7 +66,7 @@ grep -qx '\[reaplicada ok\]' "$OUT" || { echo "RESULTADO: não chegou ao fim"; e
 # Regex EXATA da linha inteira: toda linha que começa como saída deste runner ([marca], TOTAL=, rollback:,
 # seq:) tem de casar inteira com um formato permitido e aparecer uma vez só; senão, código fixo e saída != 0.
 # Só se imprime a linha RECONSTRUÍDA (nomes fixos + números), nunca a linha lida.
-MARCA_RE='^\[(#543 aplicada|#543 já no banco|#544 aplicada|318 aplicada|319 aplicada|nova|rollback ok|reaplicada ok)\]$'
+MARCA_RE='^\[(#543 aplicada|#543 já no banco|#544 aplicada|324 aplicada|325 aplicada|nova|rollback ok|reaplicada ok)\]$'
 TOTAL_RE='^TOTAL=([0-9]+) ok=([0-9]+) falhas=([0-9]+)$'
 RB_RE='^rollback: (diferentes|faltando|trava_b1|tabela)=([0-9]+)$'
 SEQ_OK='seq: gatilhos_reserva=clicksign_envelope_captacao_reserva,exclusive_capture_witnesses_envelope_ck'
@@ -99,4 +99,4 @@ for l in 'rollback: diferentes=0' 'rollback: faltando=0' 'rollback: trava_b1=1' 
   grep -qx "$l" "$OUT" || { echo "ERRO: esperado '$l'"; e=1; }
 done
 [ "$e" = 0 ] || { echo "RESULTADO: REPROVADO"; exit 1; }
-echo "RESULTADO: APROVADO (#543 -> #544 -> 318/319; nova $TOTAL_NOVA/$TOTAL_NOVA; rollback = predecessor #544; reaplicada)"
+echo "RESULTADO: APROVADO (#543 -> #544 -> 324/325; nova $TOTAL_NOVA/$TOTAL_NOVA; rollback = predecessor #544; reaplicada)"
