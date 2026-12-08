@@ -11,7 +11,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { rpc: vi.fn() } }));
 
 import { EnvioAutoManual } from "./EnvioAutoManual";
-import { enviarAoGestorAuto, informarDataAuto, lerTelaAuto } from "@/lib/captacao-auto-db";
+import {
+  enviarAoGestorAuto,
+  enviarAuto,
+  informarDataAuto,
+  lerTelaAuto,
+} from "@/lib/captacao-auto-db";
 import {
   autoValendo,
   BOTAO_CONFIRMA_SIM,
@@ -27,6 +32,7 @@ import {
   TEXTO_SEM_DATA,
   TEXTO_SEM_LEITURA,
   TEXTO_SEM_PRAZO,
+  textoDataLida,
   type AvaliacaoAuto,
   type TelaAuto,
 } from "@/lib/captacao-auto-textos";
@@ -212,13 +218,15 @@ describe("T25 payload real do RPC (cliente simulado) não leva data quando a dat
     const rpc = vi.fn().mockResolvedValue({ data: null, error: null });
     return { rpc, client: { rpc } as unknown as SupabaseClient };
   };
-  it("Enviar para o gestor: só id e a marca", async () => {
+  it("Enviar e Enviar para o gestor: só id, a marca e o contrato mostrado (G6)", async () => {
     const { rpc, client } = cliente();
-    await enviarAoGestorAuto("cap-1", false, client);
-    await enviarAoGestorAuto("cap-1", true, client);
+    await enviarAuto("cap-1", client);
+    await enviarAoGestorAuto("cap-1", false, "doc-9", client);
+    await enviarAoGestorAuto("cap-1", true, "doc-9", client);
     expect(rpc.mock.calls).toEqual([
-      ["exclusive_auto_enviar_gestor", { _id: "cap-1", _data_errada: false }],
-      ["exclusive_auto_enviar_gestor", { _id: "cap-1", _data_errada: true }],
+      ["exclusive_auto_enviar", { _id: "cap-1" }],
+      ["exclusive_auto_enviar_gestor", { _id: "cap-1", _data_errada: false, _document_id: null }],
+      ["exclusive_auto_enviar_gestor", { _id: "cap-1", _data_errada: true, _document_id: "doc-9" }],
     ]);
     for (const [, args] of rpc.mock.calls) {
       expect(Object.keys(args)).not.toContain("_date");
@@ -238,12 +246,24 @@ describe("T25 payload real do RPC (cliente simulado) não leva data quando a dat
   it("erro do banco sobe com a mensagem (a tela mostra no toast)", async () => {
     const rpc = vi.fn().mockResolvedValue({ data: null, error: { message: "Ação não permitida" } });
     await expect(
-      enviarAoGestorAuto("cap-1", false, { rpc } as unknown as SupabaseClient),
+      enviarAoGestorAuto("cap-1", false, null, { rpc } as unknown as SupabaseClient),
     ).rejects.toThrow("Ação não permitida");
   });
-  it("falha ao ler a tela = null (fica a tela de hoje)", async () => {
-    const rpc = vi.fn().mockResolvedValue({ data: null, error: { message: "x" } });
-    expect(await lerTelaAuto("cap-1", { rpc } as unknown as SupabaseClient)).toBeNull();
+  it("falha ao ler a tela = 'erro' (NÃO vira so_registrar); exceção também", async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: null, error: { message: "x", code: "" } });
+    expect(await lerTelaAuto("cap-1", { rpc } as unknown as SupabaseClient)).toBe("erro");
+    const lanca = vi.fn().mockRejectedValue(new Error("rede"));
+    expect(await lerTelaAuto("cap-1", { rpc: lanca } as unknown as SupabaseClient)).toBe("erro");
+    const lixo = vi.fn().mockResolvedValue({ data: { modo: "outro" }, error: null });
+    expect(await lerTelaAuto("cap-1", { rpc: lixo } as unknown as SupabaseClient)).toBe("erro");
+  });
+  it("função ausente (migration não aplicada) = so_registrar (tela de hoje)", async () => {
+    const rpc = vi
+      .fn()
+      .mockResolvedValue({ data: null, error: { message: "x", code: "PGRST202" } });
+    expect(await lerTelaAuto("cap-1", { rpc } as unknown as SupabaseClient)).toMatchObject({
+      modo: "so_registrar",
+    });
   });
 });
 
@@ -273,6 +293,16 @@ describe("mensagensAuto (regra pura)", () => {
     for (const b of ["a", "b", "c", "d"])
       expect(mensagensAuto(av({ bloqueios: [b] })).podeEnviar).toBe(false);
     expect(mensagensAuto(null).podeEnviar).toBe(false);
+  });
+  it("frase da data diz de onde o prazo conta (data_inicio quando existe)", () => {
+    expect(textoDataLida(av())).toBe(
+      "Data de assinatura lida do contrato: 28/11/2026. O prazo e o alerta de vencimento contam a partir dela.",
+    );
+    expect(textoDataLida(av({ data_inicio: "2026-12-01" }))).toBe(
+      "Data de assinatura lida do contrato: 28/11/2026. A vigência começa em 01/12/2026: o prazo e o alerta de vencimento contam a partir do início da vigência.",
+    );
+    expect(textoDataLida(av({ data_base: null }))).toMatch(/sai da leitura do contrato/);
+    expect(autoValendo("erro")).toBe(false);
   });
   it("informativo do mesmo corretor (h_mesmo_corretor) não vira aviso", () => {
     const m = mensagensAuto(av({ informativos: ["h_mesmo_corretor"] }));

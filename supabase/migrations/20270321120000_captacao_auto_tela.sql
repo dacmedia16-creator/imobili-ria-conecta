@@ -9,10 +9,14 @@
 -- 2) exclusive_auto_tela(_id): o que a tela do corretor precisa (modo + avaliação só em 'valendo'). Sem hash.
 -- 3) exclusive_auto_informar_data(_id, _date): o captador preenche a data SÓ quando a leitura não tem data
 --    (trava a); grava data_fonte='corretor' (motivo G7: aprova com selo).
--- 4) exclusive_auto_enviar_gestor(_id, _data_errada): "Enviar para o gestor" / "A data está errada" (G6). Marca o
---    envio como escolha do corretor e segue o MESMO 'enviar' de hoje (exclusive_transition), numa transação.
--- 5) exclusive_auto_registrar: corpo da F1 + enviado_por_escolha também pela marca da transação (AUTO_ESCOLHA).
--- 6) exclusive_set_signed_on e exclusive_confirmar_data_assinatura: corpo de PRODUÇÃO + 1 linha (AUTO_DATA_TRAVADA):
+-- 4) exclusive_auto_data_vigente(_id): data base da leitura do contrato ATUAL (interna).
+-- 5) exclusive_auto_enviar(_id): Enviar principal em 'valendo'. Bloqueio a–d recusa sem mudar nada; sem bloqueio, grava
+--    signed_on = data da leitura vigente NO SERVIDOR e segue o MESMO 'enviar' de hoje (exclusive_transition).
+-- 6) exclusive_auto_enviar_gestor(_id, _data_errada, _document_id): "Enviar para o gestor" / "A data está errada"
+--    (G6, vinculado ao documento mostrado), só em 'valendo'. Com bloqueio (inclusive sem leitura/sem data): vai para
+--    'enviada' aguardando o gestor, sem aprovar e sem inventar data. Sem bloqueio: mesmo envio do item 5, por escolha.
+-- 7) exclusive_auto_registrar: corpo da F1 + enviado_por_escolha também pela marca da transação (AUTO_ESCOLHA).
+-- 8) exclusive_set_signed_on e exclusive_confirmar_data_assinatura: corpo de PRODUÇÃO + 1 linha (AUTO_DATA_TRAVADA):
 --    em 'valendo', o captador não altera data que veio da leitura (o gestor corrige). Fora disso, igual a hoje.
 -- Versão 20270321120000: acima da main/produção (20270315120000), #544 (20270316120000), #546 (20270317120000),
 -- #545 (20270318120000, 20270319120000) e da reserva 20270320120000 (conferido em 08/12/2026).
@@ -53,8 +57,11 @@ BEGIN
   IF _modo = 'valendo' AND _c.manual THEN
     _r := public.exclusive_auto_avaliar(_id) - 'arquivo_sha256';
   END IF;
+  -- document_id: o contrato assinado ATUAL (o que a tela mostra); "A data está errada" devolve esse id.
   RETURN jsonb_build_object('modo', _modo, 'manual', _c.manual,
-    'data_travada', public.exclusive_auto_data_travada(_id), 'avaliacao', _r);
+    'data_travada', public.exclusive_auto_data_travada(_id), 'avaliacao', _r,
+    'document_id', (SELECT d.id FROM public.exclusive_documents d WHERE d.capture_id = _id AND d.kind = 'assinado'
+                     ORDER BY d.created_at DESC LIMIT 1));
 END $function$;
 
 -- 3) Informar a data (só quando a leitura não tem data) --------------------------------------------------------
@@ -86,33 +93,113 @@ BEGIN
   UPDATE public.exclusive_auto_leitura SET data_base = _date, data_fonte = 'corretor' WHERE id = _l;
 END $function$;
 
--- 4) "Enviar para o gestor" / "A data está errada" -------------------------------------------------------------
--- Decisão B: não existe porta nova de aprovação. O envio segue o 'enviar' de hoje (exclusive_transition) e fica
--- registrado como escolha do corretor (exclusive_auto_registro.enviado_por_escolha), com selo para o gestor revisar.
--- _data_errada: marca a leitura do documento atual como contestada (G6) antes de enviar. Tudo numa transação.
-CREATE OR REPLACE FUNCTION public.exclusive_auto_enviar_gestor(_id uuid, _data_errada boolean DEFAULT false)
- RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path TO ''
+-- 4) Data da leitura vigente (interna): a data base da leitura do documento 'assinado' ATUAL, vinda do contrato
+--    (registro/corpo) ou digitada pelo corretor no caso (a). NULL quando não há leitura válida (arquivo trocado etc.).
+--    O envio grava ESTA data em signed_on no servidor, na mesma transação do 'enviar' — nunca uma data do navegador.
+CREATE OR REPLACE FUNCTION public.exclusive_auto_data_vigente(_id uuid)
+ RETURNS date LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO ''
 AS $function$
-DECLARE _c public.exclusive_captures%ROWTYPE; _d public.exclusive_documents%ROWTYPE;
+  SELECT l.data_base FROM public.exclusive_auto_leitura l
+    JOIN LATERAL (SELECT d.id, d.storage_path FROM public.exclusive_documents d
+                   WHERE d.capture_id = _id AND d.kind = 'assinado' ORDER BY d.created_at DESC LIMIT 1) d
+      ON d.id = l.document_id AND d.storage_path = l.storage_path
+   WHERE l.capture_id = _id
+$function$;
+
+-- 5) Enviar (botão principal, só em 'valendo') ------------------------------------------------------------------
+-- Decisão B: sem porta nova de aprovação. Bloqueio (a–d) recusa o envio sem mudar nada; sem bloqueio, grava em
+-- signed_on a data da leitura vigente (servidor) e segue o MESMO 'enviar' de hoje (exclusive_transition), que aprova
+-- com essa data (o aprovador usa signed_on antes do formulário). Uma transação: falhou, nada fica gravado.
+CREATE OR REPLACE FUNCTION public.exclusive_auto_enviar(_id uuid)
+ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO ''
+AS $function$
+DECLARE _c public.exclusive_captures%ROWTYPE; _r jsonb; _data date;
 BEGIN
-  SELECT * INTO _c FROM public.exclusive_captures WHERE id = _id;
-  IF NOT FOUND OR auth.uid() IS NULL OR _c.captor_id IS DISTINCT FROM auth.uid() OR NOT _c.manual
+  SELECT * INTO _c FROM public.exclusive_captures WHERE id = _id FOR UPDATE;
+  IF NOT FOUND OR auth.uid() IS NULL OR NOT _c.manual OR _c.captor_id IS DISTINCT FROM auth.uid()
+     OR _c.archived_at IS NOT NULL OR _c.discarded_at IS NOT NULL
+     OR NOT coalesce(public.exclusive_can_view(_id, auth.uid()), false)
+     OR NOT coalesce(public.exclusive_is_editor(_id, auth.uid()), false)
      OR _c.status NOT IN ('rascunho', 'devolvida')
+     OR coalesce((SELECT modo FROM public.exclusive_auto_config WHERE organization_id = _c.organization_id),
+                 'so_registrar') <> 'valendo'
+  THEN RAISE EXCEPTION 'Ação não permitida'; END IF;
+  _r := public.exclusive_auto_avaliar(_id);
+  IF jsonb_array_length(_r->'bloqueios') > 0 THEN
+    RAISE EXCEPTION 'Este contrato precisa de correção antes do envio (%). Corrija ou toque em Enviar para o gestor.',
+      (SELECT string_agg(x, ',' ORDER BY x) FROM jsonb_array_elements_text(_r->'bloqueios') x);
+  END IF;
+  _data := public.exclusive_auto_data_vigente(_id);
+  IF _data IS NULL THEN RAISE EXCEPTION 'Ação não permitida'; END IF;  -- sem bloqueio 'a' sempre há data
+  UPDATE public.exclusive_captures SET signed_on = _data WHERE id = _id;  -- AUTO_DATA_SERVIDOR
+  PERFORM public.exclusive_transition(_id, 'enviar');
+  RETURN jsonb_build_object('status', (SELECT status FROM public.exclusive_captures WHERE id = _id),
+                            'destino', _r->>'destino');
+END $function$;
+
+-- 6) "Enviar para o gestor" / "A data está errada" (só em 'valendo') ---------------------------------------------
+-- Decisão B: não existe porta nova de aprovação.
+-- - Com bloqueio (a–d), inclusive sem leitura ou sem data: a captação vai para 'enviada' (aguarda o gestor, que a
+--   devolve com orientação ou corrige a data; não aprova), com o histórico 'enviar' e o registro 'bloqueado' por
+--   escolha. Nenhuma data é inventada (signed_on fica como está).
+-- - Sem bloqueio: o mesmo envio do botão principal (data da leitura vigente gravada no servidor + 'enviar' de hoje),
+--   aprovada com selo e registrada como escolha do corretor.
+-- _data_errada (G6): vale só para a leitura do documento MOSTRADO (_document_id = assinado atual, com data vinda do
+-- contrato); marca a contestação na mesma transação do envio. Leitura de arquivo substituído nunca é marcada.
+CREATE OR REPLACE FUNCTION public.exclusive_auto_enviar_gestor(_id uuid, _data_errada boolean DEFAULT false,
+    _document_id uuid DEFAULT NULL)
+ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO ''
+AS $function$
+DECLARE _c public.exclusive_captures%ROWTYPE; _d public.exclusive_documents%ROWTYPE; _r jsonb; _data date;
+  _detalhe text := CASE WHEN coalesce(_data_errada, false)
+    THEN 'Enviada ao gestor: o corretor indicou que a data está errada' ELSE 'Enviada ao gestor pelo corretor' END;
+BEGIN
+  SELECT * INTO _c FROM public.exclusive_captures WHERE id = _id FOR UPDATE;
+  IF NOT FOUND OR auth.uid() IS NULL OR _c.captor_id IS DISTINCT FROM auth.uid() OR NOT _c.manual
+     OR _c.status NOT IN ('rascunho', 'devolvida') OR _c.archived_at IS NOT NULL OR _c.discarded_at IS NOT NULL
+     OR coalesce((SELECT modo FROM public.exclusive_auto_config WHERE organization_id = _c.organization_id),
+                 'so_registrar') <> 'valendo'
   THEN RAISE EXCEPTION 'Ação não permitida'; END IF;
   IF coalesce(_data_errada, false) THEN
     SELECT * INTO _d FROM public.exclusive_documents WHERE capture_id = _id AND kind = 'assinado'
       ORDER BY created_at DESC LIMIT 1;
+    IF _d.id IS NULL OR _document_id IS DISTINCT FROM _d.id OR NOT public.exclusive_auto_data_travada(_id) THEN
+      RAISE EXCEPTION 'O contrato mudou desde que a tela abriu. Confira a data de novo.';
+    END IF;
     UPDATE public.exclusive_auto_leitura SET data_contestada = true
-     WHERE _d.id IS NOT NULL AND document_id = _d.id AND storage_path = _d.storage_path;
+     WHERE document_id = _d.id AND storage_path = _d.storage_path;
   END IF;
-  PERFORM set_config('max.auto_por_escolha', 'on', true);
-  PERFORM public.exclusive_transition(_id, 'enviar',
-    CASE WHEN coalesce(_data_errada, false) THEN 'Enviada ao gestor: o corretor indicou que a data está errada'
-         ELSE 'Enviada ao gestor pelo corretor' END);
-  PERFORM set_config('max.auto_por_escolha', 'off', true);
+  -- Avaliação que falha (erro inesperado) = tratada como bloqueio: vai ao gestor sem aprovar.
+  BEGIN
+    _r := public.exclusive_auto_avaliar(_id);
+  EXCEPTION WHEN others THEN
+    _r := jsonb_build_object('bloqueios', jsonb_build_array('erro'), 'destino', 'erro');
+  END;
+  IF jsonb_array_length(_r->'bloqueios') > 0 THEN
+    -- Mesmas condições do 'enviar' manual de hoje (exclusive_transition), sem aprovar.
+    IF NOT coalesce(public.exclusive_is_editor(_id, auth.uid()), false) OR nullif(trim(_c.broker_name), '') IS NULL
+    THEN RAISE EXCEPTION 'Ação não permitida'; END IF;
+    IF NOT EXISTS (SELECT 1 FROM public.exclusive_documents WHERE capture_id = _id AND kind = 'assinado')
+    THEN RAISE EXCEPTION 'Anexe o contrato assinado antes de enviar'; END IF;
+    IF NOT public.exclusive_plano_ok(_c.organization_id, _c.form_data)
+    THEN RAISE EXCEPTION 'Marque ao menos 1 ação no Plano de Marketing antes de enviar'; END IF;
+    UPDATE public.exclusive_captures SET status = 'enviada', updated_at = now() WHERE id = _id;
+    INSERT INTO public.exclusive_history (capture_id, actor_id, action, detail)
+      VALUES (_id, auth.uid(), 'enviar', _detalhe);
+    PERFORM public.exclusive_auto_registrar(_id, true);
+  ELSE
+    _data := public.exclusive_auto_data_vigente(_id);
+    IF _data IS NULL THEN RAISE EXCEPTION 'Ação não permitida'; END IF;
+    UPDATE public.exclusive_captures SET signed_on = _data WHERE id = _id;  -- AUTO_DATA_SERVIDOR
+    PERFORM set_config('max.auto_por_escolha', 'on', true);
+    PERFORM public.exclusive_transition(_id, 'enviar', _detalhe);
+    PERFORM set_config('max.auto_por_escolha', 'off', true);
+  END IF;
+  RETURN jsonb_build_object('status', (SELECT status FROM public.exclusive_captures WHERE id = _id),
+                            'destino', _r->>'destino');
 END $function$;
 
--- 5) Registrar (corpo da F1, produção 674cdeed…) + escolha do corretor pela marca da transação ---------------------
+-- 7) Registrar (corpo da F1, produção 674cdeed…) + escolha do corretor pela marca da transação ---------------------
 CREATE OR REPLACE FUNCTION public.exclusive_auto_registrar(_id uuid, _por_escolha boolean)
  RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path TO ''
 AS $function$
@@ -144,10 +231,11 @@ BEGIN
 END $function$;
 
 REVOKE ALL ON FUNCTION public.exclusive_auto_data_travada(uuid), public.exclusive_auto_tela(uuid),
-  public.exclusive_auto_informar_data(uuid, date), public.exclusive_auto_enviar_gestor(uuid, boolean)
+  public.exclusive_auto_informar_data(uuid, date), public.exclusive_auto_enviar_gestor(uuid, boolean, uuid),
+  public.exclusive_auto_enviar(uuid), public.exclusive_auto_data_vigente(uuid)
   FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.exclusive_auto_tela(uuid), public.exclusive_auto_informar_data(uuid, date),
-  public.exclusive_auto_enviar_gestor(uuid, boolean) TO authenticated;
+  public.exclusive_auto_enviar_gestor(uuid, boolean, uuid), public.exclusive_auto_enviar(uuid) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.exclusive_auto_data_travada(uuid) TO mt_1b_definer;
 
 -- exclusive_set_signed_on: corpo de PRODUÇÃO (08/12/2026) + 1 linha (AUTO_DATA_TRAVADA). Dono/ACL preservados.

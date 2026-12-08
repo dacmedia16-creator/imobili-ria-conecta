@@ -165,7 +165,102 @@ SELECT pg_temp.ok('T21–T23 Enviar com avisos: envio aceito, registro com aviso
   AND (pg_temp.ult('F2W1')).avisos = ARRAY['e','f','g'] AND NOT (pg_temp.ult('F2W1')).enviado_por_escolha,
   coalesce(pg_temp.e('t21'), split_part(pg_temp.st('F2W1'), '|', 1)));
 
--- ============ "Enviar para o gestor" e T24 "A data está errada" ============
+
+-- ============ Enviar (botão principal, exclusive_auto_enviar): data da leitura gravada NO SERVIDOR ============
+SELECT pg_temp.modo('A', 'valendo');
+-- Formulário antigo com outra data (h-30) e signed_on legado (h-40): o envio usa a data da leitura vigente (h-10).
+SELECT pg_temp.manual('F2E1', 'CA', jsonb_build_object('data_assinatura', pg_temp.h(30)::text)); SELECT pg_temp.grava('F2E1');
+UPDATE public.exclusive_captures SET signed_on = pg_temp.h(40) WHERE id = pg_temp.cap('F2E1');
+SELECT pg_temp.ok('ENVIAR negado: ' || x.k, pg_temp.faz(x.k, format('SELECT public.exclusive_auto_enviar(%L)', pg_temp.cap('F2E1')))
+  = 'Ação não permitida', pg_temp.faz(x.k, format('SELECT public.exclusive_auto_enviar(%L)', pg_temp.cap('F2E1'))))
+  FROM unnest(ARRAY['GA','AA','PM','CX','TL','BA','LA']) x(k);
+SELECT pg_temp.ok('ENVIAR anon negado', pg_temp.anon(format('SELECT public.exclusive_auto_enviar(%L)', pg_temp.cap('F2E1')))
+  LIKE '%permission denied%');
+SELECT pg_temp.acao('e1', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar(%L)', pg_temp.cap('F2E1'))));
+SELECT pg_temp.ok('T25 ENVIAR tudo certo: aprovada com signed_on = data da LEITURA (nao a do formulario antigo nem a legada)',
+  pg_temp.e('e1') IS NULL AND pg_temp.st('F2E1') = 'aprovada|' || pg_temp.h(10), coalesce(pg_temp.e('e1'), pg_temp.st('F2E1')));
+SELECT pg_temp.ok('T25 ENVIAR historico: enviar + aprovar com a data lida; registro destino auto, nao por escolha',
+  pg_temp.nh('F2E1', 'enviar') = 1 AND EXISTS (SELECT 1 FROM public.exclusive_history WHERE capture_id = pg_temp.cap('F2E1')
+    AND action = 'aprovar' AND detail LIKE '%(assinado em ' || to_char(pg_temp.h(10), 'DD/MM/YYYY') || ')')
+  AND (pg_temp.ult('F2E1')).destino_previsto = 'auto' AND NOT (pg_temp.ult('F2E1')).enviado_por_escolha);
+-- Corpo do contrato diferente da última assinatura do registro: vale a do registro (data_base da leitura).
+SELECT pg_temp.manual('F2E2'); SELECT pg_temp.grava('F2E2', jsonb_build_object('data_corpo', pg_temp.h(20)));
+SELECT pg_temp.acao('e2', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar(%L)', pg_temp.cap('F2E2'))));
+SELECT pg_temp.ok('T25 corpo (h-20) diferente da ultima assinatura (h-10): signed_on = ultima assinatura',
+  pg_temp.e('e2') IS NULL AND pg_temp.st('F2E2') = 'aprovada|' || pg_temp.h(10), coalesce(pg_temp.e('e2'), pg_temp.st('F2E2')));
+-- Bloqueios: o Enviar principal recusa e NADA muda (status, signed_on, histórico, registro).
+SELECT pg_temp.manual('F2E3'); SELECT pg_temp.grava('F2E3', jsonb_build_object('legivel', false));
+SELECT pg_temp.acao('e3', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar(%L)', pg_temp.cap('F2E3'))));
+SELECT pg_temp.ok('ENVIAR com bloqueio d: recusado, nada gravado',
+  pg_temp.e('e3') LIKE 'Este contrato precisa de correção antes do envio (d)%' AND pg_temp.st('F2E3') = 'rascunho|-'
+  AND pg_temp.nh('F2E3', 'enviar') = 0 AND (pg_temp.ult('F2E3')).id IS NULL, coalesce(pg_temp.e('e3'), pg_temp.st('F2E3')));
+SELECT pg_temp.manual('F2E4');                                   -- sem leitura nenhuma
+SELECT pg_temp.acao('e4', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar(%L)', pg_temp.cap('F2E4'))));
+SELECT pg_temp.ok('ENVIAR sem leitura (bloqueio a): recusado, nada gravado',
+  pg_temp.e('e4') LIKE 'Este contrato precisa de correção antes do envio (a)%' AND pg_temp.st('F2E4') = 'rascunho|-'
+  AND pg_temp.nh('F2E4', 'enviar') = 0, coalesce(pg_temp.e('e4'), pg_temp.st('F2E4')));
+-- Prazo/comissão corrigidos no formulário (caso b) -> nova avaliação libera o envio.
+SELECT pg_temp.manual('F2E5', 'CA', jsonb_build_object('condicoes', jsonb_build_object('prazo_dias_numero', '', 'comissao_percentual_numero', '')));
+SELECT pg_temp.grava('F2E5', jsonb_build_object('prazo_dias', null, 'comissao', null));
+SELECT pg_temp.acao('e5a', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar(%L)', pg_temp.cap('F2E5'))));
+UPDATE public.exclusive_captures SET form_data = form_data || jsonb_build_object('condicoes',
+  jsonb_build_object('prazo_dias_numero', '180', 'comissao_percentual_numero', '6')) WHERE id = pg_temp.cap('F2E5');
+SELECT pg_temp.acao('e5b', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar(%L)', pg_temp.cap('F2E5'))));
+SELECT pg_temp.ok('ENVIAR bloqueio b: recusado antes; depois de preencher prazo/comissao, aprovado com a data lida',
+  pg_temp.e('e5a') LIKE '%(b)%' AND pg_temp.e('e5b') IS NULL AND pg_temp.st('F2E5') = 'aprovada|' || pg_temp.h(10),
+  coalesce(pg_temp.e('e5a'), '-') || ' / ' || coalesce(pg_temp.e('e5b'), pg_temp.st('F2E5')));
+-- Caso (a) + data informada pelo corretor (G7): aprova com selo e com a data informada.
+SELECT pg_temp.manual('F2E6', 'CA', jsonb_build_object('data_assinatura', pg_temp.h(50)::text));
+SELECT pg_temp.grava('F2E6', jsonb_build_object('data_registro', null, 'data_base', null, 'data_fonte', null));
+SELECT pg_temp.acao('e6i', pg_temp.inf('CA', 'F2E6', pg_temp.h(12)));
+SELECT pg_temp.acao('e6', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar(%L)', pg_temp.cap('F2E6'))));
+SELECT pg_temp.ok('ENVIAR depois de informar a data (G7): aprovada com a data informada (h-12), registro selo G7',
+  pg_temp.e('e6i') IS NULL AND pg_temp.e('e6') IS NULL AND pg_temp.st('F2E6') = 'aprovada|' || pg_temp.h(12)
+  AND (pg_temp.ult('F2E6')).motivos_gestor = ARRAY['G7'] AND (pg_temp.ult('F2E6')).destino_previsto = 'selo',
+  coalesce(pg_temp.e('e6i'), pg_temp.e('e6'), pg_temp.st('F2E6')));
+-- Troca de arquivo depois da leitura: a leitura antiga não vale (sem leitura -> bloqueio a), nada é aprovado.
+SELECT pg_temp.manual('F2E7'); SELECT pg_temp.grava('F2E7');
+SET LOCAL session_replication_role = replica;
+UPDATE public.exclusive_documents SET storage_path = storage_path || '-trocado' WHERE id = pg_temp.doc_id('F2E7');
+SET LOCAL session_replication_role = origin;
+SELECT pg_temp.acao('e7', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar(%L)', pg_temp.cap('F2E7'))));
+SELECT pg_temp.ok('ENVIAR depois de trocar o arquivo: leitura antiga ignorada, recusado (a), nada gravado',
+  pg_temp.e('e7') LIKE '%(a)%' AND pg_temp.st('F2E7') = 'rascunho|-', coalesce(pg_temp.e('e7'), pg_temp.st('F2E7')));
+-- Duplicado com OUTRO corretor (h): aprova com selo e o motivo fica gravado no registro.
+SELECT pg_temp.manual('F2D0', 'CL', jsonb_build_object('imovel', jsonb_build_object('endereco', 'Rua Ficticia Duplicada 7', 'municipio', 'Cidade Ficticia')));
+SELECT pg_temp.manual('F2D1', 'CA', jsonb_build_object('imovel', jsonb_build_object('endereco', 'Rua Ficticia Duplicada 7', 'municipio', 'Cidade Ficticia')));
+SELECT pg_temp.grava('F2D1', jsonb_build_object('endereco', 'Rua Ficticia Duplicada 7'));
+SELECT pg_temp.acao('d1', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar(%L)', pg_temp.cap('F2D1'))));
+SELECT pg_temp.ok('T23 duplicado com outro corretor: aprovada com selo, registro avisos = {h}',
+  pg_temp.e('d1') IS NULL AND split_part(pg_temp.st('F2D1'), '|', 1) = 'aprovada' AND (pg_temp.ult('F2D1')).avisos = ARRAY['h']
+  AND (pg_temp.ult('F2D1')).destino_previsto = 'selo', coalesce(pg_temp.e('d1'), pg_temp.st('F2D1')));
+-- T21–T23 avisos e/f/g pelo Enviar: aprova com selo.
+SELECT pg_temp.manual('F2W2');
+SELECT pg_temp.grava('F2W2', jsonb_build_object('assinatura_proprietario', false, 'endereco', 'Outra Rua Ficticia 9',
+  'proprietarios', jsonb_build_array(pg_temp.pj('529.982.247-25', 'Outro Nome Ficticio'))));
+SELECT pg_temp.acao('w2', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar(%L)', pg_temp.cap('F2W2'))));
+SELECT pg_temp.ok('T21–T23 ENVIAR com avisos e,f,g: aprovada com selo e data lida, registro com os avisos',
+  pg_temp.e('w2') IS NULL AND pg_temp.st('F2W2') = 'aprovada|' || pg_temp.h(10) AND (pg_temp.ult('F2W2')).avisos = ARRAY['e','f','g']
+  AND (pg_temp.ult('F2W2')).destino_previsto = 'selo', coalesce(pg_temp.e('w2'), pg_temp.st('F2W2')));
+-- Captação manual do próprio gestor (GA captador): o mesmo envio vale para ele.
+SELECT pg_temp.manual('F2P1', 'GA'); SELECT pg_temp.grava('F2P1');
+SELECT pg_temp.acao('p1', pg_temp.faz('GA', format('SELECT public.exclusive_auto_enviar(%L)', pg_temp.cap('F2P1'))));
+SELECT pg_temp.ok('ENVIAR captacao manual do proprio gestor (GA): aprovada com a data lida',
+  pg_temp.e('p1') IS NULL AND pg_temp.st('F2P1') = 'aprovada|' || pg_temp.h(10), coalesce(pg_temp.e('p1'), pg_temp.st('F2P1')));
+-- Fora de 'valendo' o Enviar novo não existe: so_registrar, desligado e sem config negam e NADA muda.
+SELECT pg_temp.manual('F2E8'); SELECT pg_temp.grava('F2E8');
+SELECT pg_temp.modo('A', 'so_registrar');
+SELECT pg_temp.acao('e8a', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar(%L)', pg_temp.cap('F2E8'))));
+SELECT pg_temp.modo('A', 'desligado');
+SELECT pg_temp.acao('e8b', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar(%L)', pg_temp.cap('F2E8'))));
+DELETE FROM public.exclusive_auto_config WHERE organization_id = pg_temp.id('A');
+SELECT pg_temp.acao('e8c', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar(%L)', pg_temp.cap('F2E8'))));
+SELECT pg_temp.ok('ENVIAR fora de valendo (so_registrar, desligado, sem config): negado e nada gravado',
+  pg_temp.e('e8a') = 'Ação não permitida' AND pg_temp.e('e8b') = 'Ação não permitida' AND pg_temp.e('e8c') = 'Ação não permitida'
+  AND pg_temp.st('F2E8') = 'rascunho|-' AND (pg_temp.ult('F2E8')).id IS NULL);
+
+-- ============ "Enviar para o gestor" (exclusive_auto_enviar_gestor) ============
+SELECT pg_temp.modo('A', 'valendo');
 SELECT pg_temp.manual('F2G1');
 SELECT pg_temp.grava('F2G1', jsonb_build_object('legivel', false));      -- bloqueio d
 SELECT pg_temp.ok('ENVIAR_GESTOR negado: ' || x.k, pg_temp.eg(x.k, 'F2G1') = 'Ação não permitida', pg_temp.eg(x.k, 'F2G1'))
@@ -173,40 +268,113 @@ SELECT pg_temp.ok('ENVIAR_GESTOR negado: ' || x.k, pg_temp.eg(x.k, 'F2G1') = 'A�
 SELECT pg_temp.ok('ENVIAR_GESTOR anon negado', pg_temp.anon(format('SELECT public.exclusive_auto_enviar_gestor(%L, false)',
   pg_temp.cap('F2G1'))) LIKE '%permission denied%');
 SELECT pg_temp.acao('eg1', pg_temp.eg('CA', 'F2G1'));
-SELECT pg_temp.ok('ENVIAR_GESTOR com bloqueio d (decisao B / pergunta 5): envio segue o fluxo de hoje e fica marcado',
-  pg_temp.e('eg1') IS NULL AND split_part(pg_temp.st('F2G1'), '|', 1) = 'aprovada' AND (pg_temp.ult('F2G1')).enviado_por_escolha
-  AND (pg_temp.ult('F2G1')).bloqueios = ARRAY['d'] AND (pg_temp.ult('F2G1')).destino_previsto = 'bloqueado',
-  coalesce(pg_temp.e('eg1'), split_part(pg_temp.st('F2G1'), '|', 1)));
-SELECT pg_temp.ok('ENVIAR_GESTOR historico: enviar com detalhe "Enviada ao gestor pelo corretor"',
+SELECT pg_temp.ok('ENVIAR_GESTOR com bloqueio d: vai para enviada (aguarda o gestor), NAO aprova, signed_on intacto',
+  pg_temp.e('eg1') IS NULL AND pg_temp.st('F2G1') = 'enviada|-' AND pg_temp.nh('F2G1', 'aprovar') = 0,
+  coalesce(pg_temp.e('eg1'), pg_temp.st('F2G1')));
+SELECT pg_temp.ok('ENVIAR_GESTOR bloqueio d: historico enviar "Enviada ao gestor pelo corretor" + registro bloqueado por escolha',
   EXISTS (SELECT 1 FROM public.exclusive_history WHERE capture_id = pg_temp.cap('F2G1') AND action = 'enviar'
-            AND detail = 'Enviada ao gestor pelo corretor' AND actor_id = pg_temp.id('CA')));
-SELECT pg_temp.ok('ENVIAR_GESTOR em captacao ja aprovada: negado', pg_temp.eg('CA', 'F2G1') = 'Ação não permitida');
+            AND detail = 'Enviada ao gestor pelo corretor' AND actor_id = pg_temp.id('CA'))
+  AND (pg_temp.ult('F2G1')).enviado_por_escolha AND (pg_temp.ult('F2G1')).bloqueios = ARRAY['d']
+  AND (pg_temp.ult('F2G1')).destino_previsto = 'bloqueado');
+SELECT pg_temp.ok('ENVIAR_GESTOR em captacao ja enviada: negado', pg_temp.eg('CA', 'F2G1') = 'Ação não permitida');
+-- Sem leitura E sem data em lugar nenhum (formulário sem data, signed_on vazio): a saída para o gestor funciona.
+SELECT pg_temp.manual('F2G6', 'CA', jsonb_build_object('data_assinatura', ''));
+SELECT pg_temp.acao('eg6', pg_temp.eg('CA', 'F2G6'));
+SELECT pg_temp.ok('ENVIAR_GESTOR sem leitura e sem data nenhuma: enviada, sem data inventada, registro bloqueado {a}',
+  pg_temp.e('eg6') IS NULL AND pg_temp.st('F2G6') = 'enviada|-' AND (pg_temp.ult('F2G6')).bloqueios = ARRAY['a']
+  AND (pg_temp.ult('F2G6')).destino_previsto = 'bloqueado' AND (pg_temp.ult('F2G6')).enviado_por_escolha,
+  coalesce(pg_temp.e('eg6'), pg_temp.st('F2G6')));
+-- Leitura sem data (a) e formulário sem data.
+SELECT pg_temp.manual('F2G7', 'CA', jsonb_build_object('data_assinatura', ''));
+SELECT pg_temp.grava('F2G7', jsonb_build_object('data_registro', null, 'data_base', null, 'data_fonte', null));
+SELECT pg_temp.acao('eg7', pg_temp.eg('CA', 'F2G7'));
+SELECT pg_temp.ok('ENVIAR_GESTOR leitura sem data (a) e formulario sem data: enviada, signed_on vazio',
+  pg_temp.e('eg7') IS NULL AND pg_temp.st('F2G7') = 'enviada|-', coalesce(pg_temp.e('eg7'), pg_temp.st('F2G7')));
+-- Vencido (c) e sem prazo (b): também vão ao gestor sem aprovar.
+SELECT pg_temp.manual('F2G8'); SELECT pg_temp.grava('F2G8', jsonb_build_object('prazo_dias', 5));
+SELECT pg_temp.acao('eg8', pg_temp.eg('CA', 'F2G8'));
+SELECT pg_temp.ok('ENVIAR_GESTOR vencido (c): enviada, nao aprovada, registro bloqueado {c}',
+  pg_temp.e('eg8') IS NULL AND pg_temp.st('F2G8') = 'enviada|-' AND (pg_temp.ult('F2G8')).bloqueios = ARRAY['c'],
+  coalesce(pg_temp.e('eg8'), pg_temp.st('F2G8')));
+-- O gestor recebe a captação enviada e pode devolver com orientação (caminho de hoje).
+SELECT pg_temp.acao('eg8d', pg_temp.faz('GA', format('SELECT public.exclusive_transition(%L, %L, %L)', pg_temp.cap('F2G8'),
+  'devolver', 'Anexe o contrato atual')));
+SELECT pg_temp.ok('ENVIAR_GESTOR -> gestor devolve com motivo (fluxo de hoje)',
+  pg_temp.e('eg8d') IS NULL AND pg_temp.st('F2G8') = 'devolvida|-', coalesce(pg_temp.e('eg8d'), pg_temp.st('F2G8')));
+-- Sem bloqueio: "Enviar para o gestor" = mesmo envio, aprovada com selo e a data da leitura (servidor).
+SELECT pg_temp.manual('F2G9', 'CA', jsonb_build_object('data_assinatura', pg_temp.h(33)::text)); SELECT pg_temp.grava('F2G9');
+SELECT pg_temp.acao('eg9', pg_temp.eg('CA', 'F2G9'));
+SELECT pg_temp.ok('ENVIAR_GESTOR sem bloqueio: aprovada com a data lida (h-10, nao a do formulario), registro por escolha',
+  pg_temp.e('eg9') IS NULL AND pg_temp.st('F2G9') = 'aprovada|' || pg_temp.h(10) AND (pg_temp.ult('F2G9')).enviado_por_escolha,
+  coalesce(pg_temp.e('eg9'), pg_temp.st('F2G9')));
+
+-- ============ T24 "A data está errada" (G6), vinculado ao documento mostrado ============
 SELECT pg_temp.manual('F2G2'); SELECT pg_temp.grava('F2G2');
-SELECT pg_temp.acao('t24', pg_temp.eg('CA', 'F2G2', true));
-SELECT pg_temp.ok('T24 "A data esta errada": marca G6 na leitura e no registro, envia so esta captacao',
+SELECT pg_temp.acao('t24x', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar_gestor(%L, true, %L)',
+  pg_temp.cap('F2G2'), gen_random_uuid())));
+SELECT pg_temp.ok('T24 documento diferente do mostrado: recusado, nada marcado nem enviado',
+  pg_temp.e('t24x') = 'O contrato mudou desde que a tela abriu. Confira a data de novo.' AND NOT (pg_temp.lt('F2G2')).data_contestada
+  AND pg_temp.st('F2G2') = 'rascunho|-', coalesce(pg_temp.e('t24x'), pg_temp.st('F2G2')));
+SELECT pg_temp.acao('t24', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar_gestor(%L, true, %L)',
+  pg_temp.cap('F2G2'), pg_temp.doc_id('F2G2'))));
+SELECT pg_temp.ok('T24 "A data esta errada": G6 na leitura do documento mostrado e no registro, aprovada com selo',
   pg_temp.e('t24') IS NULL AND (pg_temp.lt('F2G2')).data_contestada AND (pg_temp.ult('F2G2')).motivos_gestor = ARRAY['G6']
-  AND (pg_temp.ult('F2G2')).enviado_por_escolha AND (pg_temp.ult('F2G2')).destino_previsto = 'selo' AND split_part(pg_temp.st('F2G2'), '|', 1) = 'aprovada',
-  coalesce(pg_temp.e('t24'), split_part(pg_temp.st('F2G2'), '|', 1)));
+  AND (pg_temp.ult('F2G2')).enviado_por_escolha AND (pg_temp.ult('F2G2')).destino_previsto = 'selo'
+  AND pg_temp.st('F2G2') = 'aprovada|' || pg_temp.h(10), coalesce(pg_temp.e('t24'), pg_temp.st('F2G2')));
 SELECT pg_temp.ok('T24 historico com o motivo da data',
   EXISTS (SELECT 1 FROM public.exclusive_history WHERE capture_id = pg_temp.cap('F2G2') AND action = 'enviar'
             AND detail = 'Enviada ao gestor: o corretor indicou que a data está errada'));
+-- Arquivo trocado depois da leitura: a leitura antiga NÃO é marcada (nem com o id do documento atual).
+SELECT pg_temp.manual('F2GA'); SELECT pg_temp.grava('F2GA');
+SET LOCAL session_replication_role = replica;
+UPDATE public.exclusive_documents SET storage_path = storage_path || '-trocado' WHERE id = pg_temp.doc_id('F2GA');
+SET LOCAL session_replication_role = origin;
+SELECT pg_temp.acao('t24t', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar_gestor(%L, true, %L)',
+  pg_temp.cap('F2GA'), pg_temp.doc_id('F2GA'))));
+SELECT pg_temp.ok('T24 arquivo trocado: recusado e a leitura substituida NAO fica contestada',
+  pg_temp.e('t24t') LIKE 'O contrato mudou%' AND NOT (pg_temp.lt('F2GA')).data_contestada AND pg_temp.st('F2GA') = 'rascunho|-',
+  coalesce(pg_temp.e('t24t'), pg_temp.st('F2GA')));
 -- A marca de "escolha" vale só para aquele envio: um Enviar normal depois, na mesma transação, não herda.
 SELECT pg_temp.manual('F2G3'); SELECT pg_temp.grava('F2G3');
-SELECT pg_temp.acao('g3', pg_temp.faz('CA', format('SELECT public.exclusive_transition(%L, %L)', pg_temp.cap('F2G3'), 'enviar')));
+SELECT pg_temp.acao('g3', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar(%L)', pg_temp.cap('F2G3'))));
 SELECT pg_temp.ok('ESCOLHA nao vaza: Enviar normal depois do "Enviar para o gestor" registra por_escolha=false e destino auto',
   pg_temp.e('g3') IS NULL AND NOT (pg_temp.ult('F2G3')).enviado_por_escolha AND (pg_temp.ult('F2G3')).destino_previsto = 'auto');
--- Falha no envio (sem Plano de Marketing etc.) desfaz a marca G6 junto (uma transação só).
+-- Falha no envio desfaz tudo (uma transação só): sem G6, sem registro, sem mudança de status.
 SELECT pg_temp.manual('F2G4'); SELECT pg_temp.grava('F2G4');
 UPDATE public.exclusive_captures SET broker_name = '' WHERE id = pg_temp.cap('F2G4');
-SELECT pg_temp.acao('g4', pg_temp.eg('CA', 'F2G4', true));
+SELECT pg_temp.acao('g4', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar_gestor(%L, true, %L)',
+  pg_temp.cap('F2G4'), pg_temp.doc_id('F2G4'))));
 SELECT pg_temp.ok('ENVIAR_GESTOR que falha nao deixa G6 marcado nem registro (atomico)',
   pg_temp.e('g4') = 'Ação não permitida' AND NOT (pg_temp.lt('F2G4')).data_contestada AND (pg_temp.ult('F2G4')).id IS NULL
   AND split_part(pg_temp.st('F2G4'), '|', 1) = 'rascunho', coalesce(pg_temp.e('g4'), 'sem erro'));
+SELECT pg_temp.manual('F2GB'); SELECT pg_temp.grava('F2GB', jsonb_build_object('legivel', false));
+UPDATE public.exclusive_captures SET broker_name = '' WHERE id = pg_temp.cap('F2GB');
+SELECT pg_temp.acao('gb', pg_temp.eg('CA', 'F2GB'));
+SELECT pg_temp.ok('ENVIAR_GESTOR com bloqueio que falha: nada gravado (status, historico, registro)',
+  pg_temp.e('gb') = 'Ação não permitida' AND pg_temp.st('F2GB') = 'rascunho|-' AND pg_temp.nh('F2GB', 'enviar') = 0
+  AND (pg_temp.ult('F2GB')).id IS NULL, coalesce(pg_temp.e('gb'), pg_temp.st('F2GB')));
 SELECT pg_temp.nova('F2N2', 'A', 'CA', 'rascunho', false, NULL);
 SELECT pg_temp.ok('ENVIAR_GESTOR em captacao normal (nao manual): negado', pg_temp.eg('CA', 'F2N2') = 'Ação não permitida');
-SELECT pg_temp.modo('A', 'so_registrar');
+-- Fora de 'valendo': nenhum efeito novo (sem G6, sem registro por escolha, sem mudança de status).
 SELECT pg_temp.manual('F2G5'); SELECT pg_temp.grava('F2G5');
-SELECT pg_temp.acao('g5', pg_temp.eg('CA', 'F2G5'));
-SELECT pg_temp.ok('ENVIAR_GESTOR em so_registrar: mesmo envio de hoje, registro modo so_registrar por escolha',
-  pg_temp.e('g5') IS NULL AND split_part(pg_temp.st('F2G5'), '|', 1) = 'aprovada' AND (pg_temp.ult('F2G5')).modo = 'so_registrar'
-  AND (pg_temp.ult('F2G5')).enviado_por_escolha);
+SELECT pg_temp.modo('A', 'so_registrar');
+SELECT pg_temp.acao('g5a', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar_gestor(%L, true, %L)',
+  pg_temp.cap('F2G5'), pg_temp.doc_id('F2G5'))));
+SELECT pg_temp.modo('A', 'desligado');
+SELECT pg_temp.acao('g5b', pg_temp.eg('CA', 'F2G5'));
+DELETE FROM public.exclusive_auto_config WHERE organization_id = pg_temp.id('A');
+SELECT pg_temp.acao('g5c', pg_temp.eg('CA', 'F2G5'));
+SELECT pg_temp.ok('ENVIAR_GESTOR fora de valendo (so_registrar, desligado, sem config): negado, nenhum efeito novo',
+  pg_temp.e('g5a') = 'Ação não permitida' AND pg_temp.e('g5b') = 'Ação não permitida' AND pg_temp.e('g5c') = 'Ação não permitida'
+  AND NOT (pg_temp.lt('F2G5')).data_contestada AND (pg_temp.ult('F2G5')).id IS NULL AND pg_temp.st('F2G5') = 'rascunho|-');
+-- Legado em so_registrar: o 'enviar' de hoje (exclusive_transition) segue igual — aprova com a data do formulário.
+SELECT pg_temp.acao('g5l', pg_temp.faz('CA', format('SELECT public.exclusive_transition(%L, %L)', pg_temp.cap('F2G5'), 'enviar')));
+SELECT pg_temp.ok('LEGADO sem config (= so_registrar): enviar de hoje aprova com a data do formulario, registro nao por escolha',
+  pg_temp.e('g5l') IS NULL AND pg_temp.st('F2G5') = 'aprovada|' || pg_temp.h(10) AND NOT (pg_temp.ult('F2G5')).enviado_por_escolha
+  AND (pg_temp.ult('F2G5')).modo = 'so_registrar', coalesce(pg_temp.e('g5l'), pg_temp.st('F2G5')));
+SELECT pg_temp.ok('ENVIAR/ENVIAR_GESTOR/DATA_VIGENTE: grants (app chama so as 2 portas; data_vigente interna)',
+  has_function_privilege('authenticated', 'public.exclusive_auto_enviar(uuid)', 'execute')
+  AND has_function_privilege('authenticated', 'public.exclusive_auto_enviar_gestor(uuid,boolean,uuid)', 'execute')
+  AND NOT has_function_privilege('anon', 'public.exclusive_auto_enviar(uuid)', 'execute')
+  AND NOT has_function_privilege('authenticated', 'public.exclusive_auto_data_vigente(uuid)', 'execute')
+  AND NOT has_function_privilege('anon', 'public.exclusive_auto_data_vigente(uuid)', 'execute'));

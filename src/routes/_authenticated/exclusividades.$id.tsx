@@ -259,12 +259,21 @@ import {
 } from "@/lib/captacao-textos-proprio";
 import { TransferirCaptacaoDialog } from "@/components/exclusividades/TransferirCaptacaoDialog";
 import { EnvioAutoManual } from "@/components/exclusividades/EnvioAutoManual";
-import { enviarAoGestorAuto, informarDataAuto, lerTelaAuto } from "@/lib/captacao-auto-db";
+import {
+  enviarAoGestorAuto,
+  enviarAuto,
+  informarDataAuto,
+  lerTelaAuto,
+} from "@/lib/captacao-auto-db";
 import {
   autoValendo,
+  BOTAO_TENTAR_DE_NOVO,
   dataBr,
+  textoDataLida,
   TEXTO_APROVADA,
   TEXTO_ENVIADO_GESTOR,
+  TEXTO_ENVIADO_GESTOR_AGUARDA,
+  TEXTO_ERRO_TELA_AUTO,
   TEXTO_MANUAL_ENVIO_VALENDO,
   type TelaAuto,
 } from "@/lib/captacao-auto-textos";
@@ -421,8 +430,12 @@ function ExclusiveDetail() {
   }, [signedStep, step]);
   const [reading, setReading] = useState<{ ok: boolean; filled: string[] } | null>(null);
   // F2 aprovação automática (t_e37cca2b): modo da imobiliária + avaliação do banco. Só muda a tela em `valendo`.
-  const [telaAuto, setTelaAuto] = useState<TelaAuto | null>(null);
+  // "erro" = não deu para saber o modo/avaliação: NÃO vira tela de hoje (oferece "Tentar de novo").
+  const [telaAuto, setTelaAuto] = useState<TelaAuto | "erro" | null>(null);
   const valendo = autoValendo(telaAuto);
+  const telaAutoErro = telaAuto === "erro" && !!capture?.manual;
+  const manualRef = useRef(false);
+  manualRef.current = !!capture?.manual;
   const navigate = useNavigate();
   const archived = !!capture?.archived_at;
   const editable = !archived && (capture?.status === "rascunho" || capture?.status === "devolvida");
@@ -569,7 +582,9 @@ function ExclusiveDetail() {
     setDirty(false);
     // O exclusive_save apaga o PDF gerado antigo (não pode ser submetido depois da edição).
     setDocs((list) => list.filter((d) => d.kind !== "gerado"));
-  }, []);
+    // F2: prazo/comissão corrigidos no formulário mudam a avaliação (caso b) -> reavalia no banco.
+    if (manualRef.current) void lerTelaAuto(id).then(setTelaAuto);
+  }, [id]);
   const autosave = useCaptureAutosave({
     enabled: editable && !busy,
     dirty,
@@ -1031,6 +1046,9 @@ function ExclusiveDetail() {
         () => null,
       );
       const current = formRef.current;
+      // F2 (valendo): a leitura já foi gravada no servidor; vai direto ao envio, que mostra a data lida e as
+      // mensagens (caminho feliz no celular: anexar -> Enviar). A avaliação é relida no reload do run().
+      if (valendo) setStep("revisao");
       if (!res?.ok || !current) {
         setReading({ ok: false, filled: [] });
         toast.info(
@@ -1055,15 +1073,24 @@ function ExclusiveDetail() {
           : "Contrato lido. Os campos encontrados já estavam preenchidos.",
       );
     });
-  // F2 (valendo): o formulário recebe a data base lida pelo servidor (nunca uma data digitada) antes do envio.
-  const alinharDataLida = async () => {
-    const base = telaAuto?.avaliacao?.data_base;
-    const atual = formRef.current;
-    if (!base || !atual || atual.data_assinatura === base) return;
-    const next = { ...atual, data_assinatura: base };
-    setForm(next);
-    await saveCapture(id, next, cpf, creci);
-  };
+  // F2: nova tentativa de ler modo/avaliação quando a primeira falhou.
+  const tentarTelaDeNovo = () =>
+    run(async () => {
+      const t = await lerTelaAuto(id);
+      if (t === "erro") throw new Error(TEXTO_ERRO_TELA_AUTO);
+    });
+  // F2 (valendo) Enviar: só o id. O banco reavalia, recusa a–d e grava a data da leitura (servidor).
+  const enviarValendo = () =>
+    run(async () => {
+      if (dossieMissing) {
+        setStep("dossie");
+        throw new Error("Marque ao menos 1 ação no Plano de Marketing antes de continuar.");
+      }
+      await autosave.flush();
+      const r = await enviarAuto(id);
+      void avisarTransicao("enviar", id, notifyCaptureTransition, r.status === "aprovada");
+      toast.success(r.status === "aprovada" ? TEXTO_APROVADA : TEXTO_ENVIADO_GESTOR_AGUARDA);
+    });
   // F2 caso (a): a leitura não tem data; o corretor digita a do documento (vai com selo G7).
   const informarData = (data: string) =>
     run(async () => {
@@ -1079,11 +1106,13 @@ function ExclusiveDetail() {
         throw new Error("Marque ao menos 1 ação no Plano de Marketing antes de continuar.");
       }
       await autosave.flush();
-      // A aprovação (com selo) usa a data lida; sem leitura com data, o banco pede a data (caso a: Continuar).
-      await alinharDataLida();
-      await enviarAoGestorAuto(id, dataErrada);
-      void avisarTransicao("enviar", id, notifyCaptureTransition, manual);
-      toast.success(TEXTO_ENVIADO_GESTOR);
+      // Sem data no payload: com bloqueio vai para 'enviada' (aguarda o gestor); sem bloqueio aprova com selo e a
+      // data da leitura gravada pelo banco. "A data está errada" leva o id do contrato mostrado.
+      const docMostrado = valendo ? (telaAuto.document_id ?? null) : null;
+      const r = await enviarAoGestorAuto(id, dataErrada, docMostrado);
+      const aprovada = r.status === "aprovada";
+      void avisarTransicao("enviar", id, notifyCaptureTransition, aprovada);
+      toast.success(aprovada ? TEXTO_ENVIADO_GESTOR : TEXTO_ENVIADO_GESTOR_AGUARDA);
     });
   // PR3b: 'aprovar' saiu (assinou -> aprovada automaticamente). O "Enviar" do cadastro manual já aprova.
   const action = (name: "enviar" | "assinatura" | "devolver") =>
@@ -1098,8 +1127,7 @@ function ExclusiveDetail() {
         setStep("dossie");
         throw new Error("Marque ao menos 1 ação no Plano de Marketing antes de continuar.");
       }
-      // F2 (valendo): a tela já mostrou "Tudo certo…" ou os avisos acima do botão; sem toque extra (meta ≤3).
-      if (name === "enviar" && !(manual && valendo) && !window.confirm(ask)) return;
+      if (name === "enviar" && !window.confirm(ask)) return;
       // Alteração não salva (ex.: Plano de Marketing marcado) não pode travar o envio: salva antes.
       // Espera o salvamento automático em andamento e grava o que ainda estiver pendente.
       if (name === "enviar") await autosave.flush();
@@ -1112,15 +1140,13 @@ function ExclusiveDetail() {
         )
       )
         return;
-      // F2 (valendo): a data que vale é a lida pelo servidor; o formulário só acompanha (sem data digitada).
-      if (name === "enviar" && valendo) await alinharDataLida();
       if (name === "devolver") await transitionCapture(id, "devolver", reason);
       else await transitionCapture(id, name);
       // Aviso (sino + WhatsApp) depois de gravar; falha do aviso nunca desfaz a ação.
       // Cadastro manual: o "Enviar" já aprovou -> aviso aprovada_manual ao líder, co-líderes e admin.
       void avisarTransicao(name, id, notifyCaptureTransition, manual);
       setReason("");
-      toast.success(name === "enviar" && valendo ? TEXTO_APROVADA : "Histórico atualizado");
+      toast.success("Histórico atualizado");
       // Captação do próprio gestor/TL: não espera ele mesmo revisar — já gera o PDF para
       // assinatura (o banco só aceita o PDF com a captação em 'enviada', por isso vem depois).
       // Se a geração falhar, a captação fica enviada e o cartão "Gerar PDF" continua disponível.
@@ -2225,15 +2251,11 @@ function ExclusiveDetail() {
                 <p className="text-muted-foreground">{textoPendenciaManual(propriaTexto)}</p>
                 {valendo ? (
                   <p className="text-sm" data-testid="auto-data-lida">
-                    {telaAuto.avaliacao?.data_base ? (
-                      <>
-                        Data de assinatura lida do contrato:{" "}
-                        <strong>{dataBr(telaAuto.avaliacao.data_base)}</strong>. O prazo e o alerta
-                        de vencimento contam a partir dela.
-                      </>
-                    ) : (
-                      "A data de assinatura sai da leitura do contrato. Veja o passo de envio."
-                    )}
+                    {textoDataLida(telaAuto.avaliacao)}
+                  </p>
+                ) : telaAutoErro ? (
+                  <p className="text-sm text-amber-900" data-testid="auto-data-erro">
+                    {TEXTO_ERRO_TELA_AUTO}
                   </p>
                 ) : (
                   <div className="flex flex-wrap items-end gap-2">
@@ -2719,17 +2741,30 @@ function ExclusiveDetail() {
                     </Button>
                   </div>
                 )}
-                {valendo && !proprioGestor ? (
+                {valendo ? (
                   <EnvioAutoManual
                     tela={telaAuto}
                     busy={busy}
                     rotuloEnviar={textoBotaoEnvio({ proprioGestor, manual, dirty })}
                     pendencias={missing.length}
                     hoje={hojeSaoPaulo()}
-                    onEnviar={() => action("enviar")}
+                    onEnviar={enviarValendo}
                     onInformarData={informarData}
                     onEnviarGestor={enviarGestor}
                   />
+                ) : telaAutoErro ? (
+                  <div className="space-y-2" data-testid="auto-erro">
+                    <p role="alert" className="text-sm text-amber-900">
+                      {TEXTO_ERRO_TELA_AUTO}
+                    </p>
+                    <Button
+                      className="h-12 w-full text-base"
+                      disabled={busy}
+                      onClick={tentarTelaDeNovo}
+                    >
+                      {BOTAO_TENTAR_DE_NOVO}
+                    </Button>
+                  </div>
                 ) : (
                   <Button disabled={busy || missing.length > 0} onClick={() => action("enviar")}>
                     {textoBotaoEnvio({ proprioGestor, manual, dirty })}

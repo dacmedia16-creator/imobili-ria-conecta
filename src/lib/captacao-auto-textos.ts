@@ -19,7 +19,19 @@ export type AvaliacaoAuto = {
   data_base: string | null;
   data_fonte: "registro" | "corpo" | "corretor" | null;
   vence_em: string | null;
+  /** Início da vigência lido do contrato (quando existe, o prazo conta dele). */
+  data_inicio?: string | null;
 };
+
+/** Frase da data no cartão "Contrato já assinado" (valendo): diz de onde o prazo conta. */
+export function textoDataLida(a: AvaliacaoAuto | null | undefined): string {
+  if (!a?.data_base)
+    return "A data de assinatura sai da leitura do contrato. Veja o passo de envio.";
+  const base = `Data de assinatura lida do contrato: ${dataBr(a.data_base)}.`;
+  return a.data_inicio
+    ? `${base} A vigência começa em ${dataBr(a.data_inicio)}: o prazo e o alerta de vencimento contam a partir do início da vigência.`
+    : `${base} O prazo e o alerta de vencimento contam a partir dela.`;
+}
 
 /** Resposta de exclusive_auto_tela. */
 export type TelaAuto = {
@@ -27,6 +39,8 @@ export type TelaAuto = {
   manual: boolean;
   data_travada: boolean;
   avaliacao: AvaliacaoAuto | null;
+  /** Contrato assinado ATUAL (o mostrado); "A data está errada" devolve este id ao banco. */
+  document_id?: string | null;
 };
 
 /** AAAA-MM-DD -> DD/MM/AAAA (sem fuso: a data já é do calendário de São Paulo). */
@@ -68,7 +82,13 @@ export const BOTAO_CONFIRMA_SIM = "Sim, enviar";
 export const BOTAO_CONFIRMA_VOLTAR = "Voltar";
 export const BOTAO_ENVIAR_GESTOR = "Enviar para o gestor";
 export const BOTAO_CONTINUAR = "Continuar";
-/** Depois de "Enviar para o gestor" (decisão B: aprova com selo, o gestor revisa e pode desfazer). */
+/** Depois de "Enviar para o gestor" com bloqueio (a–d): não aprova; aguarda o gestor. */
+export const TEXTO_ENVIADO_GESTOR_AGUARDA = "Enviado! O gestor foi avisado.";
+/** Não foi possível saber o modo/avaliação (falha de rede/servidor): nunca envia às cegas. */
+export const TEXTO_ERRO_TELA_AUTO =
+  "Não consegui conferir o contrato agora. Toque em Tentar de novo. Se continuar, avise o gestor.";
+export const BOTAO_TENTAR_DE_NOVO = "Tentar de novo";
+/** Depois de "Enviar para o gestor" sem bloqueio (decisão B: aprova com selo, o gestor revisa e pode desfazer). */
 export const TEXTO_ENVIADO_GESTOR =
   "Enviado! A captação foi aprovada com selo e o gestor foi avisado para revisar.";
 /** Texto do cartão de envio no modo `valendo` (o de `so_registrar` continua TEXTO_MANUAL_ENVIO). */
@@ -76,8 +96,8 @@ export const TEXTO_MANUAL_ENVIO_VALENDO =
   "Contrato assinado anexado e lido. Ao enviar, a captação é aprovada na hora. Se algo precisar de conferência, ela recebe um selo e o gestor revisa depois.";
 
 /** A tela nova só vale no cadastro manual com a imobiliária em `valendo`; fora disso, a tela de hoje. */
-export function autoValendo(t: TelaAuto | null | undefined): t is TelaAuto {
-  return !!t && t.modo === "valendo" && t.manual === true;
+export function autoValendo(t: TelaAuto | "erro" | null | undefined): t is TelaAuto {
+  return !!t && t !== "erro" && t.modo === "valendo" && t.manual === true;
 }
 
 export type MensagensAuto = {
