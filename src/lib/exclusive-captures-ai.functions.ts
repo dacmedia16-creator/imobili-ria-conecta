@@ -56,6 +56,9 @@ type Supa = SupabaseClient;
  * pergunta à mesma IA das Vendas (GEMINI_API_KEY, gemini-flash-latest). Uma nova tentativa em erro
  * 5xx ou JSON inválido. Nada do documento é gravado nem vai para o log.
  */
+/** Documento baixado uma única vez: os mesmos bytes vão para a IA, para o SHA-256 e para o registro (F1). */
+type ArquivoBaixado = { docId: string; bytes: Uint8Array };
+
 async function readWithGemini(
   supabase: Supa,
   args: { captureId: string; storagePath: string; kind?: string },
@@ -64,8 +67,14 @@ async function readWithGemini(
   maxOutputTokens: number,
   quem: { userId: string; origem: "captacao_documento" | "captacao_contrato" },
 ): Promise<
-  | { ok: true; raw: Record<string, unknown> }
-  | { ok: false; error: string; timedOut?: boolean; aiUnavailable?: boolean }
+  | { ok: true; raw: Record<string, unknown>; arquivo: ArquivoBaixado }
+  | {
+      ok: false;
+      error: string;
+      timedOut?: boolean;
+      aiUnavailable?: boolean;
+      arquivo?: ArquivoBaixado;
+    }
 > {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return { ok: false, error: "Leitura por IA não configurada" };
@@ -93,7 +102,11 @@ async function readWithGemini(
         : ext === "webp"
           ? "image/webp"
           : "image/jpeg";
-  const b64 = Buffer.from(await blob.arrayBuffer()).toString("base64");
+  const arquivo: ArquivoBaixado = {
+    docId: (doc as { id: string }).id,
+    bytes: new Uint8Array(await blob.arrayBuffer()),
+  };
+  const b64 = Buffer.from(arquivo.bytes).toString("base64");
 
   const call = async () => {
     const res = await fetch(GEMINI_URL, {
@@ -124,16 +137,17 @@ async function readWithGemini(
 
   try {
     try {
-      return { ok: true, raw: await call() };
+      return { ok: true, raw: await call(), arquivo };
     } catch (err) {
       // Tempo esgotado não repete: a tela libera e o corretor preenche manualmente.
       if (!(err as { retry?: boolean }).retry) throw err;
-      return { ok: true, raw: await call() };
+      return { ok: true, raw: await call(), arquivo };
     }
   } catch (err) {
     // Sem conteúdo do documento no log: só o código do erro.
     console.error(`leitura IA da captação falhou (doc ${doc.id}):`, (err as Error).message);
-    if (isAiTimeoutError(err)) return { ok: false, error: AI_TIMEOUT_MESSAGE, timedOut: true };
+    if (isAiTimeoutError(err))
+      return { ok: false, error: AI_TIMEOUT_MESSAGE, timedOut: true, arquivo };
     if (isAiUnavailableError(err)) {
       const d = doc as { id: string; organization_id?: string | null };
       if (d.organization_id)
@@ -145,9 +159,9 @@ async function readWithGemini(
           httpStatus: err.httpStatus,
           documentId: d.id,
         });
-      return { ok: false, error: AI_UNAVAILABLE_MESSAGE, aiUnavailable: true };
+      return { ok: false, error: AI_UNAVAILABLE_MESSAGE, aiUnavailable: true, arquivo };
     }
-    return { ok: false, error: "Não foi possível ler o documento por IA" };
+    return { ok: false, error: "Não foi possível ler o documento por IA", arquivo };
   }
 }
 
@@ -198,15 +212,21 @@ export const extractSignedContract = createServerFn({ method: "POST" })
       new Date(),
     );
     const values = res.ok ? sanitizeSignedContractAi(res.raw, today) : null;
-    // Aprovação automática (t_5e4d5f24, F1 "medir"): grava a leitura no servidor (registro de assinaturas + IA).
+    // Aprovação automática (t_5e4d5f24, F1 "medir"): grava a leitura no servidor (registro de assinaturas + IA),
+    // com os MESMOS bytes baixados para a IA (o SHA-256 e o registro são deste arquivo, sem segundo download).
     // Nunca muda a resposta para a tela nem derruba a leitura: falha aqui só deixa a medição sem leitura.
-    const { gravarLeituraAuto } = await import("./captacao-auto-leitura.server");
-    await gravarLeituraAuto(context.supabase as unknown as Supa, {
-      captureId: data.captureId,
-      storagePath: data.storagePath,
-      ia: values,
-      hoje: today,
-    });
+    try {
+      const { gravarLeituraAuto } = await import("./captacao-auto-leitura.server");
+      await gravarLeituraAuto(context.supabase as unknown as Supa, {
+        captureId: data.captureId,
+        storagePath: data.storagePath,
+        ia: values,
+        hoje: today,
+        bytes: res.arquivo?.bytes,
+      });
+    } catch {
+      // medição é telemetria: a resposta legada da leitura segue igual
+    }
     if (!res.ok || !values)
       return {
         ok: false as const,

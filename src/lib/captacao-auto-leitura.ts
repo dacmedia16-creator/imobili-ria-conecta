@@ -3,10 +3,15 @@
  * Junta, NO SERVIDOR, o registro de assinaturas do PDF (mesmo critério da Clicksign) e a leitura da IA, aplica a regra
  * da data (ponto único: captacao-data-base.ts) e monta o JSON gravado por `exclusive_auto_gravar_leitura`
  * (service_role). O corretor não consegue forjar: nada disto vem do navegador.
- * Sem texto do contrato e sem nome: só datas, números, booleanos, CPFs (o banco guarda só o md5 dos dígitos) e o
- * endereço (o banco guarda só o md5 do endereço normalizado).
+ * Sem texto do contrato: só datas, números, booleanos, CPFs e nomes (o banco guarda só o md5 dos dígitos do CPF e
+ * do nome normalizado) e o endereço (o banco guarda só o md5 do endereço normalizado).
  */
-import { escolherDataBase, REGRA_DATA_BASE, type RegraDataBase } from "./captacao-data-base";
+import {
+  escolherDataBase,
+  REGRA_DATA_BASE,
+  type EstadoRegistro,
+  type RegraDataBase,
+} from "./captacao-data-base";
 import type { RegistroAssinaturas } from "./clicksign-data-assinatura";
 import type { SignedContractValues } from "./exclusive-captures-ai";
 
@@ -17,6 +22,8 @@ export type LeituraAuto = {
   data_inicio: string | null;
   data_base: string | null;
   data_fonte: "registro" | "corpo" | null;
+  /** null = o arquivo não é PDF (foto/papel); false = o leitor de PDF falhou; true = o PDF foi lido. */
+  pdf_lido: boolean | null;
   registro_lido: boolean;
   rodadas: number | null;
   envelope_incompleto: boolean | null;
@@ -27,23 +34,40 @@ export type LeituraAuto = {
   prazo_dias: number | null;
   comissao: string | null;
   cpfs: string[];
+  /** Nomes dos proprietários lidos (o banco guarda só o md5 do nome normalizado). */
+  nomes: string[];
   endereco: string | null;
 };
 
+/**
+ * Estado da procura pelo registro (captacao-data-base.ts): distingue papel/foto (ausência confirmada, a data do
+ * corpo vale) de registro incompleto e de falha de leitura do PDF (os dois ficam SEM data base — trava a).
+ */
+export function estadoRegistro(
+  pdfLido: boolean | null,
+  registro: RegistroAssinaturas | null,
+): EstadoRegistro {
+  if (pdfLido === false) return "falha_leitura";
+  if (registro?.temRegistro && !registro.data) return "incompleto";
+  return "ausente";
+}
+
 export function montarLeituraAuto(args: {
   sha256: string | null;
-  /** null = o PDF não pôde ser lido no servidor (foto, ou o leitor falhou). */
+  /** null = o arquivo não é PDF (foto/papel); false = o leitor de PDF falhou; true = o PDF foi lido. */
+  pdfLido: boolean | null;
+  /** null = sem registro lido (foto/papel ou falha de leitura). */
   registro: RegistroAssinaturas | null;
   /** null = a IA não respondeu. */
   ia: SignedContractValues | null;
   regra?: RegraDataBase;
 }): LeituraAuto {
-  const { registro: r, ia } = args;
+  const { registro: r, ia, pdfLido } = args;
   const temRegistro = !!r?.temRegistro;
   const data_registro = temRegistro ? (r?.data ?? null) : null;
   const data_corpo = ia?.data_assinatura ?? null;
   const { data_base, data_fonte } = escolherDataBase(
-    { data_registro, data_corpo },
+    { data_registro, data_corpo, estado_registro: estadoRegistro(pdfLido, r) },
     args.regra ?? REGRA_DATA_BASE,
   );
   const prazo = Number.parseInt(ia?.condicoes?.prazo_dias_numero ?? "", 10);
@@ -57,6 +81,7 @@ export function montarLeituraAuto(args: {
     data_inicio: ia?.sinais?.data_inicio ?? null,
     data_base,
     data_fonte,
+    pdf_lido: pdfLido,
     registro_lido: temRegistro,
     rodadas: temRegistro ? (r?.rodadas ?? null) : null,
     envelope_incompleto: temRegistro ? !!r?.dataLimite : null,
@@ -67,6 +92,10 @@ export function montarLeituraAuto(args: {
     prazo_dias: prazo > 0 && prazo <= 3650 ? prazo : null,
     comissao: ia?.condicoes?.comissao_percentual_numero ?? null,
     cpfs: owners.map((o) => o?.cpf ?? "").filter((c) => c.replace(/\D/g, "").length === 11),
+    nomes: owners
+      .map((o) => o?.nome_completo ?? "")
+      .filter((n) => n.trim().length >= 3)
+      .slice(0, 60),
     endereco: ia?.imovel?.endereco ?? null,
   };
 }

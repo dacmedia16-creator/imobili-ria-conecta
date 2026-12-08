@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { escolherDataBase, REGRA_DATA_BASE } from "./captacao-data-base";
-import { montarLeituraAuto, sha256Hex } from "./captacao-auto-leitura";
+import { estadoRegistro, montarLeituraAuto, sha256Hex } from "./captacao-auto-leitura";
 import { gravarLeituraAuto, lerRegistroNoServidor } from "./captacao-auto-leitura.server";
 import { dataAssinaturaClicksign, registroAssinaturas } from "./clicksign-data-assinatura";
 import { buildSignedContractPrompt, sanitizeSignedContractAi } from "./exclusive-captures-ai";
@@ -111,24 +111,84 @@ describe("T2 IA do contrato assinado: data_inicio e sinais", () => {
 describe("T3 regra da data base num ponto único", () => {
   it("vigente = última assinatura do registro (confirmada por Denis 08/12)", () => {
     expect(REGRA_DATA_BASE).toBe("ultima_assinatura_registro");
-    expect(escolherDataBase({ data_registro: "2026-10-09", data_corpo: "2026-10-01" })).toEqual({
+    expect(
+      escolherDataBase({
+        data_registro: "2026-10-09",
+        data_corpo: "2026-10-01",
+        estado_registro: "ausente",
+      }),
+    ).toEqual({
       data_base: "2026-10-09",
       data_fonte: "registro",
     });
   });
-  it("sem registro (papel/foto) -> data do corpo", () => {
-    expect(escolherDataBase({ data_registro: null, data_corpo: "2026-10-01" })).toEqual({
+  it("ausência confirmada de registro (papel/foto) -> data do corpo", () => {
+    expect(
+      escolherDataBase({
+        data_registro: null,
+        data_corpo: "2026-10-01",
+        estado_registro: "ausente",
+      }),
+    ).toEqual({
       data_base: "2026-10-01",
       data_fonte: "corpo",
     });
   });
+  it("registro PRESENTE sem data confiável (incompleto) -> corpo NÃO vale (sem data base)", () => {
+    expect(
+      escolherDataBase({
+        data_registro: null,
+        data_corpo: "2026-10-01",
+        estado_registro: "incompleto",
+      }),
+    ).toEqual({ data_base: null, data_fonte: null });
+  });
+  it("falha de leitura do PDF não é papel/foto -> corpo NÃO vale (sem data base)", () => {
+    expect(
+      escolherDataBase({
+        data_registro: null,
+        data_corpo: "2026-10-01",
+        estado_registro: "falha_leitura",
+      }),
+    ).toEqual({ data_base: null, data_fonte: null });
+  });
   it("regra alternativa corpo_contrato inverte a prioridade", () => {
     expect(
-      escolherDataBase({ data_registro: "2026-10-09", data_corpo: "2026-10-01" }, "corpo_contrato"),
+      escolherDataBase(
+        { data_registro: "2026-10-09", data_corpo: "2026-10-01", estado_registro: "ausente" },
+        "corpo_contrato",
+      ),
     ).toEqual({ data_base: "2026-10-01", data_fonte: "corpo" });
   });
   it("nenhuma data -> null (vira trava a no banco)", () => {
     expect(escolherDataBase({})).toEqual({ data_base: null, data_fonte: null });
+  });
+});
+
+describe("estadoRegistro: papel/foto vs registro incompleto vs falha de leitura", () => {
+  const ok = {
+    temRegistro: true,
+    data: "2026-10-09",
+    rodadas: 1,
+    dataLimite: false,
+    assinaturas: 2,
+  };
+  it("foto/papel (não é PDF) -> ausente", () => {
+    expect(estadoRegistro(null, null)).toBe("ausente");
+  });
+  it("PDF lido sem registro (papel digitalizado) -> ausente (confirmado)", () => {
+    expect(estadoRegistro(true, { ...ok, temRegistro: false, data: null, rodadas: 0 })).toBe(
+      "ausente",
+    );
+  });
+  it("PDF lido com registro mas sem data confiável -> incompleto", () => {
+    expect(estadoRegistro(true, { ...ok, data: null, dataLimite: true })).toBe("incompleto");
+  });
+  it("PDF lido com registro e data -> não é incompleto (a data do registro manda)", () => {
+    expect(estadoRegistro(true, ok)).toBe("ausente");
+  });
+  it("leitor de PDF falhou -> falha_leitura", () => {
+    expect(estadoRegistro(false, null)).toBe("falha_leitura");
   });
 });
 
@@ -145,9 +205,10 @@ describe("montarLeituraAuto: o que vai para o banco", () => {
     },
     "2026-10-29",
   );
-  it("registro + IA: data do registro, flags do registro e sinais da IA; nenhum nome", () => {
+  it("PDF finalizado (registro + IA): data do registro, flags do registro e sinais da IA; nenhum nome", () => {
     const l = montarLeituraAuto({
       sha256: "a".repeat(64),
+      pdfLido: true,
       registro: {
         temRegistro: true,
         data: "2026-10-09",
@@ -163,6 +224,7 @@ describe("montarLeituraAuto: o que vai para o banco", () => {
       data_registro: "2026-10-09",
       data_base: "2026-10-09",
       data_fonte: "registro",
+      pdf_lido: true,
       registro_lido: true,
       rodadas: 2,
       envelope_incompleto: false,
@@ -171,22 +233,64 @@ describe("montarLeituraAuto: o que vai para o banco", () => {
       prazo_dias: 180,
       comissao: "6",
       cpfs: ["111.444.777-35"],
+      nomes: ["Maria Ficticia"],
     });
-    expect(JSON.stringify(l)).not.toContain("Maria");
+    // CPFs e nomes chegam ao banco em claro no JSON e o banco guarda SÓ o md5 (prova no T10 da suíte SQL).
+    expect(l.cpfs).toEqual(["111.444.777-35"]);
+    expect(l.nomes).toEqual(["Maria Ficticia"]);
   });
-  it("foto (sem registro): data do corpo, rodadas/envelope nulos", () => {
-    const l = montarLeituraAuto({ sha256: "zz", registro: null, ia });
+  it("foto/papel (não é PDF): data do corpo vale; rodadas/envelope nulos", () => {
+    const l = montarLeituraAuto({ sha256: "zz", pdfLido: null, registro: null, ia });
     expect(l).toMatchObject({
       arquivo_sha256: null,
       data_base: "2026-10-01",
       data_fonte: "corpo",
+      pdf_lido: null,
       registro_lido: false,
       rodadas: null,
       envelope_incompleto: null,
     });
   });
+  it("PDF sem marca de assinatura eletrônica (papel digitalizado): ausência confirmada -> corpo vale", () => {
+    const l = montarLeituraAuto({
+      sha256: null,
+      pdfLido: true,
+      registro: { temRegistro: false, data: null, rodadas: 0, dataLimite: false, assinaturas: 0 },
+      ia,
+    });
+    expect(l).toMatchObject({
+      data_base: "2026-10-01",
+      data_fonte: "corpo",
+      pdf_lido: true,
+      registro_lido: false,
+    });
+  });
+  it("envelope com data limite + data no corpo (G2 preservado): registro incompleto -> SEM data base", () => {
+    const l = montarLeituraAuto({
+      sha256: null,
+      pdfLido: true,
+      registro: { temRegistro: true, data: null, rodadas: 1, dataLimite: true, assinaturas: 1 },
+      ia,
+    });
+    expect(l).toMatchObject({
+      data_base: null,
+      data_fonte: null,
+      pdf_lido: true,
+      registro_lido: true,
+      envelope_incompleto: true,
+    });
+  });
+  it("falha de extração do PDF (leitor falhou): SEM data base, mesmo com data no corpo", () => {
+    const l = montarLeituraAuto({ sha256: "b".repeat(64), pdfLido: false, registro: null, ia });
+    expect(l).toMatchObject({
+      data_base: null,
+      data_fonte: null,
+      pdf_lido: false,
+      registro_lido: false,
+    });
+  });
   it("IA falhou e PDF sem registro: tudo nulo (trava a/b no banco)", () => {
-    const l = montarLeituraAuto({ sha256: null, registro: null, ia: null });
+    const l = montarLeituraAuto({ sha256: null, pdfLido: null, registro: null, ia: null });
     expect(l).toMatchObject({ data_base: null, data_fonte: null, prazo_dias: null, cpfs: [] });
   });
   it("sha256Hex = SHA-256 conhecido", async () => {
@@ -225,6 +329,7 @@ describe("T1 no servidor: pdfjs lê um PDF de verdade sem Web Worker", () => {
 // Cliente supabase falso: só o necessário para o caminho do servidor.
 function supabaseFalso(opts: { doc?: { id: string } | null; bytes?: Uint8Array | null }) {
   const eqs: Array<[string, unknown]> = [];
+  const downloads: string[] = [];
   const q = {
     select: () => q,
     eq: (k: string, v: unknown) => (eqs.push([k, v]), q),
@@ -232,14 +337,18 @@ function supabaseFalso(opts: { doc?: { id: string } | null; bytes?: Uint8Array |
   };
   return {
     eqs,
+    downloads,
     client: {
       from: () => q,
       storage: {
         from: () => ({
-          download: async () => ({
-            data: opts.bytes ? new Blob([new Uint8Array(opts.bytes)]) : null,
-            error: null,
-          }),
+          download: async (p: string) => (
+            downloads.push(p),
+            {
+              data: opts.bytes ? new Blob([new Uint8Array(opts.bytes)]) : null,
+              error: null,
+            }
+          ),
         }),
       },
     } as never,
@@ -247,7 +356,37 @@ function supabaseFalso(opts: { doc?: { id: string } | null; bytes?: Uint8Array |
 }
 
 describe("server: gravarLeituraAuto (leitura só pelo servidor, T10 lado TS)", () => {
-  it("baixa pela RLS do usuário, lê o registro do PDF e grava com o JSON montado", async () => {
+  it("recebe os MESMOS bytes da IA: não baixa de novo; hash e registro são desses bytes", async () => {
+    const bytes = new TextEncoder().encode("pdf ficticio");
+    const s = supabaseFalso({ doc: { id: "doc-1" }, bytes: null });
+    const gravar = vi.fn().mockResolvedValue({ error: null });
+    const lerRegistro = vi.fn().mockResolvedValue({
+      temRegistro: true,
+      data: "2026-10-09",
+      rodadas: 1,
+      dataLimite: false,
+      assinaturas: 2,
+    });
+    const r = await gravarLeituraAuto(
+      s.client,
+      { captureId: "cap-1", storagePath: "org/cap/x.pdf", ia: null, hoje: "2026-10-29", bytes },
+      { gravar, lerRegistro },
+    );
+    expect(r).toEqual({ ok: true });
+    expect(s.downloads).toEqual([]); // sem segundo download
+    expect(lerRegistro).toHaveBeenCalledOnce();
+    expect(lerRegistro.mock.calls[0][0]).toBe(bytes);
+    const arg = gravar.mock.calls[0][0];
+    expect(arg.captureId).toBe("cap-1");
+    expect(arg.documentId).toBe("doc-1");
+    expect(arg.json).toMatchObject({
+      data_base: "2026-10-09",
+      data_fonte: "registro",
+      pdf_lido: true,
+      arquivo_sha256: await sha256Hex(bytes),
+    });
+  });
+  it("sem bytes do chamador, baixa uma vez (vínculo provado pela RLS do usuário)", async () => {
     const bytes = new TextEncoder().encode("pdf ficticio");
     const s = supabaseFalso({ doc: { id: "doc-1" }, bytes });
     const gravar = vi.fn().mockResolvedValue({ error: null });
@@ -269,27 +408,54 @@ describe("server: gravarLeituraAuto (leitura só pelo servidor, T10 lado TS)", (
       ["storage_path", "org/cap/x.pdf"],
       ["kind", "assinado"],
     ]);
-    expect(lerRegistro).toHaveBeenCalledOnce();
-    const arg = gravar.mock.calls[0][0];
-    expect(arg.captureId).toBe("cap-1");
-    expect(arg.documentId).toBe("doc-1");
-    expect(arg.json).toMatchObject({
+    expect(s.downloads).toEqual(["org/cap/x.pdf"]);
+    expect(gravar.mock.calls[0][0].json).toMatchObject({
       data_base: "2026-10-09",
       data_fonte: "registro",
+      pdf_lido: true,
       arquivo_sha256: await sha256Hex(bytes),
     });
   });
-  it("foto não passa pelo leitor de PDF", async () => {
+  it("foto não passa pelo leitor de PDF (pdf_lido=null) e a data do corpo vale", async () => {
     const s = supabaseFalso({ doc: { id: "d" }, bytes: new Uint8Array([1, 2]) });
     const lerRegistro = vi.fn();
     const gravar = vi.fn().mockResolvedValue({ error: null });
     await gravarLeituraAuto(
       s.client,
-      { captureId: "c", storagePath: "o/c/x.jpg", ia: null, hoje: "2026-10-29" },
+      {
+        captureId: "c",
+        storagePath: "o/c/x.jpg",
+        ia: sanitizeSignedContractAi({ data_assinatura: "2026-10-01" }, "2026-10-29"),
+        hoje: "2026-10-29",
+      },
       { gravar, lerRegistro },
     );
     expect(lerRegistro).not.toHaveBeenCalled();
-    expect(gravar.mock.calls[0][0].json).toMatchObject({ registro_lido: false });
+    expect(gravar.mock.calls[0][0].json).toMatchObject({
+      registro_lido: false,
+      pdf_lido: null,
+      data_base: "2026-10-01",
+      data_fonte: "corpo",
+    });
+  });
+  it("leitor de PDF falhou -> pdf_lido=false e sem data base (mesmo com data do corpo)", async () => {
+    const s = supabaseFalso({ doc: { id: "d" }, bytes: new Uint8Array([1, 2]) });
+    const gravar = vi.fn().mockResolvedValue({ error: null });
+    await gravarLeituraAuto(
+      s.client,
+      {
+        captureId: "c",
+        storagePath: "o/c/x.pdf",
+        ia: sanitizeSignedContractAi({ data_assinatura: "2026-10-01" }, "2026-10-29"),
+        hoje: "2026-10-29",
+      },
+      { gravar, lerRegistro: vi.fn().mockResolvedValue(null) },
+    );
+    expect(gravar.mock.calls[0][0].json).toMatchObject({
+      pdf_lido: false,
+      data_base: null,
+      data_fonte: null,
+    });
   });
   it("documento fora do alcance do usuário (RLS) -> não grava nada", async () => {
     const s = supabaseFalso({ doc: null });
@@ -311,5 +477,24 @@ describe("server: gravarLeituraAuto (leitura só pelo servidor, T10 lado TS)", (
       { gravar: vi.fn().mockResolvedValue({ error: { message: "x" } }) },
     );
     expect(r).toEqual({ ok: false });
+  });
+  it("leitor que lança exceção -> grava pdf_lido=false, sem lançar (falha de medição não quebra a leitura)", async () => {
+    const s = supabaseFalso({ doc: { id: "d" }, bytes: new Uint8Array([1]) });
+    const gravar = vi.fn().mockResolvedValue({ error: null });
+    const r = await gravarLeituraAuto(
+      s.client,
+      { captureId: "c", storagePath: "o/c/x.pdf", ia: null, hoje: "2026-10-29" },
+      {
+        gravar,
+        lerRegistro: vi.fn().mockRejectedValue(new Error("pdfjs quebrou")),
+      },
+    );
+    expect(r).toEqual({ ok: true });
+    expect(gravar.mock.calls[0][0].json).toMatchObject({
+      pdf_lido: false,
+      registro_lido: false,
+      data_base: null,
+      data_fonte: null,
+    });
   });
 });

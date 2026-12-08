@@ -14,10 +14,10 @@ set -euo pipefail
 DIR=$(cd "$(dirname "$0")" && pwd)
 RAIZ=$(cd "$DIR/../.." && pwd)
 : "${PSQL:?defina PSQL (psql da homologação lendo SQL do stdin, com ON_ERROR_STOP)}"
-V=20270311120000
+V=20270315120000
 MIG="$RAIZ/supabase/migrations/${V}_captacao_auto_medir.sql"
 RB="$RAIZ/docs/sql/rollback/${V}_captacao_auto_medir.rollback.sql"
-ESPERADOS=105
+ESPERADOS=129
 # md5(pg_get_functiondef) lido na PRODUÇÃO em 08/12/2026 (endpoint só leitura).
 MD5_PROD="exclusive_aprovar_auto:50b7daac6679a136851101d599d5af43,exclusive_confirmar_data_assinatura:4c0ad0e6c234afa455760e1c91844eef,exclusive_corrigir_data_assinatura:daffd75951d42ba7e75f354e45aa8eaf,exclusive_register_document:2b142e479000c160739463ea18a05ef2,exclusive_set_signed_on:19ea7e02bb2972ea08f8b91d68432618,exclusive_transition:d1694227e1c42eae02d4eba80eadce4c,exclusive_venda_ativa:daae5b42949c0c7515ed6905775184e2,is_platform_super_admin:a7c2f24649092bd27161c0683a0eddbe"
 NOMES="'exclusive_aprovar_auto', 'exclusive_confirmar_data_assinatura', 'exclusive_corrigir_data_assinatura', 'exclusive_register_document', 'exclusive_set_signed_on', 'exclusive_transition', 'exclusive_venda_ativa', 'is_platform_super_admin'"
@@ -27,7 +27,7 @@ ATRIB_TR_PROD='exclusive_transition:mt_1b_definer:true:v:{"search_path=\"\""}:{m
 ATRIB_TR="SELECT p.proname || ':' || pg_get_userbyid(p.proowner) || ':' || p.prosecdef::text || ':' || p.provolatile::text || ':'
   || coalesce(p.proconfig::text, '') || ':' || coalesce(p.proacl::text, '') FROM pg_proc p
   WHERE p.oid = 'public.exclusive_transition(uuid,text,text)'::regprocedure"
-ATRIB_NOVAS_ESPERADO='exclusive_auto_avaliar:postgres:true:s:{"search_path=\"\""}:{postgres=X/postgres,authenticated=X/postgres} exclusive_auto_decisao:postgres:true:v:{"search_path=\"\""}:{postgres=X/postgres,mt_1b_definer=X/postgres} exclusive_auto_gravar_leitura:postgres:true:v:{"search_path=\"\""}:{postgres=X/postgres,service_role=X/postgres} exclusive_auto_modo:postgres:true:s:{"search_path=\"\""}:{postgres=X/postgres,authenticated=X/postgres} exclusive_auto_registrar:postgres:true:v:{"search_path=\"\""}:{postgres=X/postgres,mt_1b_definer=X/postgres} exclusive_auto_registro_lista:postgres:true:s:{"search_path=\"\""}:{postgres=X/postgres,authenticated=X/postgres} exclusive_auto_set_modo:postgres:true:v:{"search_path=\"\""}:{postgres=X/postgres,authenticated=X/postgres}'
+ATRIB_NOVAS_ESPERADO='exclusive_auto_avaliar:postgres:true:s:{"search_path=\"\""}:{postgres=X/postgres,authenticated=X/postgres} exclusive_auto_decisao:postgres:true:v:{"search_path=\"\""}:{postgres=X/postgres,mt_1b_definer=X/postgres} exclusive_auto_gravar_leitura:postgres:true:v:{"search_path=\"\""}:{postgres=X/postgres,service_role=X/postgres} exclusive_auto_modo:postgres:true:s:{"search_path=\"\""}:{postgres=X/postgres,authenticated=X/postgres} exclusive_auto_norm_nome:postgres:false:i:{"search_path=\"\""}:{postgres=X/postgres} exclusive_auto_registrar:postgres:true:v:{"search_path=\"\""}:{postgres=X/postgres,mt_1b_definer=X/postgres} exclusive_auto_registro_lista:postgres:true:s:{"search_path=\"\""}:{postgres=X/postgres,authenticated=X/postgres} exclusive_auto_set_modo:postgres:true:v:{"search_path=\"\""}:{postgres=X/postgres,authenticated=X/postgres}'
 ATRIB_NOVAS="SELECT string_agg(p.proname || ':' || pg_get_userbyid(p.proowner) || ':' || p.prosecdef::text || ':' || p.provolatile::text || ':'
   || coalesce(p.proconfig::text, '') || ':' || coalesce(p.proacl::text, ''), ' ' ORDER BY p.proname) FROM pg_proc p
   WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'exclusive\_auto\_%'"
@@ -59,7 +59,7 @@ OUT=$({
   echo "CREATE TEMP TABLE _caps_antes AS SELECT id, status, signed_on FROM public.exclusive_captures;"
   mig
   echo "INSERT INTO _t (nome, ok, info) SELECT 'migration: atributos de exclusive_transition iguais aos de producao', ($ATRIB_TR) = \$a\$$ATRIB_TR_PROD\$a\$, ($ATRIB_TR);"
-  echo "INSERT INTO _t (nome, ok, info) SELECT 'migration: 7 funcoes novas com dono, DEFINER, volatilidade, search_path e ACL esperados', ($ATRIB_NOVAS) = \$a\$$ATRIB_NOVAS_ESPERADO\$a\$, ($ATRIB_NOVAS);"
+  echo "INSERT INTO _t (nome, ok, info) SELECT 'migration: 8 funcoes novas com dono, DEFINER, volatilidade, search_path e ACL esperados', ($ATRIB_NOVAS) = \$a\$$ATRIB_NOVAS_ESPERADO\$a\$, ($ATRIB_NOVAS);"
   echo "INSERT INTO _t (nome, ok, info) SELECT 'migration: 3 tabelas novas com RLS ligada, sem politica e sem grant a anon/authenticated',
     count(*) = 3 AND bool_and(c.relrowsecurity) AND NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename LIKE 'exclusive_auto_%')
     AND bool_and(NOT has_table_privilege('authenticated', c.oid, 'SELECT') AND NOT has_table_privilege('anon', c.oid, 'SELECT')

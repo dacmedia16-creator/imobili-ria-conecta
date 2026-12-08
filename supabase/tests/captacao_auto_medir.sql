@@ -4,19 +4,27 @@
 -- Dados 100% fictícios. Os CPFs são de teste (dígitos válidos, sem pessoa real).
 CREATE OR REPLACE FUNCTION pg_temp.ok(_nome text, _ok boolean, _info text DEFAULT NULL) RETURNS void LANGUAGE sql AS $c$
   INSERT INTO _t (nome, ok, info) VALUES (_nome, coalesce(_ok, false), _info) $c$;
--- Pessoas extras: PM = plataforma (MAX), LA = só papel locação na A.
-INSERT INTO _ids VALUES ('PM', 'a3b00000-0000-4000-8000-0000000000c1'), ('LA', 'a3b00000-0000-4000-8000-0000000000c2')
+-- Pessoas extras: PM = plataforma (MAX), LA = só papel locação na A, TL = team_leader da A (time do corretor CL).
+INSERT INTO _ids VALUES ('PM', 'a3b00000-0000-4000-8000-0000000000c1'), ('LA', 'a3b00000-0000-4000-8000-0000000000c2'),
+  ('TL', 'a3b00000-0000-4000-8000-0000000000c3'), ('TTL', 'a3b00000-0000-4000-8000-0000000000c4'),
+  ('CL', 'a3b00000-0000-4000-8000-0000000000c5')
   ON CONFLICT (k) DO NOTHING;
 SET LOCAL session_replication_role = replica;
-INSERT INTO auth.users (id) SELECT pg_temp.id(k) FROM unnest(ARRAY['PM','LA']) k;
+INSERT INTO auth.users (id) SELECT pg_temp.id(k) FROM unnest(ARRAY['PM','LA','TL','CL']) k;
 INSERT INTO public.profiles (id, nome, email, ativo, organization_id)
   SELECT pg_temp.id(k), 'Pessoa Ficticia ' || k, 'auto-medir-' || lower(k) || '@exemplo.test', true, pg_temp.id('A')
-    FROM unnest(ARRAY['PM','LA']) k;
+    FROM unnest(ARRAY['PM','LA','TL','CL']) k;
 INSERT INTO public.organization_members (organization_id, user_id, ativo)
-  SELECT pg_temp.id('A'), pg_temp.id(k), true FROM unnest(ARRAY['PM','LA']) k;
+  SELECT pg_temp.id('A'), pg_temp.id(k), true FROM unnest(ARRAY['PM','LA','TL','CL']) k;
 INSERT INTO public.user_roles (user_id, role, organization_id) VALUES
-  (pg_temp.id('PM'), 'super_admin', pg_temp.id('A')), (pg_temp.id('LA'), 'locacao', pg_temp.id('A'));
+  (pg_temp.id('PM'), 'super_admin', pg_temp.id('A')), (pg_temp.id('LA'), 'locacao', pg_temp.id('A')),
+  (pg_temp.id('TL'), 'team_leader', pg_temp.id('A')), (pg_temp.id('CL'), 'corretor', pg_temp.id('A'));
 INSERT INTO public.platform_admins (user_id) VALUES (pg_temp.id('PM'));
+-- TL lidera o time do corretor CL (is_lead_of(TL, CL) = true; de CA/CX = false). membro_id é único: CL é novo.
+INSERT INTO public.teams (id, lider_id, nome, organization_id) VALUES
+  (pg_temp.id('TTL'), pg_temp.id('TL'), 'Equipe Ficticia TL', pg_temp.id('A'));
+INSERT INTO public.team_members (membro_id, team_id, organization_id) VALUES
+  (pg_temp.id('CL'), pg_temp.id('TTL'), pg_temp.id('A'));
 SET LOCAL session_replication_role = origin;
 
 CREATE TEMP TABLE _r (k text PRIMARY KEY, v jsonb);
@@ -44,15 +52,26 @@ BEGIN
   RESET ROLE;
   RETURN _r;
 END $c$;
+-- Mesma coisa como anon (sem login nenhum).
+CREATE OR REPLACE FUNCTION pg_temp.anon(_sql text) RETURNS text LANGUAGE plpgsql AS $c$
+DECLARE _r text;
+BEGIN
+  PERFORM set_config('request.jwt.claims', '', true); PERFORM set_config('request.jwt.claim.sub', '', true);
+  BEGIN SET LOCAL ROLE anon; EXECUTE _sql; RESET ROLE;
+  EXCEPTION WHEN OTHERS THEN _r := SQLERRM; END;
+  RESET ROLE;
+  RETURN _r;
+END $c$;
 CREATE OR REPLACE FUNCTION pg_temp.doc_id(_nome text) RETURNS uuid LANGUAGE sql AS $c$
   SELECT id FROM public.exclusive_documents WHERE capture_id = pg_temp.cap(_nome) AND kind = 'assinado' $c$;
--- Leitura "tudo certo" (data do registro h-10, prazo 180, comissão 6, CPF e endereço iguais ao cadastro) + ajustes.
+-- Leitura "tudo certo" (PDF lido, data do registro h-10, prazo 180, comissão 6, CPF e endereço iguais ao cadastro) + ajustes.
 CREATE OR REPLACE FUNCTION pg_temp.leitura_base(_nome text) RETURNS jsonb LANGUAGE sql AS $c$
   SELECT jsonb_build_object('arquivo_sha256', md5('arq-' || _nome) || md5('arq2-' || _nome),
     'data_corpo', pg_temp.h(10), 'data_registro', pg_temp.h(10), 'data_base', pg_temp.h(10), 'data_fonte', 'registro',
-    'registro_lido', true, 'rodadas', 1, 'envelope_incompleto', false, 'data_manuscrita', false, 'eh_contrato', true,
-    'legivel', true, 'assinatura_proprietario', true, 'prazo_dias', 180, 'comissao', '6',
-    'cpfs', jsonb_build_array('111.444.777-35'), 'endereco', 'Rua Ficticia Pr3b ' || _nome) $c$;
+    'pdf_lido', true, 'registro_lido', true, 'rodadas', 1, 'envelope_incompleto', false, 'data_manuscrita', false,
+    'eh_contrato', true, 'legivel', true, 'assinatura_proprietario', true, 'prazo_dias', 180, 'comissao', '6',
+    'cpfs', jsonb_build_array('111.444.777-35'), 'nomes', jsonb_build_array('Proprietario Ficticio'),
+    'endereco', 'Rua Ficticia Pr3b ' || _nome) $c$;
 CREATE OR REPLACE FUNCTION pg_temp.grava(_nome text, _ajuste jsonb DEFAULT '{}'::jsonb) RETURNS text LANGUAGE sql AS $c$
   SELECT pg_temp.servico(format('SELECT public.exclusive_auto_gravar_leitura(%L, %L, %L)',
     pg_temp.cap(_nome), pg_temp.doc_id(_nome), pg_temp.leitura_base(_nome) || _ajuste)) $c$;
@@ -81,14 +100,33 @@ SELECT pg_temp.ok('T10 gravar_leitura como service_role (servidor) grava', pg_te
 SELECT pg_temp.ok('T10 negativo: ' || k || ' (authenticated) nao grava leitura', e LIKE '%permission denied%', e)
   FROM (SELECT k, pg_temp.faz(k, format('SELECT public.exclusive_auto_gravar_leitura(%L, %L, %L)', pg_temp.cap('OK'),
     pg_temp.doc_id('OK'), pg_temp.leitura_base('OK'))) e FROM unnest(ARRAY['CA','GA','AA','PM']) k) s;
-SELECT pg_temp.ok('T10 leitura guarda so md5 de CPF/endereco (nenhum texto do contrato)',
-  l.cpf_md5 = ARRAY[md5('11144477735')] AND l.endereco_md5 = md5(public.exclusive_norm_address('Rua Ficticia Pr3b OK'))
-  AND l.data_base = pg_temp.h(10) AND l.data_fonte = 'registro', l.data_fonte)
+SELECT pg_temp.ok('T10 leitura guarda so md5 de CPF/nome/endereco (nenhum texto do contrato)',
+  l.cpf_md5 = ARRAY[md5('11144477735')] AND l.nome_md5 = ARRAY[md5(public.exclusive_auto_norm_nome('Proprietario Ficticio'))]
+  AND l.endereco_md5 = md5(public.exclusive_norm_address('Rua Ficticia Pr3b OK'))
+  AND l.data_base = pg_temp.h(10) AND l.data_fonte = 'registro' AND l.pdf_lido IS TRUE, l.data_fonte)
   FROM public.exclusive_auto_leitura l WHERE l.capture_id = pg_temp.cap('OK');
 SELECT pg_temp.acao('t10', pg_temp.grava('OK', jsonb_build_object('data_base', pg_temp.h(3))));
 SELECT pg_temp.ok('T10 data_base incoerente com a fonte e descartada (servidor nao aceita data solta)',
   pg_temp.e('t10') IS NULL
   AND (SELECT data_base IS NULL AND data_fonte IS NULL FROM public.exclusive_auto_leitura WHERE capture_id = pg_temp.cap('OK')));
+-- Coerência da fonte 'corpo' (regra de Denis 08/12: corpo SÓ para papel/foto = ausência confirmada de registro):
+SELECT pg_temp.acao('t10b', pg_temp.grava('OK', jsonb_build_object('data_corpo', pg_temp.h(3), 'data_registro', null,
+  'data_base', pg_temp.h(3), 'data_fonte', 'corpo', 'registro_lido', true, 'pdf_lido', true)));
+SELECT pg_temp.ok('T10 fonte corpo com registro PRESENTE e descartada (incompleto nao e papel)',
+  pg_temp.e('t10b') IS NULL
+  AND (SELECT data_base IS NULL AND data_fonte IS NULL FROM public.exclusive_auto_leitura WHERE capture_id = pg_temp.cap('OK')));
+SELECT pg_temp.acao('t10c', pg_temp.grava('OK', jsonb_build_object('data_corpo', pg_temp.h(3), 'data_registro', null,
+  'data_base', pg_temp.h(3), 'data_fonte', 'corpo', 'registro_lido', false, 'pdf_lido', false)));
+SELECT pg_temp.ok('T10 fonte corpo com FALHA de leitura do PDF e descartada (falha nao e papel)',
+  pg_temp.e('t10c') IS NULL
+  AND (SELECT data_base IS NULL AND data_fonte IS NULL AND pdf_lido IS FALSE
+       FROM public.exclusive_auto_leitura WHERE capture_id = pg_temp.cap('OK')));
+SELECT pg_temp.acao('t10d', pg_temp.grava('OK', jsonb_build_object('data_corpo', pg_temp.h(3), 'data_registro', null,
+  'data_base', pg_temp.h(3), 'data_fonte', 'corpo', 'registro_lido', false, 'pdf_lido', true)));
+SELECT pg_temp.ok('T10 fonte corpo com ausencia CONFIRMADA de registro (papel/foto) e aceita',
+  pg_temp.e('t10d') IS NULL
+  AND (SELECT data_base = pg_temp.h(3) AND data_fonte = 'corpo' FROM public.exclusive_auto_leitura
+       WHERE capture_id = pg_temp.cap('OK')));
 SELECT pg_temp.grava('OK');
 
 -- ============ T4 avaliador: tudo certo e um caso por trava ============
@@ -106,6 +144,11 @@ INSERT INTO _casos VALUES
   ('Td1', jsonb_build_object('legivel', false), 'bloqueios', 'd', 'bloqueado'),
   ('Td2', jsonb_build_object('eh_contrato', false), 'bloqueios', 'd', 'bloqueado'),
   ('Te', jsonb_build_object('cpfs', jsonb_build_array('529.982.247-25')), 'avisos', 'e', 'selo'),
+  ('Te2', jsonb_build_object('nomes', jsonb_build_array('Outra Pessoa Ficticia')), 'avisos', 'e', 'selo'),
+  ('Te3', jsonb_build_object('cpfs', jsonb_build_array('111.444.777-35', '529.982.247-25')), 'avisos', 'e', 'selo'),
+  ('Te4', jsonb_build_object('cpfs', '[]'::jsonb, 'nomes', jsonb_build_array('Outra Pessoa Ficticia')), 'avisos', 'e', 'selo'),
+  ('Ta3', jsonb_build_object('pdf_lido', false, 'registro_lido', false, 'data_registro', null, 'data_base', null, 'data_fonte', null), 'bloqueios', 'a', 'bloqueado'),
+  ('Ta4', jsonb_build_object('pdf_lido', true, 'registro_lido', false, 'data_registro', null, 'data_base', pg_temp.h(10), 'data_fonte', 'corpo'), 'bloqueios', '', 'auto'),
   ('Tf', jsonb_build_object('endereco', 'Avenida Outra Ficticia 999'), 'avisos', 'f', 'selo'),
   ('Tg', jsonb_build_object('assinatura_proprietario', false), 'avisos', 'g', 'selo'),
   ('TG1', jsonb_build_object('data_corpo', (pg_temp.h(10) - 365)), 'motivos_gestor', 'G1', 'selo'),
@@ -119,6 +162,13 @@ SELECT pg_temp.ok('T4 trava ' || c.codigo || ' (' || c.nome || ') -> ' || c.dest
   pg_temp.arr(j, c.campo) = c.codigo AND j->>'destino' = c.destino
   AND pg_temp.arr(j, 'bloqueios') || pg_temp.arr(j, 'avisos') || pg_temp.arr(j, 'motivos_gestor') = c.codigo, j::text)
   FROM _casos c, LATERAL (SELECT pg_temp.av(c.nome) j) s ORDER BY c.nome;
+-- Registro PRESENTE sem data confiável (envelope com data limite) + data no corpo: SEM data base (trava a) e o
+-- G2 é preservado (motivo de revisão do gestor). O corpo não vira data base — não é papel/foto.
+SELECT pg_temp.manual('Ta2'), pg_temp.grava('Ta2', jsonb_build_object('data_registro', null, 'data_base', null,
+  'data_fonte', null, 'registro_lido', true, 'pdf_lido', true, 'envelope_incompleto', true));
+SELECT pg_temp.ok('T4 registro incompleto (data limite) com data no corpo -> trava a + G2 preservado (bloqueado)',
+  pg_temp.arr(j, 'bloqueios') = 'a' AND pg_temp.arr(j, 'motivos_gestor') = 'G2' AND j->>'destino' = 'bloqueado'
+  AND (j->>'tem_leitura')::boolean, j::text) FROM (SELECT pg_temp.av('Ta2') j) s;
 -- h: outra captação ATIVA do mesmo imóvel com OUTRO corretor; mesmo corretor só informa.
 SELECT pg_temp.manual('Th'), pg_temp.grava('Th');
 SELECT pg_temp.nova('Th-outra', 'A', 'CX', 'aprovada', false, pg_temp.h(20), jsonb_build_object('imovel',
@@ -194,18 +244,51 @@ SELECT pg_temp.ok('T11 plataforma (MAX) altera o modo da B para desligado e guar
   AND (SELECT modo = 'desligado' AND alterado_por = pg_temp.id('PM') FROM public.exclusive_auto_config WHERE organization_id = pg_temp.id('B')));
 
 -- ============ T12 matriz de acesso (chamada direta) ============
+-- Captação manual de CX (outro time), uma do corretor CL (time do TL) e uma da org B, para os pares da matriz.
+SELECT pg_temp.manual('CXm', 'CX'), pg_temp.grava('CXm');
+SELECT pg_temp.manual('CLm', 'CL'), pg_temp.grava('CLm');
+SELECT pg_temp.nova('PB9', 'B', 'CB', 'rascunho', true, NULL, jsonb_build_object(
+  'imovel', jsonb_build_object('endereco', 'Rua Ficticia Pr3b PB9', 'municipio', 'Cidade Ficticia'),
+  'proprietario_1', jsonb_build_object('nome_completo', 'Proprietario Ficticio', 'cpf', '111.444.777-35'),
+  'condicoes', jsonb_build_object('prazo_dias_numero', '180', 'comissao_percentual_numero', '6'),
+  'data_assinatura', pg_temp.h(10)::text));
+SELECT pg_temp.doc('PB9', 'assinado', pg_temp.h(9));
+SELECT pg_temp.grava('PB9');
 SELECT pg_temp.ok('T12 ' || x.k || ' avaliador da captacao OK de CA: ' || x.esp,
   CASE x.esp WHEN 've' THEN (j->>'destino') IN ('auto', 'selo') AND j ? 'bloqueios' ELSE j->>'erro' = 'Captação não disponível' END, j::text)
-  FROM (VALUES ('CA', 've'), ('GA', 've'), ('AA', 've'), ('CX', 'nao ve'), ('GX', 'nao ve'), ('LA', 'nao ve'),
-               ('BA', 'nao ve'), ('CB', 'nao ve')) x(k, esp),
+  FROM (VALUES ('CA', 've'), ('GA', 've'), ('AA', 've'), ('PM', 've'), ('TL', 'nao ve'), ('CX', 'nao ve'), ('GX', 'nao ve'), ('LA', 'nao ve'),
+               ('BA', 'nao ve'), ('CB', 'nao ve'), ('CL', 'nao ve')) x(k, esp),
        LATERAL (SELECT pg_temp.av('OK', x.k) j) s;
+SELECT pg_temp.ok('T12 anon (sem login) nao avalia nem le nada: erro',
+  pg_temp.anon(format('SELECT public.exclusive_auto_avaliar(%L)', pg_temp.cap('OK'))) IS NOT NULL
+  AND pg_temp.anon('SELECT count(*) FROM public.exclusive_auto_leitura') LIKE '%permission denied%'
+  AND pg_temp.anon('SELECT count(*) FROM public.exclusive_auto_registro') LIKE '%permission denied%');
+SELECT pg_temp.ok('T12 TL ve a captacao do seu time (CLm); TL NAO ve a de outro time (OK de CA, CXm de CX)',
+  (pg_temp.av('CLm', 'TL')->>'destino') = 'auto'
+  AND (pg_temp.av('OK', 'TL')->>'erro') = 'Captação não disponível'
+  AND (pg_temp.av('CXm', 'TL')->>'erro') = 'Captação não disponível');
+SELECT pg_temp.ok('T12 leitura completa para quem ve (datas, prazo, flags, sem hash)',
+  j->>'prazo_dias' = '180' AND j->>'comissao' = '6' AND j ? 'data_registro' AND j ? 'legivel'
+  AND j ? 'envelope_incompleto' AND j ? 'pdf_lido' AND NOT (j ? 'arquivo_sha256'), j::text)
+  FROM (SELECT pg_temp.av('OK', 'GA') j) s;
+SELECT pg_temp.ok('T12 hash do arquivo SO para a plataforma (MAX); nunca md5 de CPF/nome',
+  (SELECT bool_and(NOT (j ? 'arquivo_sha256')) FROM (SELECT pg_temp.av('OK', k) j FROM unnest(ARRAY['CA','GA','AA','TL']) k) s)
+  AND (SELECT j->>'arquivo_sha256' = md5('arq-OK') || md5('arq2-OK') FROM (SELECT pg_temp.av('OK', 'PM') j) s)
+  AND (SELECT j::text NOT LIKE '%' || md5('11144477735') || '%'
+         AND j::text NOT LIKE '%' || md5(public.exclusive_auto_norm_nome('Proprietario Ficticio')) || '%'
+       FROM (SELECT pg_temp.av('OK', 'PM') j) s));
+SELECT pg_temp.ok('T12 MAX ve captacao de OUTRA org (PB9, da B) com hash; admin da B sem hash; CA (org A) nao ve',
+  (SELECT (j->>'destino') IS NOT NULL AND (j ? 'arquivo_sha256') FROM (SELECT pg_temp.av('PB9', 'PM') j) s)
+  AND (SELECT (j->>'destino') IS NOT NULL AND NOT (j ? 'arquivo_sha256') FROM (SELECT pg_temp.av('PB9', 'BA') j) s)
+  AND (pg_temp.av('PB9', 'CA')->>'erro') = 'Captação não disponível');
 SELECT pg_temp.ok('T12 ' || x.k || ' le a tabela ' || x.t || ' direto: negado',
   pg_temp.faz(x.k, format('SELECT count(*) FROM public.%I', x.t)) LIKE '%permission denied%')
   FROM (SELECT k, t FROM unnest(ARRAY['CA','GA','AA','PM']) k,
           unnest(ARRAY['exclusive_auto_leitura','exclusive_auto_registro','exclusive_auto_config']) t) x;
 SELECT pg_temp.ok('T12 ' || k || ' le o modo da A: ' || esp,
   CASE esp WHEN 've' THEN j = '"so_registrar"'::jsonb ELSE j->>'erro' = 'Ação não permitida' END, j::text)
-  FROM (VALUES ('CA', 've'), ('GA', 've'), ('AA', 've'), ('PM', 've'), ('LA', 'nao ve'), ('BA', 'nao ve')) x(k, esp),
+  FROM (VALUES ('CA', 've'), ('GA', 've'), ('AA', 've'), ('PM', 've'), ('TL', 've'), ('CL', 've'), ('LA', 'nao ve'),
+               ('BA', 'nao ve'), ('CB', 'nao ve')) x(k, esp),
        LATERAL (SELECT pg_temp.v(x.k, format('public.exclusive_auto_modo(%L)', pg_temp.id('A'))) j) s;
 
 -- ============ T8 so_registrar: envia e aprova como hoje (PR3b) e só registra ============
@@ -256,6 +339,35 @@ SELECT pg_temp.ok('T13 reenvio da devolvida = nova avaliacao e novo registro (o 
   pg_temp.e('t13b') IS NULL
   AND (SELECT count(*) = 2 AND count(*) FILTER (WHERE decisao_final = 'desfeita') = 1 FROM public.exclusive_auto_registro
         WHERE capture_id = pg_temp.cap('T8')));
+
+-- ============ Isolamento da telemetria: falha da medição NUNCA impede envio nem desfazer ============
+-- Controle: leitura bem-sucedida + envio = exatamente 1 registro (OK2 já aprovada acima).
+SELECT pg_temp.ok('T8 controle: leitura ok + envio = exatamente 1 registro da captacao',
+  (SELECT count(*) = 1 AND bool_and(destino_previsto = 'auto') FROM public.exclusive_auto_registro
+   WHERE capture_id = pg_temp.cap('OK2')), 'ok');
+-- Erro da etapa adicional no 'enviar' (avaliador sem a tabela de leitura): vira linha 'erro' e o envio aprova igual.
+SELECT pg_temp.manual('T8y'), pg_temp.grava('T8y');
+ALTER TABLE public.exclusive_auto_leitura RENAME TO eal_q;
+SELECT pg_temp.acao('t8y', pg_temp.faz('CA', format('SELECT public.exclusive_transition(%L, %L)', pg_temp.cap('T8y'), 'enviar')));
+ALTER TABLE public.eal_q RENAME TO exclusive_auto_leitura;
+SELECT pg_temp.ok('T8 falha da avaliacao no envio: aprova como hoje e grava registro erro (SQLSTATE), sem travar',
+  pg_temp.e('t8y') IS NULL AND pg_temp.st('T8y') LIKE 'aprovada|%'
+  AND (SELECT destino_previsto = 'erro' AND avisos[1] LIKE 'erro:%' FROM public.exclusive_auto_registro
+       WHERE capture_id = pg_temp.cap('T8y')), pg_temp.st('T8y'));
+-- Erro no INSERT da medição (tabela de registro sem a coluna): envio aprova igual, sem registro.
+SELECT pg_temp.manual('T8z'), pg_temp.grava('T8z');
+ALTER TABLE public.exclusive_auto_registro RENAME COLUMN destino_previsto TO destino_q;
+SELECT pg_temp.acao('t8z', pg_temp.faz('CA', format('SELECT public.exclusive_transition(%L, %L)', pg_temp.cap('T8z'), 'enviar')));
+ALTER TABLE public.exclusive_auto_registro RENAME COLUMN destino_q TO destino_previsto;
+SELECT pg_temp.ok('T8 falha do INSERT da medicao: envia e aprova mesmo assim, sem registro',
+  pg_temp.e('t8z') IS NULL AND pg_temp.st('T8z') LIKE 'aprovada|%'
+  AND NOT EXISTS (SELECT 1 FROM public.exclusive_auto_registro WHERE capture_id = pg_temp.cap('T8z')), pg_temp.st('T8z'));
+-- Erro na marcação da decisão (tabela de registro fora do nome): o desfazer legado do admin segue igual.
+ALTER TABLE public.exclusive_auto_registro RENAME TO ear_q;
+SELECT pg_temp.acao('t13c', pg_temp.faz('AA', format('SELECT public.exclusive_transition(%L, %L, %L)', pg_temp.cap('OK2'), 'devolver', 'revisao do gestor')));
+ALTER TABLE public.ear_q RENAME TO exclusive_auto_registro;
+SELECT pg_temp.ok('T13 falha da marcacao de decisao: desfazer legado segue (devolvida), sem travar o admin',
+  pg_temp.e('t13c') IS NULL AND pg_temp.st('OK2') = 'devolvida|-', pg_temp.st('OK2'));
 
 -- ============ relatório da medição (matriz: só admin da org / plataforma) ============
 SELECT pg_temp.ok('T12 admin da A ve o relatorio da medicao da A', (j->>'erro') IS NULL AND jsonb_array_length(j) >= 5,

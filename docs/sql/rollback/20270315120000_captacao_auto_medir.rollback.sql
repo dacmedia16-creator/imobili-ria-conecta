@@ -1,5 +1,5 @@
--- Rollback de 20270311120000_captacao_auto_medir.sql (t_5e4d5f24 F1). Devolve exclusive_transition ao corpo de PRODUÇÃO de 08/12/2026
--- (md5 d1694227…) e apaga só os objetos criados pela migration (as 3 tabelas e as 7 funções novas).
+-- Rollback de 20270315120000_captacao_auto_medir.sql (t_5e4d5f24 F1). Devolve exclusive_transition ao corpo de PRODUÇÃO de 08/12/2026
+-- (md5 d1694227…) e apaga só os objetos criados pela migration (as 3 tabelas e as 8 funções novas).
 BEGIN;
 CREATE OR REPLACE FUNCTION public.exclusive_transition(_id uuid, _action text, _detail text DEFAULT NULL::text)
  RETURNS void
@@ -90,6 +90,7 @@ DROP FUNCTION IF EXISTS public.exclusive_auto_avaliar(uuid);
 DROP FUNCTION IF EXISTS public.exclusive_auto_gravar_leitura(uuid, uuid, jsonb);
 DROP FUNCTION IF EXISTS public.exclusive_auto_set_modo(uuid, text);
 DROP FUNCTION IF EXISTS public.exclusive_auto_modo(uuid);
+DROP FUNCTION IF EXISTS public.exclusive_auto_norm_nome(text);
 DROP TABLE IF EXISTS public.exclusive_auto_registro;
 DROP TABLE IF EXISTS public.exclusive_auto_leitura;
 DROP TABLE IF EXISTS public.exclusive_auto_config;

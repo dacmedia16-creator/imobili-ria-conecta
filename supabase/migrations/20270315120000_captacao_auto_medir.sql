@@ -2,17 +2,21 @@
 -- por Denis em 08/12/2026 dentro do escopo; decisão B de 08/12: só a–d bloqueiam, o resto aprova com selo).
 -- NADA muda para o corretor nem para o resultado do envio: o cadastro manual continua aprovando no "Enviar" (PR3b).
 -- 1) Tabelas novas exclusive_auto_config (modo por imobiliária; sem linha = 'so_registrar'), exclusive_auto_leitura
---    (leitura do contrato assinado, sem texto, sem nome, CPF/endereço só em md5) e exclusive_auto_registro (medição).
+--    (leitura do contrato assinado, sem texto, sem nome, CPF/endereço/nome só em md5) e exclusive_auto_registro (medição).
 --    RLS ligada e sem política: só as funções abaixo leem/escrevem.
 -- 2) exclusive_auto_modo (ler) / exclusive_auto_set_modo (só a plataforma; na F1 só 'desligado'|'so_registrar').
 -- 3) exclusive_auto_gravar_leitura: só service_role (server function lê o arquivo e grava).
 -- 4) exclusive_auto_avaliar (STABLE, não grava): bloqueios a–d, avisos e–h, motivos G1–G7, destino auto|selo|bloqueado.
+--    Aviso e compara CPF E NOME por proprietário (md5 do nome normalizado por exclusive_auto_norm_nome).
+--    O hash do arquivo só aparece na resposta para a plataforma (MAX); nunca md5 de CPF/nome/endereço.
 -- 5) exclusive_auto_registrar / exclusive_auto_decisao: internas (só mt_1b_definer, dono de exclusive_transition).
+--    Telemetria NUNCA derruba o envio nem o desfazer: qualquer falha (avaliação, INSERT, modo) é capturada.
 -- 6) exclusive_auto_registro_lista: relatório da medição para o admin da imobiliária atual (e a plataforma).
 -- 7) exclusive_transition: corpo de PRODUÇÃO de 08/12/2026 (md5 d1694227…, dono mt_1b_definer, DEFINER,
 --    search_path '') + 2 linhas: registra a medição no 'enviar' do manual (AUTO_REGISTRA) e marca 'desfeita' no
 --    desfazer do admin (AUTO_DESFEITA). CREATE OR REPLACE preserva dono e ACL.
--- Rollback: docs/sql/rollback/20270311120000_captacao_auto_medir.rollback.sql
+-- Versão 20270315120000: acima da main/produção (20270310120000) e da reserva do B1 papel (20270312120000, PR #544) e das do PR #545 (20270313120000 e 20270314120000).
+-- Rollback: docs/sql/rollback/20270315120000_captacao_auto_medir.rollback.sql
 BEGIN;
 
 -- 1) Tabelas novas (RLS ligada, sem política: ninguém lê/escreve direto; tudo passa pelas funções abaixo) ----------
@@ -23,7 +27,7 @@ CREATE TABLE IF NOT EXISTS public.exclusive_auto_config (
   alterado_em timestamptz NOT NULL DEFAULT now()
 );
 -- Uma leitura por documento 'assinado'. Sem texto do contrato, sem nome e sem CPF: só datas, números, booleanos e
--- md5 (CPF só dígitos; endereço normalizado por exclusive_norm_address) para comparar com o cadastro.
+-- md5 (CPF só dígitos; nome normalizado por exclusive_auto_norm_nome; endereço normalizado por exclusive_norm_address).
 CREATE TABLE IF NOT EXISTS public.exclusive_auto_leitura (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   capture_id uuid NOT NULL REFERENCES public.exclusive_captures(id) ON DELETE CASCADE,
@@ -33,10 +37,13 @@ CREATE TABLE IF NOT EXISTS public.exclusive_auto_leitura (
   arquivo_sha256 text CHECK (arquivo_sha256 ~ '^[0-9a-f]{64}$'),
   data_corpo date, data_registro date, data_inicio date, data_base date,
   data_fonte text CHECK (data_fonte IN ('registro', 'corpo', 'corretor')),
+  -- pdf_lido: null = arquivo não é PDF (foto/papel); false = o leitor de PDF falhou; true = o PDF foi lido.
+  -- A data do corpo SÓ vale com ausência confirmada de registro (pdf_lido IS NOT FALSE E registro_lido IS NOT TRUE).
+  pdf_lido boolean,
   registro_lido boolean, rodadas int CHECK (rodadas BETWEEN 0 AND 50), envelope_incompleto boolean,
   data_manuscrita boolean, eh_contrato boolean, legivel boolean, assinatura_proprietario boolean,
   prazo_dias int CHECK (prazo_dias BETWEEN 1 AND 3650), comissao text CHECK (comissao ~ '^\d{1,2}(,\d{1,2})?$'),
-  cpf_md5 text[], endereco_md5 text,
+  cpf_md5 text[], nome_md5 text[], endereco_md5 text,
   data_contestada boolean NOT NULL DEFAULT false,
   lido_em timestamptz NOT NULL DEFAULT now(),
   CHECK ((data_base IS NULL) = (data_fonte IS NULL))
@@ -93,16 +100,26 @@ BEGIN
 END $function$;
 
 -- 3) Gravar a leitura: SÓ o servidor (service_role), depois de ler o arquivo do storage --------------------------------
--- _json: arquivo_sha256, data_corpo, data_registro, data_inicio, data_base, data_fonte ('registro'|'corpo'), registro_lido,
--- rodadas, envelope_incompleto, data_manuscrita, eh_contrato, legivel, assinatura_proprietario, prazo_dias, comissao,
--- cpfs (array de CPF; vira md5 dos dígitos), endereco (texto; vira md5 do endereço normalizado). Nada em texto fica.
+-- Normalização de nome para comparar proprietários sem guardar nome em claro (minúsculas, sem acento, espaços
+-- simples). Usada na gravação (md5 do nome lido) e no avaliador (md5 do nome do cadastro).
+CREATE OR REPLACE FUNCTION public.exclusive_auto_norm_nome(_t text)
+ RETURNS text LANGUAGE sql IMMUTABLE SET search_path TO ''
+AS $function$
+  SELECT nullif(regexp_replace(trim(lower(translate(coalesce(_t, ''),
+    'áàâãäéèêëíìîïóòôõöúùûüçñÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇÑ',
+    'aaaaaeeeeiiiiooooouuuucnAAAAAEEEEIIIIOOOOOUUUUCN'))), '\s+', ' ', 'g'), '')
+$function$;
+-- _json: arquivo_sha256, data_corpo, data_registro, data_inicio, data_base, data_fonte ('registro'|'corpo'), pdf_lido
+-- (null = não-PDF; false = leitor falhou), registro_lido, rodadas, envelope_incompleto, data_manuscrita, eh_contrato,
+-- legivel, assinatura_proprietario, prazo_dias, comissao, cpfs (array; vira md5 dos dígitos), nomes (array; vira md5
+-- do nome normalizado), endereco (texto; vira md5 do endereço normalizado). Nada em texto fica.
 CREATE OR REPLACE FUNCTION public.exclusive_auto_gravar_leitura(_capture uuid, _doc uuid, _json jsonb)
  RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path TO ''
 AS $function$
 DECLARE _d public.exclusive_documents%ROWTYPE; _manual boolean; _id uuid; _base date; _fonte text;
   _hoje date := (now() AT TIME ZONE 'America/Sao_Paulo')::date;
   _dt CONSTANT text := '^\d{4}-\d{2}-\d{2}$';
-  _corpo date; _reg date; _ini date; _cpfs text[]; _end text;
+  _corpo date; _reg date; _ini date; _cpfs text[]; _nomes text[]; _end text; _pl boolean; _rl boolean;
 BEGIN
   SELECT * INTO _d FROM public.exclusive_documents WHERE id = _doc AND capture_id = _capture AND kind = 'assinado';
   SELECT manual INTO _manual FROM public.exclusive_captures WHERE id = _capture;
@@ -118,10 +135,14 @@ BEGIN
   IF _corpo > _hoje OR _corpo < date '2000-01-01' THEN _corpo := NULL; END IF;
   IF _reg > _hoje OR _reg < date '2000-01-01' THEN _reg := NULL; END IF;
   IF _ini > _hoje + 366 OR _ini < date '2000-01-01' THEN _ini := NULL; END IF;
+  _rl := CASE WHEN jsonb_typeof(_json->'registro_lido') = 'boolean' THEN (_json->>'registro_lido')::boolean END;
+  _pl := CASE WHEN jsonb_typeof(_json->'pdf_lido') = 'boolean' THEN (_json->>'pdf_lido')::boolean END;
   -- A regra da data é do servidor TS (captacao-data-base.ts); aqui só se confere que é coerente com a leitura.
+  -- Fonte 'corpo' SÓ com ausência confirmada de registro (papel/foto): registro presente (mesmo sem data
+  -- confiável) ou falha de leitura do PDF não viram corpo — ficam sem data base (trava a).
   _fonte := _json->>'data_fonte';
-  IF _fonte = 'registro' AND _reg IS NOT NULL THEN _base := _reg;
-  ELSIF _fonte = 'corpo' AND _corpo IS NOT NULL THEN _base := _corpo;
+  IF _fonte = 'registro' AND _reg IS NOT NULL AND _rl IS TRUE THEN _base := _reg;
+  ELSIF _fonte = 'corpo' AND _corpo IS NOT NULL AND _rl IS NOT TRUE AND _pl IS NOT FALSE THEN _base := _corpo;
   ELSE _fonte := NULL; END IF;
   IF _base IS DISTINCT FROM (CASE WHEN coalesce(_json->>'data_base', '') ~ _dt
        AND pg_input_is_valid(_json->>'data_base', 'date') THEN (_json->>'data_base')::date END)
@@ -130,14 +151,17 @@ BEGIN
     SELECT regexp_replace(e, '\D', '', 'g') x FROM jsonb_array_elements_text(
       CASE WHEN jsonb_typeof(_json->'cpfs') = 'array' THEN _json->'cpfs' ELSE '[]'::jsonb END) e) s
    WHERE length(x) = 11;
+  SELECT array_agg(DISTINCT md5(public.exclusive_auto_norm_nome(e))) INTO _nomes FROM (
+    SELECT e FROM jsonb_array_elements_text(
+      CASE WHEN jsonb_typeof(_json->'nomes') = 'array' THEN _json->'nomes' ELSE '[]'::jsonb END) e) s
+   WHERE public.exclusive_auto_norm_nome(e) IS NOT NULL;
   _end := public.exclusive_norm_address(_json->>'endereco');
   INSERT INTO public.exclusive_auto_leitura AS l (capture_id, document_id, storage_path, organization_id, arquivo_sha256,
-      data_corpo, data_registro, data_inicio, data_base, data_fonte, registro_lido, rodadas, envelope_incompleto,
-      data_manuscrita, eh_contrato, legivel, assinatura_proprietario, prazo_dias, comissao, cpf_md5, endereco_md5)
+      data_corpo, data_registro, data_inicio, data_base, data_fonte, pdf_lido, registro_lido, rodadas, envelope_incompleto,
+      data_manuscrita, eh_contrato, legivel, assinatura_proprietario, prazo_dias, comissao, cpf_md5, nome_md5, endereco_md5)
   VALUES (_capture, _doc, _d.storage_path, _d.organization_id,
     CASE WHEN coalesce(_json->>'arquivo_sha256', '') ~ '^[0-9a-f]{64}$' THEN _json->>'arquivo_sha256' END,
-    _corpo, _reg, _ini, _base, _fonte,
-    CASE WHEN jsonb_typeof(_json->'registro_lido') = 'boolean' THEN (_json->>'registro_lido')::boolean END,
+    _corpo, _reg, _ini, _base, _fonte, _pl, _rl,
     CASE WHEN coalesce(_json->>'rodadas', '') ~ '^\d{1,2}$' THEN (_json->>'rodadas')::int END,
     CASE WHEN jsonb_typeof(_json->'envelope_incompleto') = 'boolean' THEN (_json->>'envelope_incompleto')::boolean END,
     CASE WHEN jsonb_typeof(_json->'data_manuscrita') = 'boolean' THEN (_json->>'data_manuscrita')::boolean END,
@@ -147,14 +171,15 @@ BEGIN
     CASE WHEN coalesce(_json->>'prazo_dias', '') ~ '^\d{1,4}$' AND (_json->>'prazo_dias')::int BETWEEN 1 AND 3650
       THEN (_json->>'prazo_dias')::int END,
     CASE WHEN coalesce(_json->>'comissao', '') ~ '^\d{1,2}(,\d{1,2})?$' THEN _json->>'comissao' END,
-    _cpfs, CASE WHEN _end IS NOT NULL THEN md5(_end) END)
+    _cpfs, _nomes, CASE WHEN _end IS NOT NULL THEN md5(_end) END)
   ON CONFLICT (document_id) DO UPDATE SET storage_path = excluded.storage_path, arquivo_sha256 = excluded.arquivo_sha256,
     data_corpo = excluded.data_corpo, data_registro = excluded.data_registro, data_inicio = excluded.data_inicio,
-    data_base = excluded.data_base, data_fonte = excluded.data_fonte, registro_lido = excluded.registro_lido,
+    data_base = excluded.data_base, data_fonte = excluded.data_fonte, pdf_lido = excluded.pdf_lido,
+    registro_lido = excluded.registro_lido,
     rodadas = excluded.rodadas, envelope_incompleto = excluded.envelope_incompleto,
     data_manuscrita = excluded.data_manuscrita, eh_contrato = excluded.eh_contrato, legivel = excluded.legivel,
     assinatura_proprietario = excluded.assinatura_proprietario, prazo_dias = excluded.prazo_dias,
-    comissao = excluded.comissao, cpf_md5 = excluded.cpf_md5, endereco_md5 = excluded.endereco_md5,
+    comissao = excluded.comissao, cpf_md5 = excluded.cpf_md5, nome_md5 = excluded.nome_md5, endereco_md5 = excluded.endereco_md5,
     data_contestada = false, lido_em = now()
   RETURNING l.id INTO _id;
   RETURN _id;
@@ -168,10 +193,13 @@ AS $function$
 DECLARE _c public.exclusive_captures%ROWTYPE; _l public.exclusive_auto_leitura%ROWTYPE; _d public.exclusive_documents%ROWTYPE;
   _hoje date := (now() AT TIME ZONE 'America/Sao_Paulo')::date; _tem boolean := false;
   _b text[] := '{}'; _a text[] := '{}'; _g text[] := '{}'; _info text[] := '{}';
-  _prazo int; _com text; _ini date; _vence date; _end text; _key text; _cpfs text[];
+  _prazo int; _com text; _ini date; _vence date; _end text; _key text; _cpfs text[]; _nomes text[];
+  _max boolean := coalesce(public.is_platform_super_admin(auth.uid()), false);
 BEGIN
   SELECT * INTO _c FROM public.exclusive_captures WHERE id = _id;
-  IF NOT FOUND OR NOT public.exclusive_can_view(_id, auth.uid()) THEN RAISE EXCEPTION 'Captação não disponível'; END IF;
+  -- Matriz §8: quem vê a captação (captador, gestor/TL do time, admin da org) ou a plataforma (MAX, qualquer org).
+  IF NOT FOUND OR NOT (public.exclusive_can_view(_id, auth.uid()) OR _max)
+  THEN RAISE EXCEPTION 'Captação não disponível'; END IF;
   IF NOT _c.manual THEN RAISE EXCEPTION 'A avaliação vale só para o cadastro manual'; END IF;
   SELECT * INTO _d FROM public.exclusive_documents WHERE capture_id = _id AND kind = 'assinado'
     ORDER BY created_at DESC LIMIT 1;
@@ -193,10 +221,18 @@ BEGIN
     IF _vence < _hoje THEN _b := _b || 'c'::text; END IF;
   END IF;
   -- Avisos (e–h): aprova com selo
-  SELECT array_agg(md5(regexp_replace(o->>'cpf', '\D', '', 'g'))) INTO _cpfs
-    FROM jsonb_array_elements(public.exclusive_owner_list(_c.form_data)) o
-   WHERE length(regexp_replace(coalesce(o->>'cpf', ''), '\D', '', 'g')) = 11;
-  IF cardinality(_l.cpf_md5) > 0 AND NOT coalesce(_l.cpf_md5 && _cpfs, false) THEN _a := _a || 'e'::text; END IF;
+  -- Trava e por PROPRIETÁRIO: todo CPF lido e todo nome lido têm de existir no cadastro. Um CPF em comum não
+  -- encobre outro proprietário divergente; nome divergente avisa mesmo com CPF igual ou ausente. Nada em claro:
+  -- a comparação é de md5 com md5 (nome normalizado por exclusive_auto_norm_nome).
+  SELECT array_agg(md5(regexp_replace(o->>'cpf', '\D', '', 'g'))) FILTER (WHERE length(regexp_replace(coalesce(o->>'cpf', ''), '\D', '', 'g')) = 11),
+         array_agg(md5(public.exclusive_auto_norm_nome(o->>'nome_completo'))) FILTER (WHERE public.exclusive_auto_norm_nome(o->>'nome_completo') IS NOT NULL)
+    INTO _cpfs, _nomes
+    FROM jsonb_array_elements(public.exclusive_owner_list(_c.form_data)) o;
+  IF (cardinality(_l.cpf_md5) > 0
+      AND NOT coalesce((SELECT bool_and(x = ANY(_cpfs)) FROM unnest(_l.cpf_md5) x), false))
+     OR (cardinality(_l.nome_md5) > 0
+      AND NOT coalesce((SELECT bool_and(x = ANY(_nomes)) FROM unnest(_l.nome_md5) x), false))
+  THEN _a := _a || 'e'::text; END IF;
   _end := public.exclusive_norm_address(_c.form_data->'imovel'->>'endereco');
   IF _l.endereco_md5 IS NOT NULL AND _l.endereco_md5 IS DISTINCT FROM md5(_end) THEN _a := _a || 'f'::text; END IF;
   IF _l.assinatura_proprietario IS FALSE THEN _a := _a || 'g'::text; END IF;
@@ -230,46 +266,62 @@ BEGIN
           AND x.capture_id <> _id AND o.discarded_at IS NULL) THEN _g := _g || 'G5'::text; END IF;
   IF _l.data_contestada THEN _g := _g || 'G6'::text; END IF;
   IF _l.data_fonte = 'corretor' THEN _g := _g || 'G7'::text; END IF;
+  -- Saída alinhada à matriz §8: motivos + leitura (datas, prazo, flags) para quem vê a captação; o hash do
+  -- arquivo SÓ para a plataforma (MAX). NUNCA md5 de CPF/nome/endereço, para ninguém.
   RETURN jsonb_build_object('bloqueios', to_jsonb(_b), 'avisos', to_jsonb(_a), 'motivos_gestor', to_jsonb(_g),
     'informativos', to_jsonb(_info),
     'destino', CASE WHEN cardinality(_b) > 0 THEN 'bloqueado'
                     WHEN cardinality(_a) + cardinality(_g) > 0 THEN 'selo' ELSE 'auto' END,
-    'tem_leitura', _tem, 'data_base', _l.data_base, 'data_fonte', _l.data_fonte, 'vence_em', _vence);
+    'tem_leitura', _tem, 'data_base', _l.data_base, 'data_fonte', _l.data_fonte, 'vence_em', _vence,
+    'data_corpo', _l.data_corpo, 'data_registro', _l.data_registro, 'data_inicio', _l.data_inicio,
+    'prazo_dias', _l.prazo_dias, 'comissao', _l.comissao, 'pdf_lido', _l.pdf_lido,
+    'registro_lido', _l.registro_lido, 'rodadas', _l.rodadas, 'envelope_incompleto', _l.envelope_incompleto,
+    'data_manuscrita', _l.data_manuscrita, 'eh_contrato', _l.eh_contrato, 'legivel', _l.legivel,
+    'assinatura_proprietario', _l.assinatura_proprietario)
+    || CASE WHEN _max THEN jsonb_build_object('arquivo_sha256', _l.arquivo_sha256) ELSE '{}'::jsonb END;
 END $function$;
 
--- 5) Registrar (interna, chamada por exclusive_transition no 'enviar' do manual). Nunca derruba o envio: em modo
--- 'so_registrar' uma falha da avaliação vira linha 'erro' (com o SQLSTATE) e o envio segue como hoje.
+-- 5) Registrar (interna, chamada por exclusive_transition no 'enviar' do manual). Telemetria NUNCA derruba o envio:
+-- qualquer falha (obter modo, avaliar, INSERT) é capturada; em modo 'so_registrar' uma falha da avaliação vira
+-- linha 'erro' (com o SQLSTATE) e o envio segue como hoje.
 CREATE OR REPLACE FUNCTION public.exclusive_auto_registrar(_id uuid, _por_escolha boolean)
  RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path TO ''
 AS $function$
-DECLARE _org uuid; _modo text; _r jsonb;
+DECLARE _org uuid; _modo text := 'so_registrar'; _r jsonb;
 BEGIN
-  SELECT organization_id INTO _org FROM public.exclusive_captures WHERE id = _id;
-  _modo := coalesce((SELECT modo FROM public.exclusive_auto_config WHERE organization_id = _org), 'so_registrar');
+  BEGIN
+    SELECT organization_id INTO _org FROM public.exclusive_captures WHERE id = _id;
+    IF _org IS NOT NULL THEN
+      _modo := coalesce((SELECT modo FROM public.exclusive_auto_config WHERE organization_id = _org), 'so_registrar');
+    END IF;
+  EXCEPTION WHEN others THEN _org := NULL; END;
   IF _org IS NULL OR _modo = 'desligado' THEN RETURN coalesce(_modo, 'desligado'); END IF;
   BEGIN
     _r := public.exclusive_auto_avaliar(_id);
+    INSERT INTO public.exclusive_auto_registro (capture_id, organization_id, modo, bloqueios, avisos, motivos_gestor,
+        destino_previsto, enviado_por_escolha)
+      VALUES (_id, _org, _modo,
+        ARRAY(SELECT jsonb_array_elements_text(_r->'bloqueios')), ARRAY(SELECT jsonb_array_elements_text(_r->'avisos')),
+        ARRAY(SELECT jsonb_array_elements_text(_r->'motivos_gestor')), _r->>'destino', coalesce(_por_escolha, false));
   EXCEPTION WHEN others THEN
-    INSERT INTO public.exclusive_auto_registro (capture_id, organization_id, modo, avisos, destino_previsto,
-        enviado_por_escolha)
-      VALUES (_id, _org, _modo, ARRAY['erro:' || SQLSTATE], 'erro', coalesce(_por_escolha, false));
-    RETURN _modo;
+    BEGIN
+      INSERT INTO public.exclusive_auto_registro (capture_id, organization_id, modo, avisos, destino_previsto,
+          enviado_por_escolha)
+        VALUES (_id, _org, _modo, ARRAY['erro:' || SQLSTATE], 'erro', coalesce(_por_escolha, false));
+    EXCEPTION WHEN others THEN NULL; END;
   END;
-  INSERT INTO public.exclusive_auto_registro (capture_id, organization_id, modo, bloqueios, avisos, motivos_gestor,
-      destino_previsto, enviado_por_escolha)
-    VALUES (_id, _org, _modo,
-      ARRAY(SELECT jsonb_array_elements_text(_r->'bloqueios')), ARRAY(SELECT jsonb_array_elements_text(_r->'avisos')),
-      ARRAY(SELECT jsonb_array_elements_text(_r->'motivos_gestor')), _r->>'destino', coalesce(_por_escolha, false));
   RETURN _modo;
 END $function$;
 
 -- 6) Desfeita pelo admin (exclusive_transition 'devolver' numa aprovada): marca o último registro da captação.
+-- Telemetria: uma falha aqui NUNCA impede o desfazer legado.
 CREATE OR REPLACE FUNCTION public.exclusive_auto_decisao(_id uuid, _decisao text)
  RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path TO ''
 AS $function$
 BEGIN
   UPDATE public.exclusive_auto_registro SET decisao_final = _decisao
    WHERE id = (SELECT id FROM public.exclusive_auto_registro WHERE capture_id = _id ORDER BY criado_em DESC, id LIMIT 1);
+EXCEPTION WHEN others THEN NULL;
 END $function$;
 
 -- 7) Relatório da medição: admin da imobiliária atual (ou a plataforma no contexto da imobiliária). Sem dados pessoais.
@@ -293,7 +345,8 @@ END $function$;
 REVOKE ALL ON FUNCTION public.exclusive_auto_modo(uuid), public.exclusive_auto_set_modo(uuid, text),
   public.exclusive_auto_gravar_leitura(uuid, uuid, jsonb), public.exclusive_auto_avaliar(uuid),
   public.exclusive_auto_registrar(uuid, boolean), public.exclusive_auto_decisao(uuid, text),
-  public.exclusive_auto_registro_lista(int) FROM PUBLIC, anon, authenticated, service_role;
+  public.exclusive_auto_registro_lista(int), public.exclusive_auto_norm_nome(text)
+  FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.exclusive_auto_modo(uuid), public.exclusive_auto_set_modo(uuid, text),
   public.exclusive_auto_avaliar(uuid), public.exclusive_auto_registro_lista(int) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.exclusive_auto_gravar_leitura(uuid, uuid, jsonb) TO service_role;
