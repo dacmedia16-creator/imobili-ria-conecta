@@ -8,8 +8,8 @@
 #
 # Regras fail-closed em lib-runner-vendas-busca.sh (código 1 e nenhuma linha "RESULTADO: OK" se):
 #   - qualquer entrada (migration, rollback, suíte, lista de chaves) faltar, estiver vazia ou ilegível;
-#   - o alvo não for o autorizado (ref de produção no PSQL; ou, já no banco, system_identifier diferente da
-#     homologação/ALVO_SYSID) -> a guarda é o 1º comando, antes de qualquer DDL;
+#   - o alvo não for a homologação (ref de produção no PSQL; ou, já no banco, system_identifier diferente do
+#     fixo da homologação) -> a guarda é o 1º comando, antes de qualquer DDL. Não há modo descartável;
 #   - o cliente sair != 0, ou escrever QUALQUER coisa no canal de erro;
 #   - houver linha fora do protocolo, linha FALHA, chave ok ausente, extra, desconhecida ou repetida
 #     (o conjunto tem de ser exatamente vendas-busca-nome-corretor.esperado.txt, 93 chaves), TOTAL diferente
@@ -17,7 +17,7 @@
 # Nada do cliente é impresso antes da validação; em falha, só contagens e prefixos conhecidos.
 #
 # Uso: PSQL="psql <conexão da homologação>" bash supabase/tests/run-vendas-busca-nome-corretor.sh
-#      (banco descartável: também ALVO_SYSID=<system_identifier do banco>)
+#      Só roda na homologação (qvhyepwduhlgqwpgmpvh); qualquer outro banco é recusado antes do DDL.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"

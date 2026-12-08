@@ -5,10 +5,10 @@
 #   1. Entradas: cada arquivo (SQL e listas de chaves esperadas) precisa existir, ter conteúdo e ser LIDO de
 #      verdade antes de o cliente ser chamado. O SQL é montado num arquivo temporário e cada leitura tem o
 #      código conferido (nenhum `echo` final mascara falha de leitura).
-#   2. Alvo: o PSQL não pode citar a ref de produção, e o PRIMEIRO comando da transação, antes de qualquer
-#      DDL, é uma guarda que aborta (SQLSTATE BVT01) se o system_identifier do banco não for o autorizado
-#      (padrão: homologação qvhyepwduhlgqwpgmpvh; banco descartável: ALVO_SYSID=<system_identifier>) ou se
-#      a org fictícia de QA não existir.
+#   2. Alvo: SOMENTE a homologação (qvhyepwduhlgqwpgmpvh). Não há modo descartável nem alvo informado por
+#      variável (decisão do MAX Principal, 08/12/2026). O PSQL não pode citar a ref de produção, e o PRIMEIRO
+#      comando da transação, antes de qualquer DDL, é uma guarda que aborta (SQLSTATE BVT01) se o
+#      system_identifier do banco não for o FIXO da homologação, gravado abaixo.
 #   3. Saída: stdout e stderr do cliente ficam separados. Com código 0, stderr precisa estar vazio. Todas as
 #      linhas do stdout precisam estar no protocolo; o conjunto de chaves (e de células, no benchmark) tem de
 #      ser EXATAMENTE o esperado, sem repetição; marcos exatos e na ordem; 1 linha TOTAL coerente.
@@ -19,8 +19,8 @@ set -euo pipefail
 export LC_ALL=C
 
 BVL_PROD_REF='xvvymgurpchhlmbpjbgc'
-BVL_ALVO_HOMOLOG='7678069749886157684' # system_identifier da homologação (qvhyepwduhlgqwpgmpvh)
-BVL_ORG_QA='00000000-0000-4000-8000-000000000001' # "Agência A (fictícia)"
+# system_identifier da homologação (qvhyepwduhlgqwpgmpvh). Fixo: nenhuma variável o substitui.
+readonly BVL_ALVO_HOMOLOG='7678069749886157684'
 BVL_CHAVE='^[A-Za-z0-9_:=/,.-]+$'
 
 BVL_TMP="$(mktemp -d)"
@@ -31,19 +31,16 @@ bvl_falha() { # $1 = texto FIXO do runner (nunca conteúdo do cliente ou caminho
   exit 1
 }
 
-# Confere o alvo declarado e devolve a guarda SQL (1º comando da transação).
+# Confere o cliente declarado (só a homologação) e devolve a guarda SQL (1º comando da transação).
 bvl_alvo() {
   local psql="${PSQL:-}"
-  [ -n "$psql" ] || bvl_falha "defina PSQL (homologação ou banco descartável; nunca produção)"
+  [ -n "$psql" ] || bvl_falha "defina PSQL (somente a homologação; nunca produção)"
   case "$psql" in *"$BVL_PROD_REF"*) bvl_falha "PSQL aponta para produção do ADM MAX" ;; esac
-  BVL_ALVO="${ALVO_SYSID:-$BVL_ALVO_HOMOLOG}"
-  [[ "$BVL_ALVO" =~ ^[0-9]{10,20}$ ]] || bvl_falha "ALVO_SYSID inválido"
 }
 bvl_guarda_sql() {
   cat <<SQL
 DO \$bvl_guarda\$ BEGIN
-  IF (SELECT system_identifier::text FROM pg_control_system()) IS DISTINCT FROM '$BVL_ALVO'
-     OR NOT EXISTS (SELECT 1 FROM public.organizations WHERE id = '$BVL_ORG_QA') THEN
+  IF (SELECT system_identifier::text FROM pg_control_system()) IS DISTINCT FROM '$BVL_ALVO_HOMOLOG' THEN
     RAISE EXCEPTION USING ERRCODE = 'BVT01', MESSAGE = 'alvo nao autorizado';
   END IF;
 END \$bvl_guarda\$;

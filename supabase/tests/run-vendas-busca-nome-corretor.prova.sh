@@ -4,7 +4,7 @@
 # antes de qualquer DDL e devolve uma saída montada para cada caso. Não toca banco. Cada sabotagem é isolada,
 # com o controle positivo antes. Em todo caso que deve falhar exige: código != 0, nenhuma linha "ok ...",
 # nenhum "RESULTADO: OK" e nenhum marcador sintético, caminho ou texto do cliente na saída do runner.
-# Uso: bash supabase/tests/run-vendas-busca-nome-corretor.prova.sh   (esperado: TOTAL=46 ok=46 falhas=0)
+# Uso: bash supabase/tests/run-vendas-busca-nome-corretor.prova.sh   (esperado: TOTAL=48 ok=48 falhas=0)
 set -euo pipefail
 export LC_ALL=C
 
@@ -154,8 +154,12 @@ env FAKE_MODO=valido PSQL="bash $EU --psql-falso xvvymgurpchhlmbpjbgc" bash "$RU
 rc=$?
 set -e
 registra "$([ "$rc" = 1 ] && [ ! -e "$FAKE_CHAMOU" ] && ! grep -q 'RESULTADO: OK' "$T/out" && echo 1 || echo 0)" "recusa ref de produção sem chamar o cliente (rc=$rc)"
-caso 1 "ALVO_SYSID inválido" valido ALVO_SYSID="abc"
-nao_chamou "ALVO_SYSID inválido"
+caso 1 "PSQL vazio (alvo ausente)" valido PSQL=""
+nao_chamou "PSQL vazio"
+# Não há modo descartável: uma variável de alvo (antiga ALVO_SYSID) não muda a guarda, que segue com o
+# system_identifier FIXO da homologação e nenhum outro.
+caso 0 "ALVO_SYSID informado é ignorado (positivo)" valido ALVO_SYSID="1111111111111111111"
+registra "$(grep -qF "IS DISTINCT FROM '7678069749886157684' THEN" "$FAKE_SQL" && ! grep -q '1111111111111111111' "$FAKE_SQL" && ! grep -q 'organizations' "$FAKE_SQL" && echo 1 || echo 0)" "guarda só com o system_identifier fixo da homologação"
 caso 1 "banco não autorizado (guarda BVT01)" alvo-recusado
 registra "$(grep -qxF 'RESULTADO: FALHOU (cliente saiu com código 3; SQLSTATE BVT01)' "$T/out" && echo 1 || echo 0)" "guarda mostra só o SQLSTATE BVT01"
 
@@ -183,4 +187,4 @@ caso 1 "psql sai com erro (só SQLSTATE)" psql-erro
 caso 0 "controle positivo de novo (nada ficou sujo)" valido
 
 echo "TOTAL=$((pass + fail)) ok=$pass falhas=$fail"
-[ "$fail" = 0 ] && [ "$((pass + fail))" = 46 ]
+[ "$fail" = 0 ] && [ "$((pass + fail))" = 48 ]

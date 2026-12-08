@@ -17,7 +17,7 @@
 # aceita"; qualquer outra FALHA, ou a exceção vindo com outra chave, reprova.
 #
 # Uso: PSQL="psql <conexão da homologação>" bash supabase/tests/run-bench-vendas-busca-nome-corretor.sh
-#      (banco descartável: também ALVO_SYSID=<system_identifier do banco>)
+#      Só roda na homologação (qvhyepwduhlgqwpgmpvh); qualquer outro banco é recusado antes do DDL.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"

@@ -3,7 +3,7 @@
 # psql FALSO (este arquivo, "--psql-falso"), sem banco; cada sabotagem isolada, controle positivo antes e depois.
 # Em todo caso que deve falhar exige: código 1, nenhuma linha "ok ..." ou "bench ...", nenhum "RESULTADO: OK"
 # e nenhum marcador sintético, caminho ou texto do cliente na saída.
-# Uso: bash supabase/tests/run-bench-vendas-busca-nome-corretor.prova.sh   (esperado: TOTAL=38 ok=38 falhas=0)
+# Uso: bash supabase/tests/run-bench-vendas-busca-nome-corretor.prova.sh   (esperado: TOTAL=42 ok=42 falhas=0)
 set -euo pipefail
 export LC_ALL=C
 
@@ -132,6 +132,10 @@ rc=$?
 set -e
 registra "$([ "$rc" = 1 ] && [ ! -e "$FAKE_CHAMOU" ] && ! grep -q 'RESULTADO: OK' "$T/out" && echo 1 || echo 0)" "recusa ref de produção sem chamar o cliente (rc=$rc)"
 caso 1 "banco não autorizado (guarda BVT01)" alvo-recusado
+caso 1 "PSQL vazio (alvo ausente)" valido PSQL=""
+nao_chamou "PSQL vazio"
+caso 0 "ALVO_SYSID informado é ignorado (positivo)" valido ALVO_SYSID="1111111111111111111"
+registra "$(grep -qF "IS DISTINCT FROM '7678069749886157684' THEN" "$FAKE_SQL" && ! grep -q '1111111111111111111' "$FAKE_SQL" && ! grep -q 'organizations' "$FAKE_SQL" && echo 1 || echo 0)" "guarda só com o system_identifier fixo da homologação"
 
 caso 1 "zero linhas de medição com TOTAL=84 ok=84" sem-medicao
 caso 1 "célula faltante" celula-faltante
@@ -151,4 +155,4 @@ caso 1 "TOTAL ausente" total-ausente
 caso 0 "controle positivo de novo" valido
 
 echo "TOTAL=$((pass + fail)) ok=$pass falhas=$fail"
-[ "$fail" = 0 ] && [ "$((pass + fail))" = 38 ]
+[ "$fail" = 0 ] && [ "$((pass + fail))" = 42 ]
