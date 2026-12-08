@@ -37,7 +37,10 @@ import {
   mostrarEscolhaCaptacao,
   podeTrocarCaptacaoParaClicksign,
   podeTrocarCaptacaoParaPapel,
+  podeCancelarCorrigir,
+  orientacaoDevolver,
 } from "@/lib/exclusive-clicksign";
+import { CancelarEnvioCorrigir } from "@/components/exclusividades/CancelarEnvioCorrigir";
 import { canReconcile } from "@/lib/sale-clicksign";
 import {
   EscolhaAssinaturaVenda,
@@ -69,7 +72,10 @@ export function ClicksignEnvio({
   testemunhas,
   onTestemunhas,
   podeCorrigirContato = false,
+  ehCaptador = false,
 }: {
+  /** Quem vê é o corretor captador: também pode "Cancelar envio e corrigir" (t_56fe674e, decisão 1). */
+  ehCaptador?: boolean;
   /** Corretor captador ou gestor da captação: "Corrigir contato" em Signatários (t_867f464c). */
   podeCorrigirContato?: boolean;
   captureId: string;
@@ -88,12 +94,18 @@ export function ClicksignEnvio({
   /** "Manual – papel": registra a captação em em_assinatura sem Clicksign. */
   onManual?: () => Promise<void>;
   /** Informa à tela se a Clicksign está disponível e se há envelope ativo. */
-  onModo?: (m: { disponivel: boolean; envelopeAtivo: boolean }) => void;
+  onModo?: (m: {
+    disponivel: boolean;
+    envelopeAtivo: boolean;
+    /** t_56fe674e (Fatia 2): orientação do Devolver travado; null = livre. */
+    devolver: string | null;
+  }) => void;
 }) {
   const [config, setConfig] = useState<ClicksignCaptureConfig>(CLICKSIGN_DISABLED);
   const [open, setOpen] = useState(false);
   const [imob, setImob] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [algumAssinou, setAlgumAssinou] = useState<boolean | null>(null);
 
   const refresh = useCallback(
     () => clicksignCaptureConfig(db, captureId).then(setConfig),
@@ -105,9 +117,22 @@ export function ClicksignEnvio({
   useEffect(() => {
     onModo?.({
       disponivel: config.enabled && config.can_send,
-      envelopeAtivo: config.enabled && !canStartEnvelope(config.envelope),
+      envelopeAtivo:
+        config.enabled &&
+        (!canStartEnvelope(config.envelope) ||
+          (status === "em_assinatura" && config.envelope?.status === "canceled")),
+      devolver: config.enabled
+        ? orientacaoDevolver({
+            status,
+            envelope: config.envelope,
+            algumAssinou,
+            temAssinado,
+            podeCancelar: podeCancelarCorrigir(config, status, ehCaptador),
+            podeConferir: canReconcile(config.can_send, config.envelope ?? null, Date.now()),
+          })
+        : null,
     });
-  }, [config, onModo]);
+  }, [config, onModo, status, algumAssinou, temAssinado, ehCaptador]);
 
   const errors = useMemo(
     () =>
@@ -220,6 +245,24 @@ export function ClicksignEnvio({
             Conferir na Clicksign
           </Button>
         )}
+        {envelope?.status === "canceled" && podeCancelarCorrigir(config, status, ehCaptador) && (
+          <div className="space-y-2">
+            <p className="text-sm text-amber-800">
+              O envio foi cancelado na Clicksign, mas a captação ainda está em assinatura. Confirme
+              abaixo para concluir a correção.
+            </p>
+            <CancelarEnvioCorrigir
+              db={db}
+              captureId={captureId}
+              envio={envelope.created_at}
+              algumAssinou={false}
+              onCanceled={async () => {
+                await refresh();
+                await onSent();
+              }}
+            />
+          </div>
+        )}
         {envelope && canFollowEnvelope(config) && (
           <ClicksignGestaoEnvelope
             db={db}
@@ -234,6 +277,23 @@ export function ClicksignEnvio({
               await refresh();
               await onSent();
             }}
+            onAssinaturas={setAlgumAssinou}
+            acaoExtra={
+              podeCancelarCorrigir(config, status, ehCaptador)
+                ? (algumAssinou) => (
+                    <CancelarEnvioCorrigir
+                      db={db}
+                      captureId={captureId}
+                      envio={envelope.created_at}
+                      algumAssinou={algumAssinou}
+                      onCanceled={async () => {
+                        await refresh();
+                        await onSent();
+                      }}
+                    />
+                  )
+                : undefined
+            }
           />
         )}
         {trocarParaPapel && (

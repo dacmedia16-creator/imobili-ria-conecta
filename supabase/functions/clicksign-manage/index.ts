@@ -5,6 +5,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { TETO_CORPO_PADRAO, lerJsonLimitado } from "../_shared/ler-corpo.ts";
 import { handleManage } from "./core.ts";
+import { cancelCorrigirDeps } from "./cancel-adapter.ts";
 import { handleReconcile } from "../_shared/clicksign-reconcile.ts";
 import { captureOwnerList } from "../_shared/clicksign.ts";
 
@@ -201,6 +202,9 @@ Deno.serve(async (req) => {
         if (error) throw new Error("cancel_record_failed");
         return data as string;
       },
+      // "Cancelar envio e corrigir" (t_56fe674e): quem envia ou o corretor captador (regra no banco).
+      // Adaptador compartilhado com o Vitest: preserva created_at (envio exibido) e recover.
+      ...cancelCorrigirDeps(user, admin, who.user.id),
       async syncCaptureSigner(envelopeRow, idx, email) {
         const { data, error } = await admin.rpc("clicksign_capture_signer_sync", {
           _envelope: envelopeRow,

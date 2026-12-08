@@ -16,6 +16,7 @@ import {
   MAX_TESTEMUNHAS_EXTRAS,
 } from "../../supabase/functions/_shared/clicksign.ts";
 import { creciReal } from "./exclusive-captures-ocr";
+import { CORRIGIR_TEXTOS } from "../../supabase/functions/_shared/clicksign-corrigir.ts";
 
 export { WITNESS_COUNT };
 
@@ -810,6 +811,81 @@ export async function cancelCaptureClicksignPapel(
     "Não foi possível cancelar na Clicksign agora. Nada mudou; tente de novo.",
   );
   return typeof d.warning === "string" ? { warning: d.warning } : {};
+}
+
+// ---------- "Cancelar envio e corrigir" (SPEC t_b5013681, cartão t_56fe674e) ----------
+
+/**
+ * Mostra "Cancelar envio e corrigir": captação em assinatura com envio rodando na Clicksign e quem envia
+ * (can_send) ou o corretor captador. A tela só esconde; o servidor confere papel, organização e que ninguém
+ * assinou (clicksign_capture_cancel_authorize + Clicksign).
+ */
+export function podeCancelarCorrigir(
+  config: ClicksignCaptureConfig,
+  status: string,
+  ehCaptador: boolean,
+): boolean {
+  return (
+    config.enabled &&
+    status === "em_assinatura" &&
+    (config.envelope?.status === "running" || config.envelope?.status === "canceled") &&
+    (config.can_send || ehCaptador)
+  );
+}
+
+/**
+ * Fatia 2 (t_56fe674e): orientação do "Devolver" quando há envio na Clicksign. null = Devolver livre.
+ * Cada texto leva a uma ação que a tela de fato oferece a quem está vendo (revisão 2):
+ * - sending: o banco recusa o Devolver; "Conferir na Clicksign" (só quem envia, depois de alguns minutos);
+ * - running com assinatura (contrato anexado OU lista remota com alguém assinado): nada a cancelar;
+ * - running sem assinatura: "Cancelar envio e corrigir" se esta pessoa pode; senão, pedir a quem enviou;
+ * - canceled/closed/error: Devolver livre (nada vivo na Clicksign; o banco também não trava).
+ */
+export function orientacaoDevolver(p: {
+  status: string;
+  envelope: Pick<ClicksignEnvelopeInfo, "status"> | null | undefined;
+  /** Lista remota de signatários: true = alguém assinou; null = ainda não carregou. */
+  algumAssinou: boolean | null;
+  temAssinado: boolean;
+  podeCancelar: boolean;
+  podeConferir: boolean;
+}): string | null {
+  if (p.status !== "em_assinatura" || !p.envelope) return null;
+  const st = p.envelope.status;
+  if (st === "sending")
+    return p.podeConferir
+      ? CORRIGIR_TEXTOS.devolverSending
+      : CORRIGIR_TEXTOS.devolverSendingAguarde;
+  if (st === "running") {
+    if (p.temAssinado || p.algumAssinou === true) return CORRIGIR_TEXTOS.devolverAssinado;
+    return p.podeCancelar
+      ? CORRIGIR_TEXTOS.devolverBloqueado
+      : CORRIGIR_TEXTOS.devolverPecaQuemEnviou;
+  }
+  // canceled/closed/error: o banco não trava o Devolver (não há envio vivo na Clicksign).
+  return null;
+}
+
+/** Cancela o envio na Clicksign e devolve a captação para correção (edge clicksign-manage). */
+export async function cancelarEnvioCorrigir(
+  db: SupabaseClient,
+  input: { captureId: string; motivo: string; envio: string },
+): Promise<{ result: string; already: boolean; warning?: string }> {
+  const d = await invokeManage(
+    db,
+    {
+      capture_id: input.captureId,
+      action: "cancel_corrigir",
+      motivo: input.motivo.trim(),
+      envio: input.envio,
+    },
+    "A Clicksign não confirmou o cancelamento. Nada mudou; tente de novo.",
+  );
+  return {
+    result: String(d.result ?? ""),
+    already: d.already === true,
+    ...(typeof d.warning === "string" ? { warning: d.warning } : {}),
+  };
 }
 
 // ---------- envelope em assinatura: quem falta, reenviar aviso, editar signatário ----------

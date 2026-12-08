@@ -10,8 +10,15 @@ import { normalizePhone, whatsappText } from "./room-reservation-reminders";
  */
 /** aprovada_auto: todos assinaram e a captação já foi aprovada automaticamente (t_e433a198/t_2cbd375c). */
 /** aprovada_papel (B1, t_2f8dfddf): contrato assinado em papel anexado; líder, co-líderes e admin conferem. */
+/** corrigir (t_56fe674e): o corretor cancelou o envio para corrigir; gestor/TL elegíveis são avisados. */
 export type EventoWhats =
-  "enviado" | "finalizado" | "recusado" | "prazo_perto" | "aprovada_auto" | "aprovada_papel";
+  | "enviado"
+  | "finalizado"
+  | "recusado"
+  | "prazo_perto"
+  | "aprovada_auto"
+  | "aprovada_papel"
+  | "corrigir";
 
 export type PendenteWhats = {
   id: number;
@@ -37,6 +44,10 @@ export function textoWhatsClicksign(
   const corpo = (titulo: string, linhas: string[]) =>
     `*${titulo}*${teste}\n\n${p.rotulo}\n${linhas.join("\n")}\n\nAcesse: ${link}`;
   switch (p.evento) {
+    case "corrigir":
+      return corpo("Envio cancelado para correção", [
+        "O corretor vai corrigir a captação. Quando ela voltar, gere o PDF e envie um link novo pela Clicksign.",
+      ]);
     case "enviado":
       return corpo("Contrato enviado para assinatura", [
         `Enviado pela Clicksign.${p.prazo ? ` Prazo para assinar: ${p.prazo}.` : ""}`,

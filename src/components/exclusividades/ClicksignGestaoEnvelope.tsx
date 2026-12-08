@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AlertTriangle, Mail, Pencil, RefreshCw, Send } from "lucide-react";
@@ -45,7 +45,16 @@ export function ClicksignGestaoEnvelope({
   canManage = true,
   podeCorrigirContato = false,
   onChanged,
+  acaoExtra,
+  onAssinaturas,
 }: {
+  /** t_56fe674e (Fatia 2): avisa se a lista da Clicksign mostra alguém assinado (null = não carregou). */
+  onAssinaturas?: (algumAssinou: boolean | null) => void;
+  /**
+   * Ação extra abaixo da lista (t_56fe674e: "Cancelar envio e corrigir"). Recebe se alguém já assinou;
+   * só é chamada depois que a lista da Clicksign carregou.
+   */
+  acaoExtra?: (algumAssinou: boolean) => ReactNode;
   db: SupabaseClient;
   captureId: string;
   envelope: ClicksignEnvelopeInfo;
@@ -77,6 +86,9 @@ export function ClicksignGestaoEnvelope({
   useEffect(() => {
     void load();
   }, [load]);
+  useEffect(() => {
+    onAssinaturas?.(signers ? signers.some((s) => s.signed) : null);
+  }, [signers, onAssinaturas]);
   // Atualiza o contador do "Reenviar aviso" a cada 30 s.
   useEffect(() => {
     const t = window.setInterval(() => setNow(Date.now()), 30000);
@@ -292,6 +304,7 @@ export function ClicksignGestaoEnvelope({
             : ""}
         </p>
       )}
+      {acaoExtra && signers && acaoExtra(signers.some((s) => s.signed))}
       {aviso && (
         <p
           role="status"
