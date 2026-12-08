@@ -27,6 +27,8 @@ import { meuPlanoEnabled } from "@/lib/meu-plano-2027/modulo";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { ListSkeleton } from "@/components/visual/base";
+import { InfoDot } from "@/components/dashboard/shared";
+import { EXPLICA_GESTAO_DIARIA } from "@/lib/explicacoes-quadros";
 
 // Gestão Diária (t_3fb22707, spec t_b020837b): +1 com um toque, sempre no dia de HOJE (São Paulo), pelo mesmo
 // caminho do Diário (INSERT em carreira_diario; o banco preenche user_id e organization_id). Desfazer apaga só o
@@ -266,8 +268,9 @@ export function GestaoDiaria({ userId }: { userId: string }) {
   const rotuloMesSel = meses.find((m) => m.valor === mes)?.rotulo ?? mes;
 
   return (
-    <Card data-testid="gestao-diaria">
-      <CardHeader className="space-y-1">
+    <Card data-testid="gestao-diaria" className="relative">
+      <InfoDot text={EXPLICA_GESTAO_DIARIA.geral} label="Como usar a Gestão Diária" />
+      <CardHeader className="space-y-1 pr-8">
         <CardTitle className="flex items-center gap-2 text-lg">
           <CalendarDays className="h-5 w-5" aria-hidden /> Gestão Diária
         </CardTitle>
@@ -284,28 +287,40 @@ export function GestaoDiaria({ userId }: { userId: string }) {
           <ListSkeleton />
         ) : (
           <>
+            {/* O "i" de cada botão fica FORA do botão (mesma célula, empilhado no canto): tocar nele nunca lança
+                +1. A explicação abre logo abaixo do botão, na largura dele (célula relative), sem sair da tela. */}
             <div
               className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5"
               data-testid="gd-botoes"
             >
               {botoesDiario(!!novo).map((a) => (
-                <Button
-                  key={a.tipo}
-                  type="button"
-                  variant="outline"
-                  className="h-auto min-h-20 flex-col gap-1 whitespace-normal py-3 text-base"
-                  disabled={enviando}
-                  onClick={() => void registrar(a.tipo)}
-                  data-testid={`gd-mais1-${a.tipo}`}
-                  title={a.dica}
-                >
-                  <span className="text-center font-semibold leading-tight">
-                    <Plus className="mr-0.5 inline h-4 w-4 align-[-2px]" aria-hidden />1 {a.rotulo}
-                  </span>
-                  <span className="text-xs font-normal text-muted-foreground">
-                    hoje: <b className="tabular-nums">{contagem(contagens, a.tipo, "hoje")}</b>
-                  </span>
-                </Button>
+                <div key={a.tipo} className="relative grid" data-testid={`gd-celula-${a.tipo}`}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-auto min-h-20 flex-col gap-1 whitespace-normal px-6 py-3 text-base [grid-area:1/1]"
+                    disabled={enviando}
+                    onClick={() => void registrar(a.tipo)}
+                    data-testid={`gd-mais1-${a.tipo}`}
+                    title={a.dica}
+                  >
+                    <span className="text-center font-semibold leading-tight">
+                      <Plus className="mr-0.5 inline h-4 w-4 align-[-2px]" aria-hidden />1{" "}
+                      {a.rotulo}
+                    </span>
+                    <span className="text-xs font-normal text-muted-foreground">
+                      hoje: <b className="tabular-nums">{contagem(contagens, a.tipo, "hoje")}</b>
+                    </span>
+                  </Button>
+                  <div className="m-1.5 self-start justify-self-end [grid-area:1/1]">
+                    <InfoDot
+                      inline
+                      text={EXPLICA_GESTAO_DIARIA.botoes[a.tipo]}
+                      label={`O que é ${a.rotulo}`}
+                      popClassName="inset-x-0 top-full z-20 mt-1"
+                    />
+                  </div>
+                </div>
               ))}
             </div>
 
@@ -325,10 +340,11 @@ export function GestaoDiaria({ userId }: { userId: string }) {
                 : "Desfazer último toque"}
             </Button>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex flex-wrap items-center gap-2">
               <label htmlFor="gd-mes" className="text-sm font-medium">
                 Mês
               </label>
+              <InfoDot inline text={EXPLICA_GESTAO_DIARIA.mes} label="Sobre o filtro de mês" />
               <select
                 id="gd-mes"
                 className="h-10 rounded-md border bg-background px-2 text-base sm:text-sm"

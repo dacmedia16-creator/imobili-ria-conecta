@@ -76,6 +76,7 @@ vi.mock("sonner", () => ({ toast }));
 
 let planoLigado = true;
 import { GestaoDiaria } from "./GestaoDiaria";
+import { EXPLICA_GESTAO_DIARIA } from "@/lib/explicacoes-quadros";
 
 const HOJE = "2026-12-07";
 const arg = (c: Call, m: string) => c.chain.filter(([k]) => k === m).map(([, a]) => a);
@@ -117,9 +118,9 @@ async function montar() {
 describe("botões +1", () => {
   it("com Meu Plano: 5 botões (Ligação, V1, V2, ACM, Visita com comprador)", async () => {
     await montar();
-    const ids = [...screen.getByTestId("gd-botoes").querySelectorAll("button")].map((b) =>
-      b.getAttribute("data-testid"),
-    );
+    const ids = [
+      ...screen.getByTestId("gd-botoes").querySelectorAll('button[data-testid^="gd-mais1-"]'),
+    ].map((b) => b.getAttribute("data-testid"));
     expect(ids).toEqual([
       "gd-mais1-ligacao",
       "gd-mais1-v1",
@@ -132,9 +133,9 @@ describe("botões +1", () => {
   it("sem Meu Plano: Ligação, Visita, ACM (botoesDiario(false))", async () => {
     planoLigado = false;
     await montar();
-    const ids = [...screen.getByTestId("gd-botoes").querySelectorAll("button")].map((b) =>
-      b.getAttribute("data-testid"),
-    );
+    const ids = [
+      ...screen.getByTestId("gd-botoes").querySelectorAll('button[data-testid^="gd-mais1-"]'),
+    ].map((b) => b.getAttribute("data-testid"));
     expect(ids).toEqual(["gd-mais1-ligacao", "gd-mais1-visita", "gd-mais1-acm"]);
   });
 
@@ -188,6 +189,72 @@ describe("botões +1", () => {
     expect(toast.success).not.toHaveBeenCalled();
     expect(screen.getByTestId("gd-mes-ligacao").textContent).toBe("9");
     expect(rpcCalls.filter((n) => n === "meu_diario_contagens")).toHaveLength(1);
+  });
+});
+
+describe('ícones "i" (t_66cc6ab7)', () => {
+  const TIPOS = ["ligacao", "v1", "v2", "acm", "visita_comprador"] as const;
+
+  it('card tem o "i" geral e o do Mês, com os textos de EXPLICA_GESTAO_DIARIA', async () => {
+    await montar();
+    const card = screen.getByTestId("gestao-diaria");
+    const geral = screen.getByRole("button", { name: "Como usar a Gestão Diária" });
+    expect(card.contains(geral)).toBe(true);
+    expect(screen.getByText(EXPLICA_GESTAO_DIARIA.geral)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sobre o filtro de mês" })).toBeTruthy();
+    expect(screen.getByText(EXPLICA_GESTAO_DIARIA.mes)).toBeTruthy();
+  });
+
+  it('cada um dos 5 botões tem seu "i", fora do botão +1 (nunca botão dentro de botão)', async () => {
+    await montar();
+    for (const t of TIPOS) {
+      const celula = screen.getByTestId(`gd-celula-${t}`);
+      const mais1 = screen.getByTestId(`gd-mais1-${t}`);
+      const info = celula.querySelector('button[aria-label^="O que é"]') as HTMLElement;
+      expect(info).toBeTruthy();
+      expect(mais1.contains(info)).toBe(false);
+      expect(mais1.querySelector("button")).toBeNull();
+      const tip = document.getElementById(info.getAttribute("aria-describedby")!);
+      expect(tip?.textContent).toBe(EXPLICA_GESTAO_DIARIA.botoes[t]);
+    }
+  });
+
+  it('tocar no "i" abre a explicação e NÃO lança +1 (nenhum insert)', async () => {
+    await montar();
+    for (const t of TIPOS) {
+      const info = screen
+        .getByTestId(`gd-celula-${t}`)
+        .querySelector('button[aria-label^="O que é"]') as HTMLElement;
+      fireEvent.pointerDown(info);
+      fireEvent.touchStart(info);
+      fireEvent.click(info);
+      expect(info.getAttribute("aria-expanded")).toBe("true");
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Como usar a Gestão Diária" }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(writes()).toHaveLength(0);
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it('sem Meu Plano: Ligação, Visita (texto da visita antiga) e ACM têm "i"', async () => {
+    planoLigado = false;
+    await montar();
+    for (const t of ["ligacao", "visita", "acm"] as const) {
+      const info = screen
+        .getByTestId(`gd-celula-${t}`)
+        .querySelector('button[aria-label^="O que é"]') as HTMLElement;
+      const tip = document.getElementById(info.getAttribute("aria-describedby")!);
+      expect(tip?.textContent).toBe(EXPLICA_GESTAO_DIARIA.botoes[t]);
+    }
+    expect(EXPLICA_GESTAO_DIARIA.botoes.visita).toBe(
+      "Cada visita feita (com proprietário ou comprador). Toque +1 depois de cada visita.",
+    );
+  });
+
+  it("os textos ficam centralizados em explicacoes-quadros (não escritos na tela)", () => {
+    const src = readFileSync("src/components/minha-carreira/GestaoDiaria.tsx", "utf8");
+    expect(src).toContain('from "@/lib/explicacoes-quadros"');
+    expect(src).not.toContain("Análise Comparativa de Mercado: o estudo");
   });
 });
 
