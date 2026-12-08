@@ -156,6 +156,8 @@ export type TestemunhasCaptacao = {
   extras?: TestemunhaExtra[];
   /** Teto de extras por captação (vem do banco; 10). */
   extrasMax?: number;
+  /** Há envelope em envio ('sending') ou em assinatura ('running'): testemunhas travadas (t_e0053841). */
+  envelopeAtivo?: boolean;
 };
 
 function pessoa(v: unknown): TestemunhaPessoa | null {
@@ -222,6 +224,7 @@ export function parseTestemunhas(raw: unknown): TestemunhasCaptacao | null {
     ...(typeof r.dados === "string" ? { dados: r.dados } : {}),
     extras: parseExtras(r.extras),
     extrasMax: typeof r.extras_max === "number" ? r.extras_max : MAX_TESTEMUNHAS_EXTRAS,
+    envelopeAtivo: r.envelope_ativo === true,
   };
 }
 
@@ -1246,4 +1249,24 @@ export function extrasProblemas(t: TestemunhasCaptacao | null): string[] {
       (x) =>
         `Testemunha extra ${x.nome || "sem nome"}: falta ${x.falta.join(", ") || "dados"}. Remova e adicione outra pessoa.`,
     );
+}
+
+/**
+ * Pode mexer nas testemunhas (1, 2 e extras) na tela da captação (t_e0053841)? Antes da assinatura,
+ * não arquivada e SEM envelope em envio/assinatura — inclusive durante o 'sending', quando a captação
+ * ainda está "enviada". O envelope vem de duas fontes (resposta das testemunhas e config da Clicksign);
+ * qualquer uma ativa trava. Envelope cancelado/erro libera de novo. O banco confere tudo outra vez.
+ */
+export function podeTrocarTestemunhas(p: {
+  archived: boolean;
+  status: string;
+  testemunhas: TestemunhasCaptacao | null;
+  envelopeAtivo: boolean;
+}): boolean {
+  return (
+    !p.archived &&
+    ["rascunho", "devolvida", "enviada"].includes(p.status) &&
+    !p.envelopeAtivo &&
+    p.testemunhas?.envelopeAtivo !== true
+  );
 }

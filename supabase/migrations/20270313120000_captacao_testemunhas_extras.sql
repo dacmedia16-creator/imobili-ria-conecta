@@ -99,14 +99,20 @@ RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
              AND lower(btrim(e.o->>'email')) = lower(btrim(coalesce(_email, ''))))
          OR (_user IS NOT NULL AND e.o->>'id' = _user::text)
       ORDER BY e.n LIMIT 1),
+    -- Outra extra: e-mail ATUAL dela (pessoa do sistema = e-mail de hoje no cadastro, nunca a cópia antiga).
     (SELECT 'já é outra testemunha extra' FROM public.exclusive_capture_witnesses w
+      LEFT JOIN public.profiles p ON p.id = w.user_id
       WHERE w.capture_id = _id AND w.id IS DISTINCT FROM _ignorar
-        AND (w.email = lower(btrim(coalesce(_email, ''))) OR (_user IS NOT NULL AND w.user_id = _user))
+        AND ((btrim(coalesce(_email, '')) <> '' AND CASE WHEN w.user_id IS NULL THEN w.email
+                ELSE lower(btrim(coalesce(p.email, ''))) END = lower(btrim(_email)))
+             OR (_user IS NOT NULL AND w.user_id = _user))
       LIMIT 1))
 $$;
 REVOKE ALL ON FUNCTION public.exclusive_testemunha_extra_conflito(uuid, jsonb, text, uuid, uuid) FROM PUBLIC, anon, authenticated;
 
 -- Extras com e-mail e o que falta (servidor). Ordem = ordem de assinatura (Testemunha 3, 4, ...).
+-- Pessoa do sistema: nome e e-mail ATUAIS do cadastro (se o perfil mudou depois de adicionar, vale o de
+-- hoje; o e-mail antigo nunca recebe o link). Digitada: o que foi digitado.
 CREATE OR REPLACE FUNCTION public.exclusive_testemunhas_extras_dados(_id uuid)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
 DECLARE _ev jsonb;
@@ -116,16 +122,24 @@ BEGIN
   END IF;
   _ev := public.exclusive_testemunhas_extras_evitar(_id);
   RETURN (SELECT coalesce(jsonb_agg(jsonb_build_object(
-      'id', w.id, 'nome', w.nome, 'email', w.email,
+      'id', w.id, 'nome', a.nome, 'email', a.email,
       'origem', CASE WHEN w.user_id IS NULL THEN 'manual' ELSE 'usuario' END,
       'ok', cardinality(x.f) = 0, 'falta', to_jsonb(x.f)) ORDER BY w.ordem), '[]'::jsonb)
     FROM public.exclusive_capture_witnesses w
+    LEFT JOIN public.profiles p ON p.id = w.user_id
+    CROSS JOIN LATERAL (SELECT
+        CASE WHEN w.user_id IS NULL THEN w.nome
+          ELSE btrim(regexp_replace(coalesce(p.nome, ''), '\s+', ' ', 'g')) END AS nome,
+        CASE WHEN w.user_id IS NULL THEN w.email ELSE lower(btrim(coalesce(p.email, ''))) END AS email) a
     CROSS JOIN LATERAL (SELECT array_remove(ARRAY[
         CASE WHEN w.user_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.organization_members m
-            JOIN public.profiles p ON p.id = m.user_id AND p.ativo IS TRUE
+            JOIN public.profiles pa ON pa.id = m.user_id AND pa.ativo IS TRUE
             WHERE m.user_id = w.user_id AND m.organization_id = w.organization_id AND m.ativo)
           THEN 'cadastro inativo ou de outra imobiliária' END,
-        'ser outra pessoa (' || public.exclusive_testemunha_extra_conflito(_id, _ev, w.email, w.user_id, w.id) || ')'
+        CASE WHEN a.nome !~ '^\S+\s+\S+' OR length(a.nome) > 200 THEN 'nome com sobrenome no cadastro' END,
+        CASE WHEN a.email !~ '^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$' OR length(a.email) > 254
+          THEN 'e-mail válido no cadastro' END,
+        'ser outra pessoa (' || public.exclusive_testemunha_extra_conflito(_id, _ev, a.email, w.user_id, w.id) || ')'
       ], NULL) f) x
     WHERE w.capture_id = _id);
 END $$;
@@ -140,7 +154,7 @@ REVOKE ALL ON FUNCTION public.exclusive_testemunhas_extras_envio(uuid) FROM PUBL
 GRANT EXECUTE ON FUNCTION public.exclusive_testemunhas_extras_envio(uuid) TO service_role;
 
 -- 4) Tela: resumo das testemunhas + extras (só nomes; sem e-mail nem CPF, para quem gere ou vê) ------
--- Corpo de produção (20270126120000) literal; única mudança: o RETURN ganha `extras` e `extras_max`.
+-- Corpo de produção (20270126120000) literal; única mudança: o RETURN ganha `envelope_ativo`, `extras` e `extras_max`.
 CREATE OR REPLACE FUNCTION public.exclusive_testemunhas(_id uuid)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
 DECLARE _acesso text := public.exclusive_testemunhas_acesso(_id); _r jsonb; _c public.exclusive_captures%ROWTYPE;
@@ -172,6 +186,9 @@ BEGIN
     END IF;
   END IF;
   RETURN _r || jsonb_build_object('pode_gerir', _acesso = 'gerir')
+    -- t_e0053841: envelope em envio/assinatura (a tela some com os botões de testemunha já no 'sending').
+    || jsonb_build_object('envelope_ativo', EXISTS (SELECT 1 FROM public.clicksign_envelopes e
+        WHERE e.capture_id = _id AND e.status IN ('sending', 'running')))
     -- t_e0053841: testemunhas extras, só nome (nunca e-mail). Captação arquivada: lista vazia.
     || jsonb_build_object('extras_max', 10, 'extras', CASE WHEN EXISTS (SELECT 1 FROM public.exclusive_captures a
         WHERE a.id = _id AND a.archived_at IS NOT NULL) THEN '[]'::jsonb
@@ -285,5 +302,37 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION public.exclusive_testemunha_candidatos_extra(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.exclusive_testemunha_candidatos_extra(uuid) TO authenticated;
+
+-- 8) Reserva do envelope x edição das extras (mesma trava) --------------------------------------------
+-- A edge lê as extras ANTES de reservar o envelope (linha 'sending'). Para uma edição feita nesse meio
+-- não ficar de fora (ou uma removida receber o link), a reserva trava a captação (FOR UPDATE, a mesma
+-- trava de exclusive_testemunhas_editavel) e confere, já com a trava, que as testemunhas 3, 4, ... da
+-- reserva são exatamente as extras de agora (sha256 do e-mail atual, na ordem) e que todas estão ok.
+-- Quem chega depois espera: edição depois da reserva vê o envelope 'sending' e é recusada; reserva depois
+-- da edição vê a lista nova e é recusada se a edge montou a antiga. Só envelopes de captação.
+CREATE OR REPLACE FUNCTION public.exclusive_capture_witnesses_envelope_ck()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE _ex jsonb; _quer text[]; _tem text[];
+BEGIN
+  IF NEW.capture_id IS NULL OR NEW.origem IS DISTINCT FROM 'captacao' THEN RETURN NEW; END IF;
+  PERFORM 1 FROM public.exclusive_captures c WHERE c.id = NEW.capture_id FOR UPDATE;
+  _ex := public.exclusive_testemunhas_extras_dados(NEW.capture_id);
+  SELECT coalesce(array_agg(encode(sha256(convert_to(e.x->>'email', 'UTF8')), 'hex') ORDER BY e.n), '{}')
+    INTO _quer FROM jsonb_array_elements(_ex) WITH ORDINALITY e(x, n);
+  SELECT coalesce(array_agg(s.v->>'email_sha256' ORDER BY s.n), '{}')
+    INTO _tem FROM jsonb_array_elements(coalesce(NEW.signers, '[]'::jsonb)) WITH ORDINALITY s(v, n)
+    WHERE s.v->>'papel' = 'testemunha';
+  IF _tem[3:] IS DISTINCT FROM _quer
+     OR EXISTS (SELECT 1 FROM jsonb_array_elements(_ex) x WHERE (x->>'ok')::boolean IS NOT TRUE) THEN
+    -- Sem nome/e-mail na mensagem; a edge traduz para a tela.
+    RAISE EXCEPTION 'testemunhas_mudaram' USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION public.exclusive_capture_witnesses_envelope_ck() FROM PUBLIC, anon, authenticated;
+DROP TRIGGER IF EXISTS exclusive_capture_witnesses_envelope_ck ON public.clicksign_envelopes;
+CREATE TRIGGER exclusive_capture_witnesses_envelope_ck
+  BEFORE INSERT ON public.clicksign_envelopes
+  FOR EACH ROW EXECUTE FUNCTION public.exclusive_capture_witnesses_envelope_ck();
 
 COMMIT;

@@ -116,8 +116,7 @@ import {
   type ClicksignSignedInfo,
   type TestemunhasCaptacao,
 } from "@/lib/exclusive-clicksign";
-import { TestemunhasAutomaticas } from "@/components/exclusividades/TestemunhasAutomaticas";
-import { ContratoSemCreci } from "@/components/exclusividades/ContratoSemCreci";
+import { TestemunhasDaCaptacao } from "@/components/exclusividades/TestemunhasDaCaptacao";
 import { ClicksignEnvio } from "@/components/exclusividades/ClicksignEnvio";
 import { OwnerBlocks } from "@/components/exclusividades/OwnerBlocks";
 import { useCaptureAutosave } from "@/components/exclusividades/useCaptureAutosave";
@@ -2370,42 +2369,22 @@ function ExclusiveDetail() {
           {testemunhas &&
           !manual &&
           ((testemunhas.modo === "sem_creci" && !creciReal(creci)) ||
-            testemunhas.captadorProprietario) ? (
-            <Card data-testid="card-contrato-sem-creci">
-              <CardHeader>
-                <CardTitle>Corretor no contrato e testemunhas</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <ContratoSemCreci
-                  db={supabase as unknown as SupabaseClient}
-                  captureId={capture.id}
-                  testemunhas={testemunhas}
-                  donos={cpfsProprietarios(form as unknown as Record<string, unknown>)}
-                  podeTrocar={
-                    !archived && ["rascunho", "devolvida", "enviada"].includes(capture.status)
-                  }
-                  onChange={setTestemunhas}
-                />
-              </CardContent>
-            </Card>
-          ) : testemunhas?.aplica && !manual ? (
-            <Card data-testid="card-testemunhas-auto">
-              <CardHeader>
-                <CardTitle>Testemunhas</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <TestemunhasAutomaticas
-                  db={supabase as unknown as SupabaseClient}
-                  captureId={capture.id}
-                  testemunhas={testemunhas}
-                  donos={cpfsProprietarios(form as unknown as Record<string, unknown>)}
-                  podeTrocar={
-                    !archived && ["rascunho", "devolvida", "enviada"].includes(capture.status)
-                  }
-                  onChange={setTestemunhas}
-                />
-              </CardContent>
-            </Card>
+            testemunhas.captadorProprietario ||
+            testemunhas.aplica) ? (
+            <TestemunhasDaCaptacao
+              db={supabase as unknown as SupabaseClient}
+              captureId={capture.id}
+              testemunhas={testemunhas}
+              donos={cpfsProprietarios(form as unknown as Record<string, unknown>)}
+              status={capture.status}
+              archived={archived}
+              envelopeAtivo={clicksignModo.envelopeAtivo}
+              semCreci={
+                (testemunhas.modo === "sem_creci" && !creciReal(creci)) ||
+                testemunhas.captadorProprietario === true
+              }
+              onChange={setTestemunhas}
+            />
           ) : (
             <Card>
               <CardHeader>

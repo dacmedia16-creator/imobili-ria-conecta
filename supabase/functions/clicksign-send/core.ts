@@ -127,6 +127,10 @@ export function extrasDoBanco(raw: unknown): TestemunhaExtraEnvio[] | null {
   return out;
 }
 
+/** t_e0053841: as testemunhas extras mudaram entre a leitura e a reserva do envelope. Nada foi enviado. */
+export const TESTEMUNHAS_MUDARAM_MSG =
+  "As testemunhas mudaram enquanto o envio era preparado. Nada foi enviado: atualize a página, confira as testemunhas e envie de novo.";
+
 export const TESTEMUNHAS_PDF_MSG =
   "As testemunhas impressas no PDF não são as atuais (a testemunha mudou depois de gerar). Gere o PDF para assinatura de novo.";
 
@@ -158,7 +162,10 @@ export type SendDeps = {
   authorize(captureId: string): Promise<string>;
   loadContext(organizationId: string, captureId: string): Promise<SendContext>;
   loadPdf(captureId: string, documentId: string): Promise<Uint8Array>;
-  /** Insere a linha de rastreio (status sending). Lança "duplicate" se já houver envio em andamento. */
+  /**
+   * Insere a linha de rastreio (status sending). Lança "duplicate" se já houver envio em andamento e
+   * "testemunhas_mudaram" se, com a trava da captação, as testemunhas extras não forem as da linha.
+   */
   insertEnvelope(row: Record<string, unknown>): Promise<string>;
   updateEnvelope(id: string, patch: Record<string, unknown>): Promise<void>;
   markSent(id: string): Promise<void>;
@@ -315,6 +322,9 @@ export async function handleSend(deps: SendDeps, body: unknown): Promise<CoreRes
   } catch (e) {
     if (e instanceof Error && e.message === "duplicate") {
       return fail(409, "Este contrato já está em envio ou em assinatura na Clicksign");
+    }
+    if (e instanceof Error && e.message === "testemunhas_mudaram") {
+      return fail(409, TESTEMUNHAS_MUDARAM_MSG, { code: "testemunhas:mudaram" });
     }
     throw e;
   }

@@ -15,6 +15,14 @@ import {
 const VAZIO: TestemunhaManual = { nome: "", cpf: "", email: "" };
 
 /**
+ * t_e0053841 (F4): o CPF legado NUNCA entra no estado do formulário. Sem editar, nada é salvo e o PDF
+ * continua com o que já estava; ao salvar (nome/e-mail mudaram = pode ser outra pessoa), o CPF vai
+ * vazio: o CPF antigo não passa para quem substituiu a testemunha.
+ */
+const semCpf = (g: TestemunhaManual | null): TestemunhaManual =>
+  g ? { nome: g.nome, cpf: "", email: g.email } : VAZIO;
+
+/**
  * Formulário de UMA testemunha digitada (1 ou 2). Usado no captador sem CRECI (testemunha 2) e no
  * captador que também é proprietário (testemunhas 1 e 2, t_77132312). O banco valida tudo de novo.
  */
@@ -38,21 +46,18 @@ export function TestemunhaDigitadaForm({
 }) {
   const t = testemunhas;
   const gravado = (qual === 1 ? t.manual1 : t.manual) ?? null;
-  const [m, setM] = useState<TestemunhaManual>(gravado ?? VAZIO);
+  const [m, setM] = useState<TestemunhaManual>(semCpf(gravado));
   const [tocado, setTocado] = useState(false);
   const [busy, setBusy] = useState(false);
   // Recarrega só quando o valor gravado muda (não a cada novo objeto da resposta).
   const salvo = JSON.stringify(gravado);
   useEffect(() => {
-    setM((JSON.parse(salvo) as TestemunhaManual | null) ?? VAZIO);
+    setM(semCpf(JSON.parse(salvo) as TestemunhaManual | null));
     setTocado(false);
   }, [captureId, salvo]);
 
   const erros = testemunhaManualErros(m, t, { qual, donos });
-  const mudou =
-    m.nome !== (gravado?.nome ?? "") ||
-    m.cpf !== (gravado?.cpf ?? "") ||
-    m.email !== (gravado?.email ?? "");
+  const mudou = m.nome !== (gravado?.nome ?? "") || m.email !== (gravado?.email ?? "");
 
   return (
     <form
@@ -64,7 +69,7 @@ export function TestemunhaDigitadaForm({
         setTocado(true);
         if (erros.length) return;
         setBusy(true);
-        salvarTestemunhaManual(db, captureId, qual, m)
+        salvarTestemunhaManual(db, captureId, qual, { ...m, cpf: "" })
           .then((r) => {
             onChange(r);
             toast.success(`Testemunha ${qual} salva.`);

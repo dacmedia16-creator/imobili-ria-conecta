@@ -110,6 +110,8 @@ Deno.serve(async (req) => {
           .select("id")
           .single();
         if (error?.code === "23505") throw new Error("duplicate");
+        // t_e0053841: a reserva (com a trava da captação) viu testemunhas extras diferentes das lidas.
+        if (error?.message?.includes("testemunhas_mudaram")) throw new Error("testemunhas_mudaram");
         if (error) throw new Error("envelope_insert_failed");
         return data.id as string;
       },
