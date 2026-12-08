@@ -14,8 +14,8 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 PSQL_CONC="${PSQL_CONC:-${PSQL:-}}"
 [ -n "$PSQL_CONC" ] || { echo "ERRO: defina PSQL_CONC (psql do banco DESCARTÁVEL lendo SQL do stdin)"; exit 2; }
-MIG="$ROOT/supabase/migrations/20270320120000_captacao_cancelar_corrigir.sql"
-RB="$ROOT/supabase/rollback/20270320120000_captacao_cancelar_corrigir.sql"
+MIG="$ROOT/supabase/migrations/20270326120000_captacao_cancelar_corrigir.sql"
+RB="$ROOT/supabase/rollback/20270326120000_captacao_cancelar_corrigir.sql"
 TMPD=$(mktemp -d)
 APLICOU=0
 FIXTURE=0

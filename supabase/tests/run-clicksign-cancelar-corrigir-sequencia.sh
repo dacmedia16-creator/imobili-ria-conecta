@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Ordem de migrations (cartão t_56fe674e) numa ÚNICA transação revertida, em banco DESCARTÁVEL:
 #   F1 aplicada (#543) -> rollback da F1 = produção anterior (md5 d1694227…) -> F1 de novo (d1fcacac…)
-#   -> [B1 #544 20270316] -> [#545 20270318/19] -> 20270320120000 (TRAVA_DEVOLVER + AUTO_REGISTRA/AUTO_DESFEITA
+#   -> [B1 #544 20270323] -> [#545 20270324/25] -> 20270326120000 (TRAVA_DEVOLVER + AUTO_REGISTRA/AUTO_DESFEITA
 #   preservados) -> rollback = F1 (d1fcacac…).
 #   Também prova que esta migration ABORTA se aplicada direto sobre a função sem a F1 (guarda de md5).
 # Uso: F1_MIG=<arquivo da F1> F1_RB=<rollback da F1> PSQL="docker exec -i <container> psql -U supabase_admin -d postgres" \
-#      [B1_MIG=<20270316 B1>] [ANTES_MIGS="<20270318> <20270319>"] bash supabase/tests/run-clicksign-cancelar-corrigir-sequencia.sh
+#      [B1_MIG=<20270323 B1>] [ANTES_MIGS="<20270324> <20270325>"] bash supabase/tests/run-clicksign-cancelar-corrigir-sequencia.sh
 # PRIVACIDADE: nunca imprime texto vindo do banco. stdout e stderr do psql vão para arquivo temporário; na tela
 # só saem códigos fixos, contagens e linhas de lista branca (marcadores, hashes, nomes de evento [a-z_]).
 # Regressão com psql falso: src/lib/runners-cancelar-corrigir-sem-vazamento.test.ts.
@@ -16,7 +16,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 [ -n "${PSQL:-}" ] || { echo "ERRO: defina PSQL (banco descartável; nunca produção)"; exit 2; }
 [ -n "${F1_MIG:-}" ] || { echo "ERRO: defina F1_MIG (migration F1 #543)"; exit 2; }
 [ -n "${F1_RB:-}" ] || { echo "ERRO: defina F1_RB (rollback da F1 #543)"; exit 2; }
-V=20270320120000
+V=20270326120000
 MIG="$ROOT/supabase/migrations/${V}_captacao_cancelar_corrigir.sql"
 RB="$ROOT/supabase/rollback/${V}_captacao_cancelar_corrigir.sql"
 strip() { grep -v -E '^(BEGIN|COMMIT|ROLLBACK);[[:space:]]*$' "$1"; }
@@ -44,7 +44,7 @@ trap 'rm -f "$OUT"' EXIT
   echo "$MD5"
   strip "$F1_MIG"; echo "\\echo [f1 aplicada]"; echo "$MD5"
   if [ -n "${B1_MIG:-}" ]; then strip "$B1_MIG"; echo "\\echo [b1 aplicada]"; fi
-  # Migrations que entram entre a B1 e esta (ex.: #545 testemunhas 20270318/19), separadas por espaço.
+  # Migrations que entram entre a B1 e esta (ex.: #545 testemunhas 20270324/25), separadas por espaço.
   for extra in ${ANTES_MIGS:-}; do strip "$extra"; echo "\\echo [antes aplicada]"; done
   echo "$CHK"
   strip "$MIG"; echo "\\echo [t56 aplicada]"; echo "$MD5"; echo "$MARC"; echo "$ACL"; echo "$CHK"

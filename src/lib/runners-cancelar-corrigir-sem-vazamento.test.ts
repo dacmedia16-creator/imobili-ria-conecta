@@ -142,8 +142,8 @@ describe("runners do Cancelar envio e corrigir não vazam texto do banco", () =>
 
   // Revisão 5: o SQL de rollback é preparado e validado ANTES de aplicar a migration. Numa cópia do runner sem
   // rollback utilizável, ele sai != 0 com código fixo, sem OK, sem vazar e SEM enviar nada ao cliente SQL.
-  const RB_REL = "supabase/rollback/20270320120000_captacao_cancelar_corrigir.sql";
-  const MIG_REL = "supabase/migrations/20270320120000_captacao_cancelar_corrigir.sql";
+  const RB_REL = "supabase/rollback/20270326120000_captacao_cancelar_corrigir.sql";
+  const MIG_REL = "supabase/migrations/20270326120000_captacao_cancelar_corrigir.sql";
   const CASOS_RB: Array<[string, (dest: string) => void]> = [
     ["ausente", () => {}],
     ["vazio", (d) => fs.writeFileSync(d, "")],

@@ -1,4 +1,4 @@
--- Suíte: "Cancelar envio e corrigir" da captação (migration 20270320120000, SPEC t_b5013681, cartão t_56fe674e).
+-- Suíte: "Cancelar envio e corrigir" da captação (migration 20270326120000, SPEC t_b5013681, cartão t_56fe674e).
 -- Roda DENTRO de transação revertida (run-clicksign-cancelar-corrigir.sh), em banco local descartável ou
 -- homologação; nunca em produção. Dados 100% fictícios, criados aqui. A concorrência real (duas sessões) está em
 -- run-clicksign-cancelar-corrigir-concorrencia.sh.

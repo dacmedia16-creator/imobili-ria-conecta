@@ -1,7 +1,7 @@
 -- Captação: "Cancelar envio e corrigir" (SPEC t_b5013681, cartão t_56fe674e; migration aprovada pelo MAX Principal,
 -- aditiva, com rollback). Envelope enviado à Clicksign, ninguém assinou, há dado errado: cancela o envio, a captação
 -- volta para "Devolvida" (já editável, sem status novo) com todos os dados, e o fluxo normal recomeça.
--- Rollback: supabase/rollback/20270320120000_captacao_cancelar_corrigir.sql
+-- Rollback: supabase/rollback/20270326120000_captacao_cancelar_corrigir.sql
 --
 -- 1) clicksign_capture_cancel_authorize(_id) (NOVA, authenticated, chamada pela edge clicksign-manage com o JWT do
 --    usuário): quem pode = quem já envia (clicksign_capture_sender_ok) OU o corretor captador que vê a captação
