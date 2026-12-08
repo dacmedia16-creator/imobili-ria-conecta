@@ -21,32 +21,34 @@ let seq = 0;
 function rodar(runner: string, falharEm: number, modo: Modo) {
   const dir = path.join(TMP, `r${++seq}`);
   mkdirSync(dir);
-  return new Promise<{ status: number | null; stdout: string; stderr: string; log: string[] }>((res) => {
-    const p = spawn("bash", [path.join(ROOT, "supabase/tests", runner)], {
-      env: {
-        ...process.env,
-        PSQL: `bash ${FAKE}`,
-        MARCADOR,
-        FAKE_DIR: dir,
-        FAKE_FALHAR_EM: String(falharEm),
-        FAKE_MODO: modo,
-        TMPDIR: dir,
-      },
-    });
-    let stdout = "";
-    let stderr = "";
-    p.stdout.on("data", (d) => (stdout += d));
-    p.stderr.on("data", (d) => (stderr += d));
-    p.on("close", (status) => {
-      let log: string[] = [];
-      try {
-        log = readFileSync(path.join(dir, "chamadas.log"), "utf8").trim().split("\n");
-      } catch {
-        log = [];
-      }
-      res({ status, stdout, stderr, log });
-    });
-  });
+  return new Promise<{ status: number | null; stdout: string; stderr: string; log: string[] }>(
+    (res) => {
+      const p = spawn("bash", [path.join(ROOT, "supabase/tests", runner)], {
+        env: {
+          ...process.env,
+          PSQL: `bash ${FAKE}`,
+          MARCADOR,
+          FAKE_DIR: dir,
+          FAKE_FALHAR_EM: String(falharEm),
+          FAKE_MODO: modo,
+          TMPDIR: dir,
+        },
+      });
+      let stdout = "";
+      let stderr = "";
+      p.stdout.on("data", (d) => (stdout += d));
+      p.stderr.on("data", (d) => (stderr += d));
+      p.on("close", (status) => {
+        let log: string[] = [];
+        try {
+          log = readFileSync(path.join(dir, "chamadas.log"), "utf8").trim().split("\n");
+        } catch {
+          log = [];
+        }
+        res({ status, stdout, stderr, log });
+      });
+    },
+  );
 }
 
 async function emLotes<T>(tarefas: (() => Promise<T>)[], n = 12): Promise<T[]> {
@@ -68,19 +70,49 @@ const rotuloDe = (log: string[], n: number) =>
 
 // Chamadas esperadas por runner (contadas sem falha) e os pontos que precisam ser cobertos.
 const CASOS = [
-  { runner: "run-captacao-testemunhas-extras.sh", chamadas: 1, saiZeroSemFalha: true,
-    pontos: ["suite_principal_transacao"] },
-  { runner: "run-captacao-testemunhas-extras-sequencia.sh", chamadas: 2, saiZeroSemFalha: true,
-    pontos: ["preliminar_543_no_banco", "sequencia_transacao"] },
-  { runner: "run-captacao-testemunhas-extras-dados.sh", chamadas: 1, saiZeroSemFalha: true,
-    pontos: ["ensaio_dados_transacao"] },
+  {
+    runner: "run-captacao-testemunhas-extras.sh",
+    chamadas: 1,
+    saiZeroSemFalha: true,
+    pontos: ["suite_principal_transacao"],
+  },
+  {
+    runner: "run-captacao-testemunhas-extras-sequencia.sh",
+    chamadas: 2,
+    saiZeroSemFalha: true,
+    pontos: ["preliminar_543_no_banco", "sequencia_transacao"],
+  },
+  {
+    runner: "run-captacao-testemunhas-extras-dados.sh",
+    chamadas: 1,
+    saiZeroSemFalha: true,
+    pontos: ["ensaio_dados_transacao"],
+  },
   // Sem banco de verdade as conferências da concorrência não fecham, então sem falha ela já sai 1;
   // o que se prova aqui é que nenhuma chamada vaza texto do banco, em nenhum ponto.
-  { runner: "run-captacao-testemunhas-extras-concorrencia.sh", chamadas: 56, saiZeroSemFalha: false,
-    pontos: ["preliminar_banco_descartavel", "preliminar_tabela_extras", "aplicar_migrations",
-      "leitura_signatarios", "sessao_edicao", "sessao_reserva", "espera_da_trava", "contagem",
-      "leitura_id_extra", "conferencia_envelope", "ajuste_fixture", "preliminar_b1_no_banco", "grant_b1",
-      "sessao_papel", "limpeza_fixture", "rollback_migrations"] },
+  {
+    runner: "run-captacao-testemunhas-extras-concorrencia.sh",
+    chamadas: 56,
+    saiZeroSemFalha: false,
+    pontos: [
+      "preliminar_banco_descartavel",
+      "preliminar_tabela_extras",
+      "aplicar_migrations",
+      "leitura_signatarios",
+      "sessao_edicao",
+      "sessao_reserva",
+      "espera_da_trava",
+      "contagem",
+      "leitura_id_extra",
+      "conferencia_envelope",
+      "ajuste_fixture",
+      "preliminar_b1_no_banco",
+      "grant_b1",
+      "sessao_papel",
+      "limpeza_fixture",
+      "rollback_migrations",
+    ],
+  },
 ];
 
 describe("runners das testemunhas extras: marcador injetado em cada chamada psql", () => {
@@ -95,7 +127,8 @@ describe("runners das testemunhas extras: marcador injetado em cada chamada psql
 
       const tarefas = [];
       for (let n = 1; n <= c.chamadas; n++) {
-        for (const modo of MODOS) tarefas.push(() => rodar(c.runner, n, modo).then((r) => ({ n, modo, r })));
+        for (const modo of MODOS)
+          tarefas.push(() => rodar(c.runner, n, modo).then((r) => ({ n, modo, r })));
       }
       const res = await emLotes(tarefas);
       const cobertos = new Set<string>();
@@ -105,8 +138,10 @@ describe("runners das testemunhas extras: marcador injetado em cada chamada psql
         if (!rot) problemas.push(`chamada ${n} (${modo}) não alcançada`);
         cobertos.add(rot);
         if (r.status === 0) problemas.push(`chamada ${n} ${rot} (${modo}): saiu 0`);
-        if (r.stdout.includes(MARCADOR)) problemas.push(`chamada ${n} ${rot} (${modo}): marcador em stdout`);
-        if (r.stderr.includes(MARCADOR)) problemas.push(`chamada ${n} ${rot} (${modo}): marcador em stderr`);
+        if (r.stdout.includes(MARCADOR))
+          problemas.push(`chamada ${n} ${rot} (${modo}): marcador em stdout`);
+        if (r.stderr.includes(MARCADOR))
+          problemas.push(`chamada ${n} ${rot} (${modo}): marcador em stderr`);
         if (/(^|\n)(psql:|ERROR|DETAIL|CONTEXT|LINE \d|HINT)/.test(`${r.stdout}\n${r.stderr}`)) {
           problemas.push(`chamada ${n} ${rot} (${modo}): linha crua do psql`);
         }
