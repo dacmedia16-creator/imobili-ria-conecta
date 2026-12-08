@@ -218,6 +218,52 @@ describe("runners da B1 — nenhum diagnóstico do psql vaza", () => {
     expect(r.stdout).not.toContain("COPIA OK");
   }, 60_000);
 
+  // Rodada 6 — controles do revisor (comentário #3207): têm de FALHAR.
+  it.each(["schema", "acl", "dados", "post"])(
+    "cópia: fragmento de stderr SEM newline no EOF (rc=0) no psql %s => falha, sem marca final nem COPIA OK",
+    (fase) => {
+      const flag = {
+        schema: "--section=pre-data",
+        acl: "-L /tmp/toc_acl.lst",
+        dados: "--data-only",
+        post: "--section=post-data",
+      }[fase]!;
+      const r = roda(
+        { runner: COPIA, ponto: `psql ${fase}`, texto: `RESTORE_SQL ${flag}` },
+        "stderr_semnl",
+      );
+      expect(r.acertos, "a fronteira não foi atingida").toBeGreaterThan(0);
+      expect(r.status).not.toBe(0);
+      expect(r.stdout).not.toContain("COPIA OK");
+      expect(r.stdout + r.stderr).toContain(`cliente falhou no ponto 'psql ${fase}'`);
+      expect(r.stdout + r.stderr).not.toContain(MARCA);
+    },
+    60_000,
+  );
+
+  it("cópia: a marca final não é aplicada quando o restore tem fragmento sem newline", () => {
+    const r = roda(
+      { runner: COPIA, ponto: "psql dados", texto: "RESTORE_SQL --data-only" },
+      "stderr_semnl",
+      { STUB_PONTO_2: "ALTER DATABASE postgres SET max.banco_descartavel" },
+    );
+    expect(r.status).not.toBe(0);
+    expect(r.acertos).toBe(1); // só o ponto injetado; a marca final nunca chegou ao cliente
+  }, 60_000);
+
+  it.each([
+    ["linha vazia extra no fim", { STUB_LINHA_VAZIA: "1" }],
+    ["linha vazia interna", { STUB_LINHA_VAZIA_MEIO: "1" }],
+  ])(
+    "sequência: 5 linhas válidas + %s => falha",
+    (_nome, env) => {
+      const r = roda({ ...SEM, runner: "run-captacao-papel-sequencia.sh" }, "", env);
+      expect(r.status).not.toBe(0);
+      expect(r.stdout).not.toContain("SEQUENCIA OK");
+    },
+    60_000,
+  );
+
   it("o stub sem injeção não emite o marcador (controle)", () => {
     const r = spawnSync("bash", [STUB], {
       input: "SELECT 1;",

@@ -23,7 +23,9 @@ semtx() { grep -v -E '^(BEGIN|COMMIT|ROLLBACK);[[:space:]]*$' "$1"; }
 CK="SELECT 'CK ' || :'passo' || ' ' || (SELECT string_agg(m.v[1], ',' ORDER BY m.n) FROM pg_constraint c,
   regexp_matches(pg_get_constraintdef(c.oid), '''([a-z_]+)''', 'g') WITH ORDINALITY m(v, n)
   WHERE c.conname = 'clicksign_whatsapp_fila_evento_check' AND c.conrelid = 'public.clicksign_whatsapp_fila'::regclass);"
-OUT=$({
+BRUTO=$(umask 077 && mktemp)
+trap 'rm -f "$BRUTO"' EXIT
+{
   echo "BEGIN;"
   echo "SET LOCAL client_min_messages = warning;"
   echo "SELECT 'M15 ' || (to_regclass('public.exclusive_auto_config') IS NOT NULL)::text;"
@@ -35,7 +37,14 @@ OUT=$({
   echo "\\o /dev/null"; semtx "$B1RB"
   echo "\\o"; echo "\\set passo rb_16"; echo "$CK"
   echo "ROLLBACK;"
-} | pq ensaio) || falha "psql falhou no ensaio (saída suprimida)"
+} | pq ensaio > "$BRUTO" || falha "psql falhou no ensaio (saída suprimida)"
+# Rodada 6: o contrato das 5 linhas é validado no arquivo BRUTO, ANTES de qualquer normalização ($(...) descarta
+# newlines finais e awk NF ignora linhas vazias). Exatamente 5 linhas, nenhuma vazia, todas terminadas em newline.
+BRUTAS=$(awk 'END {print NR}' "$BRUTO")
+VAZIAS=$(awk '!NF {n++} END {print n+0}' "$BRUTO")
+[ "$BRUTAS" = 5 ] && [ "$VAZIAS" = 0 ] && [ "$(tail -c 1 "$BRUTO" | od -An -c | tr -d ' ')" = '\n' ] \
+  || falha "esperava exatamente 5 linhas não vazias; recebeu $BRUTAS linha(s), $VAZIAS vazia(s) (texto suprimido)"
+OUT=$(cat "$BRUTO")
 EXTRA=$(printf '%s\n' "$OUT" | awk 'NF && !/^(CK [a-z0-9_]+ [a-z_,]+|M15 (true|false))$/ {n++} END {print n+0}')
 [ "$EXTRA" = 0 ] || falha "$EXTRA linha(s) fora do formato (texto suprimido)"
 # Rodada 5: exatamente 5 linhas, uma por chave (M15 + os 4 checkpoints), na ordem. Passo extra, faltando ou repetido

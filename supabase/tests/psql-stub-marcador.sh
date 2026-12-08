@@ -23,6 +23,8 @@ fi
 ruido() {
   [ -z "${STUB_RUIDO_STDOUT:-}" ] || echo "$STUB_RUIDO_STDOUT"
   [ -z "${STUB_RUIDO_STDERR:-}" ] || echo "$STUB_RUIDO_STDERR" >&2
+  # Rodada 6: linha VAZIA extra no fim do stdout.
+  [ "${STUB_LINHA_VAZIA:-}" != 1 ] || echo ""
 }
 case "$TUDO" in
   *suite.fase*)
@@ -33,7 +35,9 @@ case "$TUDO" in
   *"set passo"*)
     P="enviado,finalizado,recusado,prazo_perto,aprovada_auto"
     echo "M15 true"
-    echo "CK producao_15 $P"; echo "CK b1_16 $P,aprovada_papel"; echo "CK b1_16_de_novo $P,aprovada_papel"
+    echo "CK producao_15 $P"
+    [ "${STUB_LINHA_VAZIA_MEIO:-}" != 1 ] || echo "" # rodada 6: linha vazia interna
+    echo "CK b1_16 $P,aprovada_papel"; echo "CK b1_16_de_novo $P,aprovada_papel"
     echo "CK rb_16 $P"
     ruido ;;
   *max.banco_descartavel*) echo sim ;;

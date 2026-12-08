@@ -84,7 +84,9 @@ rodar() { # $1 = nome do passo; resto = argumentos do pg_restore. Logs ficam pri
   { [ "${sts[0]}" = 0 ] && [ ! -s "$T/$n.pgr" ]; } || cai "restore $n"
   [ "${sts[1]}" = 0 ] || cai "psql $n"
   # stderr do psql: só avisos esperados (linha exata); erro/aviso no stdout também derruba.
-  while IFS= read -r L; do
+  # Rodada 6: "|| [ -n "$L" ]" processa também o fragmento final SEM newline (antes o read o descartava no EOF e um
+  # diagnóstico com rc=0 passava). Fragmento fora da lista CONHECIDOS => falha, sem marca final nem COPIA OK.
+  while IFS= read -r L || [ -n "$L" ]; do
     [ -z "$L" ] && continue
     TOL=0
     for K in "${CONHECIDOS[@]}"; do [ "$L" = "$K" ] && TOL=1; done

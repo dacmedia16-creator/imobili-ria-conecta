@@ -9,12 +9,15 @@ set -u
 ENTRADA=""
 case " $* " in *" -i "*) ENTRADA=$(cat) ;; esac
 TUDO="$* $ENTRADA"
+# Rodada 6: STUB_PONTO_2 só VIGIA (registra o acerto, sem injetar) — prova que um passo posterior não foi alcançado.
+if [ -n "${STUB_PONTO_2:-}" ] && [[ "$TUDO" == *"$STUB_PONTO_2"* ]]; then echo vigia >> "$STUB_HIT"; fi
 if [ -n "${STUB_PONTO:-}" ] && [[ "$TUDO" == *"$STUB_PONTO"* ]]; then
   echo x >> "$STUB_HIT"
   case "$STUB_MODO" in
     rc1) echo "$STUB_MARCA"; echo "$STUB_MARCA" >&2; exit 1 ;;
     stderr) echo "$STUB_MARCA" >&2; exit 0 ;;
     stdout) echo "$STUB_MARCA"; exit 0 ;;
+    stderr_semnl) printf '%s' "$STUB_MARCA" >&2; exit 0 ;; # rodada 6: fragmento sem newline no EOF, rc=0
   esac
 fi
 if [[ "$*" == *" psql "* ]] && [ -n "${STUB_MARCA:-}" ] && [[ "$ENTRADA" == *"$STUB_MARCA"* ]]; then
