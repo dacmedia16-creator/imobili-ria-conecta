@@ -23,6 +23,8 @@ const db = vi.hoisted(() => ({
   docs: [] as Record<string, unknown>[],
   tela: null as unknown,
   telaErro: null as null | { message: string; code: string },
+  modo: "valendo" as unknown,
+  modoErro: false,
   telaChamadas: 0,
   rpcs: [] as [string, unknown][],
   toasts: [] as string[],
@@ -84,6 +86,10 @@ vi.mock("@/integrations/supabase/client", () => {
     db.rpcs.push([n, args]);
     const ok = (data: unknown) => Promise.resolve({ data, error: null });
     if (n === "current_org_id") return ok(ORG);
+    if (n === "exclusive_auto_modo")
+      return db.modoErro
+        ? Promise.resolve({ data: null, error: { message: "x", code: "" } })
+        : ok(db.modo);
     if (n === "exclusive_auto_tela") {
       db.telaChamadas++;
       return db.telaErro ? Promise.resolve({ data: null, error: db.telaErro }) : ok(db.tela);
@@ -148,6 +154,7 @@ import {
   TEXTO_APROVADA,
   TEXTO_ENVIADO_GESTOR_AGUARDA,
   TEXTO_ERRO_TELA_AUTO,
+  TEXTO_ERRO_TELA_AUTO_VALENDO,
   TEXTO_ILEGIVEL,
   TEXTO_SEM_DATA,
   TEXTO_SEM_LEITURA,
@@ -178,6 +185,7 @@ const telaV = (a: AvaliacaoAuto | null, doc: string | null = DOC) => ({
   data_travada: !!a?.data_base,
   avaliacao: a,
   document_id: doc,
+  leitura_em: "2026-11-30T12:00:01+00:00",
 });
 
 function prepara(
@@ -225,6 +233,8 @@ function prepara(
       : [];
   db.tela = o.tela ?? telaV(av());
   db.telaErro = null;
+  db.modo = (o.tela as { modo?: string } | undefined)?.modo ?? "valendo";
+  db.modoErro = false;
   db.telaChamadas = 0;
   db.rpcs = [];
   db.toasts = [];
@@ -278,7 +288,21 @@ async function irParaEnvio() {
 
 describe("T25 + jornada do celular: anexar (1) -> Enviar (2), payload só com o id", () => {
   it("captação nova em valendo: anexa, vai direto ao envio, Enviar manda só _id; sem save de data nem confirm", async () => {
-    prepara({ comContrato: false, tela: telaV(null, null), dataForm: "2025-01-15" });
+    // Sem contrato ainda: o banco avalia "sem leitura" (a avaliação em `valendo` nunca vem nula).
+    prepara({
+      comContrato: false,
+      tela: telaV(
+        av({
+          tem_leitura: false,
+          bloqueios: ["a"],
+          data_base: null,
+          data_fonte: null,
+          destino: "bloqueado",
+        }),
+        null,
+      ),
+      dataForm: "2025-01-15",
+    });
     monta();
     const input = await screen.findByLabelText("Enviar Contrato assinado (PDF ou foto)");
     db.tela = telaV(av(), "doc-2");
@@ -304,6 +328,25 @@ describe("T25 + jornada do celular: anexar (1) -> Enviar (2), payload só com o 
     // O formulário antigo (2025-01-15) nunca vira data do envio: nenhum exclusive_save leva data diferente dele.
     for (const a of chamadas("exclusive_save") as { _form: { data_assinatura?: string } }[])
       expect(a._form.data_assinatura).toBe("2025-01-15");
+  });
+
+  it("alvo do anexo (toque 1): 48px em valendo; em so_registrar o controle é o de hoje", async () => {
+    prepara({ comContrato: false });
+    monta();
+    await waitFor(() => expect(db.telaChamadas).toBeGreaterThan(0));
+    const alvo = await screen.findByTestId("auto-anexar");
+    expect(alvo.className).toMatch(/\bmin-h-12\b/);
+    expect(alvo.querySelector('input[type="file"]')).toBeTruthy();
+    cleanup();
+    prepara({
+      comContrato: false,
+      tela: { modo: "so_registrar", manual: true, data_travada: false, avaliacao: null },
+    });
+    monta();
+    const input = await screen.findByLabelText("Enviar Contrato assinado (PDF ou foto)");
+    await waitFor(() => expect(db.telaChamadas).toBeGreaterThan(0));
+    expect(screen.queryByTestId("auto-anexar")).toBeNull();
+    expect((input.closest("label") as HTMLElement).className).toMatch(/\bpy-1\.5\b/);
   });
 
   it("troca de arquivo antes do envio: avaliação relida; sem leitura do novo arquivo -> Enviar desligado", async () => {
@@ -354,7 +397,7 @@ describe("T17–T20 bloqueios a–d na rota: texto exato, Enviar desligado, Envi
       fireEvent.click(within(caixa).getByRole("button", { name: BOTAO_ENVIAR_GESTOR }));
       await waitFor(() => expect(db.toasts).toContain(TEXTO_ENVIADO_GESTOR_AGUARDA));
       expect(chamadas("exclusive_auto_enviar_gestor")).toEqual([
-        { _id: ID, _data_errada: false, _document_id: null },
+        { _id: ID, _data_errada: false, _document_id: null, _leitura_em: null },
       ]);
       expect(escritas()).toEqual(["exclusive_auto_enviar_gestor"]);
       expect(JSON.stringify(chamadas("exclusive_auto_enviar_gestor"))).not.toMatch(
@@ -376,24 +419,93 @@ describe("T24 'A data está errada' leva o contrato mostrado", () => {
       _id: ID,
       _data_errada: true,
       _document_id: DOC,
+      _leitura_em: "2026-11-30T12:00:01+00:00",
+    });
+  });
+  it("leitura atualizada entre abrir e confirmar: confirmação cancelada, nada enviado; depois fixa a NOVA", async () => {
+    prepara();
+    db.aoEnviar = () => ({ status: "aprovada", destino: "selo" });
+    monta();
+    const caixa = await irParaEnvio();
+    fireEvent.click(within(caixa).getByRole("button", { name: BOTAO_DATA_ERRADA }));
+    expect(within(caixa).getByRole("button", { name: BOTAO_CONFIRMA_SIM })).toBeTruthy();
+    // Releitura com a confirmação aberta, SEM sair do passo: a página recarrega ao voltar o foco (outra aba releu
+    // ou trocou o contrato). O reload real da rota traz a leitura nova.
+    db.tela = {
+      ...telaV(av({ data_base: "2026-11-20" }), "doc-2"),
+      leitura_em: "2026-11-30T12:05:00+00:00",
+    };
+    const antes = db.telaChamadas;
+    const agora = Date.now();
+    const relogio = vi.spyOn(Date, "now").mockReturnValue(agora + 60_000);
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => expect(db.telaChamadas).toBeGreaterThan(antes), { timeout: 4000 });
+    relogio.mockRestore();
+    await within(caixa).findByTestId("auto-contrato-mudou");
+    const nova = caixa;
+    expect(within(nova).queryByRole("button", { name: BOTAO_CONFIRMA_SIM })).toBeNull();
+    expect(within(nova).getByTestId("auto-contrato-mudou")).toBeTruthy();
+    expect(chamadas("exclusive_auto_enviar_gestor")).toEqual([]);
+    fireEvent.click(within(nova).getByRole("button", { name: BOTAO_DATA_ERRADA }));
+    fireEvent.click(within(nova).getByRole("button", { name: BOTAO_CONFIRMA_SIM }));
+    await waitFor(() => expect(chamadas("exclusive_auto_enviar_gestor")).toHaveLength(1));
+    expect(chamadas("exclusive_auto_enviar_gestor")[0]).toEqual({
+      _id: ID,
+      _data_errada: true,
+      _document_id: "doc-2",
+      _leitura_em: "2026-11-30T12:05:00+00:00",
     });
   });
 });
 
-describe("erro de avaliação NÃO é so_registrar", () => {
-  it("mostra Tentar de novo, sem o Enviar legado; nova tentativa traz a tela do valendo", async () => {
+describe("erro de avaliação NÃO é so_registrar (chamador real)", () => {
+  it("modo não confirmado: só Tentar de novo, sem Enviar legado nem para o gestor; nova tentativa recupera", async () => {
     prepara();
     db.telaErro = { message: "falha de rede", code: "" };
+    db.modoErro = true;
     monta();
     fireEvent.click(await screen.findByRole("button", { name: /Envio e aprovação/ }));
     const erro = await screen.findByTestId("auto-erro");
     expect(within(erro).getByText(TEXTO_ERRO_TELA_AUTO)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Enviar e aprovar/ })).toBeNull();
+    expect(screen.queryByTestId("auto-erro-enviar-gestor")).toBeNull();
     expect(screen.queryByLabelText("Data de assinatura do contrato")).toBeNull();
     db.telaErro = null;
+    db.modoErro = false;
     fireEvent.click(within(erro).getByRole("button", { name: BOTAO_TENTAR_DE_NOVO }));
     expect(await screen.findByTestId("envio-auto")).toBeTruthy();
     expect(escritas()).toEqual([]);
+  });
+  it("valendo confirmado + avaliação falhou: Tentar de novo E Enviar para o gestor (payload sem data, não aprova)", async () => {
+    prepara();
+    db.telaErro = { message: "x", code: "" };
+    db.aoEnviar = () => ({ status: "enviada", destino: "erro" });
+    monta();
+    fireEvent.click(await screen.findByRole("button", { name: /Envio e aprovação/ }));
+    const erro = await screen.findByTestId("auto-erro");
+    expect(within(erro).getByText(TEXTO_ERRO_TELA_AUTO_VALENDO)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Enviar e aprovar/ })).toBeNull();
+    const saida = within(erro).getByTestId("auto-erro-enviar-gestor");
+    expect(saida.className).toMatch(/\bh-12\b/);
+    fireEvent.click(saida);
+    await waitFor(() => expect(db.toasts).toContain(TEXTO_ENVIADO_GESTOR_AGUARDA));
+    expect(chamadas("exclusive_auto_enviar_gestor")).toEqual([
+      { _id: ID, _data_errada: false, _document_id: null, _leitura_em: null },
+    ]);
+    expect(escritas()).toEqual(["exclusive_auto_enviar_gestor"]);
+  });
+  it("retorno inválido (avaliação malformada) = erro, nunca a tela de hoje", async () => {
+    prepara({
+      tela: { modo: "valendo", manual: true, data_travada: false, avaliacao: { bloqueios: "a" } },
+    });
+    db.modoErro = true;
+    monta();
+    fireEvent.click(await screen.findByRole("button", { name: /Envio e aprovação/ }));
+    expect(await screen.findByTestId("auto-erro")).toBeTruthy();
+    expect(screen.queryByTestId("texto-envio-manual")?.textContent ?? "").not.toBe(
+      TEXTO_MANUAL_ENVIO,
+    );
+    expect(screen.queryByRole("button", { name: /Enviar e aprovar/ })).toBeNull();
   });
 });
 
@@ -456,6 +568,7 @@ describe("T26 so_registrar = tela de hoje (chamador real)", () => {
     cleanup();
     prepara({ dataForm: "2026-11-20" });
     db.telaErro = { message: "Could not find the function", code: "PGRST202" };
+    db.modo = "so_registrar"; // banco sem a F2: exclusive_auto_modo (F1, produção) confirma o modo
     monta();
     const html2 = (await cartao()).innerHTML;
     expect(html2).toBe(html1);

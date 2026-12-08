@@ -11,25 +11,70 @@ const check = (error: { message: string; code?: string } | null) => {
 };
 
 /**
+ * Estado da tela quando não deu para ler a avaliação:
+ * - "erro_valendo": o modo `valendo` está CONFIRMADO (exclusive_auto_modo), mas a avaliação falhou ou veio inválida.
+ *   A tela oferece "Tentar de novo" e "Enviar para o gestor" (o banco reavalia; com avaliação indisponível vai ao
+ *   gestor sem aprovar).
+ * - "erro": não deu para saber o modo. Só "Tentar de novo" (nada de envio às cegas, nem o envio de hoje).
+ */
+export type TelaAutoFalha = "erro" | "erro_valendo";
+
+const MODOS = ["desligado", "so_registrar", "valendo"];
+const ehLista = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === "string");
+const ehData = (v: unknown) =>
+  v === null || v === undefined || (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v));
+
+/** Confere o formato que a tela usa; qualquer coisa fora dele = retorno inválido (nunca vira modo legado). */
+export function telaValida(d: unknown): d is TelaAuto {
+  if (!d || typeof d !== "object") return false;
+  const t = d as Record<string, unknown>;
+  if (!MODOS.includes(t.modo as string) || typeof t.manual !== "boolean") return false;
+  if (t.modo !== "valendo") return t.avaliacao === null || t.avaliacao === undefined;
+  if (!t.manual) return true;
+  const a = t.avaliacao as Record<string, unknown> | null;
+  if (!a || typeof a !== "object") return false;
+  return (
+    ehLista(a.bloqueios) &&
+    ehLista(a.avisos) &&
+    ehLista(a.motivos_gestor) &&
+    typeof a.tem_leitura === "boolean" &&
+    ehData(a.data_base) &&
+    ehData(a.vence_em)
+  );
+}
+
+/** Modo confirmado pelo banco (função da F1, já em produção), ou null se não deu para confirmar. */
+async function modoConfirmado(orgId: string, client: SupabaseClient): Promise<string | null> {
+  try {
+    const { data, error } = await client.rpc("exclusive_auto_modo", { _org: orgId });
+    return !error && typeof data === "string" && MODOS.includes(data) ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Modo da imobiliária + avaliação (só em `valendo`).
- * Falha NÃO vira `so_registrar`: devolve "erro" e a tela oferece "Tentar de novo" (sem envio às cegas).
+ * Falha ou retorno inválido de exclusive_auto_tela NÃO vira `so_registrar` por conta própria: o modo é confirmado
+ * por exclusive_auto_modo. Confirmado `so_registrar`/`desligado` (inclusive banco sem a migration da F2) = tela de
+ * hoje — e, mesmo que o modo mude no meio, o banco aplica as travas no envio de hoje em `valendo`.
+ * Confirmado `valendo` = "erro_valendo"; sem confirmação = "erro".
  */
 export async function lerTelaAuto(
   captureId: string,
+  orgId: string | null | undefined,
   client: SupabaseClient = db(),
-): Promise<TelaAuto | "erro"> {
+): Promise<TelaAuto | TelaAutoFalha> {
   try {
     const { data, error } = await client.rpc("exclusive_auto_tela", { _id: captureId });
-    // Função ausente (migration da F2 ainda não aplicada) PROVA que não há 'valendo': tela de hoje.
-    if (error && (error.code === "PGRST202" || error.code === "42883"))
-      return { modo: "so_registrar", manual: true, data_travada: false, avaliacao: null };
-    if (error || !data || typeof data !== "object") return "erro";
-    const t = data as TelaAuto;
-    if (!["desligado", "so_registrar", "valendo"].includes(t.modo)) return "erro";
-    return t;
+    if (!error && telaValida(data)) return data;
   } catch {
-    return "erro";
+    // segue para a confirmação do modo
   }
+  const modo = orgId ? await modoConfirmado(orgId, client) : null;
+  if (modo === "so_registrar" || modo === "desligado")
+    return { modo, manual: true, data_travada: false, avaliacao: null };
+  return modo === "valendo" ? "erro_valendo" : "erro";
 }
 
 /** Caso (a): o corretor digita a data que aparece no contrato (vira data_fonte='corretor', selo G7). */
@@ -62,20 +107,23 @@ export async function enviarAuto(
   return resultado(data);
 }
 
+/** Contrato e versão da leitura que estavam na tela quando o corretor tocou em "A data está errada". */
+export type LeituraMostrada = { documentId: string | null; leituraEm: string | null };
+
 /**
- * "Enviar para o gestor" (e "A data está errada" com dataErrada=true + o id do contrato mostrado na tela).
- * Nenhuma data no payload.
+ * "Enviar para o gestor" (e "A data está errada" com a leitura MOSTRADA, fixada ao abrir a confirmação).
+ * Nenhuma data de assinatura no payload.
  */
 export async function enviarAoGestorAuto(
   captureId: string,
-  dataErrada: boolean,
-  documentId: string | null,
+  mostrada: LeituraMostrada | null,
   client: SupabaseClient = db(),
 ): Promise<ResultadoEnvioAuto> {
   const { data, error } = await client.rpc("exclusive_auto_enviar_gestor", {
     _id: captureId,
-    _data_errada: dataErrada,
-    _document_id: dataErrada ? documentId : null,
+    _data_errada: !!mostrada,
+    _document_id: mostrada?.documentId ?? null,
+    _leitura_em: mostrada?.leituraEm ?? null,
   });
   check(error);
   return resultado(data);

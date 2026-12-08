@@ -14,6 +14,7 @@
 #      MUTACAO=2 ... informar_data aceita sobrescrever data lida do contrato: a suíte TEM de falhar.
 #      MUTACAO=3 ... o registrar ignora a marca de "Enviar para o gestor" (AUTO_ESCOLHA): a suíte TEM de falhar.
 #      MUTACAO=4 ... o envio não grava a data da leitura no servidor (AUTO_DATA_SERVIDOR): a suíte TEM de falhar.
+#      MUTACAO=5 ... o registrar não chama o portão em 'valendo' (AUTO_PORTAO: legado sem regra B): TEM de falhar.
 # Sai com código 1 em erro do psql, asserção falsa ou número de testes diferente do esperado.
 # Saída: só nome do teste, OK/FAIL e códigos/contagens (dados 100% fictícios; nenhum dado de cliente).
 set -euo pipefail
@@ -23,7 +24,7 @@ RAIZ=$(cd "$DIR/../.." && pwd)
 F1="$RAIZ/supabase/migrations/20270315120000_captacao_auto_medir.sql"
 MIG="$RAIZ/supabase/migrations/20270327120000_captacao_auto_tela.sql"
 RB="$RAIZ/docs/sql/rollback/20270327120000_captacao_auto_tela.rollback.sql"
-ESPERADOS=240
+ESPERADOS=255
 # md5(pg_get_functiondef) lido na PRODUÇÃO em 08/12/2026 (endpoint só leitura), já com a F1 aplicada.
 MD5_PROD="exclusive_aprovar_auto:50b7daac6679a136851101d599d5af43,exclusive_auto_avaliar:1b2565764a92c9dcd17d40e7e870d9bf,exclusive_auto_registrar:674cdeede9ca962436fd9df62a7dd55a,exclusive_confirmar_data_assinatura:4c0ad0e6c234afa455760e1c91844eef,exclusive_set_signed_on:19ea7e02bb2972ea08f8b91d68432618,exclusive_transition:d1fcacac1a2211676dd71f81e737baad"
 NOMES="'exclusive_aprovar_auto', 'exclusive_auto_avaliar', 'exclusive_auto_registrar', 'exclusive_confirmar_data_assinatura', 'exclusive_set_signed_on', 'exclusive_transition'"
@@ -34,10 +35,10 @@ ATRIB_PROD='exclusive_auto_registrar:postgres:true:v:{"search_path=\"\""}:{postg
 ATRIB="SELECT string_agg(p.proname || ':' || pg_get_userbyid(p.proowner) || ':' || p.prosecdef::text || ':' || p.provolatile::text || ':'
   || coalesce(p.proconfig::text, '') || ':' || coalesce(p.proacl::text, ''), ' ' ORDER BY p.proname) FROM pg_proc p
   WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('exclusive_auto_registrar', 'exclusive_confirmar_data_assinatura', 'exclusive_set_signed_on')"
-ATRIB_NOVAS_ESPERADO='exclusive_auto_data_travada:postgres:true:s:{"search_path=\"\""}:{postgres=X/postgres,mt_1b_definer=X/postgres} exclusive_auto_data_vigente:postgres:true:s:{"search_path=\"\""}:{postgres=X/postgres} exclusive_auto_enviar:postgres:true:v:{"search_path=\"\""}:{postgres=X/postgres,authenticated=X/postgres} exclusive_auto_enviar_gestor:postgres:true:v:{"search_path=\"\""}:{postgres=X/postgres,authenticated=X/postgres} exclusive_auto_informar_data:postgres:true:v:{"search_path=\"\""}:{postgres=X/postgres,authenticated=X/postgres} exclusive_auto_tela:postgres:true:s:{"search_path=\"\""}:{postgres=X/postgres,authenticated=X/postgres}'
+ATRIB_NOVAS_ESPERADO='exclusive_auto_data_travada:postgres:true:s:{"search_path=\"\""}:{postgres=X/postgres,mt_1b_definer=X/postgres} exclusive_auto_data_vigente:postgres:true:s:{"search_path=\"\""}:{postgres=X/postgres} exclusive_auto_enviar:postgres:true:v:{"search_path=\"\""}:{postgres=X/postgres,authenticated=X/postgres} exclusive_auto_enviar_gestor:postgres:true:v:{"search_path=\"\""}:{postgres=X/postgres,authenticated=X/postgres} exclusive_auto_informar_data:postgres:true:v:{"search_path=\"\""}:{postgres=X/postgres,authenticated=X/postgres} exclusive_auto_portao:postgres:true:v:{"search_path=\"\""}:{postgres=X/postgres} exclusive_auto_tela:postgres:true:s:{"search_path=\"\""}:{postgres=X/postgres,authenticated=X/postgres}'
 ATRIB_NOVAS="SELECT string_agg(p.proname || ':' || pg_get_userbyid(p.proowner) || ':' || p.prosecdef::text || ':' || p.provolatile::text || ':'
   || coalesce(p.proconfig::text, '') || ':' || coalesce(p.proacl::text, ''), ' ' ORDER BY p.proname) FROM pg_proc p
-  WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('exclusive_auto_data_travada', 'exclusive_auto_data_vigente', 'exclusive_auto_enviar', 'exclusive_auto_enviar_gestor', 'exclusive_auto_informar_data', 'exclusive_auto_tela')"
+  WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('exclusive_auto_data_travada', 'exclusive_auto_data_vigente', 'exclusive_auto_enviar', 'exclusive_auto_enviar_gestor', 'exclusive_auto_informar_data', 'exclusive_auto_portao', 'exclusive_auto_tela')"
 # Corpo novo = produção + exatamente a linha marcada (o comentário de cabeçalho não entra em pg_get_functiondef).
 SEM_MARCA() { echo "md5(regexp_replace(pg_get_functiondef('public.$1'::regprocedure), '\\n[^\\n]*-- $2', '', 'g'))"; }
 sem_tx() { grep -v -E '^(BEGIN|COMMIT|ROLLBACK);[[:space:]]*$' "$1"; }
@@ -49,6 +50,7 @@ mig() {
          | grep -v "  THEN RAISE EXCEPTION 'A data veio do contrato assinado: só o gestor corrige'; END IF;$" ;;
     3) sem_tx "$MIG" | grep -v -- '-- AUTO_ESCOLHA' ;;
     4) sem_tx "$MIG" | grep -v -- '-- AUTO_DATA_SERVIDOR' ;;
+    5) sem_tx "$MIG" | grep -v -- '-- AUTO_PORTAO' ;;
     *) sem_tx "$MIG" ;;
   esac
 }
@@ -76,11 +78,11 @@ OUT=$({
   echo "CREATE TEMP TABLE _caps_antes AS SELECT id, status, signed_on FROM public.exclusive_captures;"
   mig
   ok "migration F2: atributos de set_signed_on, confirmar_data e auto_registrar = producao (dono/ACL preservados)" "($ATRIB) = \$a\$$ATRIB_PROD\$a\$"
-  ok "migration F2: 6 funcoes novas com dono, DEFINER, volatilidade, search_path e ACL esperados" "($ATRIB_NOVAS) = \$a\$$ATRIB_NOVAS_ESPERADO\$a\$"
+  ok "migration F2: 7 funcoes novas com dono, DEFINER, volatilidade, search_path e ACL esperados" "($ATRIB_NOVAS) = \$a\$$ATRIB_NOVAS_ESPERADO\$a\$"
   ok "migration F2: nenhuma captacao existente mudou (status/signed_on)" "NOT EXISTS (SELECT id, status, signed_on FROM public.exclusive_captures EXCEPT SELECT * FROM _caps_antes)"
   ok "migration F2: exclusive_set_signed_on = producao + so a linha AUTO_DATA_TRAVADA" "$(SEM_MARCA 'exclusive_set_signed_on(uuid,date)' AUTO_DATA_TRAVADA) = '19ea7e02bb2972ea08f8b91d68432618' AND pg_get_functiondef('public.exclusive_set_signed_on(uuid,date)'::regprocedure) LIKE '%-- AUTO_DATA_TRAVADA%'"
   ok "migration F2: exclusive_confirmar_data_assinatura = producao + so a linha AUTO_DATA_TRAVADA" "$(SEM_MARCA 'exclusive_confirmar_data_assinatura(uuid,date,date)' AUTO_DATA_TRAVADA) = '4c0ad0e6c234afa455760e1c91844eef' AND pg_get_functiondef('public.exclusive_confirmar_data_assinatura(uuid,date,date)'::regprocedure) LIKE '%-- AUTO_DATA_TRAVADA%'"
-  ok "migration F2: exclusive_auto_registrar = producao (F1) + so a linha AUTO_ESCOLHA" "$(SEM_MARCA 'exclusive_auto_registrar(uuid,boolean)' AUTO_ESCOLHA) = '674cdeede9ca962436fd9df62a7dd55a' AND pg_get_functiondef('public.exclusive_auto_registrar(uuid,boolean)'::regprocedure) LIKE '%-- AUTO_ESCOLHA%'"
+  ok "migration F2: exclusive_auto_registrar = producao (F1) + so as linhas AUTO_ESCOLHA e AUTO_PORTAO" "$(SEM_MARCA 'exclusive_auto_registrar(uuid,boolean)' '(AUTO_ESCOLHA|AUTO_PORTAO)') = '674cdeede9ca962436fd9df62a7dd55a' AND pg_get_functiondef('public.exclusive_auto_registrar(uuid,boolean)'::regprocedure) LIKE '%-- AUTO_ESCOLHA%' AND pg_get_functiondef('public.exclusive_auto_registrar(uuid,boolean)'::regprocedure) LIKE '%-- AUTO_PORTAO%'"
   ok "migration F2: NAO recria exclusive_transition, exclusive_aprovar_auto nem exclusive_auto_avaliar (md5 producao)" "($MD5_AGORA) LIKE 'exclusive_aprovar_auto:50b7daac6679a136851101d599d5af43,exclusive_auto_avaliar:1b2565764a92c9dcd17d40e7e870d9bf,%,exclusive_transition:d1fcacac1a2211676dd71f81e737baad'"
   ok "migration F2: 'valendo' continua impossivel de ligar pela RPC (so na F3)" "pg_get_functiondef('public.exclusive_auto_set_modo(uuid,text)'::regprocedure) LIKE '%NOT IN (''desligado'', ''so_registrar'')%'"
   cat "$DIR/captacao_auto_tela.sql"
@@ -89,7 +91,7 @@ OUT=$({
   sem_tx "$RB"
   ok "rollback F2: md5 das 6 funcoes volta ao de producao atual" "($MD5_AGORA) = '$MD5_PROD'"
   ok "rollback F2: atributos = producao" "($ATRIB) = \$a\$$ATRIB_PROD\$a\$"
-  ok "rollback F2: 6 funcoes novas removidas; tabelas da F1 continuam" "to_regprocedure('public.exclusive_auto_tela(uuid)') IS NULL AND to_regprocedure('public.exclusive_auto_enviar(uuid)') IS NULL AND to_regprocedure('public.exclusive_auto_data_vigente(uuid)') IS NULL AND to_regprocedure('public.exclusive_auto_data_travada(uuid)') IS NULL AND to_regprocedure('public.exclusive_auto_informar_data(uuid,date)') IS NULL AND to_regprocedure('public.exclusive_auto_enviar_gestor(uuid,boolean,uuid)') IS NULL AND to_regclass('public.exclusive_auto_leitura') IS NOT NULL"
+  ok "rollback F2: 7 funcoes novas removidas; tabelas da F1 continuam" "to_regprocedure('public.exclusive_auto_tela(uuid)') IS NULL AND to_regprocedure('public.exclusive_auto_enviar(uuid)') IS NULL AND to_regprocedure('public.exclusive_auto_data_vigente(uuid)') IS NULL AND to_regprocedure('public.exclusive_auto_data_travada(uuid)') IS NULL AND to_regprocedure('public.exclusive_auto_informar_data(uuid,date)') IS NULL AND to_regprocedure('public.exclusive_auto_enviar_gestor(uuid,boolean,uuid,timestamptz)') IS NULL AND to_regprocedure('public.exclusive_auto_portao(uuid)') IS NULL AND to_regclass('public.exclusive_auto_leitura') IS NOT NULL"
   echo "INSERT INTO _t (nome, ok, info) SELECT 'rollback F2: catalogo de funcoes, tabelas e politicas volta igual (fingerprint)', h = ($FP), 'ok' FROM _fp;"
   echo "SELECT CASE WHEN ok THEN 'OK   ' ELSE 'FAIL ' END || nome FROM _t ORDER BY n;"
   echo "SELECT 'RESULTADO ' || count(*) FILTER (WHERE ok) || '/' || count(*) FROM _t;"

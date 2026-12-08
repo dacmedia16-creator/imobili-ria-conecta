@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,15 +10,19 @@ import {
   BOTAO_DATA_ERRADA,
   BOTAO_ENVIAR_GESTOR,
   CONFIRMA_DATA_ERRADA,
+  TEXTO_CONTRATO_MUDOU,
   mensagensAuto,
   type TelaAuto,
 } from "@/lib/captacao-auto-textos";
+import type { LeituraMostrada } from "@/lib/captacao-auto-db";
 
 /**
  * Envio do cadastro manual com a imobiliária no modo `valendo` (F2, cartão t_e37cca2b; SPEC t_29c5d321 §5).
  * "Hub pensado para o corretor": uma coluna, mensagem acima do botão, botões de 48px, e "Enviar para o gestor"
  * sempre visível. Só a–d desligam o Enviar (decisão B); avisos e motivos só informam.
  * A data lida não é editável aqui: só aparece um campo quando a leitura não tem data (caso a).
+ * "A data está errada" fixa o contrato e a versão da leitura MOSTRADOS no primeiro toque; se a leitura mudar com a
+ * confirmação aberta, a confirmação é cancelada (e o banco confere de novo os dois).
  * Fora de `valendo` não desenha nada (a tela continua a de hoje).
  */
 export function EnvioAutoManual({
@@ -39,10 +43,24 @@ export function EnvioAutoManual({
   hoje: string;
   onEnviar: () => void;
   onInformarData: (data: string) => void;
-  onEnviarGestor: (dataErrada: boolean) => void;
+  /** null = "Enviar para o gestor"; leitura mostrada = "A data está errada" daquela leitura. */
+  onEnviarGestor: (mostrada: LeituraMostrada | null) => void;
 }) {
   const [data, setData] = useState("");
-  const [confirmando, setConfirmando] = useState(false);
+  const [confirmando, setConfirmando] = useState<LeituraMostrada | null>(null);
+  const [mudou, setMudou] = useState(false);
+  const docAtual = tela?.document_id ?? null;
+  const leituraAtual = tela?.leitura_em ?? null;
+  useEffect(() => {
+    // Releitura/troca de arquivo com a confirmação aberta: cancela (nunca contesta o contrato novo).
+    if (
+      confirmando &&
+      (confirmando.documentId !== docAtual || confirmando.leituraEm !== leituraAtual)
+    ) {
+      setConfirmando(null);
+      setMudou(true);
+    }
+  }, [confirmando, docAtual, leituraAtual]);
   if (!tela || tela.modo !== "valendo" || !tela.manual) return null;
   const m = mensagensAuto(tela.avaliacao);
   const grande = "h-12 w-full text-base";
@@ -108,6 +126,11 @@ export function EnvioAutoManual({
       >
         {rotuloEnviar}
       </Button>
+      {mudou && !confirmando && (
+        <p role="status" data-testid="auto-contrato-mudou" className="text-sm text-amber-900">
+          {TEXTO_CONTRATO_MUDOU}
+        </p>
+      )}
       {confirmando ? (
         <div
           className="space-y-2 rounded-md border p-3 text-sm"
@@ -119,13 +142,14 @@ export function EnvioAutoManual({
             className={grande}
             disabled={busy}
             onClick={() => {
-              setConfirmando(false);
-              onEnviarGestor(true);
+              const fixada = confirmando;
+              setConfirmando(null);
+              onEnviarGestor(fixada);
             }}
           >
             {BOTAO_CONFIRMA_SIM}
           </Button>
-          <Button className={grande} variant="outline" onClick={() => setConfirmando(false)}>
+          <Button className={grande} variant="outline" onClick={() => setConfirmando(null)}>
             {BOTAO_CONFIRMA_VOLTAR}
           </Button>
         </div>
@@ -136,7 +160,10 @@ export function EnvioAutoManual({
             variant="ghost"
             disabled={busy}
             data-testid="auto-data-errada"
-            onClick={() => setConfirmando(true)}
+            onClick={() => {
+              setMudou(false);
+              setConfirmando({ documentId: docAtual, leituraEm: leituraAtual });
+            }}
           >
             {BOTAO_DATA_ERRADA}
           </Button>
@@ -147,7 +174,7 @@ export function EnvioAutoManual({
         variant="outline"
         disabled={busy}
         data-testid="auto-enviar-gestor"
-        onClick={() => onEnviarGestor(false)}
+        onClick={() => onEnviarGestor(null)}
       >
         {BOTAO_ENVIAR_GESTOR}
       </Button>

@@ -264,9 +264,12 @@ import {
   enviarAuto,
   informarDataAuto,
   lerTelaAuto,
+  type LeituraMostrada,
+  type TelaAutoFalha,
 } from "@/lib/captacao-auto-db";
 import {
   autoValendo,
+  BOTAO_ENVIAR_GESTOR,
   BOTAO_TENTAR_DE_NOVO,
   dataBr,
   textoDataLida,
@@ -274,6 +277,7 @@ import {
   TEXTO_ENVIADO_GESTOR,
   TEXTO_ENVIADO_GESTOR_AGUARDA,
   TEXTO_ERRO_TELA_AUTO,
+  TEXTO_ERRO_TELA_AUTO_VALENDO,
   TEXTO_MANUAL_ENVIO_VALENDO,
   type TelaAuto,
 } from "@/lib/captacao-auto-textos";
@@ -431,9 +435,14 @@ function ExclusiveDetail() {
   const [reading, setReading] = useState<{ ok: boolean; filled: string[] } | null>(null);
   // F2 aprovação automática (t_e37cca2b): modo da imobiliária + avaliação do banco. Só muda a tela em `valendo`.
   // "erro" = não deu para saber o modo/avaliação: NÃO vira tela de hoje (oferece "Tentar de novo").
-  const [telaAuto, setTelaAuto] = useState<TelaAuto | "erro" | null>(null);
+  // "erro_valendo" = `valendo` confirmado mas a conferência falhou: "Tentar de novo" + "Enviar para o gestor".
+  const [telaAuto, setTelaAuto] = useState<TelaAuto | TelaAutoFalha | null>(null);
   const valendo = autoValendo(telaAuto);
-  const telaAutoErro = telaAuto === "erro" && !!capture?.manual;
+  const telaAutoErro = (telaAuto === "erro" || telaAuto === "erro_valendo") && !!capture?.manual;
+  const telaAutoErroValendo = telaAuto === "erro_valendo" && !!capture?.manual;
+  const orgRef = useRef<string | null>(null);
+  // exclusive_captures é lida com select("*"): organization_id vem junto (o tipo Capture não o declara).
+  orgRef.current = (capture as { organization_id?: string } | null)?.organization_id ?? null;
   const manualRef = useRef(false);
   manualRef.current = !!capture?.manual;
   const navigate = useNavigate();
@@ -551,7 +560,10 @@ function ExclusiveDetail() {
     // Falha aqui = null: a tela mostra o aviso e o envio pela Clicksign fica bloqueado.
     testemunhasCaptacao(supabase as unknown as SupabaseClient, id).then(setTestemunhas);
     // Só o cadastro manual consulta o modo; falha = null = tela de hoje.
-    if (result.capture.manual) setTelaAuto(await lerTelaAuto(id));
+    if (result.capture.manual)
+      setTelaAuto(
+        await lerTelaAuto(id, (result.capture as { organization_id?: string }).organization_id),
+      );
     else setTelaAuto(null);
     setDirty(false);
   }, [id]);
@@ -583,7 +595,7 @@ function ExclusiveDetail() {
     // O exclusive_save apaga o PDF gerado antigo (não pode ser submetido depois da edição).
     setDocs((list) => list.filter((d) => d.kind !== "gerado"));
     // F2: prazo/comissão corrigidos no formulário mudam a avaliação (caso b) -> reavalia no banco.
-    if (manualRef.current) void lerTelaAuto(id).then(setTelaAuto);
+    if (manualRef.current) void lerTelaAuto(id, orgRef.current).then(setTelaAuto);
   }, [id]);
   const autosave = useCaptureAutosave({
     enabled: editable && !busy,
@@ -1076,8 +1088,9 @@ function ExclusiveDetail() {
   // F2: nova tentativa de ler modo/avaliação quando a primeira falhou.
   const tentarTelaDeNovo = () =>
     run(async () => {
-      const t = await lerTelaAuto(id);
-      if (t === "erro") throw new Error(TEXTO_ERRO_TELA_AUTO);
+      const t = await lerTelaAuto(id, orgRef.current);
+      setTelaAuto(t);
+      if (t === "erro" || t === "erro_valendo") throw new Error(TEXTO_ERRO_TELA_AUTO);
     });
   // F2 (valendo) Enviar: só o id. O banco reavalia, recusa a–d e grava a data da leitura (servidor).
   const enviarValendo = () =>
@@ -1099,7 +1112,8 @@ function ExclusiveDetail() {
       toast.success(`Data ${dataBr(data)} registrada.`);
     });
   // F2 "Enviar para o gestor" / "A data está errada": mesmo envio de hoje, marcado como escolha do corretor.
-  const enviarGestor = (dataErrada: boolean) =>
+  // mostrada = contrato + versão da leitura fixados quando o corretor abriu "A data está errada" (null = só enviar).
+  const enviarGestor = (mostrada: LeituraMostrada | null) =>
     run(async () => {
       if (dossieMissing) {
         setStep("dossie");
@@ -1107,9 +1121,8 @@ function ExclusiveDetail() {
       }
       await autosave.flush();
       // Sem data no payload: com bloqueio vai para 'enviada' (aguarda o gestor); sem bloqueio aprova com selo e a
-      // data da leitura gravada pelo banco. "A data está errada" leva o id do contrato mostrado.
-      const docMostrado = valendo ? (telaAuto.document_id ?? null) : null;
-      const r = await enviarAoGestorAuto(id, dataErrada, docMostrado);
+      // data da leitura gravada pelo banco. Com a avaliação indisponível, o banco manda ao gestor sem aprovar.
+      const r = await enviarAoGestorAuto(id, mostrada);
       const aprovada = r.status === "aprovada";
       void avisarTransicao("enviar", id, notifyCaptureTransition, aprovada);
       toast.success(aprovada ? TEXTO_ENVIADO_GESTOR : TEXTO_ENVIADO_GESTOR_AGUARDA);
@@ -1448,7 +1461,15 @@ function ExclusiveDetail() {
             <div className="flex items-center gap-2">
               {attached && <FileCheck2 aria-label="Enviado" className="h-4 w-4 text-emerald-600" />}
               {canUpload && (
-                <label className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-3 py-1.5 text-sm hover:bg-muted">
+                <label
+                  className={
+                    // F2 (valendo): o anexo do contrato é o 1º toque do caminho feliz no celular -> alvo de 48px.
+                    valendo && manual && kind === "assinado"
+                      ? "inline-flex min-h-12 min-w-32 cursor-pointer items-center justify-center gap-1 rounded-md border px-4 py-2 text-base hover:bg-muted"
+                      : "inline-flex cursor-pointer items-center gap-1 rounded-md border px-3 py-1.5 text-sm hover:bg-muted"
+                  }
+                  data-testid={valendo && manual && kind === "assinado" ? "auto-anexar" : undefined}
+                >
                   <Upload className="h-4 w-4" /> {attached ? "Substituir" : "Enviar"}
                   <input
                     type="file"
@@ -2255,7 +2276,7 @@ function ExclusiveDetail() {
                   </p>
                 ) : telaAutoErro ? (
                   <p className="text-sm text-amber-900" data-testid="auto-data-erro">
-                    {TEXTO_ERRO_TELA_AUTO}
+                    {telaAutoErroValendo ? TEXTO_ERRO_TELA_AUTO_VALENDO : TEXTO_ERRO_TELA_AUTO}
                   </p>
                 ) : (
                   <div className="flex flex-wrap items-end gap-2">
@@ -2755,7 +2776,7 @@ function ExclusiveDetail() {
                 ) : telaAutoErro ? (
                   <div className="space-y-2" data-testid="auto-erro">
                     <p role="alert" className="text-sm text-amber-900">
-                      {TEXTO_ERRO_TELA_AUTO}
+                      {telaAutoErroValendo ? TEXTO_ERRO_TELA_AUTO_VALENDO : TEXTO_ERRO_TELA_AUTO}
                     </p>
                     <Button
                       className="h-12 w-full text-base"
@@ -2764,6 +2785,18 @@ function ExclusiveDetail() {
                     >
                       {BOTAO_TENTAR_DE_NOVO}
                     </Button>
+                    {telaAutoErroValendo && (
+                      // `valendo` confirmado: saída segura. O banco reavalia; indisponível = vai ao gestor sem aprovar.
+                      <Button
+                        className="h-12 w-full text-base"
+                        variant="outline"
+                        disabled={busy}
+                        data-testid="auto-erro-enviar-gestor"
+                        onClick={() => enviarGestor(null)}
+                      >
+                        {BOTAO_ENVIAR_GESTOR}
+                      </Button>
+                    )}
                   </div>
                 ) : (
                   <Button disabled={busy || missing.length > 0} onClick={() => action("enviar")}>

@@ -41,6 +41,8 @@ export type TelaAuto = {
   avaliacao: AvaliacaoAuto | null;
   /** Contrato assinado ATUAL (o mostrado); "A data está errada" devolve este id ao banco. */
   document_id?: string | null;
+  /** Versão da leitura desse contrato (lido_em); fixada ao abrir "A data está errada". */
+  leitura_em?: string | null;
 };
 
 /** AAAA-MM-DD -> DD/MM/AAAA (sem fuso: a data já é do calendário de São Paulo). */
@@ -88,6 +90,12 @@ export const TEXTO_ENVIADO_GESTOR_AGUARDA = "Enviado! O gestor foi avisado.";
 export const TEXTO_ERRO_TELA_AUTO =
   "Não consegui conferir o contrato agora. Toque em Tentar de novo. Se continuar, avise o gestor.";
 export const BOTAO_TENTAR_DE_NOVO = "Tentar de novo";
+/** Modo `valendo` confirmado, mas a conferência falhou: pode tentar de novo ou mandar ao gestor (não aprova). */
+export const TEXTO_ERRO_TELA_AUTO_VALENDO =
+  "Não consegui conferir o contrato agora. Toque em Tentar de novo. Se não der, toque em Enviar para o gestor: ele confere e a captação não é aprovada antes disso.";
+/** O contrato foi relido enquanto a confirmação de "A data está errada" estava aberta. */
+export const TEXTO_CONTRATO_MUDOU =
+  "O contrato foi lido de novo. Confira a data abaixo e, se ainda estiver errada, toque em A data está errada.";
 /** Depois de "Enviar para o gestor" sem bloqueio (decisão B: aprova com selo, o gestor revisa e pode desfazer). */
 export const TEXTO_ENVIADO_GESTOR =
   "Enviado! A captação foi aprovada com selo e o gestor foi avisado para revisar.";
@@ -96,8 +104,10 @@ export const TEXTO_MANUAL_ENVIO_VALENDO =
   "Contrato assinado anexado e lido. Ao enviar, a captação é aprovada na hora. Se algo precisar de conferência, ela recebe um selo e o gestor revisa depois.";
 
 /** A tela nova só vale no cadastro manual com a imobiliária em `valendo`; fora disso, a tela de hoje. */
-export function autoValendo(t: TelaAuto | "erro" | null | undefined): t is TelaAuto {
-  return !!t && t !== "erro" && t.modo === "valendo" && t.manual === true;
+export function autoValendo(
+  t: TelaAuto | "erro" | "erro_valendo" | null | undefined,
+): t is TelaAuto {
+  return typeof t === "object" && !!t && t.modo === "valendo" && t.manual === true;
 }
 
 export type MensagensAuto = {

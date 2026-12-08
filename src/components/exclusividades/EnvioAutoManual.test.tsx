@@ -56,6 +56,8 @@ const tela = (a: AvaliacaoAuto | null, modo: TelaAuto["modo"] = "valendo"): Tela
   manual: true,
   data_travada: true,
   avaliacao: a,
+  document_id: "doc-1",
+  leitura_em: "2026-11-30T12:00:00+00:00",
 });
 
 function monta(t: TelaAuto | null, pendencias = 0) {
@@ -101,7 +103,7 @@ describe("T17–T20 bloqueios a–d: texto exato da §5, Enviar desligado, 'Envi
       expect(enviar().disabled).toBe(true);
       expect(gestor().disabled).toBe(false);
       fireEvent.click(gestor());
-      expect(cb.onEnviarGestor).toHaveBeenCalledWith(false);
+      expect(cb.onEnviarGestor).toHaveBeenCalledWith(null);
       expect(cb.onEnviar).not.toHaveBeenCalled();
       expect(screen.queryByTestId("auto-tudo-certo")).toBeNull();
     });
@@ -204,8 +206,48 @@ describe("T24 'A data está errada'", () => {
     fireEvent.click(screen.getByRole("button", { name: BOTAO_DATA_ERRADA }));
     fireEvent.click(screen.getByRole("button", { name: BOTAO_CONFIRMA_SIM }));
     expect(cb.onEnviarGestor).toHaveBeenCalledTimes(1);
-    expect(cb.onEnviarGestor).toHaveBeenCalledWith(true);
+    expect(cb.onEnviarGestor).toHaveBeenCalledWith({
+      documentId: "doc-1",
+      leituraEm: "2026-11-30T12:00:00+00:00",
+    });
     expect(cb.onEnviar).not.toHaveBeenCalled();
+  });
+  it("leitura atualizada com a confirmação aberta: cancela, avisa e NÃO contesta o contrato novo", () => {
+    const cb = monta(tela(av()));
+    fireEvent.click(screen.getByRole("button", { name: BOTAO_DATA_ERRADA }));
+    expect(screen.getByText(CONFIRMA_DATA_ERRADA)).toBeTruthy();
+    const nova = {
+      ...tela(av({ data_base: "2026-11-20" })),
+      leitura_em: "2026-11-30T13:00:00+00:00",
+    };
+    cb.rerender(
+      <EnvioAutoManual
+        tela={nova}
+        busy={false}
+        rotuloEnviar="Enviar e aprovar"
+        pendencias={0}
+        hoje="2026-12-08"
+        onEnviar={cb.onEnviar}
+        onInformarData={cb.onInformarData}
+        onEnviarGestor={cb.onEnviarGestor}
+      />,
+    );
+    expect(screen.queryByText(CONFIRMA_DATA_ERRADA)).toBeNull();
+    expect(screen.queryByRole("button", { name: BOTAO_CONFIRMA_SIM })).toBeNull();
+    expect(screen.getByTestId("auto-contrato-mudou")).toBeTruthy();
+    expect(cb.onEnviarGestor).not.toHaveBeenCalled();
+    // Nova confirmação fixa a leitura NOVA (positivo estável).
+    fireEvent.click(screen.getByRole("button", { name: BOTAO_DATA_ERRADA }));
+    fireEvent.click(screen.getByRole("button", { name: BOTAO_CONFIRMA_SIM }));
+    expect(cb.onEnviarGestor).toHaveBeenCalledWith({
+      documentId: "doc-1",
+      leituraEm: "2026-11-30T13:00:00+00:00",
+    });
+  });
+  it("Enviar para o gestor (sem contestar) manda null", () => {
+    const cb = monta(tela(av()));
+    fireEvent.click(gestor());
+    expect(cb.onEnviarGestor).toHaveBeenCalledWith(null);
   });
   it("não aparece quando a data foi digitada pelo corretor ou não existe", () => {
     monta(tela(av({ data_fonte: "corretor", motivos_gestor: ["G7"], destino: "selo" })));
@@ -221,12 +263,18 @@ describe("T25 payload real do RPC (cliente simulado) não leva data quando a dat
   it("Enviar e Enviar para o gestor: só id, a marca e o contrato mostrado (G6)", async () => {
     const { rpc, client } = cliente();
     await enviarAuto("cap-1", client);
-    await enviarAoGestorAuto("cap-1", false, "doc-9", client);
-    await enviarAoGestorAuto("cap-1", true, "doc-9", client);
+    await enviarAoGestorAuto("cap-1", null, client);
+    await enviarAoGestorAuto("cap-1", { documentId: "doc-9", leituraEm: "v9" }, client);
     expect(rpc.mock.calls).toEqual([
       ["exclusive_auto_enviar", { _id: "cap-1" }],
-      ["exclusive_auto_enviar_gestor", { _id: "cap-1", _data_errada: false, _document_id: null }],
-      ["exclusive_auto_enviar_gestor", { _id: "cap-1", _data_errada: true, _document_id: "doc-9" }],
+      [
+        "exclusive_auto_enviar_gestor",
+        { _id: "cap-1", _data_errada: false, _document_id: null, _leitura_em: null },
+      ],
+      [
+        "exclusive_auto_enviar_gestor",
+        { _id: "cap-1", _data_errada: true, _document_id: "doc-9", _leitura_em: "v9" },
+      ],
     ]);
     for (const [, args] of rpc.mock.calls) {
       expect(Object.keys(args)).not.toContain("_date");
@@ -236,7 +284,7 @@ describe("T25 payload real do RPC (cliente simulado) não leva data quando a dat
   it("informar data (só caso a) leva a data digitada; tela só lê pelo id", async () => {
     const { rpc, client } = cliente();
     await informarDataAuto("cap-1", "2026-11-20", client);
-    await lerTelaAuto("cap-1", client);
+    await lerTelaAuto("cap-1", "org-1", client);
     expect(rpc.mock.calls[0]).toEqual([
       "exclusive_auto_informar_data",
       { _id: "cap-1", _date: "2026-11-20" },
@@ -246,24 +294,66 @@ describe("T25 payload real do RPC (cliente simulado) não leva data quando a dat
   it("erro do banco sobe com a mensagem (a tela mostra no toast)", async () => {
     const rpc = vi.fn().mockResolvedValue({ data: null, error: { message: "Ação não permitida" } });
     await expect(
-      enviarAoGestorAuto("cap-1", false, null, { rpc } as unknown as SupabaseClient),
+      enviarAoGestorAuto("cap-1", null, { rpc } as unknown as SupabaseClient),
     ).rejects.toThrow("Ação não permitida");
   });
-  it("falha ao ler a tela = 'erro' (NÃO vira so_registrar); exceção também", async () => {
-    const rpc = vi.fn().mockResolvedValue({ data: null, error: { message: "x", code: "" } });
-    expect(await lerTelaAuto("cap-1", { rpc } as unknown as SupabaseClient)).toBe("erro");
-    const lanca = vi.fn().mockRejectedValue(new Error("rede"));
-    expect(await lerTelaAuto("cap-1", { rpc: lanca } as unknown as SupabaseClient)).toBe("erro");
-    const lixo = vi.fn().mockResolvedValue({ data: { modo: "outro" }, error: null });
-    expect(await lerTelaAuto("cap-1", { rpc: lixo } as unknown as SupabaseClient)).toBe("erro");
+  // Cliente que responde exclusive_auto_tela com `tela` e exclusive_auto_modo com `modo`.
+  const duplo = (tela: unknown, modo: unknown) => {
+    const rpc = vi.fn((n: string) =>
+      n === "exclusive_auto_tela"
+        ? typeof tela === "function"
+          ? (tela as () => unknown)()
+          : Promise.resolve(tela)
+        : typeof modo === "function"
+          ? (modo as () => unknown)()
+          : Promise.resolve(modo),
+    );
+    return { rpc, client: { rpc } as unknown as SupabaseClient };
+  };
+  const falha = { data: null, error: { message: "x", code: "" } };
+  it("falha/retorno inválido + modo NÃO confirmado = 'erro' (nunca so_registrar por conta própria)", async () => {
+    const casos: unknown[] = [
+      falha,
+      () => Promise.reject(new Error("rede")),
+      { data: { modo: "outro", manual: true }, error: null },
+      { data: "texto", error: null },
+      { data: { modo: "valendo", manual: true, avaliacao: { bloqueios: "a" } }, error: null },
+      { data: { modo: "valendo", manual: true, avaliacao: null }, error: null },
+    ];
+    for (const t of casos) {
+      expect(await lerTelaAuto("cap-1", "org-1", duplo(t, falha).client)).toBe("erro");
+      expect(
+        await lerTelaAuto("cap-1", "org-1", duplo(t, { data: "inventado", error: null }).client),
+      ).toBe("erro");
+      expect(await lerTelaAuto("cap-1", null, duplo(t, { data: "so_registrar" }).client)).toBe(
+        "erro",
+      );
+    }
   });
-  it("função ausente (migration não aplicada) = so_registrar (tela de hoje)", async () => {
-    const rpc = vi
-      .fn()
-      .mockResolvedValue({ data: null, error: { message: "x", code: "PGRST202" } });
-    expect(await lerTelaAuto("cap-1", { rpc } as unknown as SupabaseClient)).toMatchObject({
-      modo: "so_registrar",
-    });
+  it("falha/retorno inválido + modo `valendo` confirmado = 'erro_valendo' (saída para o gestor)", async () => {
+    for (const t of [
+      falha,
+      { data: { modo: "valendo", manual: true, avaliacao: {} }, error: null },
+    ]) {
+      const { rpc, client } = duplo(t, { data: "valendo", error: null });
+      expect(await lerTelaAuto("cap-1", "org-1", client)).toBe("erro_valendo");
+      expect(rpc.mock.calls[1]).toEqual(["exclusive_auto_modo", { _org: "org-1" }]);
+    }
+  });
+  it("função ausente (migration não aplicada) só vira tela de hoje com o modo CONFIRMADO pelo banco", async () => {
+    const ausente = { data: null, error: { message: "x", code: "PGRST202" } };
+    for (const modo of ["so_registrar", "desligado"])
+      expect(
+        await lerTelaAuto("cap-1", "org-1", duplo(ausente, { data: modo, error: null }).client),
+      ).toMatchObject({ modo, avaliacao: null });
+    expect(await lerTelaAuto("cap-1", "org-1", duplo(ausente, falha).client)).toBe("erro");
+  });
+  it("recuperação: resposta válida volta a valer na nova tentativa", async () => {
+    let n = 0;
+    const t = () => Promise.resolve(n++ === 0 ? falha : { data: tela(av()), error: null });
+    const { client } = duplo(t, { data: "valendo", error: null });
+    expect(await lerTelaAuto("cap-1", "org-1", client)).toBe("erro_valendo");
+    expect(await lerTelaAuto("cap-1", "org-1", client)).toMatchObject({ modo: "valendo" });
   });
 });
 
