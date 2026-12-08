@@ -1,139 +1,104 @@
 #!/usr/bin/env bash
 # Busca de Vendas pelo nome do corretor (migration 20270328120000, t_aef944a2). Derivado do
-# fabrica/kit-testes/runner-sql.sh (mesma regra de veredito, com fases), numa ÚNICA transação desfeita:
-#   base de produção (rollback) -> fase antes -> migration -> fase depois -> rollback -> fase rollback
-#   -> reaplica a migration -> ROLLBACK.  Nada fica gravado.
+# fabrica/kit-testes/runner-sql.sh, numa ÚNICA transação desfeita:
+#   guarda de alvo -> base de produção (rollback) -> fase antes -> migration -> fase depois -> rollback
+#   -> fase rollback -> reaplica a migration -> ROLLBACK.  Nada fica gravado.
 # Na homologação faltam a coluna sales.midia_outro_detalhe (20270213120000) e os corpos atuais: o runner
 # cria a coluna e instala os corpos de produção DENTRO da transação.
 #
-# Fail-closed (código 1) se:
-#   - faltar ou estiver vazio qualquer arquivo (migration, rollback, suíte), ou PSQL citar a ref de produção:
-#     confere ANTES de abrir o cliente;
-#   - o psql sair != 0 (o runner força -X -q -At -v ON_ERROR_STOP=1);
-#   - houver QUALQUER linha fora do protocolo, linha FALHA, registro "ok" repetido, número de registros
-#     "ok" diferente de ESPERADO, linha TOTAL ausente/repetida/diferente de "TOTAL=E ok=E falhas=0",
-#     ou marco de fase ausente, repetido ou fora de ordem.
-# A tela mostra só registros aceitos (nome do teste, códigos e contagens). Linha rejeitada nunca é impressa,
-# só contada; erro do psql mostra só SQLSTATE e número da linha. Não há cópia da saída bruta.
+# Regras fail-closed em lib-runner-vendas-busca.sh (código 1 e nenhuma linha "RESULTADO: OK" se):
+#   - qualquer entrada (migration, rollback, suíte, lista de chaves) faltar, estiver vazia ou ilegível;
+#   - o alvo não for o autorizado (ref de produção no PSQL; ou, já no banco, system_identifier diferente da
+#     homologação/ALVO_SYSID) -> a guarda é o 1º comando, antes de qualquer DDL;
+#   - o cliente sair != 0, ou escrever QUALQUER coisa no canal de erro;
+#   - houver linha fora do protocolo, linha FALHA, chave ok ausente, extra, desconhecida ou repetida
+#     (o conjunto tem de ser exatamente vendas-busca-nome-corretor.esperado.txt, 93 chaves), TOTAL diferente
+#     de "TOTAL=93 ok=93 falhas=0" ou repetido, ou marcos diferentes dos 7 esperados na ordem.
+# Nada do cliente é impresso antes da validação; em falha, só contagens e prefixos conhecidos.
 #
-# Uso: PSQL="psql <conexão da homologação ou banco descartável>" bash supabase/tests/run-vendas-busca-nome-corretor.sh
+# Uso: PSQL="psql <conexão da homologação>" bash supabase/tests/run-vendas-busca-nome-corretor.sh
+#      (banco descartável: também ALVO_SYSID=<system_identifier do banco>)
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
+# shellcheck source=lib-runner-vendas-busca.sh
+. "$HERE/lib-runner-vendas-busca.sh"
+
 # 93 = 2 (fase antes) + 86 (fase depois: 9 usuários x 2 RPCs x 2 [neutras e oráculo] = 36, + 9 [fila = lista]
-#      + 41 casos fixos) + 5 (fase rollback). Conta detalhada no PR.
+#      + 41 casos fixos) + 5 (fase rollback). Lista exata das chaves no arquivo .esperado.txt.
 ESPERADO=93
-PSQL="${PSQL:?defina PSQL (banco descartável ou homologação; nunca produção)}"
 MIG="$ROOT/supabase/migrations/20270328120000_vendas_busca_nome_corretor.sql"
 RB="$ROOT/docs/sql/rollback/20270328120000_vendas_busca_nome_corretor.rollback.sql"
 SUITE="$HERE/vendas_busca_nome_corretor.sql"
+CHAVES="$HERE/vendas-busca-nome-corretor.esperado.txt"
 # Só para a prova do próprio runner (run-vendas-busca-nome-corretor.prova.sh): troca os arquivos de entrada.
 MIG="${BVT_MIG:-$MIG}"
 RB="${BVT_RB:-$RB}"
 SUITE="${BVT_SUITE:-$SUITE}"
+CHAVES="${BVT_CHAVES:-$CHAVES}"
+MARCOS=('[alvo autorizado ok]' '[base producao ok]' '[antes ok]' '[migration ok]' '[depois ok]' '[rollback ok]'
+  '[reaplicada ok]')
 
-case "$PSQL" in *xvvymgurpchhlmbpjbgc*)
-  echo "Recusado: PSQL aponta para produção do ADM MAX." >&2
-  exit 1
-  ;;
-esac
-for f in "$MIG" "$RB" "$SUITE"; do
-  if [ ! -f "$f" ] || [ ! -s "$f" ]; then
-    echo "arquivo ausente ou vazio: $(basename "$f")" >&2
-    exit 1
-  fi
-done
+# 1) Alvo e entradas, antes de chamar o cliente.
+bvl_alvo
+bvl_entrada "$MIG" migration
+bvl_entrada "$RB" rollback
+bvl_entrada "$SUITE" suíte
+bvl_esperadas "$CHAVES" "de chaves" "$ESPERADO" "$BVL_CHAVE" "$BVL_TMP/esperado"
 
-# Tira BEGIN/COMMIT/ROLLBACK soltos: quem controla a transação é o runner.
-strip() { grep -v -E '^[[:space:]]*(BEGIN|COMMIT|ROLLBACK|START TRANSACTION)[[:space:]]*;[[:space:]]*$' "$1" || [ $? -eq 1 ]; }
-
-SAIDA="$(mktemp)"
-trap 'rm -f "$SAIDA"' EXIT
-MARCOS=('[base producao ok]' '[antes ok]' '[migration ok]' '[depois ok]' '[rollback ok]' '[reaplicada ok]')
-
-set +e
+# 2) Monta o SQL num arquivo, conferindo cada leitura.
+SQL="$BVL_TMP/entrada.sql"
 {
   echo "BEGIN;"
+  bvl_guarda_sql
   echo "SET LOCAL lock_timeout = '20s';"
   echo "SET LOCAL client_min_messages = warning;"
   echo "ALTER TABLE public.sales ADD COLUMN IF NOT EXISTS midia_outro_detalhe text;"
-  strip "$RB"
-  echo "\\echo ${MARCOS[0]}"
-  echo "\\set bvt_fase antes"
-  strip "$SUITE"
-  echo "\\echo ${MARCOS[1]}"
-  strip "$MIG"
-  echo "\\echo ${MARCOS[2]}"
-  echo "\\set bvt_fase depois"
-  strip "$SUITE"
-  echo "\\echo ${MARCOS[3]}"
-  strip "$RB"
-  echo "\\echo ${MARCOS[4]}"
-  echo "\\set bvt_fase rollback"
-  strip "$SUITE"
-  strip "$MIG"
-  echo "\\echo ${MARCOS[5]}"
-  echo "ROLLBACK;"
-} | $PSQL -X -q -At -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate >"$SAIDA" 2>&1
-RC=$?
-set -e
+} >"$SQL"
+bvl_anexa "$RB" rollback "$SQL"
+printf '%s\n' "\\echo ${MARCOS[1]}" "\\set bvt_fase antes" >>"$SQL"
+bvl_anexa "$SUITE" suíte "$SQL"
+printf '%s\n' "\\echo ${MARCOS[2]}" >>"$SQL"
+bvl_anexa "$MIG" migration "$SQL"
+printf '%s\n' "\\echo ${MARCOS[3]}" "\\set bvt_fase depois" >>"$SQL"
+bvl_anexa "$SUITE" suíte "$SQL"
+printf '%s\n' "\\echo ${MARCOS[4]}" >>"$SQL"
+bvl_anexa "$RB" rollback "$SQL"
+printf '%s\n' "\\echo ${MARCOS[5]}" "\\set bvt_fase rollback" >>"$SQL"
+bvl_anexa "$SUITE" suíte "$SQL"
+bvl_anexa "$MIG" migration "$SQL"
+printf '%s\n' "\\echo ${MARCOS[6]}" "ROLLBACK;" >>"$SQL"
 
-if [ "$RC" -ne 0 ]; then
-  # Só SQLSTATE e linha do psql; nunca o texto do erro (pode conter dados).
-  grep -o -E '(ERROR|ERRO): +[0-9A-Z]{5}|psql:[^:]+:[0-9]+' "$SAIDA" | head -3 || [ $? -eq 1 ]
-  echo "RESULTADO: FALHOU (psql saiu com código $RC)"
-  exit 1
-fi
+# 3) Cliente (stdout e stderr separados; stderr não vazio = falha).
+bvl_roda "$SQL"
 
-MOSTRA='^(\[[a-z ]+ ok\]|ok [A-Za-z0-9_:=/,.-]+|FALHA [A-Za-z0-9_:=/,.-]+|TOTAL=[0-9]+ ok=[0-9]+ falhas=[0-9]+)$'
-# Linha vazia (resultado void de bvt.check com -At) é aceita, mas não exibida.
+# 4) Validação (nada do cliente foi impresso até aqui).
 PROTO='^(\[[a-z ]+ ok\]|ok [A-Za-z0-9_:=/,.-]+|FALHA [A-Za-z0-9_:=/,.-]+|TOTAL=[0-9]+ ok=[0-9]+ falhas=[0-9]+|)$'
-falhou=0
-fora="$(grep -c -v -E "$PROTO" "$SAIDA" || [ $? -eq 1 ])"
-fora="${fora:-0}"
-# Exibe só linhas que casam o protocolo inteiro (as de fora viram só contagem).
-grep -E "$MOSTRA" "$SAIDA" || [ $? -eq 1 ]
-if [ "$fora" -ne 0 ]; then
-  echo "RUNNER: $fora linha(s) fora do protocolo (conteúdo omitido)"
-  falhou=1
+fora="$(grep -c -v -E "$PROTO" "$BVL_OUT" || [ $? -eq 1 ])"
+[ "${fora:-0}" -eq 0 ] || bvl_diag "$fora linha(s) fora do protocolo (conteúdo omitido)"
+bvl_marcos "${MARCOS[@]}"
+CANON='s/vendas_org=[0-9]+$/vendas_org=N/'
+bvl_chaves ok "$CANON" "$BVL_TMP/ok"
+bvl_chaves FALHA "$CANON" "$BVL_TMP/falha"
+n_ok="$(grep -c '' "$BVL_TMP/ok" || [ $? -eq 1 ])"
+n_falha="$(grep -c '' "$BVL_TMP/falha" || [ $? -eq 1 ])"
+n_rep="$(uniq -d "$BVL_TMP/ok" | grep -c '' || [ $? -eq 1 ])"
+n_faltam="$(comm -23 "$BVL_TMP/esperado" "$BVL_TMP/ok" | grep -c '' || [ $? -eq 1 ])"
+n_extras="$(sort -u "$BVL_TMP/ok" | comm -13 "$BVL_TMP/esperado" - | grep -c '' || [ $? -eq 1 ])"
+[ "${n_falha:-0}" -eq 0 ] || bvl_diag "${n_falha} asserção(ões) com FALHA"
+[ "${n_rep:-0}" -eq 0 ] || bvl_diag "${n_rep} chave(s) ok repetida(s)"
+[ "${n_faltam:-0}" -eq 0 ] || bvl_diag "${n_faltam} chave(s) esperada(s) sem ok"
+[ "${n_extras:-0}" -eq 0 ] || bvl_diag "${n_extras} chave(s) ok desconhecida(s)"
+[ "${n_ok:-0}" -eq "$ESPERADO" ] || bvl_diag "registros ok=${n_ok:-0}, esperado $ESPERADO"
+n_total="$(grep -c -E '^TOTAL=' "$BVL_OUT" || [ $? -eq 1 ])"
+if [ "${n_total:-0}" -ne 1 ] || ! grep -qxF "TOTAL=$ESPERADO ok=$ESPERADO falhas=0" "$BVL_OUT"; then
+  bvl_diag "esperada exatamente 1 linha 'TOTAL=$ESPERADO ok=$ESPERADO falhas=0' (linhas TOTAL: ${n_total:-0})"
 fi
 
-conta() { grep -c -E "$1" "$SAIDA" || [ $? -eq 1 ]; }
-n_ok="$(conta '^ok [A-Za-z0-9_:=/,.-]+$')"
-n_ok="${n_ok:-0}"
-n_ok_unicos="$( (grep -E '^ok [A-Za-z0-9_:=/,.-]+$' "$SAIDA" || [ $? -eq 1 ]) | sort -u | wc -l)"
-n_falha="$(conta '^FALHA ')"
-n_falha="${n_falha:-0}"
-n_total="$(conta '^TOTAL=')"
-n_total="${n_total:-0}"
-if [ "$n_falha" -ne 0 ]; then
-  echo "RUNNER: $n_falha asserção(ões) com FALHA"
-  falhou=1
+if [ "$BVL_ERROS" -ne 0 ]; then
+  bvl_mostra_falhas "$BVL_TMP/falha" "$BVL_TMP/esperado"
+  bvl_falha "$BVL_ERROS verificação(ões) do runner"
 fi
-if [ "$n_ok" -ne "$ESPERADO" ]; then
-  echo "RUNNER: registros ok=$n_ok, esperado $ESPERADO"
-  falhou=1
-fi
-if [ "$n_ok_unicos" -ne "$n_ok" ]; then
-  echo "RUNNER: $((n_ok - n_ok_unicos)) registro(s) ok repetido(s)"
-  falhou=1
-fi
-ESPERADA="TOTAL=$ESPERADO ok=$ESPERADO falhas=0"
-if [ "$n_total" -ne 1 ] || ! grep -qxF "$ESPERADA" "$SAIDA"; then
-  echo "RUNNER: esperada exatamente 1 linha '$ESPERADA' (linhas TOTAL: $n_total)"
-  falhou=1
-fi
-# Marcos: cada um exatamente 1 vez e na ordem.
-ordem="$( (grep -x -F -e "${MARCOS[0]}" -e "${MARCOS[1]}" -e "${MARCOS[2]}" -e "${MARCOS[3]}" \
-  -e "${MARCOS[4]}" -e "${MARCOS[5]}" "$SAIDA" || [ $? -eq 1 ]) | paste -sd'|')"
-esperada_ordem="$(printf '%s\n' "${MARCOS[@]}" | paste -sd'|')"
-if [ "$ordem" != "$esperada_ordem" ]; then
-  echo "RUNNER: marcos de fase ausentes, repetidos ou fora de ordem"
-  falhou=1
-fi
-
-if [ "$falhou" -ne 0 ]; then
-  echo "RESULTADO: FALHOU"
-  exit 1
-fi
+# 5) Validado: imprime os registros aceitos (só códigos e contagens) e o veredito.
+grep -E '^(\[[a-z ]+ ok\]|ok [A-Za-z0-9_:=/,.-]+|TOTAL=[0-9]+ ok=[0-9]+ falhas=0)$' "$BVL_OUT"
 echo "RESULTADO: OK ($ESPERADO/$ESPERADO)"
