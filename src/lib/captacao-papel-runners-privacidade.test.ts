@@ -195,7 +195,8 @@ describe("runners da B1 — nenhum diagnóstico do psql vaza", () => {
   it.each([
     ["CK de passo desconhecido", "CK passo_extra enviado"],
     ["checkpoint repetido", "CK b1_23 enviado,finalizado"],
-    ["M22 repetido", "M22 true"],
+    ["M15 repetido", "M15 true"],
+    ["linha M22 antiga (formato fora do contrato)", "M22 true"],
   ])(
     "sequência: %s junto dos 5 válidos => falha",
     (_nome, linha) => {
@@ -263,6 +264,20 @@ describe("runners da B1 — nenhum diagnóstico do psql vaza", () => {
     },
     60_000,
   );
+
+  // t_06f1f22a (revisão 3236): a #548 (22, só índice em leads) é opcional; a #543 (15) continua obrigatória.
+  it("sequência: cópia SEM a #543 (M15 false) => falha, sem SEQUENCIA OK", () => {
+    const r = roda({ ...SEM, runner: "run-captacao-papel-sequencia.sh" }, "", { STUB_M15: "false" });
+    expect(r.status).not.toBe(0);
+    expect(r.stdout).toContain("cópia sem a migration 20270315120000 (#543) aplicada");
+    expect(r.stdout).not.toContain("SEQUENCIA OK");
+  }, 60_000);
+
+  it("sequência: o guarda não exige mais o índice da #548", () => {
+    const txt = readFileSync(path.join(T, "run-captacao-papel-sequencia.sh"), "utf8");
+    expect(txt).not.toMatch(/to_regclass\('public\.leads_contatos_abertos_gin'\)/);
+    expect(txt).toMatch(/to_regclass\('public\.exclusive_auto_config'\) IS NOT NULL/);
+  });
 
   it("o stub sem injeção não emite o marcador (controle)", () => {
     const r = spawnSync("bash", [STUB], {
