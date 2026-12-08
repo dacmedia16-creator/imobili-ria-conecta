@@ -68,34 +68,68 @@ export function bloqueioAnexoPapel(p: {
 }
 
 /**
- * Mensagem simples do erro do banco + a saída. Quando a anexação no papel não é mais possível (Clicksign em
- * andamento, etapa mudou, sem permissão), a saída é usar a Clicksign ou falar com o gestor.
+ * O que a pessoa consegue fazer na tela, para a saída do erro nunca mandar clicar num botão que ela não tem.
+ * - podeTrocarClicksign: o botão "Trocar para Clicksign" aparece para ela (ClicksignEnvio: podeTrocarCaptacaoParaClicksign).
+ * - gestor: gere a captação (gestor/TL da equipe ou admin).
  */
-export function mensagemErroPapel(erro: string): { texto: string; saida: string | null } {
+export type SaidasPapel = { podeTrocarClicksign: boolean; gestor: boolean };
+
+/** Saída quando o papel não serve mais (etapa mudou, Clicksign ativa) — só o que a pessoa pode usar. */
+function saidaSemPapel(s: SaidasPapel): string {
+  if (s.podeTrocarClicksign)
+    return 'Atualize a página. Se ainda aparecer "Trocar para Clicksign", use esse botão.';
+  if (s.gestor) return "Atualize a página e veja a etapa da captação.";
+  return "Atualize a página. Se continuar, peça ao gestor da equipe para conferir a captação.";
+}
+
+/**
+ * Mensagem simples do erro do banco + a saída que ESTA pessoa pode usar (ver SaidasPapel). A ordem importa: o erro
+ * "Gere o PDF para assinatura…" contém "PDF" e não pode cair no ramo do arquivo recusado.
+ */
+export function mensagemErroPapel(
+  erro: string,
+  s: SaidasPapel = { podeTrocarClicksign: false, gestor: false },
+): { texto: string; saida: string | null } {
   const e = erro || "";
-  if (/futura|2000|Informe a data/i.test(e))
-    return {
-      texto: "Confira a data de assinatura: não pode ser futura nem antes de 2000.",
-      saida: null,
-    };
-  if (/Arquivo ausente|formato inválido|PDF/i.test(e))
-    return { texto: "O arquivo não foi aceito. Envie o contrato assinado em PDF.", saida: null };
   if (/Gere o PDF/i.test(e))
     return {
-      texto: "Esta captação ainda não tem o PDF para assinatura.",
-      saida: "Peça ao gestor para gerar o PDF ou trocar para a Clicksign.",
+      texto: "Esta captação ainda não tem o PDF para assinatura gerado no sistema.",
+      saida: s.gestor
+        ? 'Gere o PDF para assinatura no cartão "Gerar PDF para assinatura" e anexe de novo.'
+        : "Peça ao gestor da equipe para gerar o PDF para assinatura. Depois anexe de novo.",
     };
-  if (/Clicksign em andamento|não pode ser anexado agora|row-level security/i.test(e))
+  if (/Informe a data|futura|01\/01\/2000/i.test(e))
+    return {
+      texto: "Confira a data de assinatura: não pode ser futura nem antes de 2000.",
+      saida: "Corrija a data e envie de novo.",
+    };
+  if (/Arquivo ausente|formato inválido|PDF de até|precisa ser PDF/i.test(e))
+    return {
+      texto: "O arquivo não foi aceito.",
+      saida: "Escolha de novo o PDF do contrato assinado (até 16 MB) e envie.",
+    };
+  if (/No cadastro manual/i.test(e))
+    return {
+      texto: "Esta captação é um cadastro manual: o contrato assinado entra antes do envio.",
+      saida: "Atualize a página.",
+    };
+  if (
+    /Clicksign em andamento|não pode ser anexado agora|row-level security|mudou de etapa/i.test(e)
+  )
     return {
       texto:
         "Não deu para anexar agora: a captação pode estar na Clicksign ou ter mudado de etapa.",
-      saida:
-        'Atualize a página. Se ainda aparecer "Trocar para Clicksign", use esse botão; senão, fale com o gestor.',
+      saida: saidaSemPapel(s),
     };
   if (/não disponível/i.test(e))
-    return { texto: "Você não tem acesso a esta captação.", saida: "Fale com o gestor da equipe." };
+    return {
+      texto: "Você não tem acesso a esta captação.",
+      saida: "Peça ao gestor da equipe para anexar o contrato.",
+    };
   return {
-    texto: e || "Não foi possível anexar o contrato.",
-    saida: 'Tente de novo ou use "Trocar para Clicksign".',
+    texto: "Não foi possível anexar o contrato agora.",
+    saida: s.podeTrocarClicksign
+      ? 'Tente de novo. Se continuar, use "Trocar para Clicksign".'
+      : "Tente de novo. Se continuar, peça ao gestor da equipe para anexar.",
   };
 }

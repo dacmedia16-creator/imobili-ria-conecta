@@ -13,7 +13,9 @@ INSERT INTO _ids VALUES
   ('CX', 'a3b00000-0000-4000-8000-000000000005'),
   ('BA', 'b3c00000-0000-4000-8000-000000000001'), ('CB', 'b3c00000-0000-4000-8000-000000000002'),
   ('TA', 'a3b00000-0000-4000-8000-0000000000f1'), ('TX', 'a3b00000-0000-4000-8000-0000000000f2'),
-  ('UA', 'a3b00000-0000-4000-8000-0000000000e1'), ('UB', 'b3c00000-0000-4000-8000-0000000000e1');
+  ('UA', 'a3b00000-0000-4000-8000-0000000000e1'), ('UB', 'b3c00000-0000-4000-8000-0000000000e1'),
+  -- Rodada 2: co-líder da equipe de CA (TA), para o destino do aviso do papel.
+  ('CL', 'a3b00000-0000-4000-8000-000000000006');
 CREATE FUNCTION pg_temp.id(_k text) RETURNS uuid LANGUAGE sql AS $$ SELECT v FROM _ids WHERE k = _k $$;
 CREATE FUNCTION pg_temp.cap(_nome text) RETURNS uuid LANGUAGE sql AS $$ SELECT md5('pr3b-captacao-' || _nome)::uuid $$;
 CREATE FUNCTION pg_temp.h(_n int) RETURNS date LANGUAGE sql AS $$ SELECT d - _n FROM _hoje $$;
@@ -50,6 +52,13 @@ BEGIN
     (pg_temp.id('TX'), pg_temp.id('GX'), 'Equipe Ficticia X', A);
   INSERT INTO public.team_members (membro_id, team_id, organization_id) VALUES
     (pg_temp.id('CA'), pg_temp.id('TA'), A), (pg_temp.id('CX'), pg_temp.id('TX'), A);
+  -- Rodada 2: CL = team_leader co-líder da equipe TA (avisado quando a captação de CA é aprovada no papel).
+  INSERT INTO auth.users (id) VALUES (pg_temp.id('CL'));
+  INSERT INTO public.profiles (id, nome, email, ativo, organization_id)
+    VALUES (pg_temp.id('CL'), 'Pessoa Ficticia CL', 'fim-aprovacao-cl@exemplo.test', true, A);
+  INSERT INTO public.organization_members (organization_id, user_id, ativo) VALUES (A, pg_temp.id('CL'), true);
+  INSERT INTO public.user_roles (user_id, role, organization_id) VALUES (pg_temp.id('CL'), 'team_leader', A);
+  INSERT INTO public.team_co_leaders (team_id, user_id, organization_id) VALUES (pg_temp.id('TA'), pg_temp.id('CL'), A);
   -- Fotos ligadas só na A (para contar vouchers da migração); B sem fotos. Sem Plano de Marketing obrigatório.
   INSERT INTO public.organization_modules (organization_id, module, enabled)
   SELECT o, md, true FROM unnest(ARRAY[A, B]) o, unnest(ARRAY['captacao_exclusiva']) md
@@ -161,6 +170,35 @@ CREATE FUNCTION pg_temp.nh(_nome text, _acao text) RETURNS bigint LANGUAGE sql A
 CREATE FUNCTION pg_temp.nd(_nome text, _kind text) RETURNS bigint LANGUAGE sql AS $c$
   SELECT count(*) FROM public.exclusive_documents WHERE capture_id = pg_temp.cap(_nome) AND kind = _kind $c$;
 GRANT SELECT ON _ids, _hoje TO authenticated, service_role;
-INSERT INTO _t (nome, ok, info) SELECT 'controle: base ficticia sem captacoes (2 organizacoes, 7 pessoas)',
+-- Rodada 2: a reserva do envelope como a edge clicksign-send faz (INSERT 'sending' como service_role). NULL = aceita.
+CREATE FUNCTION pg_temp.reserva(_cap uuid) RETURNS text LANGUAGE plpgsql AS $c$
+DECLARE _r text;
+BEGIN
+  PERFORM set_config('request.jwt.claims', '', true); PERFORM set_config('request.jwt.claim.sub', '', true);
+  BEGIN
+    SET LOCAL ROLE service_role;
+    INSERT INTO public.clicksign_envelopes (organization_id, capture_id, source_document_id, status, is_test, signers, created_by)
+    SELECT c.organization_id, c.id, d.id, 'sending', false, '[]'::jsonb, pg_temp.id('GA')
+      FROM public.exclusive_captures c JOIN public.exclusive_documents d ON d.capture_id = c.id AND d.kind = 'gerado'
+     WHERE c.id = _cap;
+    RESET ROLE;
+  EXCEPTION WHEN OTHERS THEN _r := SQLSTATE || ' ' || SQLERRM;
+  END;
+  RESET ROLE;
+  RETURN _r;
+END $c$;
+-- Fila do aviso do papel por captação: 'pessoa:evento' ordenado, ou o erro (fase antes: a coluna nem existe).
+CREATE FUNCTION pg_temp.fila(_nome text) RETURNS text LANGUAGE plpgsql AS $c$
+DECLARE _r text;
+BEGIN
+  EXECUTE 'SELECT coalesce(string_agg(k.k || '':'' || f.evento, '','' ORDER BY k.k), ''-'')
+    FROM public.clicksign_whatsapp_fila f JOIN _ids k ON k.v = f.user_id WHERE f.capture_id = $1' INTO _r USING pg_temp.cap(_nome);
+  RETURN _r;
+EXCEPTION WHEN OTHERS THEN RETURN 'erro';
+END $c$;
+CREATE FUNCTION pg_temp.sino(_nome text) RETURNS text LANGUAGE sql AS $c$
+  SELECT coalesce(string_agg(k.k, ',' ORDER BY k.k), '-') FROM public.notifications n JOIN _ids k ON k.v = n.user_id
+   WHERE n.exclusive_capture_id = pg_temp.cap(_nome) AND n.tipo = 'captacao_aprovada_papel' $c$;
+INSERT INTO _t (nome, ok, info) SELECT 'controle: base ficticia sem captacoes (2 organizacoes, 8 pessoas)',
   count(*) = 0, count(*)::text
   FROM public.exclusive_captures WHERE organization_id IN (pg_temp.id('A'), pg_temp.id('B'));

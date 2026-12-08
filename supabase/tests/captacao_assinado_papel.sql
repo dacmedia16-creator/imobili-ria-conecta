@@ -45,7 +45,8 @@ CREATE OR REPLACE FUNCTION pg_temp.est(_nome text) RETURNS text LANGUAGE sql AS 
 
 -- Captações da suíte (todas em A salvo indicação): normal, em_assinatura (escolha papel), PDF gerado em h-3 -----------
 SELECT pg_temp.nova(n, 'A', 'CA', 'em_assinatura', false, NULL), pg_temp.doc(n, 'gerado', pg_temp.h(3))
-  FROM unnest(ARRAY['PP1','PP2','PP3','PN1','PN2','PN3','PN4','PN5','PN6','PN7','PN8','PN9','PI1','PS1','PS2','PS3']) n;
+  FROM unnest(ARRAY['PP1','PP2','PP3','PN1','PN2','PN3','PN4','PN5','PN6','PN7','PN8','PN9','PI1','PI2','PS1','PS2','PS3',
+    'PR1','PR2']) n;
 -- PN2: Clicksign em andamento (running); PE1: envelope cancelado (troca para papel) -> pode anexar.
 SELECT pg_temp.envelope_st('PN2', 'running');
 SELECT pg_temp.nova('PE1', 'A', 'CA', 'em_assinatura', false, NULL), pg_temp.doc('PE1', 'gerado', pg_temp.h(3)),
@@ -205,23 +206,117 @@ UPDATE _e SET e = coalesce(pg_temp.faz('GA', format('SELECT public.exclusive_tra
   pg_temp.papel('CA', 'JP', 1, pg_temp.h(0)));
 SELECT pg_temp.t(true, 'jornada PAPEL: escolha papel -> anexar com data -> aprovada', e IS NULL AND pg_temp.est('JP') LIKE 'aprovada|%|1|1',
   coalesce(e, '') || ' ' || pg_temp.est('JP')) FROM _e;
--- Clicksign: envelope enviado -> todos assinam (webhook) -> aprovada.
-SELECT pg_temp.envelope_st('JC', 'running');
+-- Clicksign, a partir da ESCOLHA (rodada 2): gestor autoriza (clicksign_capture_authorize) -> a edge reserva o envelope
+-- (INSERT 'sending' como service_role, o que a edge faz) -> provedor simulado devolve as chaves -> clicksign_mark_sent
+-- (em_assinatura) -> webhook "todos assinaram" -> aprovada. Nenhum envelope é semeado pronto.
+UPDATE _e SET e = pg_temp.faz('GA', format('SELECT public.clicksign_capture_authorize(%L)', pg_temp.cap('JC')));
+SELECT pg_temp.t(false, 'jornada CLICKSIGN 1/4: escolha Clicksign -> envio autorizado ao gestor', e IS NULL, e) FROM _e;
+UPDATE _e SET e = pg_temp.reserva(pg_temp.cap('JC'));
+SELECT pg_temp.t(false, 'jornada CLICKSIGN 2/4: reserva do envelope (sending) aceita com a captacao enviada', e IS NULL, e) FROM _e;
+UPDATE _e SET e = pg_temp.erro_sql(format($s$
+  UPDATE public.clicksign_envelopes SET envelope_key = gen_random_uuid()::text, document_key = gen_random_uuid()::text
+   WHERE capture_id = %L; SELECT public.clicksign_mark_sent((SELECT id FROM public.clicksign_envelopes WHERE capture_id = %L))$s$,
+  pg_temp.cap('JC'), pg_temp.cap('JC')));
+SELECT pg_temp.t(false, 'jornada CLICKSIGN 3/4: provedor simulado ativou -> mark_sent -> em_assinatura', e IS NULL AND pg_temp.st('JC') = 'em_assinatura|-',
+  coalesce(e, '') || ' ' || pg_temp.st('JC')) FROM _e;
 INSERT INTO storage.objects (bucket_id, name, metadata)
   VALUES ('exclusive-captures', pg_temp.pdf(pg_temp.cap('JC'), 1), '{"mimetype":"application/pdf"}'::jsonb) ON CONFLICT DO NOTHING;
 UPDATE _e SET e = pg_temp.webhook(pg_temp.cap('JC'));
-SELECT pg_temp.t(false, 'jornada CLICKSIGN: envelope -> todos assinam -> aprovada', e = 'attached' AND pg_temp.est('JC') LIKE 'aprovada|%|1|1',
+SELECT pg_temp.t(false, 'jornada CLICKSIGN 4/4: todos assinam (webhook) -> aprovada', e = 'attached' AND pg_temp.est('JC') LIKE 'aprovada|%|1|1',
   e || ' ' || pg_temp.est('JC')) FROM _e;
 -- Depois de anexado no papel, a Clicksign não volta a ser oferecida (clicksign_capture_authorize recusa).
 UPDATE _e SET e = pg_temp.faz('GA', format('SELECT public.clicksign_capture_authorize(%L)', pg_temp.cap('PP2')));
 SELECT pg_temp.t(true, 'apos anexar no papel, enviar pela Clicksign e recusado', e IS NOT NULL, e) FROM _e;
 
--- 6) Limpeza: a suíte roda 2 vezes na mesma transação ----------------------------------------------------------------
+-- 6) Rodada 2 — aviso durável na fila (sem navegador): destinos, opt-out e uma entrega lógica ------------------------
+-- PP1 foi anexada pelo captador CA: avisa o líder GA, o co-líder CL e o admin AA; nunca CA, GX, CX nem a org B.
+SELECT pg_temp.t(true, 'aviso papel: fila do WhatsApp = lider, co-lider e admin (nao o captador que agiu, nem outra equipe/org)',
+  pg_temp.fila('PP1') = 'AA:aprovada_papel,CL:aprovada_papel,GA:aprovada_papel', pg_temp.fila('PP1'));
+SELECT pg_temp.t(true, 'aviso papel: sino para os mesmos 3 (lider, co-lider, admin)', pg_temp.sino('PP1') = 'AA,CL,GA', pg_temp.sino('PP1'));
+-- PP2 foi anexada pelo gestor GA: ele não avisa a si mesmo.
+SELECT pg_temp.t(true, 'aviso papel: quem anexou (gestor) nao e avisado de si mesmo', pg_temp.fila('PP2') = 'AA:aprovada_papel,CL:aprovada_papel'
+  AND pg_temp.sino('PP2') = 'AA,CL', pg_temp.fila('PP2') || ' ' || pg_temp.sino('PP2'));
+-- Idempotência: repetir o aviso da MESMA transição não cria linha nem sino.
+CREATE TEMP TABLE _av (n text);
+INSERT INTO _av SELECT pg_temp.erro_sql(format('SELECT public.exclusive_aviso_aprovada_papel(%L, %L)', pg_temp.cap('PP1'), pg_temp.id('CA')));
+SELECT pg_temp.t(true, 'aviso papel: repetir o aviso da mesma transicao nao duplica (fila e sino iguais)',
+  n IS NULL AND pg_temp.fila('PP1') = 'AA:aprovada_papel,CL:aprovada_papel,GA:aprovada_papel' AND pg_temp.sino('PP1') = 'AA,CL,GA',
+  coalesce(n, '') || ' ' || pg_temp.fila('PP1')) FROM _av;
+-- A rotina de 5 min (service_role) lê as linhas do papel com a captação, o rótulo e o opt-out (notificar_whatsapp).
+UPDATE public.user_roles SET notificar_whatsapp = false WHERE user_id = pg_temp.id('CL');
+CREATE TEMP TABLE _pend (r text);
+DO $$
+DECLARE _r text;
+BEGIN
+  BEGIN
+    SET LOCAL ROLE service_role;
+    EXECUTE $q$SELECT string_agg(k.k || ':' || p.evento || ':' || (p.ref_id = $1)::text || ':' || p.rotulo || ':' || p.quer_whatsapp::text
+      || ':' || p.env_status, ',' ORDER BY k.k) FROM public.clicksign_whatsapp_pendentes(200) p
+      JOIN public.clicksign_whatsapp_fila f ON f.id = p.id JOIN _ids k ON k.v = f.user_id WHERE p.evento = 'aprovada_papel'
+      AND p.ref_id = $1$q$ INTO _r USING pg_temp.cap('PP1');
+    RESET ROLE;
+  EXCEPTION WHEN OTHERS THEN _r := 'ERRO ' || SQLERRM;
+  END;
+  RESET ROLE;
+  INSERT INTO _pend VALUES (_r);
+END $$;
+UPDATE public.user_roles SET notificar_whatsapp = true WHERE user_id = pg_temp.id('CL');
+SELECT pg_temp.t(true, 'aviso papel: rotina le as 3 linhas com a captacao e o rotulo; co-lider que desligou o WhatsApp vem com quer_whatsapp=false',
+  r = 'AA:aprovada_papel:true:Captação #' || upper(left(pg_temp.cap('PP1')::text, 8)) || ':true:papel,'
+   || 'CL:aprovada_papel:true:Captação #' || upper(left(pg_temp.cap('PP1')::text, 8)) || ':false:papel,'
+   || 'GA:aprovada_papel:true:Captação #' || upper(left(pg_temp.cap('PP1')::text, 8)) || ':true:papel', r) FROM _pend;
+-- Linha do papel só existe com captação + transição: sem isso o banco recusa (CHECK).
+UPDATE _av SET n = pg_temp.erro_sql(format($s$INSERT INTO public.clicksign_whatsapp_fila (organization_id, evento, user_id)
+  VALUES (%L, 'aprovada_papel', %L)$s$, pg_temp.id('A'), pg_temp.id('GA')));
+SELECT pg_temp.t(true, 'aviso papel: linha da fila sem captacao/transicao e recusada (CHECK)', n LIKE '%clicksign_whatsapp_fila_papel_check%', n) FROM _av;
+-- Falha no enfileiramento DEVE desfazer anexo e aprovação na mesma transação: nunca aprovar sem aviso durável.
+CREATE TEMP TABLE _inj2 (e text, est text);
+DO $$
+DECLARE _r text; _s text;
+BEGIN
+  BEGIN
+    CREATE OR REPLACE FUNCTION public.exclusive_aviso_aprovada_papel(_id uuid, _ator uuid) RETURNS integer
+      LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $f$ BEGIN RAISE EXCEPTION 'aviso injetado'; END $f$;
+    _r := pg_temp.papel('CA', 'PI2', 1, pg_temp.h(1));
+    _s := pg_temp.est('PI2');
+    RAISE EXCEPTION 'desfaz_injecao';
+  EXCEPTION WHEN others THEN
+    IF SQLERRM <> 'desfaz_injecao' THEN _r := 'ERRO-MONTAGEM: ' || SQLERRM; END IF;
+  END;
+  INSERT INTO _inj2 VALUES (_r, _s);
+END $$;
+SELECT pg_temp.t(true, 'aviso papel: falha ao enfileirar DESFAZ aprovacao, anexo e data (nunca perde aviso)',
+  pg_temp.depois() AND e IS NOT NULL AND est = 'em_assinatura|-|0|0', concat_ws(' ', e, est)) FROM _inj2;
+
+-- 7) Rodada 2 — papel × Clicksign nunca avançam juntos (as duas ordens; concorrência real em run-…-concorrencia.sh) ---
+-- Ordem A: o papel aprova primeiro; a reserva do envelope (antes de qualquer chamada ao provedor) é recusada.
+UPDATE _e SET e = pg_temp.papel('CA', 'PR1', 1, pg_temp.h(1));
+UPDATE _e SET e = coalesce(e, '') || '|' || coalesce(pg_temp.reserva(pg_temp.cap('PR1')), 'aceita');
+SELECT pg_temp.t(true, 'ordem papel->Clicksign: papel aprova e a reserva do envelope e recusada (nada vai ao provedor)',
+  e LIKE '|MXC01 %' AND pg_temp.est('PR1') LIKE 'aprovada|%|1|1'
+  AND (SELECT count(*) FROM public.clicksign_envelopes WHERE capture_id = pg_temp.cap('PR1')) = 0, e) FROM _e;
+-- Ordem B: a reserva vem primeiro (sending); o papel vê o envelope ativo e recusa, sem anexo.
+UPDATE _e SET e = coalesce(pg_temp.reserva(pg_temp.cap('PR2')), 'aceita');
+UPDATE _e SET e = e || '|' || coalesce(pg_temp.papel('CA', 'PR2', 1, pg_temp.h(1)), 'anexou');
+SELECT pg_temp.t(false, 'ordem Clicksign->papel: reserva aceita e o papel e recusado (envelope em envio), sem anexo',
+  e LIKE 'aceita|%' AND e NOT LIKE '%anexou' AND pg_temp.est('PR2') = 'em_assinatura|-|0|0'
+  AND (NOT pg_temp.depois() OR e LIKE 'aceita|Contrato assinado não pode ser anexado agora%'), e) FROM _e;
+-- Venda continua igual: a trava nova só olha captação.
+SELECT pg_temp.t(false, 'reserva de envelope de venda nao passa pela trava da captacao',
+  (SELECT count(*) FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid WHERE t.tgrelid = 'public.clicksign_envelopes'::regclass
+    AND t.tgname = 'clicksign_envelope_captacao_reserva' AND pg_get_functiondef(p.oid) LIKE '%NEW.origem IS DISTINCT FROM ''captacao''%')
+  = CASE WHEN pg_temp.depois() THEN 1 ELSE 0 END, NULL);
+
+-- 8) Limpeza: a suíte roda 2 vezes na mesma transação ----------------------------------------------------------------
 DO $$
 DECLARE _ids uuid[] := ARRAY(SELECT pg_temp.cap(n) FROM unnest(ARRAY['PP1','PP2','PP3','PN1','PN2','PN3','PN4','PN5','PN6','PN7',
-  'PN8','PN9','PI1','PS1','PS2','PS3','PE1','PQ1','PM1','PB1x','JP','JC','PT1']) n);
+  'PN8','PN9','PI1','PI2','PS1','PS2','PS3','PE1','PQ1','PM1','PB1x','JP','JC','PT1','PR1','PR2']) n);
 BEGIN
   SET LOCAL session_replication_role = replica;
+  BEGIN
+    EXECUTE 'DELETE FROM public.clicksign_whatsapp_fila WHERE capture_id = ANY($1)' USING _ids;
+  EXCEPTION WHEN undefined_column THEN NULL; -- fase antes: a coluna ainda não existe
+  END;
   DELETE FROM public.clicksign_whatsapp_fila WHERE envelope_id IN (SELECT id FROM public.clicksign_envelopes WHERE capture_id = ANY(_ids));
   DELETE FROM public.notifications WHERE exclusive_capture_id = ANY(_ids);
   DELETE FROM public.clicksign_envelopes WHERE capture_id = ANY(_ids);
@@ -234,4 +329,4 @@ BEGIN
   DELETE FROM public.photo_vouchers WHERE organization_id IN (pg_temp.id('A'), pg_temp.id('B'));
   SET LOCAL session_replication_role = origin;
 END $$;
-DROP TABLE IF EXISTS _e, _inj;
+DROP TABLE IF EXISTS _e, _inj, _inj2, _av, _pend;

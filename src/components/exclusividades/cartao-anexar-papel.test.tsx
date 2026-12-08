@@ -46,7 +46,7 @@ describe("CartaoAnexarPapel", () => {
     fireEvent.click(botao());
     await waitFor(() => expect(onEnviar).toHaveBeenCalledWith(f, "2026-12-05"));
   });
-  it("erro do banco mostra o texto e a saída (Trocar para Clicksign)", async () => {
+  it("erro do banco para captador oferece pedir ao gestor, sem botão Clicksign indisponível", async () => {
     monta(
       vi
         .fn()
@@ -58,6 +58,7 @@ describe("CartaoAnexarPapel", () => {
     fireEvent.change(data(), { target: { value: "2026-12-05" } });
     fireEvent.click(botao());
     const alerta = await screen.findByRole("alert");
-    expect(alerta.textContent).toMatch(/Trocar para Clicksign/);
+    expect(alerta.textContent).toMatch(/gestor/);
+    expect(alerta.textContent).not.toMatch(/Trocar para Clicksign/);
   });
 });

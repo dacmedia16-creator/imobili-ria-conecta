@@ -20,19 +20,15 @@ import {
 
 const Input = z.object({
   captureId: z.string().uuid(),
-  evento: z.enum(["enviada", "devolvida", "aprovada_manual", "aprovada_papel"]),
+  evento: z.enum(["enviada", "devolvida", "aprovada_manual"]),
 });
 
 // PR3b: 'aprovada_manual' = o "Enviar" do cadastro manual que o banco já aprovou (último histórico = 'aprovar').
-// B1 (t_2f8dfddf): 'aprovada_papel' = contrato assinado em papel anexado na captação normal (mesmo 'aprovar').
 const ACAO_DO_EVENTO: Record<EventoCaptacao, string> = {
   enviada: "enviar",
   devolvida: "devolver",
   aprovada_manual: "aprovar",
-  aprovada_papel: "aprovar",
 };
-/** Aprovações automáticas feitas por uma pessoa: líder, co-líderes e admin conferem (mesmo destino). */
-const AVISA_GESTAO = (e: EventoCaptacao) => e === "aprovada_manual" || e === "aprovada_papel";
 
 /** Só vale como aviso a transição que esta pessoa acabou de gravar (evita aviso forjado/repetido). */
 const JANELA_MS = 2 * 60 * 1000;
@@ -99,11 +95,15 @@ export const notifyCaptureTransition = createServerFn({ method: "POST" })
 
       // aprovada_manual (PR3b, pergunta 3): líder e co-líderes do captador + admin da imobiliária conferem.
       const papel =
-        data.evento === "enviada" ? "gestor" : AVISA_GESTAO(data.evento) ? "gestao" : "corretor";
+        data.evento === "enviada"
+          ? "gestor"
+          : data.evento === "aprovada_manual"
+            ? "gestao"
+            : "corretor";
       const ids =
         data.evento === "enviada"
           ? await leaderIdsForCorretor(admin, orgId, capture.captor_id)
-          : AVISA_GESTAO(data.evento)
+          : data.evento === "aprovada_manual"
             ? [
                 ...(await leaderIdsForCorretor(admin, orgId, capture.captor_id)),
                 ...(await roleUserIds(admin, orgId, "admin")),

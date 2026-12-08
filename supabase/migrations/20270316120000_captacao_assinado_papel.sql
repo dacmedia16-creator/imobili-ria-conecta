@@ -14,13 +14,13 @@
 --    anexado". Continua interna (sem EXECUTE para anon/authenticated/service_role).
 -- 4) exclusive_anexar_assinado_papel(_id, _path, _file_name, _signed_on) (nova RPC): anexa o PDF, grava a data e
 --    aprova NA HORA, tudo numa transação (falhou qualquer passo -> nada fica). O aviso ao líder, co-líderes e admin
---    vai pela fila existente (notifyCaptureTransition, evento 'aprovada_papel', mesmo padrão de 'aprovada_manual').
+--    vai pela fila existente (clicksign_whatsapp_fila, evento 'aprovada_papel'), sem depender da tela.
 -- 5) Storage: o captador (não só o gestor) pode subir o PDF da captação nessa situação (políticas novas
 --    exclusive_storage_papel_insert/_read, mesma regra 1). As políticas existentes não mudam.
 -- Corpos de partida = pg_get_functiondef da PRODUÇÃO em 08/12/2026 (md5: exclusive_register_document 2b142e47…,
 -- exclusive_aprovar_auto 50b7daac…). Atributos de produção mantidos (dono, SECURITY DEFINER, search_path '');
 -- CREATE OR REPLACE preserva dono e ACL. Mudança só nos trechos marcados "B1".
--- Rollback: docs/sql/rollback/20270312120000_captacao_assinado_papel.rollback.sql
+-- Rollback: docs/sql/rollback/20270316120000_captacao_assinado_papel.rollback.sql
 BEGIN;
 
 -- 1) Regra única: quem e quando anexa o assinado em papel na captação normal --------------------------------------
@@ -198,6 +198,9 @@ BEGIN
   INSERT INTO public.exclusive_history (capture_id, actor_id, action, detail)
     VALUES (_id, _uid, 'data_assinatura', to_char(_signed_on, 'DD/MM/YYYY'));
   PERFORM public.exclusive_aprovar_auto(_id, 'papel');
+  -- O aviso é parte da MESMA transação: se a fila falhar, o anexo e a aprovação são desfeitos.
+  -- Aprovar sem enfileirar deixaria a gestão sem aviso durável e o retry não teria nova transição.
+  PERFORM public.exclusive_aviso_aprovada_papel(_id, _uid);
 END $function$
 ;
 GRANT CREATE ON SCHEMA public TO mt_1b_definer;
@@ -221,5 +224,128 @@ CREATE POLICY exclusive_storage_papel_read ON storage.objects FOR SELECT TO auth
     THEN public.exclusive_pode_anexar_papel((split_part(public.mt_1c_relative_path(name), '/', 1))::uuid, (SELECT auth.uid()))
     ELSE false END
 );
+
+-- 6) Rodada 2 — papel × Clicksign mutuamente exclusivos ANTES de qualquer efeito externo -----------------------------
+-- O clicksign-send autoriza e só depois reserva o envelope (INSERT 'sending'), antes de chamar o provedor. A reserva
+-- agora trava a MESMA linha da captação (FOR UPDATE) que a porta do papel trava e revalida a etapa: se o papel aprovou
+-- antes, a reserva é recusada e nada vai à Clicksign; se a reserva veio antes, o papel vê o envelope ativo e recusa.
+-- Só captação (venda não muda) e só envelope nascendo ativo (sending/running).
+CREATE OR REPLACE FUNCTION public.clicksign_envelope_captacao_reserva_trg()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+DECLARE _c public.exclusive_captures%ROWTYPE;
+BEGIN
+  IF NEW.capture_id IS NULL OR NEW.origem IS DISTINCT FROM 'captacao' OR NEW.status NOT IN ('sending', 'running') THEN
+    RETURN NEW;
+  END IF;
+  SELECT * INTO _c FROM public.exclusive_captures WHERE id = NEW.capture_id FOR UPDATE;
+  IF NOT FOUND OR _c.organization_id IS DISTINCT FROM NEW.organization_id OR _c.manual
+     OR _c.status NOT IN ('enviada', 'em_assinatura') OR _c.archived_at IS NOT NULL OR _c.discarded_at IS NOT NULL
+     OR coalesce(public.exclusive_tem_assinado_valido(_c.id), false) THEN
+    RAISE EXCEPTION 'clicksign_reserva_captacao: a captação mudou de etapa (contrato assinado anexado ou aprovada)'
+      USING ERRCODE = 'MXC01';
+  END IF;
+  RETURN NEW;
+END $function$
+;
+REVOKE ALL ON FUNCTION public.clicksign_envelope_captacao_reserva_trg() FROM PUBLIC, anon, authenticated, service_role;
+DROP TRIGGER IF EXISTS clicksign_envelope_captacao_reserva ON public.clicksign_envelopes;
+CREATE TRIGGER clicksign_envelope_captacao_reserva BEFORE INSERT ON public.clicksign_envelopes
+  FOR EACH ROW EXECUTE FUNCTION public.clicksign_envelope_captacao_reserva_trg();
+
+-- 7) Rodada 2 — aviso durável na fila EXISTENTE do WhatsApp (clicksign_whatsapp_fila, rotina de 5 min) -------------
+-- O aviso nasce na transição (dentro da porta), sem depender do navegador. Linha do papel: sem envelope, com a captação
+-- e o histórico 'aprovar' que a gerou. Uma entrega lógica por transição e pessoa (índice único historico_id+user_id).
+ALTER TABLE public.clicksign_whatsapp_fila ALTER COLUMN envelope_id DROP NOT NULL;
+ALTER TABLE public.clicksign_whatsapp_fila ADD COLUMN IF NOT EXISTS capture_id uuid
+  REFERENCES public.exclusive_captures(id) ON DELETE CASCADE;
+ALTER TABLE public.clicksign_whatsapp_fila ADD COLUMN IF NOT EXISTS historico_id bigint;
+ALTER TABLE public.clicksign_whatsapp_fila DROP CONSTRAINT IF EXISTS clicksign_whatsapp_fila_evento_check;
+ALTER TABLE public.clicksign_whatsapp_fila ADD CONSTRAINT clicksign_whatsapp_fila_evento_check
+  CHECK (evento IN ('enviado','finalizado','recusado','prazo_perto','aprovada_auto','aprovada_papel'));
+ALTER TABLE public.clicksign_whatsapp_fila DROP CONSTRAINT IF EXISTS clicksign_whatsapp_fila_papel_check;
+ALTER TABLE public.clicksign_whatsapp_fila ADD CONSTRAINT clicksign_whatsapp_fila_papel_check
+  CHECK (CASE WHEN evento = 'aprovada_papel' THEN envelope_id IS NULL AND capture_id IS NOT NULL AND historico_id IS NOT NULL
+              ELSE envelope_id IS NOT NULL END);
+CREATE UNIQUE INDEX IF NOT EXISTS clicksign_whatsapp_fila_papel_um ON public.clicksign_whatsapp_fila (historico_id, user_id)
+  WHERE envelope_id IS NULL;
+
+-- Destino (mesmo de aprovada_manual em notifyCaptureTransition): líder e co-líderes das equipes do captador + admin da
+-- imobiliária; só perfis ativos da MESMA organização; quem agiu não é avisado de si mesmo. Sino na hora + WhatsApp pela
+-- fila (o opt-out user_roles.notificar_whatsapp é lido na hora do envio por clicksign_whatsapp_pendentes).
+-- Idempotente: o sino só sai para quem entrou AGORA na fila (repetir a chamada não gera nada).
+CREATE OR REPLACE FUNCTION public.exclusive_aviso_aprovada_papel(_id uuid, _ator uuid)
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+DECLARE _c public.exclusive_captures%ROWTYPE; _h bigint; _n integer := 0;
+BEGIN
+  SELECT * INTO _c FROM public.exclusive_captures WHERE id = _id;
+  IF NOT FOUND OR _c.status <> 'aprovada' THEN RETURN 0; END IF;
+  SELECT h.id INTO _h FROM public.exclusive_history h
+    WHERE h.capture_id = _id AND h.action = 'aprovar'
+      AND h.detail = 'Aprovada automaticamente: contrato assinado em papel anexado'
+    ORDER BY h.created_at DESC, h.id DESC LIMIT 1;
+  IF _h IS NULL THEN RETURN 0; END IF;
+  WITH equipes AS (
+    SELECT tm.team_id FROM public.team_members tm
+      WHERE tm.organization_id = _c.organization_id AND tm.membro_id = _c.captor_id
+  ), alvo AS (
+    SELECT t.lider_id AS id FROM public.teams t
+      WHERE t.organization_id = _c.organization_id AND t.id IN (SELECT team_id FROM equipes)
+    UNION SELECT cl.user_id FROM public.team_co_leaders cl
+      WHERE cl.organization_id = _c.organization_id AND cl.team_id IN (SELECT team_id FROM equipes)
+    UNION SELECT r.user_id FROM public.user_roles r
+      WHERE r.organization_id = _c.organization_id AND r.role = 'admin'
+  ), fila AS (
+    INSERT INTO public.clicksign_whatsapp_fila (organization_id, envelope_id, capture_id, historico_id, evento, user_id)
+    SELECT _c.organization_id, NULL, _id, _h, 'aprovada_papel', p.id FROM public.profiles p
+      WHERE p.id IN (SELECT id FROM alvo WHERE id IS NOT NULL)
+        AND p.organization_id = _c.organization_id AND p.ativo IS NOT FALSE AND p.id IS DISTINCT FROM _ator
+    ON CONFLICT DO NOTHING
+    RETURNING user_id
+  )
+  INSERT INTO public.notifications (user_id, organization_id, exclusive_capture_id, tipo, titulo, mensagem)
+  SELECT f.user_id, _c.organization_id, _id, 'captacao_aprovada_papel',
+    'Captação aprovada (contrato em papel): confira (#' || upper(left(_id::text, 8)) || ')',
+    left('Contrato assinado em papel anexado na captação de ' || coalesce(nullif(trim(_c.broker_name), ''), 'corretor')
+      || '. A captação já conta; confira o contrato e a data.', 500)
+  FROM fila f;
+  GET DIAGNOSTICS _n = ROW_COUNT;
+  RETURN _n;
+END $function$
+;
+REVOKE ALL ON FUNCTION public.exclusive_aviso_aprovada_papel(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.exclusive_aviso_aprovada_papel(uuid, uuid) TO mt_1b_definer;
+
+-- clicksign_whatsapp_pendentes (produção efcb7030…): + linhas do papel (sem envelope). Mudança só no JOIN (LEFT) e nos
+-- campos que vinham do envelope; as linhas com envelope saem exatamente como antes.
+CREATE OR REPLACE FUNCTION public.clicksign_whatsapp_pendentes(_limite integer DEFAULT 50)
+ RETURNS TABLE(id bigint, evento text, origem text, ref_id uuid, rotulo text, prazo text, env_status text, telefone text, ativo boolean, quer_whatsapp boolean, is_test boolean)
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  SELECT f.id, f.evento, coalesce(e.origem, 'captacao'),
+    CASE WHEN e.origem = 'venda' THEN e.sale_id ELSE coalesce(e.capture_id, f.capture_id) END,
+    CASE WHEN e.id IS NULL THEN 'Captação #' || upper(left(f.capture_id::text, 8)) ELSE public.clicksign_aviso_rotulo(e) END,
+    public.clicksign_data_br(e.deadline_at), coalesce(e.status, 'papel'),
+    p.telefone, p.ativo IS NOT FALSE,
+    coalesce((SELECT bool_or(r.notificar_whatsapp IS NOT FALSE) FROM public.user_roles r
+      WHERE r.user_id = f.user_id AND r.organization_id = f.organization_id), true),
+    coalesce(e.is_test, false)
+  FROM public.clicksign_whatsapp_fila f
+  LEFT JOIN public.clicksign_envelopes e ON e.id = f.envelope_id
+  JOIN public.profiles p ON p.id = f.user_id AND p.organization_id = f.organization_id
+  WHERE f.sent_at IS NULL AND f.attempts < 3 AND f.created_at > now() - interval '2 days'
+    AND (e.id IS NOT NULL OR f.capture_id IS NOT NULL)
+  ORDER BY f.created_at LIMIT least(greatest(_limite, 1), 200)
+$function$
+;
 
 COMMIT;

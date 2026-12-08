@@ -2732,12 +2732,15 @@ function ExclusiveDetail() {
             }) && (
               <CartaoAnexarPapel
                 hoje={hojeSaoPaulo()}
+                // ClicksignEnvio só mostra "Trocar para Clicksign" com contrato gerado.
+                saidas={{
+                  podeTrocarClicksign:
+                    clicksignModo.disponivel && docs.some((d) => d.kind === "gerado"),
+                  gestor: manager,
+                }}
                 onEnviar={async (arquivo, data) => {
+                  // O aviso ao líder, co-líderes e admin nasce no banco, na mesma transação (fila do WhatsApp).
                   await anexarAssinadoPapel(id, arquivo, data);
-                  // Aviso (sino + WhatsApp) ao líder, co-líderes e admin; falha do aviso nunca desfaz a aprovação.
-                  void notifyCaptureTransition({
-                    data: { captureId: id, evento: "aprovada_papel" },
-                  }).catch(() => undefined);
                   toast.success("Contrato assinado anexado. Captação aprovada.");
                   await reload();
                 }}

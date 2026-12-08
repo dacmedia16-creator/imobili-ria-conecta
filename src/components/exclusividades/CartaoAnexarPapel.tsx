@@ -7,14 +7,21 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { bloqueioAnexoPapel, mensagemErroPapel } from "@/lib/captacao-assinado-papel";
+import {
+  bloqueioAnexoPapel,
+  mensagemErroPapel,
+  type SaidasPapel,
+} from "@/lib/captacao-assinado-papel";
 
 export function CartaoAnexarPapel({
   hoje,
+  saidas = { podeTrocarClicksign: false, gestor: false },
   onEnviar,
 }: {
   /** Hoje em São Paulo (YYYY-MM-DD): limite do campo de data. */
   hoje: string;
+  /** O que a pessoa pode usar como saída de um erro (nunca um botão que ela não vê). */
+  saidas?: SaidasPapel;
   /** Sobe o PDF e anexa com a data (o banco aprova na mesma transação). Lança em caso de erro. */
   onEnviar: (arquivo: File, data: string) => Promise<void>;
 }) {
@@ -31,7 +38,7 @@ export function CartaoAnexarPapel({
     try {
       await onEnviar(arquivo, data);
     } catch (e: unknown) {
-      setErro(mensagemErroPapel(e instanceof Error ? e.message : String(e ?? "")));
+      setErro(mensagemErroPapel(e instanceof Error ? e.message : String(e ?? ""), saidas));
     } finally {
       setBusy(false);
     }
