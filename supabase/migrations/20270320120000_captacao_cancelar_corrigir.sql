@@ -1,7 +1,7 @@
 -- Captação: "Cancelar envio e corrigir" (SPEC t_b5013681, cartão t_56fe674e; migration aprovada pelo MAX Principal,
 -- aditiva, com rollback). Envelope enviado à Clicksign, ninguém assinou, há dado errado: cancela o envio, a captação
 -- volta para "Devolvida" (já editável, sem status novo) com todos os dados, e o fluxo normal recomeça.
--- Rollback: supabase/rollback/20270317120000_captacao_cancelar_corrigir.sql
+-- Rollback: supabase/rollback/20270320120000_captacao_cancelar_corrigir.sql
 --
 -- 1) clicksign_capture_cancel_authorize(_id) (NOVA, authenticated, chamada pela edge clicksign-manage com o JWT do
 --    usuário): quem pode = quem já envia (clicksign_capture_sender_ok) OU o corretor captador que vê a captação
@@ -14,7 +14,7 @@
 --    Idempotente (FOR UPDATE no envelope e na captação): fora de em_assinatura devolve 'already' sem mudar nada.
 -- 3) exclusive_transition (Fatia 2, decisão 4): 'devolver' recusa enquanto houver envio running/sending na Clicksign.
 --    Corpo = pg_get_functiondef da F1 (md5 d1fcacac1a2211676dd71f81e737baad, após
---    20270311120000_captacao_auto_medir.sql) + TRAVA_DEVOLVER no ramo 'devolver'. Atributos mantidos
+--    20270315120000_captacao_auto_medir.sql) + TRAVA_DEVOLVER no ramo 'devolver'. Atributos mantidos
 --    (SECURITY DEFINER, search_path '', VOLATILE); CREATE OR REPLACE preserva dono e ACL.
 -- Nenhuma coluna, política RLS ou função legada além de exclusive_transition muda; o CHECK da fila inclui 'corrigir'.
 BEGIN;

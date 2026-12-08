@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # Ordem de migrations (cartão t_56fe674e) numa ÚNICA transação revertida, em banco DESCARTÁVEL:
 #   F1 aplicada (#543) -> rollback da F1 = produção (md5 d1694227…) -> F1 de novo (d1fcacac…)
-#   -> 20270317120000 (TRAVA_DEVOLVER + AUTO_REGISTRA/AUTO_DESFEITA preservados) -> rollback = F1 (d1fcacac…).
+#   -> 20270320120000 (TRAVA_DEVOLVER + AUTO_REGISTRA/AUTO_DESFEITA preservados) -> rollback = F1 (d1fcacac…).
 #   Também prova que esta migration ABORTA se aplicada direto sobre produção sem a F1 (guarda de md5).
 # Uso: F1_MIG=<arquivo da F1> F1_RB=<rollback da F1> PSQL="docker exec -i <container> psql -U supabase_admin -d postgres" \
-#      bash supabase/tests/run-clicksign-cancelar-corrigir-sequencia.sh
+#      [B1_MIG=<20270316 B1>] [ANTES_MIGS="<20270318> <20270319>"] bash supabase/tests/run-clicksign-cancelar-corrigir-sequencia.sh
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 : "${PSQL:?defina PSQL (banco descartável; nunca produção)}"
 : "${F1_MIG:?arquivo da migration F1 (#543)}"
 : "${F1_RB:?arquivo de rollback da F1 (#543)}"
-V=20270317120000
+V=20270320120000
 MIG="$ROOT/supabase/migrations/${V}_captacao_cancelar_corrigir.sql"
 RB="$ROOT/supabase/rollback/${V}_captacao_cancelar_corrigir.sql"
 strip() { grep -v -E '^(BEGIN|COMMIT|ROLLBACK);[[:space:]]*$' "$1"; }
@@ -36,6 +36,8 @@ OUT=$({
   echo "$MD5"
   strip "$F1_MIG"; echo "\\echo [f1 aplicada]"; echo "$MD5"
   if [ -n "${B1_MIG:-}" ]; then strip "$B1_MIG"; echo "\\echo [b1 aplicada]"; fi
+  # Migrations que entram entre a B1 e esta (ex.: #545 testemunhas 20270318/19), separadas por espaço.
+  for extra in ${ANTES_MIGS:-}; do strip "$extra"; echo "\\echo [antes: $(basename "$extra")]"; done
   echo "$CHK"
   strip "$MIG"; echo "\\echo [t56 aplicada]"; echo "$MD5"; echo "$MARC"; echo "$ACL"; echo "$CHK"
   strip "$RB"; echo "\\echo [t56 rollback]"; echo "$MD5"; echo "$MARC"; echo "$ACL"; echo "$CHK"

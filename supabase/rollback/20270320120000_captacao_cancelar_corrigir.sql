@@ -1,4 +1,4 @@
--- Rollback de 20270317120000_captacao_cancelar_corrigir.sql (cartão t_56fe674e). Remove as 2 funções novas e devolve
+-- Rollback de 20270320120000_captacao_cancelar_corrigir.sql (cartão t_56fe674e). Remove as 2 funções novas e devolve
 -- exclusive_transition à definição do F1 anterior (md5 d1fcacac1a2211676dd71f81e737baad, cópia literal).
 -- Não apaga histórico, envelopes nem captações: as que foram canceladas para correção ficam "Devolvidas" (estado
 -- normal e editável). O cancelamento na Clicksign não se desfaz (envia-se de novo). Publicar junto o frontend
