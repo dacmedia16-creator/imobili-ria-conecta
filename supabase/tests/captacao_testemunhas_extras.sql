@@ -1,4 +1,4 @@
--- Suíte: testemunhas EXTRAS da captação (20270318120000) e testemunhas digitadas sem CPF (20270319120000),
+-- Suíte: testemunhas EXTRAS da captação (20270324120000) e testemunhas digitadas sem CPF (20270325120000),
 -- t_e0053841 / SPEC t_79718a84. Roda DENTRO de transação revertida (run-captacao-testemunhas-extras.sh), em
 -- banco local descartável; nunca em produção. Dados 100% fictícios, criados aqui.
 -- Imobiliária A: gestor G (líder T1, CRECI), TL (team leader), admin AD, corretores cr (T1, CRECI real),

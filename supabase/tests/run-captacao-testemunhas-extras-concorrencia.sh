@@ -2,7 +2,7 @@
 # Concorrência REAL (duas sessões psql) entre a reserva do envelope (edge clicksign-send, service_role) e
 # a edição das testemunhas extras (RPC da tela), t_e0053841 / revisão 1 item 1. Sem Clicksign: só banco.
 # Só roda em banco DESCARTÁVEL marcado (ALTER DATABASE postgres SET max.banco_descartavel = 'sim') e com as
-# migrations 20270318120000 + 20270319120000 aplicadas (o runner aplica e desfaz dentro do próprio banco).
+# migrations 20270324120000 + 20270325120000 aplicadas (o runner aplica e desfaz dentro do próprio banco).
 # Ordens provadas:
 #   1a edição (adicionar) segura a trava -> reserva com a lista LIDA ANTES espera -> recusada (testemunhas_mudaram)
 #   1b edição (remover) segura a trava   -> reserva com a lista antiga espera -> recusada (a removida não recebe)
@@ -11,6 +11,9 @@
 # Imprime só códigos e contagens (sem nome, e-mail ou telefone). Sai != 0 em qualquer divergência.
 # Uso: PSQL="docker exec -i extras-conc-pg psql -U supabase_admin -d postgres" bash supabase/tests/run-captacao-testemunhas-extras-concorrencia.sh
 set -euo pipefail
+# Erro do PostgreSQL pode trazer dado pessoal: este runner nunca escreve em stderr (o psql de cada sessão
+# vai para arquivo e só vira código curto) e o "obtido=" só mostra valores da lista branca [a-z0-9_:].
+exec 2>/dev/null
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 PSQL="${PSQL:?defina PSQL (banco DESCARTÁVEL; nunca produção)}"
@@ -45,8 +48,8 @@ limpar() {
     echo "DELETE FROM public.organizations WHERE id = '$ORG';"
   } | Q >/dev/null 2>&1 || { echo "ERRO: limpeza da fixture falhou"; rc=1; }
   if [ "${APLICADA:-0}" = 1 ]; then
-    { strip "$ROOT/supabase/rollback/20270319120000_captacao_testemunhas_digitadas_sem_cpf.rollback.sql"
-      strip "$ROOT/supabase/rollback/20270318120000_captacao_testemunhas_extras.rollback.sql"; } | Q >/dev/null 2>&1 \
+    { strip "$ROOT/supabase/rollback/20270325120000_captacao_testemunhas_digitadas_sem_cpf.rollback.sql"
+      strip "$ROOT/supabase/rollback/20270324120000_captacao_testemunhas_extras.rollback.sql"; } | Q >/dev/null 2>&1 \
       || { echo "ERRO: rollback das migrations falhou"; rc=1; }
   fi
   rm -rf "$TMPD"
@@ -56,8 +59,8 @@ trap limpar EXIT
 
 # Migrations (se ainda não estão) + fixture fictícia commitada.
 if [ "$(echo "SELECT to_regclass('public.exclusive_capture_witnesses') IS NULL;" | Q)" = "t" ]; then
-  { echo "BEGIN;"; strip "$ROOT/supabase/migrations/20270318120000_captacao_testemunhas_extras.sql"
-    strip "$ROOT/supabase/migrations/20270319120000_captacao_testemunhas_digitadas_sem_cpf.sql"; echo "COMMIT;"; } \
+  { echo "BEGIN;"; strip "$ROOT/supabase/migrations/20270324120000_captacao_testemunhas_extras.sql"
+    strip "$ROOT/supabase/migrations/20270325120000_captacao_testemunhas_digitadas_sem_cpf.sql"; echo "COMMIT;"; } \
     | Q >/dev/null 2>"$TMPD/mig.err" || falha "migrations não aplicaram ($(grep -c ERROR "$TMPD/mig.err") erros)"
   APLICADA=1
 fi
@@ -83,7 +86,7 @@ reservar_sql() {
 codigo() {
   if grep -q "testemunhas_mudaram" "$1"; then echo "recusada:testemunhas_mudaram"
   elif grep -q "em envio ou em assinatura" "$1"; then echo "recusada:envelope_ativo"
-  elif grep -q "ERROR" "$1"; then [ -n "${DEPURAR:-}" ] && grep -m1 -o "ERROR:.\{0,160\}" "$1" >&2; echo "erro_inesperado"
+  elif grep -q "ERROR" "$1"; then echo "erro_inesperado"
   else echo "ok"; fi
 }
 conta() { echo "SELECT count(*) FROM $1;" | Q; }
@@ -96,7 +99,18 @@ espera_bloqueio() { # confirma que a 2ª sessão está mesmo esperando a trava (
   echo 0
 }
 erro=0
-check() { if [ "$2" = "$3" ]; then echo "ok    $1 ($2)"; else echo "FALHA $1: obtido=$2 esperado=$3"; erro=1; fi; }
+# Regex EXATA do valor INTEIRO (sem quebra de linha): número -> reconstruído; código -> só da lista fixa;
+# qualquer outra coisa (inclusive contagem válida seguida de texto) -> texto_omitido. Nunca ecoa o valor lido.
+seguro() {
+  if [[ "$1" =~ ^[0-9]{1,9}$ ]]; then echo "$((10#$1))"
+  else
+    case "$1" in
+      ok|t|f|recusada:testemunhas_mudaram|recusada:envelope_ativo|recusada:duplicidade|recusada:captacao_mudou|erro_inesperado) echo "$1" ;;
+      *) echo "texto_omitido" ;;
+    esac
+  fi
+}
+check() { if [ "$2" = "$3" ]; then echo "ok    $1 ($2)"; else echo "FALHA $1: obtido=$(seguro "$2") esperado=$3"; erro=1; fi; }
 
 # --- Ordem 1a: edição (adicionar) segura a trava; reserva com a lista lida antes espera e é recusada ---
 ANTIGA="$(ler_signers)"

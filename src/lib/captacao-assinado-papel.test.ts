@@ -268,8 +268,14 @@ describe("captacao-assinado-papel › erro mostra uma saída que ESTA pessoa pod
     expect(m.saida).toMatch(/Peça ao gestor/);
     expect(m.saida).not.toMatch(/Clicksign/);
   });
-  it("'Gere o PDF…' para o gestor aponta o cartão que ele tem", () => {
-    expect(mensagemErroPapel(GERE, GESTOR_CS).saida).toMatch(/Gerar PDF para assinatura/);
+  it("(rodada 3) 'Gere o PDF…' para o gestor aponta 'Devolver', que existe em em_assinatura — nunca o cartão de 'enviada'", () => {
+    const m = mensagemErroPapel(GERE, { ...GESTOR_CS, podeDevolver: true });
+    expect(m.saida).toMatch(/"Devolver"/);
+    expect(m.saida).not.toMatch(/cartão "Gerar PDF para assinatura"/);
+    // Gestor que NÃO vê o cartão com "Devolver" (ex.: captação própria) não recebe essa instrução.
+    expect(mensagemErroPapel(GERE, { ...GESTOR_CS, podeDevolver: false }).saida).toMatch(
+      /Peça ao gestor da equipe \(ou ao administrador\)/,
+    );
   });
   it("(falhava antes) sem o botão 'Trocar para Clicksign', a saída nunca manda usar esse botão", () => {
     for (const e of [
@@ -424,7 +430,7 @@ describe("captacao-assinado-papel › banco", () => {
     expect(r).toContain("c.captor_id = _actor AND public.exclusive_can_view(c.id, _actor)");
   });
   it("rollback volta os corpos de produção e remove o que é novo (gatilho, aviso, fila)", () => {
-    const rb = ler("docs/sql/rollback/20270316120000_captacao_assinado_papel.rollback.sql");
+    const rb = ler("docs/sql/rollback/20270323120000_captacao_assinado_papel.rollback.sql");
     for (const s of [
       "md5 produção 2b142e479000c160739463ea18a05ef2",
       "md5 produção 50b7daac6679a136851101d599d5af43",

@@ -1,4 +1,4 @@
--- Rollback de 20270318120000_captacao_testemunhas_extras (t_e0053841).
+-- Rollback de 20270324120000_captacao_testemunhas_extras (t_e0053841).
 -- Volta exclusive_testemunhas(uuid) ao corpo EXATO de antes (pg_get_functiondef do banco de teste, idêntico
 -- a 20270126120000), apaga as funções novas e a tabela exclusive_capture_witnesses (as extras gravadas
 -- somem; envelopes já enviados não são tocados: a Clicksign guarda os signatários).

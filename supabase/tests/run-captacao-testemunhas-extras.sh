@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Testemunhas extras (20270318120000) + testemunhas digitadas sem CPF (20270319120000), t_e0053841, numa
+# Testemunhas extras (20270324120000) + testemunhas digitadas sem CPF (20270325120000), t_e0053841, numa
 # ÚNICA transação revertida, sobre um banco que já está no estado de produção (20270126120000 aplicada):
 #   suítes antigas de testemunhas ANTES -> aplica as 2 -> suíte nova -> suítes antigas COM as 2
-#   -> rollback 319 e 318 -> confere funções/permissões iguais às de antes -> suítes antigas de novo -> reaplica.
+#   -> rollback 325 e 324 -> confere funções/permissões iguais às de antes -> suítes antigas de novo -> reaplica.
 # Regressão: COM as 2, cada suíte antiga tem de dar EXATAMENTE o mesmo resultado de ANTES (mesmo total,
 # mesmo número de assertivas verdadeiras e as mesmas falhas — as que já falhavam no banco base, por
 # regras de PRs posteriores que a suíte antiga não conhece). Nenhuma falha nova é tolerada (os 2 oráculos
@@ -14,10 +14,10 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 PSQL="${PSQL:?defina PSQL (banco local descartável ou homologação; nunca produção)}"
-M1="$ROOT/supabase/migrations/20270318120000_captacao_testemunhas_extras.sql"
-M2="$ROOT/supabase/migrations/20270319120000_captacao_testemunhas_digitadas_sem_cpf.sql"
-R1="$ROOT/supabase/rollback/20270318120000_captacao_testemunhas_extras.rollback.sql"
-R2="$ROOT/supabase/rollback/20270319120000_captacao_testemunhas_digitadas_sem_cpf.rollback.sql"
+M1="$ROOT/supabase/migrations/20270324120000_captacao_testemunhas_extras.sql"
+M2="$ROOT/supabase/migrations/20270325120000_captacao_testemunhas_digitadas_sem_cpf.sql"
+R1="$ROOT/supabase/rollback/20270324120000_captacao_testemunhas_extras.rollback.sql"
+R2="$ROOT/supabase/rollback/20270325120000_captacao_testemunhas_digitadas_sem_cpf.rollback.sql"
 NOVA="$HERE/captacao_testemunhas_extras.sql"
 TOTAL_NOVA=91
 ANTIGAS=(captador_creci_corretor clicksign_testemunhas_auto captacao_corretor_sem_creci creci_so_zeros_sem_creci)
@@ -32,9 +32,9 @@ trap 'rm -f "$OUT"' EXIT
   echo "CREATE TEMP TABLE fp_antes ON COMMIT DROP AS $FP;"
   for s in "${ANTIGAS[@]}"; do suite "$HERE/$s.sql" "antes $s"; done
   strip "$M1"
-  echo "\\echo [migration 318 ok]"
+  echo "\\echo [migration 324 ok]"
   strip "$M2"
-  echo "\\echo [migration 319 ok]"
+  echo "\\echo [migration 325 ok]"
   suite "$NOVA" "nova"
   for s in "${ANTIGAS[@]}"; do suite "$HERE/$s.sql" "com $s"; done
   strip "$R2"
@@ -50,10 +50,36 @@ trap 'rm -f "$OUT"' EXIT
   echo "\\echo [reaplicada ok]"
   echo "ROLLBACK;"
 } | $PSQL -X -q -At -v ON_ERROR_STOP=1 > "$OUT" 2>&1 && rc=0 || rc=$?
-awk '/^\[|^(FALHA|TOTAL=|rollback)|ERROR|LINE|DETAIL|CONTEXT|psql:/' "$OUT"
-[ "$rc" = 0 ] || { echo "RESULTADO: psql saiu com $rc"; exit 1; }
-if awk '/ERROR|psql:/ {e=1} END {exit !e}' "$OUT"; then echo "RESULTADO: ERRO SQL"; exit 1; fi
-awk '/^\[reaplicada ok\]/ {e=1} END {exit !e}' "$OUT" || { echo "RESULTADO: não chegou ao fim"; exit 1; }
+# Erro do PostgreSQL pode trazer dado pessoal (ERROR/DETAIL/CONTEXT/LINE). Nunca imprimir texto do banco:
+# na falha, só o código de saída e a contagem de linhas de erro; no sucesso, só linhas de uma lista branca
+# (marcadores fixos deste runner e contagens numéricas).
+nerros="$(awk '/ERROR|psql:/ {n++} END {print n+0}' "$OUT")"
+[ "$rc" = 0 ] || { echo "RESULTADO: erro_sql rc=$rc linhas_erro=$nerros (sem saída do banco)"; exit 1; }
+[ "$nerros" = 0 ] || { echo "RESULTADO: erro_sql rc=0 linhas_erro=$nerros (sem saída do banco)"; exit 1; }
+awk '/^\[reaplicada ok\]$/ {e=1} END {exit !e}' "$OUT" || { echo "RESULTADO: não chegou ao fim"; exit 1; }
+SUITES_RE="$(IFS='|'; echo "${ANTIGAS[*]}")"
+# Regex EXATA da linha inteira: toda linha que começa como saída deste runner ([marca], TOTAL=, rollback:)
+# tem de casar inteira com um formato permitido e aparecer no máximo uma vez; senão, código fixo e saída != 0.
+# Só se imprime a linha RECONSTRUÍDA (nomes fixos + números), nunca a linha lida.
+MARCA_RE="^\\[((antes|com|depois) ($SUITES_RE)|nova|migration 32[45] ok|rollback ok|reaplicada ok)\\]\$"
+TOTAL_RE='^TOTAL=([0-9]+) ok=([0-9]+) falhas=([0-9]+)$'
+RB_RE='^rollback: (funcoes_diferentes|funcoes_faltando|tabela|gatilho)=([0-9]+)$'
+declare -A VISTA=()
+RECON=()
+while IFS= read -r l; do
+  case "$l" in '['*|TOTAL=*|rollback:*) ;; *) continue ;; esac
+  if [[ "$l" =~ $MARCA_RE ]]; then r="[${BASH_REMATCH[1]}]"
+  elif [[ "$l" =~ $TOTAL_RE ]]; then
+    r="TOTAL=$((10#${BASH_REMATCH[1]})) ok=$((10#${BASH_REMATCH[2]})) falhas=$((10#${BASH_REMATCH[3]}))"
+  elif [[ "$l" =~ $RB_RE ]]; then r="rollback: ${BASH_REMATCH[1]}=$((10#${BASH_REMATCH[2]}))"
+  else echo "RESULTADO: erro_formato linha_fora_do_formato (sem saída do banco)"; exit 1; fi
+  case "$r" in TOTAL=*) ;; *)
+    [ -z "${VISTA[$r]+x}" ] || { echo "RESULTADO: erro_formato linha_repetida (sem saída do banco)"; exit 1; }
+    VISTA[$r]=1 ;;
+  esac
+  RECON+=("$r")
+done < "$OUT"
+printf '%s\n' "${RECON[@]}"
 
 bloco() { awk -v b="[$1]" '$0==b {on=1; next} /^\[/ {on=0} on' "$OUT"; }
 falhas_de() { bloco "$1" | awk '/^FALHA / {sub(/^FALHA /, ""); print}' | sort; }
@@ -74,8 +100,7 @@ for s in "${ANTIGAS[@]}"; do
     [ "$(campo "$f $s" ok)" = "$oa" ] || { echo "ERRO: [$f $s] verdadeiras $(campo "$f $s" ok) <> $oa"; erro=1; }
     [ "$(oks_de "$f $s")" = "$oa" ] || { echo "ERRO: [$f $s] linhas ok $(oks_de "$f $s") <> $oa"; erro=1; }
     [ "$(falhas_de "$f $s")" = "$(falhas_de "antes $s")" ] || {
-      echo "ERRO: [$f $s] falhas diferentes de antes"
-      comm -3 <(falhas_de "antes $s") <(falhas_de "$f $s") | sed 's/^/  diferenca: /'
+      echo "ERRO: [$f $s] falhas diferentes de antes (diferencas=$(comm -3 <(falhas_de "antes $s") <(falhas_de "$f $s") | awk 'END{print NR}'))"
       erro=1
     }
   done

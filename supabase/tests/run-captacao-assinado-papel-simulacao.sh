@@ -13,9 +13,11 @@ RAIZ=$(cd "$DIR/../.." && pwd)
 : "${PSQL:?defina PSQL}"
 ALVOS=${ALVOS:-3}
 # MIG pode ser trocado só para o teste negativo do próprio runner (migration quebrada => tem de falhar).
-MIG=${MIG:-"$RAIZ/supabase/migrations/20270316120000_captacao_assinado_papel.sql"}
+MIG=${MIG:-"$RAIZ/supabase/migrations/20270323120000_captacao_assinado_papel.sql"}
 falha() { echo "ERRO simulacao: $*"; exit 1; }
-MARCA=$(echo "SELECT coalesce(current_setting('max.banco_descartavel', true), '');" | $PSQL)
+# Rodada 4: toda chamada ao psql passa por pq (stderr capturado e descartado; cliente com falha => rc=1, só mensagem fixa).
+. "$DIR/lib-psql-privado.sh" simulacao
+MARCA=$(echo "SELECT coalesce(current_setting('max.banco_descartavel', true), '');" | pq marca) || falha "psql falhou na marca"
 [ "$MARCA" = "sim" ] || falha "banco sem a marca max.banco_descartavel=sim (não é a cópia descartável)"
 # Linhas de resultado: só números e códigos, num formato fixo (conferido abaixo linha a linha).
 OUT=$({
@@ -33,16 +35,26 @@ OUT=$({
     FROM (VALUES ('antes'), ('depois')) f(fase) CROSS JOIN (VALUES ('captador'), ('gestor')) q(quem)
     LEFT JOIN _sim s ON s.fase = f.fase AND s.quem = q.quem GROUP BY f.fase, q.quem ORDER BY f.fase, q.quem;"
   echo "ROLLBACK;"
-} | $PSQL 2>&1) || falha "psql falhou (saída suprimida: pode conter dados)"
-# Nada além das linhas esperadas (WARNING, NOTICE, erro de qualquer tipo => falha, sem imprimir o texto).
+} | pq ensaio) || falha "psql falhou no ensaio (saída suprimida: pode conter dados)"
+# Rodada 3: NADA é impresso antes de validar. 1) qualquer linha fora do formato fixo (WARNING, NOTICE, erro, texto
+# livre, mesmo prefixado por RES) => falha sem ecoar o texto; 2) cada chave (ALVO, MONTAGEM, RES fase papel) tem de
+# aparecer EXATAMENTE 1 vez (duplicata ou ausência => falha); 3) os valores têm de ser os esperados. Só depois disso
+# o runner imprime os números, remontados a partir dos valores já conferidos.
 EXTRA=$(printf '%s\n' "$OUT" | awk '!/^(ALVO [0-9]+ [0-9]+|MONTAGEM [0-9]+|RES (antes|depois) (captador|gestor) [0-9]+ [0-9]+ [0-9]+)$/ && NF {n++} END {print n+0}')
-printf '%s\n' "$OUT" | grep -E '^(ALVO|MONTAGEM|RES) '
-[ "$EXTRA" = 0 ] || falha "$EXTRA linha(s) inesperada(s) na saída (avisos/erros suprimidos)"
-L() { printf '%s\n' "$OUT" | awk -v k="$1" '$0 ~ "^"k" " {sub("^"k" ", ""); print; exit}'; }
-[ "$(L ALVO)" = "$ALVOS $ALVOS" ] || falha "esperava $ALVOS alvos, todos com gestor; veio '$(L ALVO)'"
+[ "$EXTRA" = 0 ] || falha "$EXTRA linha(s) fora do formato (texto suprimido)"
+CHAVES=("ALVO" "MONTAGEM" "RES antes captador" "RES antes gestor" "RES depois captador" "RES depois gestor")
+for k in "${CHAVES[@]}"; do
+  N=$(printf '%s\n' "$OUT" | awk -v k="$k" 'index($0, k" ") == 1 {n++} END {print n+0}')
+  [ "$N" = 1 ] || falha "a linha '$k' apareceu $N vez(es); exigido exatamente 1"
+done
+L() { printf '%s\n' "$OUT" | awk -v k="$1" 'index($0, k" ") == 1 {print substr($0, length(k) + 2)}'; }
+[ "$(L ALVO)" = "$ALVOS $ALVOS" ] || falha "esperava $ALVOS alvos, todos com gestor"
 [ "$(L MONTAGEM)" = "0" ] || falha "erro de montagem do ensaio"
 for q in captador gestor; do
-  [ "$(L "RES antes $q")" = "$ALVOS 0 $ALVOS" ] || falha "antes/$q: esperava '$ALVOS 0 $ALVOS', veio '$(L "RES antes $q")'"
-  [ "$(L "RES depois $q")" = "$ALVOS $ALVOS 0" ] || falha "depois/$q: esperava '$ALVOS $ALVOS 0', veio '$(L "RES depois $q")'"
+  [ "$(L "RES antes $q")" = "$ALVOS 0 $ALVOS" ] || falha "antes/$q fora do esperado ($ALVOS 0 $ALVOS)"
+  [ "$(L "RES depois $q")" = "$ALVOS $ALVOS 0" ] || falha "depois/$q fora do esperado ($ALVOS $ALVOS 0)"
 done
+# Saída: só números já validados (tentativas, aprovadas, recusadas por fase/papel).
+echo "ALVO $ALVOS $ALVOS"
+for f in antes depois; do for q in captador gestor; do echo "RES $f $q $(L "RES $f $q")"; done; done
 echo "SIMULACAO OK: $ALVOS alvos; antes 0/$ALVOS por papel; depois $ALVOS/$ALVOS anexadas e aprovadas por papel (captador e gestor), com aviso na fila; tudo desfeito (ROLLBACK)"
