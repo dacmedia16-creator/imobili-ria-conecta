@@ -1,11 +1,5 @@
--- Captação: testemunhas DIGITADAS (1 e 2, e a avulsa) sem CPF (t_e0053841, SPEC t_79718a84, Fatia F4).
--- Decisão do MAX Principal (Denis avisado): toda testemunha digitada é só nome completo + e-mail; a
--- Clicksign pede CPF/nascimento à própria testemunha ao assinar. O PDF sai com o CPF dela em branco
--- (como o RG). CPF válido já gravado continua valendo (impresso e usado para "mesma pessoa"), então a
--- impressão digital dos PDFs já gerados não muda. "Mesma pessoa" das novas = mesmo e-mail.
--- Corpos gerados do pg_get_functiondef de produção/teste; únicas mudanças: a linha do CPF em
--- exclusive_testemunha_digitada e 4 textos do resolvedor que pediam CPF.
--- Rollback: supabase/rollback/20270312120000_captacao_testemunhas_digitadas_sem_cpf.rollback.sql
+-- Rollback de 20270314120000_captacao_testemunhas_digitadas_sem_cpf (t_e0053841): volta os 2 corpos EXATOS de antes (pg_get_functiondef).
+-- Testemunhas digitadas sem CPF voltam a ficar incompletas (pedem CPF) até alguém digitar o CPF.
 BEGIN;
 
 CREATE OR REPLACE FUNCTION public.exclusive_testemunha_digitada(_m jsonb, _evitar jsonb)
@@ -21,8 +15,7 @@ BEGIN
   _cpf := regexp_replace(coalesce(_m->>'cpf', ''), '[^0-9]', '', 'g');
   _email := lower(btrim(coalesce(_m->>'email', '')));
   IF _nome !~ '^\S+\s+\S+' THEN _falta := _falta || 'nome com sobrenome'::text; END IF;
-  -- t_e0053841 (F4): CPF não é mais pedido; só o válido (legado) é guardado.
-  IF NOT public.exclusive_valid_cpf(_cpf) THEN _cpf := ''; END IF;
+  IF NOT public.exclusive_valid_cpf(_cpf) THEN _falta := _falta || 'CPF válido'::text; END IF;
   IF _email !~ '^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$' THEN _falta := _falta || 'e-mail válido'::text; END IF;
   _falta := _falta || public.exclusive_testemunha_conflitos(
     jsonb_build_object('cpf', _cpf, 'email', _email), _evitar);
@@ -159,13 +152,13 @@ BEGIN
       || CASE WHEN _t1 IS NOT NULL THEN jsonb_build_array(jsonb_build_object('cpf', _t1->>'cpf',
         'email', _t1->>'email', 'quem', 'não pode ser a testemunha 1')) ELSE '[]'::jsonb END);
     IF _t1 IS NULL THEN
-      _probs := _probs || 'Testemunha 1: o captador também é proprietário deste imóvel e não pode ser testemunha. Digite a testemunha 1 (nome e e-mail)'::text;
+      _probs := _probs || 'Testemunha 1: o captador também é proprietário deste imóvel e não pode ser testemunha. Digite a testemunha 1 (nome, CPF e e-mail)'::text;
     ELSIF NOT (_t1->>'ok')::boolean THEN
       _probs := _probs || format('Testemunha 1 (digitada%s): falta %s', coalesce(' ' || nullif(_t1->>'nome', ''), ''),
         (SELECT string_agg(x, ', ') FROM jsonb_array_elements_text(_t1->'falta') x));
     END IF;
     IF _ges IS NULL THEN
-      _probs := _probs || 'Testemunha 2: o captador também é proprietário deste imóvel e não pode ser testemunha. Digite a testemunha 2 (nome e e-mail)'::text;
+      _probs := _probs || 'Testemunha 2: o captador também é proprietário deste imóvel e não pode ser testemunha. Digite a testemunha 2 (nome, CPF e e-mail)'::text;
     ELSIF NOT (_ges->>'ok')::boolean THEN
       _probs := _probs || format('Testemunha 2 (digitada%s): falta %s', coalesce(' ' || nullif(_ges->>'nome', ''), ''),
         (SELECT string_agg(x, ', ') FROM jsonb_array_elements_text(_ges->'falta') x));
@@ -178,7 +171,7 @@ BEGIN
     _ges := public.exclusive_testemunha_digitada(_c.testemunha_2_manual, jsonb_build_array(jsonb_build_object(
       'cpf', _cap->>'cpf', 'email', _cap->>'email', 'quem', 'o captador já é a testemunha 1')) || _evitar);
     IF _ges IS NULL THEN
-      _probs := _probs || 'Testemunha 2: o captador não tem CRECI, então a testemunha 2 é digitada. Informe nome e e-mail'::text;
+      _probs := _probs || 'Testemunha 2: o captador não tem CRECI, então a testemunha 2 é digitada. Informe nome, CPF e e-mail'::text;
     ELSIF NOT (_ges->>'ok')::boolean THEN
       _probs := _probs || format('Testemunha 2 (digitada%s): falta %s',
         coalesce(' ' || nullif(_ges->>'nome', ''), ''),
@@ -214,7 +207,7 @@ BEGIN
         || CASE WHEN _t1id IS NOT NULL THEN jsonb_build_array(jsonb_build_object('cpf', _cor->>'cpf',
           'email', _cor->>'email', 'quem', 'não pode ser a testemunha 1')) ELSE '[]'::jsonb END);
       IF _ges IS NULL THEN
-        _probs := _probs || 'Testemunha 2: escolha um gestor ou team leader desta imobiliária ou informe uma pessoa avulsa (nome completo e e-mail)'::text;
+        _probs := _probs || 'Testemunha 2: escolha um gestor ou team leader desta imobiliária ou informe uma pessoa avulsa (nome completo, CPF e e-mail)'::text;
       ELSIF NOT (_ges->>'ok')::boolean THEN
         _probs := _probs || format('Testemunha 2 (avulsa%s): falta %s',
           coalesce(' ' || nullif(_ges->>'nome', ''), ''),

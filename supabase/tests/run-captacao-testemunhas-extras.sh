@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
-# Testemunhas extras (20270311120000) + testemunhas digitadas sem CPF (20270312120000), t_e0053841, numa
+# Testemunhas extras (20270313120000) + testemunhas digitadas sem CPF (20270314120000), t_e0053841, numa
 # ÚNICA transação revertida, sobre um banco que já está no estado de produção (20270126120000 aplicada):
 #   suítes antigas de testemunhas ANTES -> aplica as 2 -> suíte nova -> suítes antigas COM as 2
-#   -> rollback 312 e 311 -> confere funções/permissões iguais às de antes -> suítes antigas de novo -> reaplica.
+#   -> rollback 314 e 313 -> confere funções/permissões iguais às de antes -> suítes antigas de novo -> reaplica.
 # Regressão: COM as 2, cada suíte antiga só pode falhar no que já falhava ANTES (regras de PRs posteriores
 # que a suíte antiga não conhece) + as falhas ESPERADAS da Fatia 4 (CPF da digitada deixou de ser pedido).
 # Depois do rollback, o resultado de cada suíte antiga tem de ser IDÊNTICO ao de antes.
 # Nada fica gravado. Nunca usar com produção. Falha (exit 1) em erro SQL, assertiva falsa inesperada,
 # total diferente do esperado ou se não chegar ao fim.
-# Uso: PSQL="docker exec -i b1-pg psql -U supabase_admin -d postgres" bash supabase/tests/run-captacao-testemunhas-extras.sh
+# Uso: PSQL="docker exec -i t22-pg psql -U supabase_admin -d postgres" bash supabase/tests/run-captacao-testemunhas-extras.sh
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 PSQL="${PSQL:?defina PSQL (banco local descartável ou homologação; nunca produção)}"
-M1="$ROOT/supabase/migrations/20270311120000_captacao_testemunhas_extras.sql"
-M2="$ROOT/supabase/migrations/20270312120000_captacao_testemunhas_digitadas_sem_cpf.sql"
-R1="$ROOT/supabase/rollback/20270311120000_captacao_testemunhas_extras.rollback.sql"
-R2="$ROOT/supabase/rollback/20270312120000_captacao_testemunhas_digitadas_sem_cpf.rollback.sql"
+M1="$ROOT/supabase/migrations/20270313120000_captacao_testemunhas_extras.sql"
+M2="$ROOT/supabase/migrations/20270314120000_captacao_testemunhas_digitadas_sem_cpf.sql"
+R1="$ROOT/supabase/rollback/20270313120000_captacao_testemunhas_extras.rollback.sql"
+R2="$ROOT/supabase/rollback/20270314120000_captacao_testemunhas_digitadas_sem_cpf.rollback.sql"
 NOVA="$HERE/captacao_testemunhas_extras.sql"
 TOTAL_NOVA=71
 ANTIGAS=(captador_creci_corretor clicksign_testemunhas_auto captacao_corretor_sem_creci creci_so_zeros_sem_creci)
@@ -36,9 +36,9 @@ trap 'rm -f "$OUT"' EXIT
   echo "CREATE TEMP TABLE fp_antes ON COMMIT DROP AS $FP;"
   for s in "${ANTIGAS[@]}"; do suite "$HERE/$s.sql" "antes $s"; done
   strip "$M1"
-  echo "\\echo [migration 311 ok]"
+  echo "\\echo [migration 313 ok]"
   strip "$M2"
-  echo "\\echo [migration 312 ok]"
+  echo "\\echo [migration 314 ok]"
   suite "$NOVA" "nova"
   for s in "${ANTIGAS[@]}"; do suite "$HERE/$s.sql" "com $s"; done
   strip "$R2"

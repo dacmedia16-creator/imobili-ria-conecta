@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Ensaio com os DADOS EXISTENTES (cópia/homologação; nunca produção), t_e0053841, numa transação revertida:
-# guarda o resolvedor de TODAS as captações ativas, aplica 20270311120000 + 20270312120000 e confere que
+# guarda o resolvedor de TODAS as captações ativas, aplica 20270313120000 + 20270314120000 e confere que
 # nenhuma mudou de impressão digital (dados), pdf_ok, ok ou testemunhas 1/2, exceto as que ficaram
 # completas por não exigir mais CPF da digitada (F4). Imprime só contagens (sem nome, e-mail ou telefone).
-# Uso: PSQL="docker exec -i b1-pg psql -U supabase_admin -d postgres" bash supabase/tests/run-captacao-testemunhas-extras-dados.sh
+# Uso: PSQL="docker exec -i t22-pg psql -U supabase_admin -d postgres" bash supabase/tests/run-captacao-testemunhas-extras-dados.sh
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -14,8 +14,8 @@ trap 'rm -f "$OUT"' EXIT
 {
   echo "BEGIN;"
   echo "CREATE TEMP TABLE antes ON COMMIT DROP AS SELECT c.id, public.exclusive_testemunhas_resolver(c.id) r FROM public.exclusive_captures c WHERE c.discarded_at IS NULL;"
-  strip "$ROOT/supabase/migrations/20270311120000_captacao_testemunhas_extras.sql"
-  strip "$ROOT/supabase/migrations/20270312120000_captacao_testemunhas_digitadas_sem_cpf.sql"
+  strip "$ROOT/supabase/migrations/20270313120000_captacao_testemunhas_extras.sql"
+  strip "$ROOT/supabase/migrations/20270314120000_captacao_testemunhas_digitadas_sem_cpf.sql"
   cat <<'SQL'
 CREATE TEMP TABLE depois ON COMMIT DROP AS SELECT a.id, a.r ra, public.exclusive_testemunhas_resolver(a.id) rd FROM antes a;
 SELECT 'captacoes=' || count(*) FROM depois;
