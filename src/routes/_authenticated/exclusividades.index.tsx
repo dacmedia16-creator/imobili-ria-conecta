@@ -52,11 +52,11 @@ import {
   noFiltroEtapa,
   PAINEL_CARDS,
   podeGerirCaptacao,
-  SELO_ETAPA,
   type ContextoVez,
   type FiltroEtapa,
   type PainelCardKey,
 } from "@/lib/captacoes-painel";
+import { DICA_CADASTRO_MANUAL, seloEtapaCaptacao } from "@/lib/captacao-textos-proprio";
 import { idsVendidas } from "@/lib/captacao-ativa";
 import { InfoDot } from "@/components/dashboard/shared";
 import { fetchLedMemberIds } from "@/lib/team";
@@ -276,9 +276,7 @@ function ExclusiveList() {
                   ? "Criando…"
                   : "Cadastrar exclusividade já assinada"}
               </Button>
-              <span className="text-xs text-muted-foreground">
-                Contrato assinado no papel: envie o PDF ou a foto, confira e o gestor aprova.
-              </span>
+              <span className="text-xs text-muted-foreground">{DICA_CADASTRO_MANUAL}</span>
             </div>
           )}
           {!loading && activeUnits.length === 0 && (
@@ -502,7 +500,7 @@ function ExclusiveList() {
               // Mesma regra de exclusive_is_manager (papel + equipe), não só o papel.
               const manager = podeGerirCaptacao(c, ctxVez);
               const minhaVez = captacaoMinhaVez(c, ctxVez);
-              const selo = SELO_ETAPA[c.status];
+              const selo = seloEtapaCaptacao(c, user?.id, isGestor);
               const property = c.form_data.imovel;
               const validity = captureValidity(c, today);
               // "Excluir" fica FORA do link (item 11 t_532125eb): botão dentro de <a> é HTML inválido e,
