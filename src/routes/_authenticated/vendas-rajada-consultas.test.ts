@@ -165,7 +165,9 @@ describe("tela Vendas: rajada de filtros", () => {
     const inicial = { ...contagem };
     const resumoAntes = textoResumo();
 
-    const busca = screen.getByLabelText("Buscar por código, imóvel ou pessoa envolvida");
+    const busca = screen.getByLabelText(
+      "Buscar por código, imóvel, endereço, bairro, cliente ou corretor",
+    );
     const de = screen.getByLabelText("Data da venda de") as HTMLInputElement;
     const deOriginal = de.value;
     const termos = ["C", "C1", "C", "C1", "C12", "C1"];
@@ -209,7 +211,9 @@ describe("tela Vendas: rajada de filtros", () => {
 
   it("troca de filtro durante uma carga cancela a requisição anterior", async () => {
     await abrirTela();
-    const busca = screen.getByLabelText("Buscar por código, imóvel ou pessoa envolvida");
+    const busca = screen.getByLabelText(
+      "Buscar por código, imóvel, endereço, bairro, cliente ou corretor",
+    );
     fireEvent.change(busca, { target: { value: "C" } });
     await esperar(410); // dispara a consulta de \"C\" (30 ms de resposta)
     fireEvent.change(busca, { target: { value: "C1" } });

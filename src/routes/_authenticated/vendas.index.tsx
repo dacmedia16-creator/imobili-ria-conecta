@@ -1023,11 +1023,11 @@ function SalesList() {
         <CardHeader className="flex flex-col gap-3">
           <div className="flex items-center gap-2">
             <Input
-              aria-label="Buscar por código, imóvel ou pessoa envolvida"
+              aria-label="Buscar por código, imóvel, endereço, bairro, cliente ou corretor"
               placeholder={
                 isMobile
-                  ? "Código, imóvel ou pessoa…"
-                  : "Buscar por código, imóvel, endereço, bairro ou pessoa"
+                  ? "Código, imóvel, cliente ou corretor…"
+                  : "Buscar por código, imóvel, endereço, bairro, cliente ou corretor"
               }
               value={q}
               onChange={(e) => setQ(e.target.value)}

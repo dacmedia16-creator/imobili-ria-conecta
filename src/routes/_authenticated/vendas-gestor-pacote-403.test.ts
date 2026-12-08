@@ -124,7 +124,9 @@ describe("tela Vendas (gestor): pacote financeiro com 403", () => {
     const inicial = { ...contagem };
     const resumoAntes = textoResumo();
 
-    const busca = screen.getByLabelText("Buscar por código, imóvel ou pessoa envolvida");
+    const busca = screen.getByLabelText(
+      "Buscar por código, imóvel, endereço, bairro, cliente ou corretor",
+    );
     const termos = ["C", "C1", "C12", "C1", "C", "C1", "C12", "C1", "C", "C1"];
     for (const termo of termos) {
       fireEvent.change(busca, { target: { value: termo } });
