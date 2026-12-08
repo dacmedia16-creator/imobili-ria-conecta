@@ -17,7 +17,7 @@ set -euo pipefail
 DIR=$(cd "$(dirname "$0")" && pwd)
 RAIZ=$(cd "$DIR/../.." && pwd)
 : "${PSQL:?defina PSQL (psql lendo SQL do stdin, com ON_ERROR_STOP)}"
-V=20270316120000
+V=20270323120000
 MIG="$RAIZ/supabase/migrations/${V}_captacao_assinado_papel.sql"
 RB="$RAIZ/docs/sql/rollback/${V}_captacao_assinado_papel.rollback.sql"
 # Rodada 2: + jornada Clicksign desde a escolha (4 passos), aviso durável (7), as duas ordens papel×Clicksign e venda.

@@ -194,8 +194,8 @@ describe("runners da B1 — nenhum diagnóstico do psql vaza", () => {
 
   it.each([
     ["CK de passo desconhecido", "CK passo_extra enviado"],
-    ["checkpoint repetido", "CK b1_16 enviado,finalizado"],
-    ["M15 repetido", "M15 true"],
+    ["checkpoint repetido", "CK b1_23 enviado,finalizado"],
+    ["M22 repetido", "M22 true"],
   ])(
     "sequência: %s junto dos 5 válidos => falha",
     (_nome, linha) => {

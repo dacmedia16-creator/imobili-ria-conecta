@@ -34,11 +34,11 @@ case "$TUDO" in
     ruido ;;
   *"set passo"*)
     P="enviado,finalizado,recusado,prazo_perto,aprovada_auto"
-    echo "M15 true"
-    echo "CK producao_15 $P"
+    echo "M22 true"
+    echo "CK producao_22 $P"
     [ "${STUB_LINHA_VAZIA_MEIO:-}" != 1 ] || echo "" # rodada 6: linha vazia interna
-    echo "CK b1_16 $P,aprovada_papel"; echo "CK b1_16_de_novo $P,aprovada_papel"
-    echo "CK rb_16 $P"
+    echo "CK b1_23 $P,aprovada_papel"; echo "CK b1_23_de_novo $P,aprovada_papel"
+    echo "CK rb_23 $P"
     ruido ;;
   *max.banco_descartavel*) echo sim ;;
   *"c.captor_id || ' '"*)

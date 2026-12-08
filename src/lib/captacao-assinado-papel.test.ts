@@ -430,7 +430,7 @@ describe("captacao-assinado-papel › banco", () => {
     expect(r).toContain("c.captor_id = _actor AND public.exclusive_can_view(c.id, _actor)");
   });
   it("rollback volta os corpos de produção e remove o que é novo (gatilho, aviso, fila)", () => {
-    const rb = ler("docs/sql/rollback/20270316120000_captacao_assinado_papel.rollback.sql");
+    const rb = ler("docs/sql/rollback/20270323120000_captacao_assinado_papel.rollback.sql");
     for (const s of [
       "md5 produção 2b142e479000c160739463ea18a05ef2",
       "md5 produção 50b7daac6679a136851101d599d5af43",

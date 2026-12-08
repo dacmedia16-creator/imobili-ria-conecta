@@ -308,7 +308,7 @@ export async function anexarAssinadoPapel(id: string, file: File, signedOn: stri
   const path = await storageOrganizationPath(`${id}/${crypto.randomUUID()}.pdf`);
   const { error } = await bucket().upload(path, file, { upsert: false, contentType: file.type });
   check(error);
-  // RPC nova (20270316120000) ainda fora dos tipos gerados: chamada sem tipagem.
+  // RPC nova (20270323120000) ainda fora dos tipos gerados: chamada sem tipagem.
   const rpc = db.rpc as unknown as (
     fn: string,
     args: Record<string, unknown>,

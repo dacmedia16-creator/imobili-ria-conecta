@@ -12,7 +12,7 @@ DIR=$(cd "$(dirname "$0")" && pwd)
 RAIZ=$(cd "$DIR/../.." && pwd)
 : "${PSQL:?defina PSQL}"
 ESPERA=${ESPERA:-4}
-MIG="$RAIZ/supabase/migrations/20270316120000_captacao_assinado_papel.sql"
+MIG="$RAIZ/supabase/migrations/20270323120000_captacao_assinado_papel.sql"
 falha() { echo "ERRO concorrencia: $*"; exit 1; }
 # Rodada 4: toda chamada ao psql passa por pq (stderr capturado e descartado; cliente com falha => rc=1, só mensagem fixa).
 . "$DIR/lib-psql-privado.sh" concorrencia
