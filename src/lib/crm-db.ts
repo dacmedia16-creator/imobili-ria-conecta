@@ -11,7 +11,7 @@ import {
   type LeadContato,
   type LeadSemContato,
 } from "@/lib/leads";
-import { mensagemErroCrm, type Etapa, type Funil } from "@/lib/crm";
+import { mensagemErroCrm, type Etapa, type Funil, type ResultadoContato } from "@/lib/crm";
 import { semColunaArquivo } from "@/lib/leads-arquivo";
 import type { LeadTarefa, ResumoTarefas } from "@/lib/crm-tarefas";
 import { mapaStatusVendas } from "@/lib/crm-venda-selo";
@@ -91,6 +91,32 @@ export async function salvarProximo(leadId: string, data: string, motivo: string
     _lead: leadId,
     _proximo_em: data,
     _proximo_motivo: motivo.trim(),
+  });
+  if (error) falha(error);
+}
+
+/**
+ * "✅ Feito" (t_32c9eb41, migration 20270308120000): registra que o contato aconteceu e grava o NOVO próximo
+ * contato numa transação só (crm_contato_feito). `vistoEm` = data do próximo contato que a tela mostrava: se mudou
+ * (outra aba), o banco recusa sem gravar nada.
+ */
+export async function registrarContatoFeito(
+  leadId: string,
+  p: {
+    resultado: ResultadoContato;
+    obs: string;
+    data: string;
+    motivo: string;
+    vistoEm: string | null;
+  },
+) {
+  const { error } = await db.rpc("crm_contato_feito", {
+    _lead: leadId,
+    _resultado: p.resultado,
+    _obs: p.obs.trim() || null,
+    _proximo_em: p.data,
+    _proximo_motivo: p.motivo.trim(),
+    _visto_em: p.vistoEm || null,
   });
   if (error) falha(error);
 }

@@ -169,6 +169,30 @@ export function validarProximo(data: string, motivo: string, hoje: string): stri
   return null;
 }
 
+/** "✅ Feito" (t_32c9eb41): como foi o contato. Mesma lista do banco (crm_contato_feito). */
+export const RESULTADOS_CONTATO = ["falei", "nao_atendeu", "mensagem"] as const;
+export type ResultadoContato = (typeof RESULTADOS_CONTATO)[number];
+export const RESULTADO_CONTATO_LABEL: Record<ResultadoContato, string> = {
+  falei: "Falei com o cliente",
+  nao_atendeu: "Não atendeu",
+  mensagem: "Mandei mensagem",
+};
+export const OBS_CONTATO_MAX = 500;
+
+/** Validação do "Feito" (mesmas regras de crm_contato_feito). Devolve o erro ou null. */
+export function validarFeito(
+  resultado: ResultadoContato | "",
+  obs: string,
+  data: string,
+  motivo: string,
+  hoje: string,
+): string | null {
+  if (!RESULTADOS_CONTATO.includes(resultado as ResultadoContato))
+    return "Escolha como foi o contato.";
+  if (obs.trim().length > OBS_CONTATO_MAX) return "Observação longa demais (até 500 caracteres).";
+  return validarProximo(data, motivo, hoje);
+}
+
 /** Acompanhamento pós-dossiê: próximo contato sugerido de 7 em 7 dias (Denis escolheu 7). */
 export const DIAS_ACOMPANHAMENTO = 7;
 export const MOTIVO_ACOMPANHAMENTO = "Perguntar como está a procura pelo imóvel";
@@ -306,6 +330,12 @@ export function mensagemErroCrm(msg: string): string | null {
   if (m.includes("antes de converter")) return "O lead precisa ser aceito antes de converter.";
   if (m.includes("proximo contato invalida")) return "Data do próximo contato inválida.";
   if (m.includes("motivo do proximo contato longo")) return "Motivo longo demais (até 200 caracteres).";
+  // "✅ Feito" (t_32c9eb41). A da aba antiga vem antes da genérica "proximo contato".
+  if (m.includes("proximo contato ja foi alterado"))
+    return "Este contato já foi alterado. Atualizei a tela.";
+  if (m.includes("resultado do contato invalido")) return "Escolha como foi o contato.";
+  if (m.includes("observacao do contato longa"))
+    return "Observação longa demais (até 500 caracteres).";
   if (m.includes("proximo contato")) return "Informe a data e o motivo do próximo contato.";
   if (m.includes("so troca o funil")) return "O funil só pode ser trocado em Novo ou Em contato.";
   if (m.includes("funil de venda")) return "Só lead do funil de venda vira venda.";

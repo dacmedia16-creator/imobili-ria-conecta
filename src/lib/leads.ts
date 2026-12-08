@@ -216,7 +216,9 @@ export type LeadEvento = {
     | "funil"
     // Arquivar (migration 20270121120000, t_8be64394). "para" = nome do motivo; "nota" = observação.
     | "arquivado"
-    | "desarquivado";
+    | "desarquivado"
+    // "✅ Feito" (migration 20270308120000, t_32c9eb41). "para" = resultado; "nota" = observação.
+    | "contato_feito";
   de: string | null;
   para: string | null;
   nota: string | null;
@@ -472,6 +474,18 @@ export function textoEvento(e: LeadEvento, nome: (id: string | null) => string):
       return `Etapa: ${ETAPA_LABEL[e.de as Etapa] ?? e.de ?? "—"} → ${ETAPA_LABEL[e.para as Etapa] ?? e.para ?? "—"}`;
     case "proximo_contato":
       return `Próximo contato: ${e.para ? `${e.para.slice(8, 10)}/${e.para.slice(5, 7)}/${e.para.slice(0, 4)}` : "—"}`;
+    case "contato_feito": {
+      // Rótulos iguais a RESULTADO_CONTATO_LABEL (crm.ts), repetidos aqui porque crm.ts importa leads.ts.
+      const r = (
+        {
+          falei: "Falei com o cliente",
+          nao_atendeu: "Não atendeu",
+          mensagem: "Mandei mensagem",
+        } as Record<string, string>
+      )[e.para ?? ""];
+      const base = r ? `Contato feito: ${r}` : "Contato feito";
+      return e.nota ? `${base} — ${e.nota}` : base;
+    }
     case "convertido":
       return e.de === "captacao" ? "Convertido em captação exclusiva" : "Convertido em venda";
     case "funil":
