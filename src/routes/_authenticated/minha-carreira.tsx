@@ -1,11 +1,11 @@
-import { createFileRoute, Link, redirect } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/lib/auth";
-import { podeVerMinhaImobiliaria } from "@/lib/minha-imobiliaria/acesso";
+import { PapeisRestritos, useAuth } from "@/lib/auth";
+import { papeisNaCarreira, podeVerMinhaCarreira } from "@/lib/minha-imobiliaria/acesso";
+import { guardaMinhaCarreira } from "@/lib/minha-carreira-guarda";
 import { errorMessage } from "@/lib/errors";
-import { exclusiveEnabled } from "@/lib/exclusive-captures-db";
 import { opportunitiesEnabled } from "@/lib/oportunidades-module";
 import {
   captureCandidate,
@@ -39,6 +39,9 @@ import { MeuPlanoCartao } from "@/components/minha-carreira/MeuPlanoCartao";
 import { MeuDinheiro } from "@/components/minha-carreira/MeuDinheiro";
 import { Conquistas } from "@/components/minha-carreira/Conquistas";
 import { Diario } from "@/components/minha-carreira/Diario";
+import { GestaoDiaria } from "@/components/minha-carreira/GestaoDiaria";
+import { abaCarreira, type AbaCarreira } from "@/lib/gestao-diaria";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { VouchersCarreira } from "@/components/fotos/VouchersCarreira";
 import {
   MeuTermometro,
@@ -58,16 +61,13 @@ import { CheckCircle2, ListTodo, Radar, Sprout, Building2 } from "lucide-react";
 // filtram por auth.uid() e current_org_id() no banco; a tela não recebe dado de colega.
 export const Route = createFileRoute("/_authenticated/minha-carreira")({
   head: () => ({ meta: [{ title: "Minha carreira" }] }),
-  beforeLoad: async ({ context }) => {
-    const { data } = await supabase.auth.getSession();
-    if (!data.session) throw redirect({ to: "/dashboard" });
-    // Dono e admin usam "Minha imobiliária" (t_f7f1b3e4, Denis 20/11); gestor, TL e corretor seguem aqui.
-    // O Meu Plano 2027 (/minha-carreira/plano, inclusive a visão da equipe) continua aberto para eles.
-    const acesso = await context.auth.getAccess();
-    if (acesso && podeVerMinhaImobiliaria(acesso.roles))
-      throw redirect({ to: "/minha-imobiliaria" });
-    if (!(await exclusiveEnabled())) throw redirect({ to: "/dashboard" });
-  },
+  // Gestão Diária (t_3fb22707): subaba na URL; sem ?aba= ou inválida abre sempre a Gestão Diária.
+  validateSearch: (s: Record<string, unknown>): { aba?: AbaCarreira } => ({
+    aba: abaCarreira(s.aba),
+  }),
+  // Admin/super_admin puro vai para "Minha imobiliária"; quem acumula admin com corretor/gestor/TL fica
+  // (D1 de Denis 07/12, t_3fb22707). Regra em guardaMinhaCarreira (testada executando).
+  beforeLoad: guardaMinhaCarreira,
   component: MinhaCarreiraPage,
 });
 
@@ -92,9 +92,32 @@ const num = (v: number | string | null) => (v == null ? null : Number(v));
 type Estado<T> = { data: T | null; error: string | null };
 const CARREGANDO = { data: null, error: null };
 
+/**
+ * Devolução 2 da revisão (t_3fb22707): dentro de Minha carreira valem só os papéis de carreira. Quem acumula
+ * admin/super_admin com corretor não herda aqui a visão de equipe (Diário da equipe, 1:1, planos da equipe);
+ * gestor/TL continuam com o escopo deles. Minha imobiliária segue com os papéis inteiros.
+ */
 function MinhaCarreiraPage() {
-  const { user } = useAuth();
+  const { roles, loading } = useAuth();
+  const restritos = useMemo(() => papeisNaCarreira(roles), [roles]);
+  // Papéis ainda carregando: nada monta (nem a Gestão Diária, nem o conteúdo de "Mais").
+  if (loading) return <ListSkeleton />;
+  return (
+    <PapeisRestritos roles={restritos}>
+      <MinhaCarreiraConteudo />
+    </PapeisRestritos>
+  );
+}
+
+function MinhaCarreiraConteudo() {
+  const { user, roles } = useAuth();
   const userId = user?.id ?? null;
+  // A Gestão Diária só existe para quem tem corretor, gestor ou TL na org atual. Os demais papéis que a rota
+  // já deixava entrar (ex.: financeiro) seguem só com o conteúdo de antes ("Mais"), mesmo com ?aba=gestao.
+  const temGestao = podeVerMinhaCarreira(roles);
+  const abaUrl = abaCarreira(Route.useSearch().aba);
+  const aba: AbaCarreira = temGestao ? abaUrl : "mais";
+  const navigate = useNavigate();
   const [pend, setPend] = useState<Estado<Pendencia[]>>(CARREGANDO);
   const [caps, setCaps] = useState<Estado<MinhaCaptacao[]>>(CARREGANDO);
   const [opps, setOpps] = useState<
@@ -193,266 +216,295 @@ function MinhaCarreiraPage() {
         description="Só o que é seu: pendências, captações e pedidos que encaixam nos seus imóveis."
       />
 
-      <Card className="relative">
-        <InfoDot label="O que é este quadro" text={EXPLICA_QUADRO.oQueFazerHoje} />
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-lg">
-            <ListTodo className="h-5 w-5" aria-hidden /> O que fazer hoje
-          </CardTitle>
-          <p className="text-sm text-muted-foreground">Da mais urgente para a menos urgente.</p>
-        </CardHeader>
-        <CardContent>
-          {pend.error ? (
-            <p className="text-sm text-destructive">{pend.error}</p>
-          ) : !pendencias ? (
-            <ListSkeleton />
-          ) : pendencias.length === 0 && gestao.extras.length === 0 && propostas.length === 0 ? (
-            <EmptyState icon={CheckCircle2}>Nenhuma pendência. Tudo em dia.</EmptyState>
-          ) : (
-            <ul className="divide-y" data-testid="minhas-pendencias">
-              {propostas.map((p) => (
-                <ItemPendenciaProposta key={`${p.kind}-${p.propostaId}`} p={p} />
-              ))}
-              {/* Inteligência de gestão (t_01d580b6): itens a mais, só com o módulo ligado. */}
-              {gestao.extras.map((x) => {
-                const imovel = x.capture_id
-                  ? (caps.data?.find((c) => c.capture_id === x.capture_id)?.imovel ?? null)
-                  : null;
-                return (
-                  <li
-                    key={x.chave}
-                    className="flex flex-wrap items-center gap-2 py-2.5"
-                    data-kind={x.kind}
-                  >
-                    <Pill tom={x.kind === "reuniao_45" ? "amber" : "violet"}>
-                      {ROTULO_EXTRA[x.kind]}
-                    </Pill>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium">{x.detalhe}</p>
-                      {x.kind === "reuniao_45" ? (
+      {/* Gestão Diária (t_3fb22707): 1ª subaba e padrão. "Mais" = todo o conteúdo de antes, sem mexer. */}
+      <Tabs
+        value={aba}
+        onValueChange={(v) =>
+          void navigate({ to: ".", search: { aba: abaCarreira(v) }, replace: true })
+        }
+      >
+        <TabsList
+          className={`grid w-full sm:inline-flex sm:w-auto ${temGestao ? "grid-cols-2" : "grid-cols-1"}`}
+        >
+          {temGestao ? (
+            <TabsTrigger value="gestao" data-testid="aba-gestao">
+              Gestão Diária
+            </TabsTrigger>
+          ) : null}
+          <TabsTrigger value="mais" data-testid="aba-mais">
+            Mais
+          </TabsTrigger>
+        </TabsList>
+        {temGestao ? (
+          <TabsContent value="gestao" className="mt-4">
+            {userId ? <GestaoDiaria userId={userId} /> : null}
+          </TabsContent>
+        ) : null}
+        <TabsContent value="mais" className="mt-4 space-y-6">
+          <Card className="relative">
+            <InfoDot label="O que é este quadro" text={EXPLICA_QUADRO.oQueFazerHoje} />
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-lg">
+                <ListTodo className="h-5 w-5" aria-hidden /> O que fazer hoje
+              </CardTitle>
+              <p className="text-sm text-muted-foreground">Da mais urgente para a menos urgente.</p>
+            </CardHeader>
+            <CardContent>
+              {pend.error ? (
+                <p className="text-sm text-destructive">{pend.error}</p>
+              ) : !pendencias ? (
+                <ListSkeleton />
+              ) : pendencias.length === 0 &&
+                gestao.extras.length === 0 &&
+                propostas.length === 0 ? (
+                <EmptyState icon={CheckCircle2}>Nenhuma pendência. Tudo em dia.</EmptyState>
+              ) : (
+                <ul className="divide-y" data-testid="minhas-pendencias">
+                  {propostas.map((p) => (
+                    <ItemPendenciaProposta key={`${p.kind}-${p.propostaId}`} p={p} />
+                  ))}
+                  {/* Inteligência de gestão (t_01d580b6): itens a mais, só com o módulo ligado. */}
+                  {gestao.extras.map((x) => {
+                    const imovel = x.capture_id
+                      ? (caps.data?.find((c) => c.capture_id === x.capture_id)?.imovel ?? null)
+                      : null;
+                    return (
+                      <li
+                        key={x.chave}
+                        className="flex flex-wrap items-center gap-2 py-2.5"
+                        data-kind={x.kind}
+                      >
+                        <Pill tom={x.kind === "reuniao_45" ? "amber" : "violet"}>
+                          {ROTULO_EXTRA[x.kind]}
+                        </Pill>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium">{x.detalhe}</p>
+                          {x.kind === "reuniao_45" ? (
+                            <p className="text-xs text-muted-foreground">
+                              {imovel ?? "Imóvel sem descrição"}
+                            </p>
+                          ) : null}
+                        </div>
+                        <Button asChild size="sm" variant="outline">
+                          {x.capture_id ? (
+                            <Link to="/exclusividades/$id" params={{ id: x.capture_id }}>
+                              Abrir
+                            </Link>
+                          ) : x.kind === "lead_sem_resposta" ? (
+                            <Link to="/meus-leads">Abrir</Link>
+                          ) : (
+                            <Link to="/painel-equipe">Abrir</Link>
+                          )}
+                        </Button>
+                      </li>
+                    );
+                  })}
+                  {pendencias.map((p, i) => (
+                    <li
+                      key={`${p.kind}-${p.capture_id}-${i}`}
+                      className="flex flex-wrap items-center gap-2 py-2.5"
+                    >
+                      <Pill tom={TOM[p.kind]}>{ROTULO_PENDENCIA[p.kind]}</Pill>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium">{p.detalhe}</p>
                         <p className="text-xs text-muted-foreground">
-                          {imovel ?? "Imóvel sem descrição"}
+                          {p.imovel ?? "Imóvel sem descrição"}
+                          {textoDias(p) ? ` · ${textoDias(p)}` : ""}
                         </p>
-                      ) : null}
-                    </div>
-                    <Button asChild size="sm" variant="outline">
-                      {x.capture_id ? (
-                        <Link to="/exclusividades/$id" params={{ id: x.capture_id }}>
+                      </div>
+                      <Button asChild size="sm" variant="outline">
+                        <Link to="/exclusividades/$id" params={{ id: p.capture_id }}>
                           Abrir
                         </Link>
-                      ) : x.kind === "lead_sem_resposta" ? (
-                        <Link to="/meus-leads">Abrir</Link>
-                      ) : (
-                        <Link to="/painel-equipe">Abrir</Link>
-                      )}
-                    </Button>
-                  </li>
-                );
-              })}
-              {pendencias.map((p, i) => (
-                <li
-                  key={`${p.kind}-${p.capture_id}-${i}`}
-                  className="flex flex-wrap items-center gap-2 py-2.5"
-                >
-                  <Pill tom={TOM[p.kind]}>{ROTULO_PENDENCIA[p.kind]}</Pill>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium">{p.detalhe}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {p.imovel ?? "Imóvel sem descrição"}
-                      {textoDias(p) ? ` · ${textoDias(p)}` : ""}
-                    </p>
-                  </div>
-                  <Button asChild size="sm" variant="outline">
-                    <Link to="/exclusividades/$id" params={{ id: p.capture_id }}>
-                      Abrir
-                    </Link>
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
 
-      {/* Inteligência de gestão (t_01d580b6): só com o módulo inteligencia_gestao ligado. */}
-      {gestao.on && gestao.linha ? <MeuTermometro linha={gestao.linha} /> : null}
-      {gestao.on ? <MinhaProxima1a1 ultima={gestao.ultima} hoje={periodoAtual().hoje} /> : null}
+          {/* Inteligência de gestão (t_01d580b6): só com o módulo inteligencia_gestao ligado. */}
+          {gestao.on && gestao.linha ? <MeuTermometro linha={gestao.linha} /> : null}
+          {gestao.on ? <MinhaProxima1a1 ultima={gestao.ultima} hoje={periodoAtual().hoje} /> : null}
 
-      {/* Meu Plano 2027 (t_1ac2e95d): só com o módulo meu_plano_2027 ligado. */}
-      {userId ? <MeuPlanoCartao userId={userId} /> : null}
+          {/* Meu Plano 2027 (t_1ac2e95d): só com o módulo meu_plano_2027 ligado. */}
+          {userId ? <MeuPlanoCartao userId={userId} /> : null}
 
-      {/* Painel de metas 2027 (t_2fa76ce2): substitui o "Meu mês" (decisão de Denis, 19/11). */}
-      {userId ? <PainelMetasCorretor userId={userId} /> : null}
+          {/* Painel de metas 2027 (t_2fa76ce2): substitui o "Meu mês" (decisão de Denis, 19/11). */}
+          {userId ? <PainelMetasCorretor userId={userId} /> : null}
 
-      {/* Vouchers de fotos (t_d86ab990): só com o módulo Agendar fotos ligado. */}
-      {userId ? <VouchersCarreira /> : null}
+          {/* Vouchers de fotos (t_d86ab990): só com o módulo Agendar fotos ligado. */}
+          {userId ? <VouchersCarreira /> : null}
 
-      {userId ? <MeuDinheiro userId={userId} /> : null}
+          {userId ? <MeuDinheiro userId={userId} /> : null}
 
-      {userId ? <Conquistas userId={userId} /> : null}
+          {userId ? <Conquistas userId={userId} /> : null}
 
-      {userId ? (
-        <Diario
-          userId={userId}
-          extraSemana={gestao.gargalo ? <OndePerdeMais g={gestao.gargalo} /> : undefined}
-        />
-      ) : null}
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-lg">
-            <Building2 className="h-5 w-5" aria-hidden /> Minhas captações
-          </CardTitle>
-          <p className="text-sm text-muted-foreground">
-            Últimos {PARADO_DIAS} dias nos portais. “Parado” = menos de {PARADO_MIN_VIEWS}{" "}
-            visualizações e nenhum contato no período.
-          </p>
-          <div className="flex gap-2 pt-1" role="group" aria-label="Filtro de captações">
-            <Button
-              size="sm"
-              variant={filtroCaps === "todas" ? "default" : "outline"}
-              onClick={() => setFiltroCaps("todas")}
-            >
-              Todas
-            </Button>
-            <Button
-              size="sm"
-              variant={filtroCaps === "paradas" ? "default" : "outline"}
-              onClick={() => setFiltroCaps("paradas")}
-            >
-              Só paradas ({paradas})
-            </Button>
-            <Button
-              size="sm"
-              variant={filtroCaps === "finalizadas" ? "default" : "outline"}
-              onClick={() => setFiltroCaps("finalizadas")}
-              data-testid="filtro-finalizadas"
-            >
-              Finalizadas ({finalizadas})
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {caps.error ? (
-            <p className="text-sm text-destructive">{caps.error}</p>
-          ) : !captacoes ? (
-            <ListSkeleton />
-          ) : captacoes.length === 0 ? (
-            filtroCaps === "paradas" ? (
-              <EmptyState>Nenhum imóvel parado.</EmptyState>
-            ) : filtroCaps === "finalizadas" ? (
-              <EmptyState>Nenhuma captação finalizada.</EmptyState>
-            ) : (
-              // A rota só abre com o módulo de captação ligado (beforeLoad), então o botão
-              // aparece apenas quando o módulo está ativo.
-              <EmptyState
-                icon={Building2}
-                action={
-                  <Button asChild size="sm">
-                    <Link to="/exclusividades">Nova captação</Link>
-                  </Button>
-                }
-              >
-                Cadastre sua primeira captação exclusiva.
-              </EmptyState>
-            )
-          ) : (
-            <ul className="divide-y" data-testid="minhas-captacoes">
-              {captacoes.map((c) => (
-                <li key={c.capture_id} className="flex flex-wrap items-center gap-2 py-2.5">
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium">
-                      {c.imovel ?? "Imóvel sem descrição"}
-                      {c.listing_code ? (
-                        <span className="text-muted-foreground"> · {c.listing_code}</span>
-                      ) : null}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      {textoNumerosPortal(c)}
-                      {c.dias_restantes != null
-                        ? c.dias_restantes < 0
-                          ? ` · exclusividade vencida há ${-c.dias_restantes} dias`
-                          : ` · exclusividade: faltam ${c.dias_restantes} dias`
-                        : ""}
-                    </p>
-                  </div>
-                  {c.status === "finalizada" ? (
-                    // t_bea96dd2: finalizada com motivo — encerrada, sem cobrança (reabre no dossiê).
-                    <Pill tom="slate">
-                      {seloFinalizada(c.finalizada_motivo, c.finalizada_descricao)}
-                    </Pill>
-                  ) : c.status === "vendida" ? (
-                    // t_b7ee343b: vendida pela venda ligada — encerrada, sem cobrança.
-                    <Pill tom="violet">Vendida</Pill>
-                  ) : c.status !== "aprovada" ? (
-                    <Pill tom={c.status === "devolvida" ? "amber" : "slate"}>
-                      {c.status === "devolvida"
-                        ? "Devolvida"
-                        : c.status === "rascunho"
-                          ? "Rascunho"
-                          : "Em análise"}
-                    </Pill>
-                  ) : c.parado === true ? (
-                    <Pill tom="red">Parado</Pill>
-                  ) : c.parado === false ? (
-                    <Pill tom="green">Com movimento</Pill>
-                  ) : (
-                    <Pill tom="slate">Sem dado</Pill>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-lg">
-            <Radar className="h-5 w-5" aria-hidden /> Oportunidades para mim
-          </CardTitle>
-          <p className="text-sm text-muted-foreground">
-            Pedidos de clientes do grupo que encaixam nas suas captações.
-          </p>
-        </CardHeader>
-        <CardContent>
-          {opps.off ? (
-            <p className="text-sm text-muted-foreground">
-              O módulo Oportunidades não está ligado nesta imobiliária.
-            </p>
-          ) : opps.error ? (
-            <p className="text-sm text-destructive">{opps.error}</p>
-          ) : !opps.data ? (
-            <ListSkeleton />
-          ) : opps.data.length === 0 ? (
-            <EmptyState icon={Radar}>
-              {caps.data && caps.data.length === 0
-                ? "As oportunidades aparecem aqui quando você tiver captações: mostramos os pedidos de clientes do grupo que encaixam nos seus imóveis."
-                : "Nenhum pedido encaixa nas suas captações agora."}
-            </EmptyState>
-          ) : (
-            <ul className="divide-y" data-testid="minhas-oportunidades">
-              {opps.data.slice(0, 10).map(({ post, capture }) => (
-                <li key={`${post.id}-${capture.id}`} className="py-2.5">
-                  <p className="text-sm font-medium">
-                    {post.corretor} procura {post.tipo ?? "imóvel"}
-                    {post.bairro ? ` no ${post.bairro}` : ""} · {faixaTexto(post)}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    Encaixa na sua captação: {capture.tipo ?? "imóvel"}
-                    {capture.bairro ? ` — ${capture.bairro}` : ""}
-                  </p>
-                </li>
-              ))}
-            </ul>
-          )}
-          {opps.data && opps.data.length > 0 ? (
-            <Button asChild size="sm" variant="outline" className="mt-3">
-              <Link to="/oportunidades">Ver no mural</Link>
-            </Button>
+          {userId ? (
+            <Diario
+              userId={userId}
+              extraSemana={gestao.gargalo ? <OndePerdeMais g={gestao.gargalo} /> : undefined}
+            />
           ) : null}
-        </CardContent>
-      </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-lg">
+                <Building2 className="h-5 w-5" aria-hidden /> Minhas captações
+              </CardTitle>
+              <p className="text-sm text-muted-foreground">
+                Últimos {PARADO_DIAS} dias nos portais. “Parado” = menos de {PARADO_MIN_VIEWS}{" "}
+                visualizações e nenhum contato no período.
+              </p>
+              <div className="flex gap-2 pt-1" role="group" aria-label="Filtro de captações">
+                <Button
+                  size="sm"
+                  variant={filtroCaps === "todas" ? "default" : "outline"}
+                  onClick={() => setFiltroCaps("todas")}
+                >
+                  Todas
+                </Button>
+                <Button
+                  size="sm"
+                  variant={filtroCaps === "paradas" ? "default" : "outline"}
+                  onClick={() => setFiltroCaps("paradas")}
+                >
+                  Só paradas ({paradas})
+                </Button>
+                <Button
+                  size="sm"
+                  variant={filtroCaps === "finalizadas" ? "default" : "outline"}
+                  onClick={() => setFiltroCaps("finalizadas")}
+                  data-testid="filtro-finalizadas"
+                >
+                  Finalizadas ({finalizadas})
+                </Button>
+              </div>
+            </CardHeader>
+            <CardContent>
+              {caps.error ? (
+                <p className="text-sm text-destructive">{caps.error}</p>
+              ) : !captacoes ? (
+                <ListSkeleton />
+              ) : captacoes.length === 0 ? (
+                filtroCaps === "paradas" ? (
+                  <EmptyState>Nenhum imóvel parado.</EmptyState>
+                ) : filtroCaps === "finalizadas" ? (
+                  <EmptyState>Nenhuma captação finalizada.</EmptyState>
+                ) : (
+                  // A rota só abre com o módulo de captação ligado (beforeLoad), então o botão
+                  // aparece apenas quando o módulo está ativo.
+                  <EmptyState
+                    icon={Building2}
+                    action={
+                      <Button asChild size="sm">
+                        <Link to="/exclusividades">Nova captação</Link>
+                      </Button>
+                    }
+                  >
+                    Cadastre sua primeira captação exclusiva.
+                  </EmptyState>
+                )
+              ) : (
+                <ul className="divide-y" data-testid="minhas-captacoes">
+                  {captacoes.map((c) => (
+                    <li key={c.capture_id} className="flex flex-wrap items-center gap-2 py-2.5">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium">
+                          {c.imovel ?? "Imóvel sem descrição"}
+                          {c.listing_code ? (
+                            <span className="text-muted-foreground"> · {c.listing_code}</span>
+                          ) : null}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {textoNumerosPortal(c)}
+                          {c.dias_restantes != null
+                            ? c.dias_restantes < 0
+                              ? ` · exclusividade vencida há ${-c.dias_restantes} dias`
+                              : ` · exclusividade: faltam ${c.dias_restantes} dias`
+                            : ""}
+                        </p>
+                      </div>
+                      {c.status === "finalizada" ? (
+                        // t_bea96dd2: finalizada com motivo — encerrada, sem cobrança (reabre no dossiê).
+                        <Pill tom="slate">
+                          {seloFinalizada(c.finalizada_motivo, c.finalizada_descricao)}
+                        </Pill>
+                      ) : c.status === "vendida" ? (
+                        // t_b7ee343b: vendida pela venda ligada — encerrada, sem cobrança.
+                        <Pill tom="violet">Vendida</Pill>
+                      ) : c.status !== "aprovada" ? (
+                        <Pill tom={c.status === "devolvida" ? "amber" : "slate"}>
+                          {c.status === "devolvida"
+                            ? "Devolvida"
+                            : c.status === "rascunho"
+                              ? "Rascunho"
+                              : "Em análise"}
+                        </Pill>
+                      ) : c.parado === true ? (
+                        <Pill tom="red">Parado</Pill>
+                      ) : c.parado === false ? (
+                        <Pill tom="green">Com movimento</Pill>
+                      ) : (
+                        <Pill tom="slate">Sem dado</Pill>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-lg">
+                <Radar className="h-5 w-5" aria-hidden /> Oportunidades para mim
+              </CardTitle>
+              <p className="text-sm text-muted-foreground">
+                Pedidos de clientes do grupo que encaixam nas suas captações.
+              </p>
+            </CardHeader>
+            <CardContent>
+              {opps.off ? (
+                <p className="text-sm text-muted-foreground">
+                  O módulo Oportunidades não está ligado nesta imobiliária.
+                </p>
+              ) : opps.error ? (
+                <p className="text-sm text-destructive">{opps.error}</p>
+              ) : !opps.data ? (
+                <ListSkeleton />
+              ) : opps.data.length === 0 ? (
+                <EmptyState icon={Radar}>
+                  {caps.data && caps.data.length === 0
+                    ? "As oportunidades aparecem aqui quando você tiver captações: mostramos os pedidos de clientes do grupo que encaixam nos seus imóveis."
+                    : "Nenhum pedido encaixa nas suas captações agora."}
+                </EmptyState>
+              ) : (
+                <ul className="divide-y" data-testid="minhas-oportunidades">
+                  {opps.data.slice(0, 10).map(({ post, capture }) => (
+                    <li key={`${post.id}-${capture.id}`} className="py-2.5">
+                      <p className="text-sm font-medium">
+                        {post.corretor} procura {post.tipo ?? "imóvel"}
+                        {post.bairro ? ` no ${post.bairro}` : ""} · {faixaTexto(post)}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        Encaixa na sua captação: {capture.tipo ?? "imóvel"}
+                        {capture.bairro ? ` — ${capture.bairro}` : ""}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {opps.data && opps.data.length > 0 ? (
+                <Button asChild size="sm" variant="outline" className="mt-3">
+                  <Link to="/oportunidades">Ver no mural</Link>
+                </Button>
+              ) : null}
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

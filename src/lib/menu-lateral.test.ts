@@ -202,8 +202,13 @@ describe("menu lateral agrupado", () => {
         .find((g) => g.label === l)!
         .items.filter((i) => i.show)
         .map((i) => i.label);
-    // Admin/dono: Minha carreira continua escondida (podeVerMinhaCarreira), mesmo tendo "corretor".
-    expect(doGrupo(undefined)).toEqual(["Início", "Minha imobiliária", "Meus sistemas"]);
+    // Admin/dono que também é corretor/gestor vê os DOIS itens (D1 de Denis 07/12, t_3fb22707).
+    expect(doGrupo(undefined)).toEqual([
+      "Início",
+      "Minha imobiliária",
+      "Meus sistemas",
+      "Minha carreira",
+    ]);
     expect(doGrupo("Vendas")).toEqual([
       "Vendas",
       "Oportunidades",
@@ -461,10 +466,14 @@ describe("menu lateral agrupado", () => {
       expect(vê([p], false)).toBe(false);
       expect(vê([p])).toBe(false);
     }
-    // Dono e admin deixam de ver Minha carreira (t_f7f1b3e4), mesmo quando também vendem (corretor/gestor/TL).
+    // Dono e admin PUROS não veem Minha carreira (t_f7f1b3e4); quem também é corretor/gestor/TL vê
+    // (D1 de Denis 07/12, t_3fb22707), respeitando o módulo de captação.
     for (const p of ["admin", "super_admin"]) {
       expect(vê([p], true)).toBe(false);
-      for (const q of ["corretor", "gestor", "team_leader"]) expect(vê([p, q], true)).toBe(false);
+      for (const q of ["corretor", "gestor", "team_leader"]) {
+        expect(vê([p, q], true)).toBe(true);
+        expect(vê([p, q], false)).toBe(false);
+      }
     }
     for (const p of ["juridico", "financeiro", "lancamento", "staff"])
       expect(vê([p], true)).toBe(false);
@@ -500,11 +509,16 @@ describe("menu lateral agrupado", () => {
       expect(todas.filter((t) => t === "/perfil")).toHaveLength(1);
       expect(todas.filter((t) => t === "/minha-carreira")).toHaveLength(1);
     }
-    // Mesma condição de hoje: sem o módulo, ou dono/admin, não aparece.
+    // Sem o módulo, ou dono/admin PURO, não aparece. Papel duplo vê os dois (D1 de Denis 07/12, t_3fb22707).
     expect(
       itensVisiveis(montarMenuLateral({ ...base, roles: ["corretor"], carreiraVisible: false })),
     ).not.toContain("/minha-carreira");
-    for (const roles of [["admin"], ["super_admin", "corretor"]]) {
+    expect(
+      itensDaBarra(montarMenuLateral({ ...base, roles: ["super_admin", "corretor"] })[0]).map(
+        (i) => i.to,
+      ),
+    ).toEqual(["/dashboard", "/minha-imobiliaria", "/meus-sistemas", "/minha-carreira"]);
+    for (const roles of [["admin"], ["super_admin"]]) {
       const grupos = montarMenuLateral({ ...base, roles });
       expect(itensVisiveis(grupos)).not.toContain("/minha-carreira");
       expect(itensDaBarra(grupos[0]).map((i) => i.to)).toEqual([

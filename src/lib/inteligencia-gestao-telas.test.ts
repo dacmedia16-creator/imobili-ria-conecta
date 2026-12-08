@@ -310,7 +310,10 @@ describe("chave do módulo: desligado = tela exatamente como hoje", () => {
     expect(carreira).toContain("{gestao.on ? <MinhaProxima1a1");
     expect(carreira).toContain("gestao.gargalo ? <OndePerdeMais g={gestao.gargalo} /> : undefined");
     // Desligado: extras = [] → a lista e o vazio ficam como antes.
-    expect(carreira).toContain("pendencias.length === 0 && gestao.extras.length === 0");
+    // (t_3fb22707: o bloco foi para a subaba "Mais" e o prettier quebrou a linha; compara sem quebras.)
+    expect(carreira.replace(/\s+/g, " ")).toContain(
+      "pendencias.length === 0 && gestao.extras.length === 0",
+    );
   });
   it("Meu dinheiro, painel de metas (no lugar do Meu mês) e Conquistas continuam chamados", () => {
     expect(carreira).toContain("{userId ? <MeuDinheiro userId={userId} /> : null}");
