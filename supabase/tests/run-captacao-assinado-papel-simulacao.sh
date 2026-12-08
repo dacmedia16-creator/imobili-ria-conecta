@@ -15,7 +15,9 @@ ALVOS=${ALVOS:-3}
 # MIG pode ser trocado só para o teste negativo do próprio runner (migration quebrada => tem de falhar).
 MIG=${MIG:-"$RAIZ/supabase/migrations/20270316120000_captacao_assinado_papel.sql"}
 falha() { echo "ERRO simulacao: $*"; exit 1; }
-MARCA=$(echo "SELECT coalesce(current_setting('max.banco_descartavel', true), '');" | $PSQL)
+# Rodada 4: toda chamada ao psql passa por pq (stderr capturado e descartado; cliente com falha => rc=1, só mensagem fixa).
+. "$DIR/lib-psql-privado.sh" simulacao
+MARCA=$(echo "SELECT coalesce(current_setting('max.banco_descartavel', true), '');" | pq marca) || falha "psql falhou na marca"
 [ "$MARCA" = "sim" ] || falha "banco sem a marca max.banco_descartavel=sim (não é a cópia descartável)"
 # Linhas de resultado: só números e códigos, num formato fixo (conferido abaixo linha a linha).
 OUT=$({
@@ -33,7 +35,7 @@ OUT=$({
     FROM (VALUES ('antes'), ('depois')) f(fase) CROSS JOIN (VALUES ('captador'), ('gestor')) q(quem)
     LEFT JOIN _sim s ON s.fase = f.fase AND s.quem = q.quem GROUP BY f.fase, q.quem ORDER BY f.fase, q.quem;"
   echo "ROLLBACK;"
-} | $PSQL 2>&1) || falha "psql falhou (saída suprimida: pode conter dados)"
+} | pq ensaio) || falha "psql falhou no ensaio (saída suprimida: pode conter dados)"
 # Rodada 3: NADA é impresso antes de validar. 1) qualquer linha fora do formato fixo (WARNING, NOTICE, erro, texto
 # livre, mesmo prefixado por RES) => falha sem ecoar o texto; 2) cada chave (ALVO, MONTAGEM, RES fase papel) tem de
 # aparecer EXATAMENTE 1 vez (duplicata ou ausência => falha); 3) os valores têm de ser os esperados. Só depois disso

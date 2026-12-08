@@ -14,22 +14,29 @@ RAIZ=$(cd "$DIR/../.." && pwd)
 ESPERA=${ESPERA:-4}
 MIG="$RAIZ/supabase/migrations/20270316120000_captacao_assinado_papel.sql"
 falha() { echo "ERRO concorrencia: $*"; exit 1; }
-[ "$(echo "SELECT coalesce(current_setting('max.banco_descartavel', true), '');" | $PSQL)" = "sim" ] \
-  || falha "banco sem a marca max.banco_descartavel=sim"
-$PSQL -c "SET client_min_messages = warning;" -f - < "$MIG" > /dev/null 2>&1 || falha "migration não aplicou na cópia"
+# Rodada 4: toda chamada ao psql passa por pq (stderr capturado e descartado; cliente com falha => rc=1, só mensagem fixa).
+. "$DIR/lib-psql-privado.sh" concorrencia
+MARCA=$(echo "SELECT coalesce(current_setting('max.banco_descartavel', true), '');" | pq marca) || falha "psql falhou na marca"
+[ "$MARCA" = "sim" ] || falha "banco sem a marca max.banco_descartavel=sim"
+pq migration -c "SET client_min_messages = warning;" -f - < "$MIG" > /dev/null || falha "migration não aplicou na cópia"
 # 3 captações reais em papel (mesmo critério da simulação). Os ids ficam só em variáveis (nunca impressos).
-mapfile -t ALVO < <(echo "SELECT c.id || ' ' || c.captor_id || ' ' || c.organization_id FROM public.exclusive_captures c
+SEL=$(echo "SELECT c.id || ' ' || c.captor_id || ' ' || c.organization_id FROM public.exclusive_captures c
   WHERE NOT c.manual AND c.status = 'em_assinatura' AND c.archived_at IS NULL AND c.discarded_at IS NULL
     AND NOT EXISTS (SELECT 1 FROM public.clicksign_envelopes e WHERE e.capture_id = c.id AND e.status IN ('sending','running'))
     AND NOT coalesce(public.exclusive_tem_assinado_valido(c.id), false)
     AND EXISTS (SELECT 1 FROM public.exclusive_documents d WHERE d.capture_id = c.id AND d.kind = 'gerado')
     AND (SELECT max(h.created_at) FROM public.exclusive_history h WHERE h.capture_id = c.id AND h.action = 'assinatura')
-        >= timestamptz '2026-12-06 00:00:00-03' ORDER BY c.id;" | $PSQL)
+        >= timestamptz '2026-12-06 00:00:00-03' ORDER BY c.id;" | pq alvos) || falha "psql falhou na seleção de alvos"
+# Cada linha tem de ser exatamente "uuid uuid uuid"; qualquer outra coisa => falha sem ecoar.
+UUID='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+[ "$(printf '%s\n' "$SEL" | awk -v u="^$UUID $UUID $UUID\$" 'NF && $0 !~ u {n++} END {print n+0}')" = 0 ] \
+  || falha "seleção de alvos fora do formato (texto suprimido)"
+mapfile -t ALVO < <(printf '%s\n' "$SEL" | awk 'NF')
 [ "${#ALVO[@]}" -ge 3 ] || falha "precisa de 3 captações-alvo, achou ${#ALVO[@]}"
 
 papel() { # $1 alvo "id captor org"; $2 segundos segurando a transação. Imprime "PAPEL <sqlstate|ok>".
   read -r T C O <<< "$1"
-  $PSQL <<SQL
+  pq papel <<SQL
 SET client_min_messages = warning;
 BEGIN;
 SELECT set_config('request.jwt.claims', json_build_object('sub', '$C', 'role', 'authenticated', 'org_id', '$O')::text, true) \gset
@@ -49,7 +56,7 @@ SQL
 }
 reserva() { # $1 alvo; $2 segundos segurando. Imprime "RESERVA <sqlstate|ok|zero>".
   read -r T C O <<< "$1"
-  $PSQL <<SQL
+  pq reserva <<SQL
 SET client_min_messages = warning;
 BEGIN;
 SET LOCAL ROLE service_role;
@@ -71,22 +78,22 @@ SQL
 estado() { # status, envelopes ativos, tem assinado
   read -r T _ _ <<< "$1"
   echo "SELECT status || ' ' || (SELECT count(*) FROM public.clicksign_envelopes WHERE capture_id = c.id AND status IN ('sending','running'))
-    || ' ' || coalesce(public.exclusive_tem_assinado_valido(c.id), false)::text FROM public.exclusive_captures c WHERE c.id = '$T';" | $PSQL
+    || ' ' || coalesce(public.exclusive_tem_assinado_valido(c.id), false)::text FROM public.exclusive_captures c WHERE c.id = '$T';" | pq estado
 }
 so_codigo() { # $1 arquivo. Exige 1 só linha não vazia "PAPEL|RESERVA <ok|zero|SQLSTATE>"; senão "INVALIDA".
   local n; n=$(awk 'NF {n++} END {print n+0}' "$1")
   if [ "$n" = 1 ] && grep -qE '^(PAPEL|RESERVA) (ok|zero|[0-9A-Z]{5})$' "$1"; then grep -E . "$1"; else echo INVALIDA; fi
 }
 so_estado() { # estado validado: "<status> <n> <true|false>" ou "INVALIDA"
-  local e; e=$(estado "$1" 2>/dev/null || true)
+  local e; e=$(estado "$1" 2>/dev/null) || e=""
   if printf '%s' "$e" | grep -qxE '[a-z_]+ [0-9]+ (true|false)'; then echo "$e"; else echo INVALIDA; fi
 }
 corrida() { # $1 primeiro (papel|reserva), $2 segundo, $3 alvo. Primeiro segura a trava; segundo chega 1 s depois.
-  local f1 f2; f1=$(mktemp); f2=$(mktemp)
-  "$1" "$3" "$ESPERA" > "$f1" 2>&1 & local p1=$!
+  local f1 f2; f1=$(umask 077 && mktemp); f2=$(umask 077 && mktemp)
+  "$1" "$3" "$ESPERA" > "$f1" 2> /dev/null & local p1=$!
   sleep 1
   local t0=$SECONDS
-  "$2" "$3" 0 > "$f2" 2>&1 || true
+  "$2" "$3" 0 > "$f2" 2> /dev/null || true
   local espera=$((SECONDS - t0))
   wait "$p1" || true
   # Rodada 3: cada sessão tem de devolver EXATAMENTE 1 linha no formato fixo (código/SQLSTATE); senão, só "INVALIDA".
@@ -98,7 +105,7 @@ R1=$(corrida papel reserva "${ALVO[0]}")
 R2=$(corrida reserva papel "${ALVO[1]}")
 # Controle: sem a trava da reserva o teste TEM de enxergar os dois avançando.
 echo "CREATE OR REPLACE FUNCTION public.clicksign_envelope_captacao_reserva_trg() RETURNS trigger LANGUAGE plpgsql
-  SECURITY DEFINER SET search_path TO '' AS 'BEGIN RETURN NEW; END';" | $PSQL > /dev/null
+  SECURITY DEFINER SET search_path TO '' AS 'BEGIN RETURN NEW; END';" | pq controle > /dev/null || falha "psql falhou ao montar o controle"
 R3=$(corrida papel reserva "${ALVO[2]}")
 [ "$R1" = "PAPEL ok | RESERVA MXC01 | esperou_trava=sim | aprovada 0 true" ] || falha "ordem 1 fora do esperado"
 [ "$R2" = "RESERVA ok | PAPEL P0001 | esperou_trava=sim | em_assinatura 1 false" ] || falha "ordem 2 fora do esperado"

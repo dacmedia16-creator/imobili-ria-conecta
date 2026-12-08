@@ -41,7 +41,7 @@ CREATE OR REPLACE FUNCTION academia.is_platform() RETURNS boolean LANGUAGE sql S
 CREATE OR REPLACE FUNCTION academia.current_org() RETURNS uuid LANGUAGE sql STABLE AS 'SELECT NULL::uuid';
 CREATE EXTENSION IF NOT EXISTS btree_gist WITH SCHEMA extensions;
 SQL
-docker exec "$C" pg_restore -l "$B" > "$T/toc_all.lst" || falha "pg_restore -l falhou"
+docker exec "$C" pg_restore -l "$B" > "$T/toc_all.lst" 2> "$T/toc.err" || falha "pg_restore -l falhou"
 grep -v -E ' (ACL|DEFAULT ACL) ' "$T/toc_all.lst" > "$T/toc_noacl.lst"
 grep -E '^;| (ACL|DEFAULT ACL) ' "$T/toc_all.lst" > "$T/toc_acl.lst"
 docker cp "$T/toc_noacl.lst" "$C:/tmp/toc_noacl.lst"; docker cp "$T/toc_acl.lst" "$C:/tmp/toc_acl.lst"
@@ -98,5 +98,5 @@ CHK=$(echo "SELECT (to_regclass('public.exclusive_captures') IS NOT NULL
       'clicksign_whatsapp_pendentes', 'clicksign_capture_authorize'));" | $P -At -v ON_ERROR_STOP=1 2>/dev/null) || falha "conferência"
 [ "${CHK%%|*}" = "true" ] || falha "cópia incompleta (tabela, bucket ou dados ausentes)"
 [ "${CHK#*|}" = "$MD5_ESPERADO" ] || falha "md5 das funções diferente da produção esperada"
-echo "ALTER DATABASE postgres SET max.banco_descartavel = 'sim';" | $P -v ON_ERROR_STOP=1 >/dev/null || falha "marca"
+echo "ALTER DATABASE postgres SET max.banco_descartavel = 'sim';" | $P -v ON_ERROR_STOP=1 >/dev/null 2>&1 || falha "marca"
 echo "COPIA OK: container=$C sem_rede=sim conflitos_conhecidos=$N md5_producao=ok bucket=ok"
