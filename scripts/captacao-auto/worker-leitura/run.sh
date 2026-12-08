@@ -18,7 +18,7 @@ for _ in $(seq 1 90); do
 done
 J=$(curl -sf "http://127.0.0.1:$PORTA/") || { tail -30 "$LOG"; echo "ERRO: worker não respondeu"; exit 1; }
 echo "$J"
-ESPERADO='{"finalizado":{"pdf_lido":true,"registro_lido":true,"data_registro":"2026-10-09","data_base":"2026-10-09","data_fonte":"registro","rodadas":1,"envelope_incompleto":false},"data_limite":{"pdf_lido":true,"registro_lido":true,"data_registro":null,"data_base":null,"data_fonte":null,"rodadas":1,"envelope_incompleto":true},"papel":{"pdf_lido":true,"registro_lido":false,"data_registro":null,"data_base":"2026-10-01","data_fonte":"corpo","rodadas":null,"envelope_incompleto":null},"falha":{"pdf_lido":false,"registro_lido":false,"data_registro":null,"data_base":null,"data_fonte":null,"rodadas":null,"envelope_incompleto":null}}'
+ESPERADO='{"finalizado":{"pdf_lido":true,"registro_lido":true,"data_registro":"2026-10-09","data_base":"2026-10-09","data_fonte":"registro","rodadas":1,"envelope_incompleto":false},"data_limite":{"pdf_lido":true,"registro_lido":true,"data_registro":null,"data_base":null,"data_fonte":null,"rodadas":1,"envelope_incompleto":true},"data_limite_sem_assinaturas":{"pdf_lido":true,"registro_lido":true,"data_registro":null,"data_base":null,"data_fonte":null,"rodadas":1,"envelope_incompleto":true},"papel":{"pdf_lido":true,"registro_lido":false,"data_registro":null,"data_base":"2026-10-01","data_fonte":"corpo","rodadas":null,"envelope_incompleto":null},"falha":{"pdf_lido":false,"registro_lido":false,"data_registro":null,"data_base":null,"data_fonte":null,"rodadas":null,"envelope_incompleto":null}}'
 OUT=$(printf '%s' "$J" | sed -E 's/^.*"out":(\{.*\})\}$/\1/')
 [ "$OUT" = "$ESPERADO" ] || { echo "ERRO: resultado no Worker diferente do esperado"; exit 1; }
-echo "WORKER OK: leitor empacotado roda no workerd (4/4 casos: finalizado, data limite, papel, falha)"
+echo "WORKER OK: leitor empacotado roda no workerd (5/5 casos: finalizado, data limite com/sem assinatura, papel, falha)"

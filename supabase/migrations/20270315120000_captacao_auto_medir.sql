@@ -5,9 +5,9 @@
 --    (leitura do contrato assinado, sem texto, sem nome, CPF/endereço/nome só em md5) e exclusive_auto_registro (medição).
 --    RLS ligada e sem política: só as funções abaixo leem/escrevem.
 -- 2) exclusive_auto_modo (ler) / exclusive_auto_set_modo (só a plataforma; na F1 só 'desligado'|'so_registrar').
--- 3) exclusive_auto_gravar_leitura: só service_role (server function lê o arquivo e grava).
+-- 3) exclusive_auto_gravar_leitura: só service_role; exige o caminho original do documento (recusa documento trocado).
 -- 4) exclusive_auto_avaliar (STABLE, não grava): bloqueios a–d, avisos e–h, motivos G1–G7, destino auto|selo|bloqueado.
---    Aviso e compara CPF E NOME por proprietário (md5 do nome normalizado por exclusive_auto_norm_nome).
+--    Aviso e compara o PAR (CPF, nome) por proprietário (md5 por exclusive_auto_par_md5): nomes trocados divergem.
 --    O hash do arquivo só aparece na resposta para a plataforma (MAX); nunca md5 de CPF/nome/endereço.
 -- 5) exclusive_auto_registrar / exclusive_auto_decisao: internas (só mt_1b_definer, dono de exclusive_transition).
 --    Telemetria NUNCA derruba o envio nem o desfazer: qualquer falha (avaliação, INSERT, modo) é capturada.
@@ -43,7 +43,10 @@ CREATE TABLE IF NOT EXISTS public.exclusive_auto_leitura (
   registro_lido boolean, rodadas int CHECK (rodadas BETWEEN 0 AND 50), envelope_incompleto boolean,
   data_manuscrita boolean, eh_contrato boolean, legivel boolean, assinatura_proprietario boolean,
   prazo_dias int CHECK (prazo_dias BETWEEN 1 AND 3650), comissao text CHECK (comissao ~ '^\d{1,2}(,\d{1,2})?$'),
-  cpf_md5 text[], nome_md5 text[], endereco_md5 text,
+  -- Um PAR por proprietário lido: '<md5 dos dígitos do CPF>|<md5 do nome normalizado>' (lado vazio = não lido).
+  -- O par preserva quem é quem: nomes trocados entre CPFs divergem (trava e). Nada em claro.
+  proprietario_md5 text[] CHECK (proprietario_md5 IS NULL OR cardinality(proprietario_md5) <= 60),
+  endereco_md5 text,
   data_contestada boolean NOT NULL DEFAULT false,
   lido_em timestamptz NOT NULL DEFAULT now(),
   CHECK ((data_base IS NULL) = (data_fonte IS NULL))
@@ -109,21 +112,36 @@ AS $function$
     'áàâãäéèêëíìîïóòôõöúùûüçñÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇÑ',
     'aaaaaeeeeiiiiooooouuuucnAAAAAEEEEIIIIOOOOOUUUUCN'))), '\s+', ' ', 'g'), '')
 $function$;
+-- Par (CPF, nome) de um proprietário em md5 — mesmo formato na gravação e no avaliador. NULL = sem nenhum dos dois.
+CREATE OR REPLACE FUNCTION public.exclusive_auto_par_md5(_cpf text, _nome text)
+ RETURNS text LANGUAGE sql IMMUTABLE SET search_path TO ''
+AS $function$
+  SELECT CASE WHEN length(regexp_replace(coalesce(_cpf, ''), '\D', '', 'g')) = 11
+                OR public.exclusive_auto_norm_nome(_nome) IS NOT NULL
+    THEN coalesce(CASE WHEN length(regexp_replace(coalesce(_cpf, ''), '\D', '', 'g')) = 11
+                       THEN md5(regexp_replace(_cpf, '\D', '', 'g')) END, '')
+         || '|' || coalesce(md5(public.exclusive_auto_norm_nome(_nome)), '') END
+$function$;
+-- _path: o caminho do arquivo de onde vieram os bytes (o mesmo que a RLS do usuário resolveu antes do download).
+-- Se o documento foi substituído no meio da leitura (outro storage_path no mesmo ID), recusa: nunca grava leitura
+-- velha num documento novo.
 -- _json: arquivo_sha256, data_corpo, data_registro, data_inicio, data_base, data_fonte ('registro'|'corpo'), pdf_lido
 -- (null = não-PDF; false = leitor falhou), registro_lido, rodadas, envelope_incompleto, data_manuscrita, eh_contrato,
--- legivel, assinatura_proprietario, prazo_dias, comissao, cpfs (array; vira md5 dos dígitos), nomes (array; vira md5
--- do nome normalizado), endereco (texto; vira md5 do endereço normalizado). Nada em texto fica.
-CREATE OR REPLACE FUNCTION public.exclusive_auto_gravar_leitura(_capture uuid, _doc uuid, _json jsonb)
+-- legivel, assinatura_proprietario, prazo_dias, comissao, proprietarios (array de {cpf, nome}; vira o par md5 por
+-- pessoa), endereco (texto; vira md5 do endereço normalizado). Nada em texto fica.
+CREATE OR REPLACE FUNCTION public.exclusive_auto_gravar_leitura(_capture uuid, _doc uuid, _path text, _json jsonb)
  RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path TO ''
 AS $function$
 DECLARE _d public.exclusive_documents%ROWTYPE; _manual boolean; _id uuid; _base date; _fonte text;
   _hoje date := (now() AT TIME ZONE 'America/Sao_Paulo')::date;
   _dt CONSTANT text := '^\d{4}-\d{2}-\d{2}$';
-  _corpo date; _reg date; _ini date; _cpfs text[]; _nomes text[]; _end text; _pl boolean; _rl boolean;
+  _corpo date; _reg date; _ini date; _props text[]; _end text; _pl boolean; _rl boolean;
 BEGIN
-  SELECT * INTO _d FROM public.exclusive_documents WHERE id = _doc AND capture_id = _capture AND kind = 'assinado';
+  SELECT * INTO _d FROM public.exclusive_documents WHERE id = _doc AND capture_id = _capture AND kind = 'assinado'
+    FOR SHARE;
   SELECT manual INTO _manual FROM public.exclusive_captures WHERE id = _capture;
   IF _d.id IS NULL OR NOT coalesce(_manual, false) THEN RAISE EXCEPTION 'Documento inválido'; END IF;
+  IF _path IS NULL OR _d.storage_path IS DISTINCT FROM _path THEN RAISE EXCEPTION 'Documento substituído'; END IF;
   IF jsonb_typeof(_json) <> 'object' THEN RAISE EXCEPTION 'Leitura inválida'; END IF;
   -- Datas: só AAAA-MM-DD válidas, de 2000 em diante e não futuras (início pode ser até 1 ano à frente).
   IF coalesce(_json->>'data_corpo', '') ~ _dt AND pg_input_is_valid(_json->>'data_corpo', 'date') THEN
@@ -147,18 +165,18 @@ BEGIN
   IF _base IS DISTINCT FROM (CASE WHEN coalesce(_json->>'data_base', '') ~ _dt
        AND pg_input_is_valid(_json->>'data_base', 'date') THEN (_json->>'data_base')::date END)
   THEN _base := NULL; _fonte := NULL; END IF;
-  SELECT array_agg(DISTINCT md5(x)) INTO _cpfs FROM (
-    SELECT regexp_replace(e, '\D', '', 'g') x FROM jsonb_array_elements_text(
-      CASE WHEN jsonb_typeof(_json->'cpfs') = 'array' THEN _json->'cpfs' ELSE '[]'::jsonb END) e) s
-   WHERE length(x) = 11;
-  SELECT array_agg(DISTINCT md5(public.exclusive_auto_norm_nome(e))) INTO _nomes FROM (
-    SELECT e FROM jsonb_array_elements_text(
-      CASE WHEN jsonb_typeof(_json->'nomes') = 'array' THEN _json->'nomes' ELSE '[]'::jsonb END) e) s
-   WHERE public.exclusive_auto_norm_nome(e) IS NOT NULL;
+  SELECT array_agg(DISTINCT p) INTO _props FROM (
+    SELECT public.exclusive_auto_par_md5(
+             CASE WHEN jsonb_typeof(e->'cpf') = 'string' THEN e->>'cpf' END,
+             CASE WHEN jsonb_typeof(e->'nome') = 'string' THEN e->>'nome' END) p
+      FROM jsonb_array_elements(CASE WHEN jsonb_typeof(_json->'proprietarios') = 'array'
+                                     THEN _json->'proprietarios' ELSE '[]'::jsonb END) e
+     WHERE jsonb_typeof(e) = 'object' LIMIT 60) s
+   WHERE p IS NOT NULL;
   _end := public.exclusive_norm_address(_json->>'endereco');
   INSERT INTO public.exclusive_auto_leitura AS l (capture_id, document_id, storage_path, organization_id, arquivo_sha256,
       data_corpo, data_registro, data_inicio, data_base, data_fonte, pdf_lido, registro_lido, rodadas, envelope_incompleto,
-      data_manuscrita, eh_contrato, legivel, assinatura_proprietario, prazo_dias, comissao, cpf_md5, nome_md5, endereco_md5)
+      data_manuscrita, eh_contrato, legivel, assinatura_proprietario, prazo_dias, comissao, proprietario_md5, endereco_md5)
   VALUES (_capture, _doc, _d.storage_path, _d.organization_id,
     CASE WHEN coalesce(_json->>'arquivo_sha256', '') ~ '^[0-9a-f]{64}$' THEN _json->>'arquivo_sha256' END,
     _corpo, _reg, _ini, _base, _fonte, _pl, _rl,
@@ -171,7 +189,7 @@ BEGIN
     CASE WHEN coalesce(_json->>'prazo_dias', '') ~ '^\d{1,4}$' AND (_json->>'prazo_dias')::int BETWEEN 1 AND 3650
       THEN (_json->>'prazo_dias')::int END,
     CASE WHEN coalesce(_json->>'comissao', '') ~ '^\d{1,2}(,\d{1,2})?$' THEN _json->>'comissao' END,
-    _cpfs, _nomes, CASE WHEN _end IS NOT NULL THEN md5(_end) END)
+    _props, CASE WHEN _end IS NOT NULL THEN md5(_end) END)
   ON CONFLICT (document_id) DO UPDATE SET storage_path = excluded.storage_path, arquivo_sha256 = excluded.arquivo_sha256,
     data_corpo = excluded.data_corpo, data_registro = excluded.data_registro, data_inicio = excluded.data_inicio,
     data_base = excluded.data_base, data_fonte = excluded.data_fonte, pdf_lido = excluded.pdf_lido,
@@ -179,7 +197,7 @@ BEGIN
     rodadas = excluded.rodadas, envelope_incompleto = excluded.envelope_incompleto,
     data_manuscrita = excluded.data_manuscrita, eh_contrato = excluded.eh_contrato, legivel = excluded.legivel,
     assinatura_proprietario = excluded.assinatura_proprietario, prazo_dias = excluded.prazo_dias,
-    comissao = excluded.comissao, cpf_md5 = excluded.cpf_md5, nome_md5 = excluded.nome_md5, endereco_md5 = excluded.endereco_md5,
+    comissao = excluded.comissao, proprietario_md5 = excluded.proprietario_md5, endereco_md5 = excluded.endereco_md5,
     data_contestada = false, lido_em = now()
   RETURNING l.id INTO _id;
   RETURN _id;
@@ -193,7 +211,7 @@ AS $function$
 DECLARE _c public.exclusive_captures%ROWTYPE; _l public.exclusive_auto_leitura%ROWTYPE; _d public.exclusive_documents%ROWTYPE;
   _hoje date := (now() AT TIME ZONE 'America/Sao_Paulo')::date; _tem boolean := false;
   _b text[] := '{}'; _a text[] := '{}'; _g text[] := '{}'; _info text[] := '{}';
-  _prazo int; _com text; _ini date; _vence date; _end text; _key text; _cpfs text[]; _nomes text[];
+  _prazo int; _com text; _ini date; _vence date; _end text; _key text; _cad text[];
   _max boolean := coalesce(public.is_platform_super_admin(auth.uid()), false);
 BEGIN
   SELECT * INTO _c FROM public.exclusive_captures WHERE id = _id;
@@ -221,17 +239,19 @@ BEGIN
     IF _vence < _hoje THEN _b := _b || 'c'::text; END IF;
   END IF;
   -- Avisos (e–h): aprova com selo
-  -- Trava e por PROPRIETÁRIO: todo CPF lido e todo nome lido têm de existir no cadastro. Um CPF em comum não
-  -- encobre outro proprietário divergente; nome divergente avisa mesmo com CPF igual ou ausente. Nada em claro:
-  -- a comparação é de md5 com md5 (nome normalizado por exclusive_auto_norm_nome).
-  SELECT array_agg(md5(regexp_replace(o->>'cpf', '\D', '', 'g'))) FILTER (WHERE length(regexp_replace(coalesce(o->>'cpf', ''), '\D', '', 'g')) = 11),
-         array_agg(md5(public.exclusive_auto_norm_nome(o->>'nome_completo'))) FILTER (WHERE public.exclusive_auto_norm_nome(o->>'nome_completo') IS NOT NULL)
-    INTO _cpfs, _nomes
-    FROM jsonb_array_elements(public.exclusive_owner_list(_c.form_data)) o;
-  IF (cardinality(_l.cpf_md5) > 0
-      AND NOT coalesce((SELECT bool_and(x = ANY(_cpfs)) FROM unnest(_l.cpf_md5) x), false))
-     OR (cardinality(_l.nome_md5) > 0
-      AND NOT coalesce((SELECT bool_and(x = ANY(_nomes)) FROM unnest(_l.nome_md5) x), false))
+  -- Trava e por PROPRIETÁRIO, comparando o PAR (CPF, nome): cada proprietário lido precisa casar com UM mesmo
+  -- proprietário do cadastro — CPF lido = CPF dele E nome lido = nome dele. Nomes trocados entre CPFs divergem;
+  -- a ordem não importa. Campo não lido (lado vazio do par) não é comparado; campo lido que o cadastro não tem
+  -- naquele proprietário diverge (como antes). Um proprietário que confere não encobre outro divergente.
+  -- Nada em claro: md5 com md5 (exclusive_auto_par_md5).
+  SELECT array_agg(public.exclusive_auto_par_md5(o->>'cpf', o->>'nome_completo'))
+    INTO _cad FROM jsonb_array_elements(public.exclusive_owner_list(_c.form_data)) o;
+  IF cardinality(_l.proprietario_md5) > 0 AND EXISTS (
+       SELECT 1 FROM unnest(_l.proprietario_md5) lido
+        WHERE NOT EXISTS (
+          SELECT 1 FROM unnest(coalesce(_cad, '{}'::text[])) cad
+           WHERE (split_part(lido, '|', 1) = '' OR split_part(lido, '|', 1) = split_part(cad, '|', 1))
+             AND (split_part(lido, '|', 2) = '' OR split_part(lido, '|', 2) = split_part(cad, '|', 2))))
   THEN _a := _a || 'e'::text; END IF;
   _end := public.exclusive_norm_address(_c.form_data->'imovel'->>'endereco');
   IF _l.endereco_md5 IS NOT NULL AND _l.endereco_md5 IS DISTINCT FROM md5(_end) THEN _a := _a || 'f'::text; END IF;
@@ -343,13 +363,13 @@ BEGIN
 END $function$;
 
 REVOKE ALL ON FUNCTION public.exclusive_auto_modo(uuid), public.exclusive_auto_set_modo(uuid, text),
-  public.exclusive_auto_gravar_leitura(uuid, uuid, jsonb), public.exclusive_auto_avaliar(uuid),
+  public.exclusive_auto_gravar_leitura(uuid, uuid, text, jsonb), public.exclusive_auto_avaliar(uuid),
   public.exclusive_auto_registrar(uuid, boolean), public.exclusive_auto_decisao(uuid, text),
-  public.exclusive_auto_registro_lista(int), public.exclusive_auto_norm_nome(text)
+  public.exclusive_auto_registro_lista(int), public.exclusive_auto_norm_nome(text), public.exclusive_auto_par_md5(text, text)
   FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.exclusive_auto_modo(uuid), public.exclusive_auto_set_modo(uuid, text),
   public.exclusive_auto_avaliar(uuid), public.exclusive_auto_registro_lista(int) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.exclusive_auto_gravar_leitura(uuid, uuid, jsonb) TO service_role;
+GRANT EXECUTE ON FUNCTION public.exclusive_auto_gravar_leitura(uuid, uuid, text, jsonb) TO service_role;
 GRANT EXECUTE ON FUNCTION public.exclusive_auto_registrar(uuid, boolean), public.exclusive_auto_decisao(uuid, text)
   TO mt_1b_definer;
 

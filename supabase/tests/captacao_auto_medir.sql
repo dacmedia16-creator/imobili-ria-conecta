@@ -64,17 +64,22 @@ BEGIN
 END $c$;
 CREATE OR REPLACE FUNCTION pg_temp.doc_id(_nome text) RETURNS uuid LANGUAGE sql AS $c$
   SELECT id FROM public.exclusive_documents WHERE capture_id = pg_temp.cap(_nome) AND kind = 'assinado' $c$;
+CREATE OR REPLACE FUNCTION pg_temp.doc_path(_nome text) RETURNS text LANGUAGE sql AS $c$
+  SELECT storage_path FROM public.exclusive_documents WHERE capture_id = pg_temp.cap(_nome) AND kind = 'assinado' $c$;
 -- Leitura "tudo certo" (PDF lido, data do registro h-10, prazo 180, comissão 6, CPF e endereço iguais ao cadastro) + ajustes.
 CREATE OR REPLACE FUNCTION pg_temp.leitura_base(_nome text) RETURNS jsonb LANGUAGE sql AS $c$
   SELECT jsonb_build_object('arquivo_sha256', md5('arq-' || _nome) || md5('arq2-' || _nome),
     'data_corpo', pg_temp.h(10), 'data_registro', pg_temp.h(10), 'data_base', pg_temp.h(10), 'data_fonte', 'registro',
     'pdf_lido', true, 'registro_lido', true, 'rodadas', 1, 'envelope_incompleto', false, 'data_manuscrita', false,
     'eh_contrato', true, 'legivel', true, 'assinatura_proprietario', true, 'prazo_dias', 180, 'comissao', '6',
-    'cpfs', jsonb_build_array('111.444.777-35'), 'nomes', jsonb_build_array('Proprietario Ficticio'),
+    'proprietarios', jsonb_build_array(jsonb_build_object('cpf', '111.444.777-35', 'nome', 'Proprietario Ficticio')),
     'endereco', 'Rua Ficticia Pr3b ' || _nome) $c$;
 CREATE OR REPLACE FUNCTION pg_temp.grava(_nome text, _ajuste jsonb DEFAULT '{}'::jsonb) RETURNS text LANGUAGE sql AS $c$
-  SELECT pg_temp.servico(format('SELECT public.exclusive_auto_gravar_leitura(%L, %L, %L)',
-    pg_temp.cap(_nome), pg_temp.doc_id(_nome), pg_temp.leitura_base(_nome) || _ajuste)) $c$;
+  SELECT pg_temp.servico(format('SELECT public.exclusive_auto_gravar_leitura(%L, %L, %L, %L)',
+    pg_temp.cap(_nome), pg_temp.doc_id(_nome), pg_temp.doc_path(_nome), pg_temp.leitura_base(_nome) || _ajuste)) $c$;
+-- Par (CPF, nome) de teste como o banco guarda.
+CREATE OR REPLACE FUNCTION pg_temp.pj(_cpf text, _nome text) RETURNS jsonb LANGUAGE sql AS $c$
+  SELECT jsonb_strip_nulls(jsonb_build_object('cpf', _cpf, 'nome', _nome)) $c$;
 -- Captação manual em rascunho do corretor _captor, com cadastro completo e contrato assinado anexado.
 CREATE OR REPLACE FUNCTION pg_temp.manual(_nome text, _captor text DEFAULT 'CA', _form jsonb DEFAULT '{}'::jsonb)
 RETURNS uuid LANGUAGE plpgsql AS $c$
@@ -98,10 +103,11 @@ SELECT pg_temp.manual('OK');
 SELECT pg_temp.ok('T10 gravar_leitura como service_role (servidor) grava', pg_temp.grava('OK') IS NULL,
   coalesce(pg_temp.grava('OK'), 'ok'));
 SELECT pg_temp.ok('T10 negativo: ' || k || ' (authenticated) nao grava leitura', e LIKE '%permission denied%', e)
-  FROM (SELECT k, pg_temp.faz(k, format('SELECT public.exclusive_auto_gravar_leitura(%L, %L, %L)', pg_temp.cap('OK'),
-    pg_temp.doc_id('OK'), pg_temp.leitura_base('OK'))) e FROM unnest(ARRAY['CA','GA','AA','PM']) k) s;
+  FROM (SELECT k, pg_temp.faz(k, format('SELECT public.exclusive_auto_gravar_leitura(%L, %L, %L, %L)', pg_temp.cap('OK'),
+    pg_temp.doc_id('OK'), pg_temp.doc_path('OK'), pg_temp.leitura_base('OK'))) e FROM unnest(ARRAY['CA','GA','AA','PM']) k) s;
 SELECT pg_temp.ok('T10 leitura guarda so md5 de CPF/nome/endereco (nenhum texto do contrato)',
-  l.cpf_md5 = ARRAY[md5('11144477735')] AND l.nome_md5 = ARRAY[md5(public.exclusive_auto_norm_nome('Proprietario Ficticio'))]
+  l.proprietario_md5 = ARRAY[md5('11144477735') || '|' || md5(public.exclusive_auto_norm_nome('Proprietario Ficticio'))]
+  AND l::text NOT LIKE '%11144477735%' AND l::text NOT ILIKE '%Proprietario Ficticio%'
   AND l.endereco_md5 = md5(public.exclusive_norm_address('Rua Ficticia Pr3b OK'))
   AND l.data_base = pg_temp.h(10) AND l.data_fonte = 'registro' AND l.pdf_lido IS TRUE, l.data_fonte)
   FROM public.exclusive_auto_leitura l WHERE l.capture_id = pg_temp.cap('OK');
@@ -128,6 +134,16 @@ SELECT pg_temp.ok('T10 fonte corpo com ausencia CONFIRMADA de registro (papel/fo
   AND (SELECT data_base = pg_temp.h(3) AND data_fonte = 'corpo' FROM public.exclusive_auto_leitura
        WHERE capture_id = pg_temp.cap('OK')));
 SELECT pg_temp.grava('OK');
+SELECT pg_temp.acao('t10e', pg_temp.servico(format('SELECT public.exclusive_auto_gravar_leitura(%L, %L, %L, %L)',
+  pg_temp.cap('OK'), pg_temp.doc_id('OK'), pg_temp.doc_path('OK') || '-trocado', pg_temp.leitura_base('OK')
+  || jsonb_build_object('data_base', pg_temp.h(3), 'data_registro', pg_temp.h(3)))));
+SELECT pg_temp.ok('T10 documento substituido no meio da leitura (caminho diferente no mesmo ID): recusa, leitura atual intacta',
+  pg_temp.e('t10e') = 'Documento substituído'
+  AND (SELECT data_base = pg_temp.h(10) FROM public.exclusive_auto_leitura WHERE capture_id = pg_temp.cap('OK')),
+  pg_temp.e('t10e'));
+SELECT pg_temp.acao('t10f', pg_temp.servico(format('SELECT public.exclusive_auto_gravar_leitura(%L, %L, NULL, %L)',
+  pg_temp.cap('OK'), pg_temp.doc_id('OK'), pg_temp.leitura_base('OK'))));
+SELECT pg_temp.ok('T10 gravacao sem o caminho original: recusa', pg_temp.e('t10f') = 'Documento substituído', pg_temp.e('t10f'));
 
 -- ============ T4 avaliador: tudo certo e um caso por trava ============
 SELECT pg_temp.ok('T4 tudo certo -> destino auto, sem nenhuma trava',
@@ -143,10 +159,13 @@ INSERT INTO _casos VALUES
   ('Tc', jsonb_build_object('data_corpo', pg_temp.h(400), 'data_registro', pg_temp.h(400), 'data_base', pg_temp.h(400)), 'bloqueios', 'c', 'bloqueado'),
   ('Td1', jsonb_build_object('legivel', false), 'bloqueios', 'd', 'bloqueado'),
   ('Td2', jsonb_build_object('eh_contrato', false), 'bloqueios', 'd', 'bloqueado'),
-  ('Te', jsonb_build_object('cpfs', jsonb_build_array('529.982.247-25')), 'avisos', 'e', 'selo'),
-  ('Te2', jsonb_build_object('nomes', jsonb_build_array('Outra Pessoa Ficticia')), 'avisos', 'e', 'selo'),
-  ('Te3', jsonb_build_object('cpfs', jsonb_build_array('111.444.777-35', '529.982.247-25')), 'avisos', 'e', 'selo'),
-  ('Te4', jsonb_build_object('cpfs', '[]'::jsonb, 'nomes', jsonb_build_array('Outra Pessoa Ficticia')), 'avisos', 'e', 'selo'),
+  ('Te', jsonb_build_object('proprietarios', jsonb_build_array(pg_temp.pj('529.982.247-25', 'Proprietario Ficticio'))), 'avisos', 'e', 'selo'),
+  ('Te2', jsonb_build_object('proprietarios', jsonb_build_array(pg_temp.pj('111.444.777-35', 'Outra Pessoa Ficticia'))), 'avisos', 'e', 'selo'),
+  ('Te3', jsonb_build_object('proprietarios', jsonb_build_array(pg_temp.pj('111.444.777-35', 'Proprietario Ficticio'), pg_temp.pj('529.982.247-25', 'Segunda Pessoa Ficticia'))), 'avisos', 'e', 'selo'),
+  ('Te4', jsonb_build_object('proprietarios', jsonb_build_array(pg_temp.pj(NULL, 'Outra Pessoa Ficticia'))), 'avisos', 'e', 'selo'),
+  ('Te5', jsonb_build_object('proprietarios', jsonb_build_array(pg_temp.pj(NULL, 'Proprietario Ficticio'))), 'avisos', '', 'auto'),
+  ('Te6', jsonb_build_object('proprietarios', jsonb_build_array(pg_temp.pj('111.444.777-35', NULL))), 'avisos', '', 'auto'),
+  ('Te7', jsonb_build_object('proprietarios', '[]'::jsonb), 'avisos', '', 'auto'),
   ('Ta3', jsonb_build_object('pdf_lido', false, 'registro_lido', false, 'data_registro', null, 'data_base', null, 'data_fonte', null), 'bloqueios', 'a', 'bloqueado'),
   ('Ta4', jsonb_build_object('pdf_lido', true, 'registro_lido', false, 'data_registro', null, 'data_base', pg_temp.h(10), 'data_fonte', 'corpo'), 'bloqueios', '', 'auto'),
   ('Tf', jsonb_build_object('endereco', 'Avenida Outra Ficticia 999'), 'avisos', 'f', 'selo'),
@@ -162,6 +181,29 @@ SELECT pg_temp.ok('T4 trava ' || c.codigo || ' (' || c.nome || ') -> ' || c.dest
   pg_temp.arr(j, c.campo) = c.codigo AND j->>'destino' = c.destino
   AND pg_temp.arr(j, 'bloqueios') || pg_temp.arr(j, 'avisos') || pg_temp.arr(j, 'motivos_gestor') = c.codigo, j::text)
   FROM _casos c, LATERAL (SELECT pg_temp.av(c.nome) j) s ORDER BY c.nome;
+-- Trava e por PAR com 2 proprietários no cadastro (P1 = CPF1+Nome1, P2 = CPF2+Nome2).
+CREATE TEMP TABLE _pares (nome text, props jsonb, form jsonb, esperado text);
+INSERT INTO _pares VALUES
+  ('Tp_certo', jsonb_build_array(pg_temp.pj('111.444.777-35', 'Proprietario Ficticio'), pg_temp.pj('529.982.247-25', 'Segunda Pessoa Ficticia')), NULL, ''),
+  ('Tp_ordem', jsonb_build_array(pg_temp.pj('529.982.247-25', 'Segunda Pessoa Ficticia'), pg_temp.pj('111.444.777-35', 'Proprietario Ficticio')), NULL, ''),
+  ('Tp_trocado', jsonb_build_array(pg_temp.pj('111.444.777-35', 'Segunda Pessoa Ficticia'), pg_temp.pj('529.982.247-25', 'Proprietario Ficticio')), NULL, 'e'),
+  ('Tp_um_trocado', jsonb_build_array(pg_temp.pj('111.444.777-35', 'Proprietario Ficticio'), pg_temp.pj('529.982.247-25', 'Proprietario Ficticio')), NULL, 'e'),
+  ('Tp_so_um', jsonb_build_array(pg_temp.pj('529.982.247-25', 'Segunda Pessoa Ficticia')), NULL, ''),
+  ('Tp_cpf_lido_ausente', jsonb_build_array(pg_temp.pj('111.444.777-35', 'Proprietario Ficticio'), pg_temp.pj(NULL, 'Segunda Pessoa Ficticia')), NULL, ''),
+  ('Tp_cad_sem_cpf2', jsonb_build_array(pg_temp.pj('111.444.777-35', 'Proprietario Ficticio'), pg_temp.pj(NULL, 'Segunda Pessoa Ficticia')),
+     jsonb_build_object('proprietario_2', jsonb_build_object('nome_completo', 'Segunda Pessoa Ficticia')), ''),
+  ('Tp_cad_sem_cpf2_lido', jsonb_build_array(pg_temp.pj('111.444.777-35', 'Proprietario Ficticio'), pg_temp.pj('529.982.247-25', 'Segunda Pessoa Ficticia')),
+     jsonb_build_object('proprietario_2', jsonb_build_object('nome_completo', 'Segunda Pessoa Ficticia')), 'e');
+SELECT pg_temp.manual(nome, 'CA', jsonb_build_object('proprietario_2', coalesce(form->'proprietario_2',
+         jsonb_build_object('nome_completo', 'Segunda Pessoa Ficticia', 'cpf', '529.982.247-25')))),
+       pg_temp.grava(nome, jsonb_build_object('proprietarios', props)) FROM _pares;
+SELECT pg_temp.ok('T4 trava e por par (' || p.nome || ') -> ' || CASE WHEN p.esperado = 'e' THEN 'e/selo' ELSE 'sem aviso/auto' END,
+  pg_temp.arr(j, 'avisos') = p.esperado AND j->>'destino' = CASE WHEN p.esperado = 'e' THEN 'selo' ELSE 'auto' END, j::text)
+  FROM _pares p, LATERAL (SELECT pg_temp.av(p.nome) j) s ORDER BY p.nome;
+SELECT pg_temp.ok('T4 trava e: leitura guarda 1 par por proprietario, sem CPF/nome em claro',
+  (SELECT cardinality(proprietario_md5) = 2 AND l::text NOT LIKE '%529982247%' AND l::text NOT ILIKE '%Segunda Pessoa%'
+     FROM public.exclusive_auto_leitura l WHERE capture_id = pg_temp.cap('Tp_trocado')));
+
 -- Registro PRESENTE sem data confiável (envelope com data limite) + data no corpo: SEM data base (trava a) e o
 -- G2 é preservado (motivo de revisão do gestor). O corpo não vira data base — não é papel/foto.
 SELECT pg_temp.manual('Ta2'), pg_temp.grava('Ta2', jsonb_build_object('data_registro', null, 'data_base', null,
@@ -274,7 +316,7 @@ SELECT pg_temp.ok('T12 leitura completa para quem ve (datas, prazo, flags, sem h
 SELECT pg_temp.ok('T12 hash do arquivo SO para a plataforma (MAX); nunca md5 de CPF/nome',
   (SELECT bool_and(NOT (j ? 'arquivo_sha256')) FROM (SELECT pg_temp.av('OK', k) j FROM unnest(ARRAY['CA','GA','AA','TL']) k) s)
   AND (SELECT j->>'arquivo_sha256' = md5('arq-OK') || md5('arq2-OK') FROM (SELECT pg_temp.av('OK', 'PM') j) s)
-  AND (SELECT j::text NOT LIKE '%' || md5('11144477735') || '%'
+  AND (SELECT j::text NOT LIKE '%' || md5('11144477735') || '%' AND NOT (j ? 'proprietario_md5')
          AND j::text NOT LIKE '%' || md5(public.exclusive_auto_norm_nome('Proprietario Ficticio')) || '%'
        FROM (SELECT pg_temp.av('OK', 'PM') j) s));
 SELECT pg_temp.ok('T12 MAX ve captacao de OUTRA org (PB9, da B) com hash; admin da B sem hash; CA (org A) nao ve',

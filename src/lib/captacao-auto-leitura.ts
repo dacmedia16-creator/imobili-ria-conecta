@@ -33,9 +33,11 @@ export type LeituraAuto = {
   assinatura_proprietario: boolean | null;
   prazo_dias: number | null;
   comissao: string | null;
-  cpfs: string[];
-  /** Nomes dos proprietários lidos (o banco guarda só o md5 do nome normalizado). */
-  nomes: string[];
+  /**
+   * Proprietários lidos, um PAR por pessoa (o banco guarda só md5 dos dígitos do CPF e do nome normalizado, ainda
+   * em par). O par é o que a trava e compara: nomes trocados entre CPFs divergem.
+   */
+  proprietarios: Array<{ cpf: string | null; nome: string | null }>;
   endereco: string | null;
 };
 
@@ -91,10 +93,16 @@ export function montarLeituraAuto(args: {
     assinatura_proprietario: ia?.sinais?.assinatura_proprietario ?? null,
     prazo_dias: prazo > 0 && prazo <= 3650 ? prazo : null,
     comissao: ia?.condicoes?.comissao_percentual_numero ?? null,
-    cpfs: owners.map((o) => o?.cpf ?? "").filter((c) => c.replace(/\D/g, "").length === 11),
-    nomes: owners
-      .map((o) => o?.nome_completo ?? "")
-      .filter((n) => n.trim().length >= 3)
+    proprietarios: owners
+      .map((o) => {
+        const cpf = o?.cpf ?? "";
+        const nome = (o?.nome_completo ?? "").trim();
+        return {
+          cpf: cpf.replace(/\D/g, "").length === 11 ? cpf : null,
+          nome: nome.length >= 3 ? nome : null,
+        };
+      })
+      .filter((p) => p.cpf !== null || p.nome !== null)
       .slice(0, 60),
     endereco: ia?.imovel?.endereco ?? null,
   };

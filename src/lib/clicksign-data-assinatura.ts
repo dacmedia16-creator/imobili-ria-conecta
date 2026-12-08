@@ -111,7 +111,10 @@ export function dataAssinaturaClicksign(texto: string, hoje?: string): LeituraDa
  * Nenhum texto do PDF sai daqui: só datas, contagens e booleanos.
  */
 export type RegistroAssinaturas = {
-  /** O PDF tem o registro de assinaturas (marca da Clicksign e pelo menos uma assinatura). */
+  /**
+   * O PDF tem o registro de assinaturas: marca da Clicksign e pelo menos uma assinatura ou um "processo de
+   * assinatura finalizado" (inclusive expirado por data limite sem assinatura).
+   */
   temRegistro: boolean;
   /** Data da última assinatura quando o registro é confiável (igual a `dataAssinaturaClicksign`). */
   data: string | null;
@@ -129,9 +132,13 @@ export function registroAssinaturas(texto: string, hoje?: string): RegistroAssin
     rodadas++;
     if (/data\s+limite/i.test(m[1] ?? "")) dataLimite = true;
   }
+  // Registro presente = marca da Clicksign + (alguma assinatura OU algum "Processo de assinatura finalizado").
+  // Envelope expirado por data limite SEM nenhuma assinatura parseável é registro (incompleto), NÃO papel:
+  // fica sem data base e preserva o sinal de envelope incompleto (G2) — revisão 2 do PR #543.
   const temRegistro =
     l.ok ||
-    (l.motivo !== "sem_texto" && l.motivo !== "sem_clicksign" && l.motivo !== "sem_assinaturas");
+    (l.motivo !== "sem_texto" && l.motivo !== "sem_clicksign" && l.motivo !== "sem_assinaturas") ||
+    (l.motivo === "sem_assinaturas" && rodadas > 0);
   return {
     temRegistro,
     data: l.ok ? l.data : null,

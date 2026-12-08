@@ -9,6 +9,8 @@
 # Uso: PSQL="bash <dir>/hw.sh -v ON_ERROR_STOP=1 -q -At" bash supabase/tests/run-captacao-auto-medir.sh
 #      MUTACAO=1 ... tira o gancho de registro do 'enviar' (linha AUTO_REGISTRA): a suíte TEM de falhar.
 #      MUTACAO=2 ... o avaliador passa a ler form_data.data_assinatura (T6): a suíte TEM de falhar.
+#      MUTACAO=3 ... trava e compara nome e CPF em listas independentes (par trocado passaria): TEM de falhar.
+#      MUTACAO=4 ... gravar_leitura aceita documento substituído (caminho diferente): TEM de falhar.
 # Sai com código 1 em erro do psql, asserção falsa ou número de testes diferente do esperado.
 set -euo pipefail
 DIR=$(cd "$(dirname "$0")" && pwd)
@@ -17,7 +19,7 @@ RAIZ=$(cd "$DIR/../.." && pwd)
 V=20270315120000
 MIG="$RAIZ/supabase/migrations/${V}_captacao_auto_medir.sql"
 RB="$RAIZ/docs/sql/rollback/${V}_captacao_auto_medir.rollback.sql"
-ESPERADOS=129
+ESPERADOS=143
 # md5(pg_get_functiondef) lido na PRODUÇÃO em 08/12/2026 (endpoint só leitura).
 MD5_PROD="exclusive_aprovar_auto:50b7daac6679a136851101d599d5af43,exclusive_confirmar_data_assinatura:4c0ad0e6c234afa455760e1c91844eef,exclusive_corrigir_data_assinatura:daffd75951d42ba7e75f354e45aa8eaf,exclusive_register_document:2b142e479000c160739463ea18a05ef2,exclusive_set_signed_on:19ea7e02bb2972ea08f8b91d68432618,exclusive_transition:d1694227e1c42eae02d4eba80eadce4c,exclusive_venda_ativa:daae5b42949c0c7515ed6905775184e2,is_platform_super_admin:a7c2f24649092bd27161c0683a0eddbe"
 NOMES="'exclusive_aprovar_auto', 'exclusive_confirmar_data_assinatura', 'exclusive_corrigir_data_assinatura', 'exclusive_register_document', 'exclusive_set_signed_on', 'exclusive_transition', 'exclusive_venda_ativa', 'is_platform_super_admin'"
@@ -27,7 +29,7 @@ ATRIB_TR_PROD='exclusive_transition:mt_1b_definer:true:v:{"search_path=\"\""}:{m
 ATRIB_TR="SELECT p.proname || ':' || pg_get_userbyid(p.proowner) || ':' || p.prosecdef::text || ':' || p.provolatile::text || ':'
   || coalesce(p.proconfig::text, '') || ':' || coalesce(p.proacl::text, '') FROM pg_proc p
   WHERE p.oid = 'public.exclusive_transition(uuid,text,text)'::regprocedure"
-ATRIB_NOVAS_ESPERADO='exclusive_auto_avaliar:postgres:true:s:{"search_path=\"\""}:{postgres=X/postgres,authenticated=X/postgres} exclusive_auto_decisao:postgres:true:v:{"search_path=\"\""}:{postgres=X/postgres,mt_1b_definer=X/postgres} exclusive_auto_gravar_leitura:postgres:true:v:{"search_path=\"\""}:{postgres=X/postgres,service_role=X/postgres} exclusive_auto_modo:postgres:true:s:{"search_path=\"\""}:{postgres=X/postgres,authenticated=X/postgres} exclusive_auto_norm_nome:postgres:false:i:{"search_path=\"\""}:{postgres=X/postgres} exclusive_auto_registrar:postgres:true:v:{"search_path=\"\""}:{postgres=X/postgres,mt_1b_definer=X/postgres} exclusive_auto_registro_lista:postgres:true:s:{"search_path=\"\""}:{postgres=X/postgres,authenticated=X/postgres} exclusive_auto_set_modo:postgres:true:v:{"search_path=\"\""}:{postgres=X/postgres,authenticated=X/postgres}'
+ATRIB_NOVAS_ESPERADO='exclusive_auto_avaliar:postgres:true:s:{"search_path=\"\""}:{postgres=X/postgres,authenticated=X/postgres} exclusive_auto_decisao:postgres:true:v:{"search_path=\"\""}:{postgres=X/postgres,mt_1b_definer=X/postgres} exclusive_auto_gravar_leitura:postgres:true:v:{"search_path=\"\""}:{postgres=X/postgres,service_role=X/postgres} exclusive_auto_modo:postgres:true:s:{"search_path=\"\""}:{postgres=X/postgres,authenticated=X/postgres} exclusive_auto_norm_nome:postgres:false:i:{"search_path=\"\""}:{postgres=X/postgres} exclusive_auto_par_md5:postgres:false:i:{"search_path=\"\""}:{postgres=X/postgres} exclusive_auto_registrar:postgres:true:v:{"search_path=\"\""}:{postgres=X/postgres,mt_1b_definer=X/postgres} exclusive_auto_registro_lista:postgres:true:s:{"search_path=\"\""}:{postgres=X/postgres,authenticated=X/postgres} exclusive_auto_set_modo:postgres:true:v:{"search_path=\"\""}:{postgres=X/postgres,authenticated=X/postgres}'
 ATRIB_NOVAS="SELECT string_agg(p.proname || ':' || pg_get_userbyid(p.proowner) || ':' || p.prosecdef::text || ':' || p.provolatile::text || ':'
   || coalesce(p.proconfig::text, '') || ':' || coalesce(p.proacl::text, ''), ' ' ORDER BY p.proname) FROM pg_proc p
   WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'exclusive\_auto\_%'"
@@ -35,6 +37,8 @@ sem_tx() { grep -v -E '^(BEGIN|COMMIT|ROLLBACK);[[:space:]]*$' "$1"; }
 mig() {
   case "${MUTACAO:-0}" in
     1) sem_tx "$MIG" | grep -v -- '-- AUTO_REGISTRA' ;;
+    3) sem_tx "$MIG" | sed "s/AND (split_part(lido, '|', 2) = '' OR split_part(lido, '|', 2) = split_part(cad, '|', 2))))/AND (split_part(lido, '|', 2) = '' OR split_part(lido, '|', 2) IN (SELECT split_part(c2, '|', 2) FROM unnest(_cad) c2))))/" ;;
+    4) sem_tx "$MIG" | grep -v "THEN RAISE EXCEPTION 'Documento substituído'" ;;
     2) sem_tx "$MIG" | sed 's/^  IF _l.data_base IS NULL THEN _b := _b || .a.::text; END IF;$/  IF _l.data_base IS NULL AND (_c.form_data->>'"'"'data_assinatura'"'"') IS NULL THEN _b := _b || '"'"'a'"'"'::text; END IF;\n  IF (_c.form_data->>'"'"'data_assinatura'"'"')::date < _l.data_base - 300 THEN _b := _b || '"'"'c'"'"'::text; END IF;/' ;;
     *) sem_tx "$MIG" ;;
   esac
@@ -59,7 +63,7 @@ OUT=$({
   echo "CREATE TEMP TABLE _caps_antes AS SELECT id, status, signed_on FROM public.exclusive_captures;"
   mig
   echo "INSERT INTO _t (nome, ok, info) SELECT 'migration: atributos de exclusive_transition iguais aos de producao', ($ATRIB_TR) = \$a\$$ATRIB_TR_PROD\$a\$, ($ATRIB_TR);"
-  echo "INSERT INTO _t (nome, ok, info) SELECT 'migration: 8 funcoes novas com dono, DEFINER, volatilidade, search_path e ACL esperados', ($ATRIB_NOVAS) = \$a\$$ATRIB_NOVAS_ESPERADO\$a\$, ($ATRIB_NOVAS);"
+  echo "INSERT INTO _t (nome, ok, info) SELECT 'migration: 9 funcoes novas com dono, DEFINER, volatilidade, search_path e ACL esperados', ($ATRIB_NOVAS) = \$a\$$ATRIB_NOVAS_ESPERADO\$a\$, ($ATRIB_NOVAS);"
   echo "INSERT INTO _t (nome, ok, info) SELECT 'migration: 3 tabelas novas com RLS ligada, sem politica e sem grant a anon/authenticated',
     count(*) = 3 AND bool_and(c.relrowsecurity) AND NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename LIKE 'exclusive_auto_%')
     AND bool_and(NOT has_table_privilege('authenticated', c.oid, 'SELECT') AND NOT has_table_privilege('anon', c.oid, 'SELECT')

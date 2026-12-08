@@ -34,6 +34,10 @@ export default {
         "10 set 2026, 10:00:00 Fulana Ficticia assinou como contratante. Pontos de autenticacao",
         "20 set 2026, 00:00:00 Processo de assinatura finalizado automaticamente. Motivo: data limite para assinatura foi atingida.",
       ]),
+      data_limite_sem_assinaturas: await pdf([
+        CAB,
+        "20 set 2026, 00:00:00 Processo de assinatura finalizado automaticamente. Motivo: data limite para assinatura foi atingida.",
+      ]),
       papel: await pdf(["CONTRATO DE EXCLUSIVIDADE FICTICIO. Sorocaba, 01 de outubro de 2026."]),
       falha: new Uint8Array([37, 80, 68, 70, 1, 2, 3]),
     };

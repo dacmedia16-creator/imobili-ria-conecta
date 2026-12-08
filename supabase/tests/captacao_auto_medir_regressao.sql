@@ -28,5 +28,7 @@ SELECT pg_temp.ok('T14 medicao so existe para cadastro manual', NOT EXISTS (SELE
 SELECT pg_temp.ok('T14 avaliador recusa captacao normal', (pg_temp.v('CA', format('public.exclusive_auto_avaliar(%L)',
   pg_temp.cap('SE1')))->>'erro') = 'A avaliação vale só para o cadastro manual');
 SELECT pg_temp.ok('T14 gravar_leitura recusa documento de captacao normal (servidor)',
-  pg_temp.servico(format('SELECT public.exclusive_auto_gravar_leitura(%L, %L, %L)', pg_temp.cap('SD2'),
-    (SELECT id FROM public.exclusive_documents WHERE capture_id = pg_temp.cap('SD2') AND kind = 'assinado'), '{}')) = 'Documento inválido');
+  pg_temp.servico(format('SELECT public.exclusive_auto_gravar_leitura(%L, %L, %L, %L)', pg_temp.cap('SD2'),
+    (SELECT id FROM public.exclusive_documents WHERE capture_id = pg_temp.cap('SD2') AND kind = 'assinado'),
+    (SELECT storage_path FROM public.exclusive_documents WHERE capture_id = pg_temp.cap('SD2') AND kind = 'assinado'),
+    '{}')) = 'Documento inválido');

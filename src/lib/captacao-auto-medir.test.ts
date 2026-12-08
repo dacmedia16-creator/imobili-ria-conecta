@@ -4,6 +4,7 @@ import { estadoRegistro, montarLeituraAuto, sha256Hex } from "./captacao-auto-le
 import { gravarLeituraAuto, lerRegistroNoServidor } from "./captacao-auto-leitura.server";
 import { dataAssinaturaClicksign, registroAssinaturas } from "./clicksign-data-assinatura";
 import { buildSignedContractPrompt, sanitizeSignedContractAi } from "./exclusive-captures-ai";
+import { respostaContratoAssinado } from "./exclusive-captures-ai.functions";
 
 // Aprovação automática da captação manual — F1 "medir" (SPEC t_29c5d321 T1–T3; cartão t_5e4d5f24).
 // Trechos no formato real do log da Clicksign, com nomes fictícios.
@@ -51,6 +52,34 @@ describe("T1 leitor do registro de assinaturas (rodadas e data limite)", () => {
       dataLimite: true,
       assinaturas: 1,
     });
+  });
+
+  it("Clicksign expirado sem assinatura parseável e com data no corpo permanece incompleto (G2)", () => {
+    const r = registroAssinaturas(
+      [CAB, "Sorocaba, 01 de outubro de 2026", FIM_LIMITE].join("\n"),
+      "2026-10-29",
+    );
+    expect(r).toMatchObject({
+      temRegistro: true,
+      data: null,
+      rodadas: 1,
+      dataLimite: true,
+      assinaturas: 0,
+    });
+    const l = montarLeituraAuto({
+      sha256: null,
+      pdfLido: true,
+      registro: r,
+      ia: sanitizeSignedContractAi({ data_assinatura: "2026-10-01" }, "2026-10-29"),
+    });
+    expect(l).toMatchObject({
+      data_base: null,
+      data_fonte: null,
+      registro_lido: true,
+      envelope_incompleto: true,
+    });
+    const j = JSON.stringify(l);
+    expect(j).toContain('"envelope_incompleto":true');
   });
 
   it("PDF sem registro (papel digitalizado): temRegistro=false", () => {
@@ -232,12 +261,10 @@ describe("montarLeituraAuto: o que vai para o banco", () => {
       eh_contrato: true,
       prazo_dias: 180,
       comissao: "6",
-      cpfs: ["111.444.777-35"],
-      nomes: ["Maria Ficticia"],
+      proprietarios: [{ cpf: "111.444.777-35", nome: "Maria Ficticia" }],
     });
-    // CPFs e nomes chegam ao banco em claro no JSON e o banco guarda SÓ o md5 (prova no T10 da suíte SQL).
-    expect(l.cpfs).toEqual(["111.444.777-35"]);
-    expect(l.nomes).toEqual(["Maria Ficticia"]);
+    // O JSON do serviço mantém o par de origem; o banco guarda somente hashes por par (suíte SQL).
+    expect(l.proprietarios).toEqual([{ cpf: "111.444.777-35", nome: "Maria Ficticia" }]);
   });
   it("foto/papel (não é PDF): data do corpo vale; rodadas/envelope nulos", () => {
     const l = montarLeituraAuto({ sha256: "zz", pdfLido: null, registro: null, ia });
@@ -291,7 +318,12 @@ describe("montarLeituraAuto: o que vai para o banco", () => {
   });
   it("IA falhou e PDF sem registro: tudo nulo (trava a/b no banco)", () => {
     const l = montarLeituraAuto({ sha256: null, pdfLido: null, registro: null, ia: null });
-    expect(l).toMatchObject({ data_base: null, data_fonte: null, prazo_dias: null, cpfs: [] });
+    expect(l).toMatchObject({
+      data_base: null,
+      data_fonte: null,
+      prazo_dias: null,
+      proprietarios: [],
+    });
   });
   it("sha256Hex = SHA-256 conhecido", async () => {
     expect(await sha256Hex(new TextEncoder().encode("abc"))).toBe(
@@ -326,39 +358,64 @@ describe("T1 no servidor: pdfjs lê um PDF de verdade sem Web Worker", () => {
   });
 });
 
-// Cliente supabase falso: só o necessário para o caminho do servidor.
-function supabaseFalso(opts: { doc?: { id: string } | null; bytes?: Uint8Array | null }) {
-  const eqs: Array<[string, unknown]> = [];
-  const downloads: string[] = [];
-  const q = {
-    select: () => q,
-    eq: (k: string, v: unknown) => (eqs.push([k, v]), q),
-    maybeSingle: async () => ({ data: opts.doc ?? null, error: null }),
+describe("extractSignedContract: identidade do documento e resposta legada", () => {
+  const arquivo = {
+    docId: "documento-original",
+    storagePath: "org/cap/contrato.pdf",
+    bytes: new TextEncoder().encode("PDF fictício"),
   };
-  return {
-    eqs,
-    downloads,
-    client: {
-      from: () => q,
-      storage: {
-        from: () => ({
-          download: async (p: string) => (
-            downloads.push(p),
-            {
-              data: opts.bytes ? new Blob([new Uint8Array(opts.bytes)]) : null,
-              error: null,
-            }
-          ),
-        }),
-      },
-    } as never,
-  };
-}
+  const args = { captureId: "captacao", hoje: "2026-10-29" };
+  it("repassa ID, caminho e mesmos bytes para a medição sem mudar a resposta legada", async () => {
+    const medir = vi.fn().mockResolvedValue({ ok: true });
+    const raw = { data_assinatura: "2026-10-01", prazo_dias: 180 };
+    const resposta = await respostaContratoAssinado({ ok: true, raw, arquivo }, args, { medir });
+    expect(medir).toHaveBeenCalledWith(
+      expect.objectContaining({
+        captureId: "captacao",
+        documentId: arquivo.docId,
+        storagePath: arquivo.storagePath,
+        bytes: arquivo.bytes,
+      }),
+    );
+    expect(medir.mock.calls[0][0].bytes).toBe(arquivo.bytes);
+    expect(resposta).toEqual({
+      ok: true,
+      values: (() => {
+        const { sinais: _, ...v } = sanitizeSignedContractAi(raw, args.hoje);
+        return v;
+      })(),
+    });
+  });
+  it("falha da medição não altera a resposta legada de sucesso nem de erro de IA", async () => {
+    const medir = vi.fn().mockRejectedValue(new Error("falha sintética"));
+    const raw = { data_assinatura: "2026-10-01" };
+    const { sinais: _, ...valoresLegados } = sanitizeSignedContractAi(raw, args.hoje);
+    expect(await respostaContratoAssinado({ ok: true, raw, arquivo }, args, { medir })).toEqual({
+      ok: true,
+      values: valoresLegados,
+    });
+    const erro = { ok: false as const, error: "Erro de leitura", timedOut: true, arquivo };
+    expect(await respostaContratoAssinado(erro, args, { medir })).toEqual(
+      await respostaContratoAssinado(
+        { ok: false, error: "Erro de leitura", timedOut: true },
+        args,
+        { medir },
+      ),
+    );
+  });
+});
 
 describe("server: gravarLeituraAuto (leitura só pelo servidor, T10 lado TS)", () => {
-  it("recebe os MESMOS bytes da IA: não baixa de novo; hash e registro são desses bytes", async () => {
-    const bytes = new TextEncoder().encode("pdf ficticio");
-    const s = supabaseFalso({ doc: { id: "doc-1" }, bytes: null });
+  const bytes = new TextEncoder().encode("pdf ficticio");
+  const args = {
+    captureId: "cap-1",
+    documentId: "doc-original",
+    storagePath: "org/cap/x.pdf",
+    ia: null,
+    hoje: "2026-10-29",
+    bytes,
+  };
+  it("IA, hash, registro e gravação recebem os MESMOS bytes/ID/caminho originais; sem segundo download", async () => {
     const gravar = vi.fn().mockResolvedValue({ error: null });
     const lerRegistro = vi.fn().mockResolvedValue({
       temRegistro: true,
@@ -367,66 +424,39 @@ describe("server: gravarLeituraAuto (leitura só pelo servidor, T10 lado TS)", (
       dataLimite: false,
       assinaturas: 2,
     });
-    const r = await gravarLeituraAuto(
-      s.client,
-      { captureId: "cap-1", storagePath: "org/cap/x.pdf", ia: null, hoje: "2026-10-29", bytes },
-      { gravar, lerRegistro },
-    );
-    expect(r).toEqual({ ok: true });
-    expect(s.downloads).toEqual([]); // sem segundo download
-    expect(lerRegistro).toHaveBeenCalledOnce();
-    expect(lerRegistro.mock.calls[0][0]).toBe(bytes);
-    const arg = gravar.mock.calls[0][0];
-    expect(arg.captureId).toBe("cap-1");
-    expect(arg.documentId).toBe("doc-1");
-    expect(arg.json).toMatchObject({
-      data_base: "2026-10-09",
-      data_fonte: "registro",
-      pdf_lido: true,
-      arquivo_sha256: await sha256Hex(bytes),
+    expect(await gravarLeituraAuto(args, { gravar, lerRegistro })).toEqual({ ok: true });
+    expect(lerRegistro).toHaveBeenCalledWith(bytes, "2026-10-29");
+    expect(gravar).toHaveBeenCalledWith({
+      captureId: "cap-1",
+      documentId: "doc-original",
+      storagePath: "org/cap/x.pdf",
+      json: expect.objectContaining({
+        data_base: "2026-10-09",
+        data_fonte: "registro",
+        pdf_lido: true,
+        arquivo_sha256: await sha256Hex(bytes),
+      }),
     });
   });
-  it("sem bytes do chamador, baixa uma vez (vínculo provado pela RLS do usuário)", async () => {
-    const bytes = new TextEncoder().encode("pdf ficticio");
-    const s = supabaseFalso({ doc: { id: "doc-1" }, bytes });
-    const gravar = vi.fn().mockResolvedValue({ error: null });
-    const lerRegistro = vi.fn().mockResolvedValue({
-      temRegistro: true,
-      data: "2026-10-09",
-      rodadas: 1,
-      dataLimite: false,
-      assinaturas: 2,
+  it("sem identidade original ou sem bytes não grava nem baixa novamente", async () => {
+    const gravar = vi.fn();
+    expect(await gravarLeituraAuto({ ...args, documentId: "" }, { gravar })).toEqual({ ok: false });
+    expect(await gravarLeituraAuto({ ...args, storagePath: "" }, { gravar })).toEqual({
+      ok: false,
     });
-    const r = await gravarLeituraAuto(
-      s.client,
-      { captureId: "cap-1", storagePath: "org/cap/x.pdf", ia: null, hoje: "2026-10-29" },
-      { gravar, lerRegistro },
-    );
-    expect(r).toEqual({ ok: true });
-    expect(s.eqs).toEqual([
-      ["capture_id", "cap-1"],
-      ["storage_path", "org/cap/x.pdf"],
-      ["kind", "assinado"],
-    ]);
-    expect(s.downloads).toEqual(["org/cap/x.pdf"]);
-    expect(gravar.mock.calls[0][0].json).toMatchObject({
-      data_base: "2026-10-09",
-      data_fonte: "registro",
-      pdf_lido: true,
-      arquivo_sha256: await sha256Hex(bytes),
+    expect(await gravarLeituraAuto({ ...args, bytes: new Uint8Array() }, { gravar })).toEqual({
+      ok: false,
     });
+    expect(gravar).not.toHaveBeenCalled();
   });
-  it("foto não passa pelo leitor de PDF (pdf_lido=null) e a data do corpo vale", async () => {
-    const s = supabaseFalso({ doc: { id: "d" }, bytes: new Uint8Array([1, 2]) });
+  it("foto não passa pelo leitor de PDF e a data do corpo vale", async () => {
     const lerRegistro = vi.fn();
     const gravar = vi.fn().mockResolvedValue({ error: null });
     await gravarLeituraAuto(
-      s.client,
       {
-        captureId: "c",
-        storagePath: "o/c/x.jpg",
+        ...args,
+        storagePath: "org/cap/x.jpg",
         ia: sanitizeSignedContractAi({ data_assinatura: "2026-10-01" }, "2026-10-29"),
-        hoje: "2026-10-29",
       },
       { gravar, lerRegistro },
     );
@@ -439,16 +469,9 @@ describe("server: gravarLeituraAuto (leitura só pelo servidor, T10 lado TS)", (
     });
   });
   it("leitor de PDF falhou -> pdf_lido=false e sem data base (mesmo com data do corpo)", async () => {
-    const s = supabaseFalso({ doc: { id: "d" }, bytes: new Uint8Array([1, 2]) });
     const gravar = vi.fn().mockResolvedValue({ error: null });
     await gravarLeituraAuto(
-      s.client,
-      {
-        captureId: "c",
-        storagePath: "o/c/x.pdf",
-        ia: sanitizeSignedContractAi({ data_assinatura: "2026-10-01" }, "2026-10-29"),
-        hoje: "2026-10-29",
-      },
+      { ...args, ia: sanitizeSignedContractAi({ data_assinatura: "2026-10-01" }, "2026-10-29") },
       { gravar, lerRegistro: vi.fn().mockResolvedValue(null) },
     );
     expect(gravar.mock.calls[0][0].json).toMatchObject({
@@ -457,39 +480,22 @@ describe("server: gravarLeituraAuto (leitura só pelo servidor, T10 lado TS)", (
       data_fonte: null,
     });
   });
-  it("documento fora do alcance do usuário (RLS) -> não grava nada", async () => {
-    const s = supabaseFalso({ doc: null });
-    const gravar = vi.fn();
+  it("erro do banco ao gravar -> ok:false sem lançar", async () => {
     expect(
-      await gravarLeituraAuto(
-        s.client,
-        { captureId: "c", storagePath: "o/c/x.pdf", ia: null, hoje: "2026-10-29" },
-        { gravar },
-      ),
+      await gravarLeituraAuto(args, {
+        gravar: vi.fn().mockResolvedValue({ error: { message: "x" } }),
+        lerRegistro: vi.fn().mockResolvedValue(null),
+      }),
     ).toEqual({ ok: false });
-    expect(gravar).not.toHaveBeenCalled();
   });
-  it("erro do banco ao gravar -> ok:false sem lançar (a leitura da tela continua)", async () => {
-    const s = supabaseFalso({ doc: { id: "d" }, bytes: new Uint8Array([1]) });
-    const r = await gravarLeituraAuto(
-      s.client,
-      { captureId: "c", storagePath: "o/c/x.png", ia: null, hoje: "2026-10-29" },
-      { gravar: vi.fn().mockResolvedValue({ error: { message: "x" } }) },
-    );
-    expect(r).toEqual({ ok: false });
-  });
-  it("leitor que lança exceção -> grava pdf_lido=false, sem lançar (falha de medição não quebra a leitura)", async () => {
-    const s = supabaseFalso({ doc: { id: "d" }, bytes: new Uint8Array([1]) });
+  it("leitor que lança exceção -> grava pdf_lido=false, sem lançar", async () => {
     const gravar = vi.fn().mockResolvedValue({ error: null });
-    const r = await gravarLeituraAuto(
-      s.client,
-      { captureId: "c", storagePath: "o/c/x.pdf", ia: null, hoje: "2026-10-29" },
-      {
+    expect(
+      await gravarLeituraAuto(args, {
         gravar,
         lerRegistro: vi.fn().mockRejectedValue(new Error("pdfjs quebrou")),
-      },
-    );
-    expect(r).toEqual({ ok: true });
+      }),
+    ).toEqual({ ok: true });
     expect(gravar.mock.calls[0][0].json).toMatchObject({
       pdf_lido: false,
       registro_lido: false,

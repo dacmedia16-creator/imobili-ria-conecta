@@ -57,7 +57,7 @@ type Supa = SupabaseClient;
  * 5xx ou JSON inválido. Nada do documento é gravado nem vai para o log.
  */
 /** Documento baixado uma única vez: os mesmos bytes vão para a IA, para o SHA-256 e para o registro (F1). */
-type ArquivoBaixado = { docId: string; bytes: Uint8Array };
+type ArquivoBaixado = { docId: string; storagePath: string; bytes: Uint8Array };
 
 async function readWithGemini(
   supabase: Supa,
@@ -104,6 +104,7 @@ async function readWithGemini(
           : "image/jpeg";
   const arquivo: ArquivoBaixado = {
     docId: (doc as { id: string }).id,
+    storagePath: args.storagePath,
     bytes: new Uint8Array(await blob.arrayBuffer()),
   };
   const b64 = Buffer.from(arquivo.bytes).toString("base64");
@@ -211,30 +212,49 @@ export const extractSignedContract = createServerFn({ method: "POST" })
     const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(
       new Date(),
     );
-    const values = res.ok ? sanitizeSignedContractAi(res.raw, today) : null;
-    // Aprovação automática (t_5e4d5f24, F1 "medir"): grava a leitura no servidor (registro de assinaturas + IA),
-    // com os MESMOS bytes baixados para a IA (o SHA-256 e o registro são deste arquivo, sem segundo download).
-    // Nunca muda a resposta para a tela nem derruba a leitura: falha aqui só deixa a medição sem leitura.
+    return respostaContratoAssinado(res, { captureId: data.captureId, hoje: today });
+  });
+
+type ResultadoLeitura = Awaited<ReturnType<typeof readWithGemini>>;
+
+/**
+ * Resposta do extractSignedContract + medição da aprovação automática (t_5e4d5f24, F1 "medir"). Exportada para teste.
+ * A medição grava a leitura no servidor (registro de assinaturas + IA) com o ID, o caminho e os MESMOS bytes que a
+ * IA leu (sem segundo download nem nova consulta: a RPC recusa documento substituído no meio da leitura). Ela NUNCA
+ * muda a resposta para a tela nem derruba a leitura: carregar o módulo, ler o PDF ou gravar pode falhar e a tela
+ * recebe exatamente a resposta legada.
+ */
+export async function respostaContratoAssinado(
+  res: ResultadoLeitura,
+  args: { captureId: string; hoje: string },
+  deps: { medir?: typeof import("./captacao-auto-leitura.server").gravarLeituraAuto } = {},
+) {
+  let values: ReturnType<typeof sanitizeSignedContractAi> | null = null;
+  if (res.ok) values = sanitizeSignedContractAi(res.raw, args.hoje);
+  if (res.arquivo) {
     try {
-      const { gravarLeituraAuto } = await import("./captacao-auto-leitura.server");
-      await gravarLeituraAuto(context.supabase as unknown as Supa, {
-        captureId: data.captureId,
-        storagePath: data.storagePath,
+      const medir =
+        deps.medir ?? (await import("./captacao-auto-leitura.server")).gravarLeituraAuto;
+      await medir({
+        captureId: args.captureId,
+        documentId: res.arquivo.docId,
+        storagePath: res.arquivo.storagePath,
+        bytes: res.arquivo.bytes,
         ia: values,
-        hoje: today,
-        bytes: res.arquivo?.bytes,
+        hoje: args.hoje,
       });
     } catch {
       // medição é telemetria: a resposta legada da leitura segue igual
     }
-    if (!res.ok || !values)
-      return {
-        ok: false as const,
-        error: res.ok ? "Não foi possível ler o documento por IA" : res.error,
-        timedOut: !res.ok && res.timedOut === true,
-        ...(!res.ok && res.aiUnavailable ? { aiUnavailable: true as const } : {}),
-      };
-    // A tela recebe os mesmos campos de antes (os sinais da leitura ficam só no servidor).
-    const { sinais: _sinais, ...paraTela } = values;
-    return { ok: true as const, values: paraTela };
-  });
+  }
+  if (!res.ok)
+    return {
+      ok: false as const,
+      error: res.error,
+      timedOut: res.timedOut === true,
+      ...(res.aiUnavailable ? { aiUnavailable: true as const } : {}),
+    };
+  // A tela recebe os mesmos campos de antes (os sinais da leitura ficam só no servidor).
+  const { sinais: _sinais, ...paraTela } = values!;
+  return { ok: true as const, values: paraTela };
+}
