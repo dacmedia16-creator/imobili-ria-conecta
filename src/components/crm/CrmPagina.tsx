@@ -199,6 +199,11 @@ export function CrmPagina() {
     (gestor || l.responsavel_id === user?.id) &&
     (gestor || (l.etapa !== "ganho" && l.etapa !== "perdido"));
 
+  // t_cdad291d (fatia B): botões do próximo contato no cartão = mesmo podeMexer do painel + lead aberto
+  // (gestor em lead ganho/perdido não vê, igual ao painel). Ninguém passa a mexer em mais leads.
+  const podeContato = (l: Lead) => podeMexer(l) && l.etapa !== "ganho" && l.etapa !== "perdido";
+  const editarProximo = (l: Lead) => setPedido({ lead: l, para: null, tipo: "proximo" });
+
   const pedirMover = (l: Lead, para: Etapa) => {
     const p = pedidoAoMover(l, para, {
       gestor,
@@ -436,6 +441,9 @@ export function CrmPagina() {
             podeArrastar={podeMexer}
             onSoltar={pedirMover}
             onOpen={(l) => setAbertoId(l.id)}
+            podeContato={podeContato}
+            onFeito={setFeito}
+            onEditar={editarProximo}
             tarefas={tarefas}
             vendas={vendas}
             fotoDe={fotoDe}
@@ -607,19 +615,31 @@ export function CrmPagina() {
                                   </Button>
                                 ) : (
                                   <>
-                                    {podeMexer(l) && (
-                                      <Button
-                                        size="sm"
-                                        variant={motivo === "hoje" ? "outline" : "default"}
-                                        onClick={() =>
-                                          setPedido({ lead: l, para: null, tipo: "proximo" })
-                                        }
-                                      >
-                                        {l.proximo_contato_em
-                                          ? "Remarcar"
-                                          : "Definir próximo contato"}
-                                      </Button>
-                                    )}
+                                    {/* t_cdad291d: "Remarcar" virou "✅ Feito" + "✏️ Editar"; sem próximo
+                                        contato, só "Definir próximo contato". */}
+                                    {podeContato(l) &&
+                                      (l.proximo_contato_em ? (
+                                        <>
+                                          <Button size="sm" onClick={() => setFeito(l)}>
+                                            ✅ Feito
+                                          </Button>
+                                          <Button
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={() => editarProximo(l)}
+                                          >
+                                            ✏️ Editar
+                                          </Button>
+                                        </>
+                                      ) : (
+                                        <Button
+                                          size="sm"
+                                          variant={motivo === "hoje" ? "outline" : "default"}
+                                          onClick={() => editarProximo(l)}
+                                        >
+                                          Definir próximo contato
+                                        </Button>
+                                      ))}
                                     <Button
                                       size="sm"
                                       variant="ghost"
