@@ -19,7 +19,7 @@ M2="$ROOT/supabase/migrations/20270314120000_captacao_testemunhas_digitadas_sem_
 R1="$ROOT/supabase/rollback/20270313120000_captacao_testemunhas_extras.rollback.sql"
 R2="$ROOT/supabase/rollback/20270314120000_captacao_testemunhas_digitadas_sem_cpf.rollback.sql"
 NOVA="$HERE/captacao_testemunhas_extras.sql"
-TOTAL_NOVA=88
+TOTAL_NOVA=91
 ANTIGAS=(captador_creci_corretor clicksign_testemunhas_auto captacao_corretor_sem_creci creci_so_zeros_sem_creci)
 strip() { grep -v -E '^(BEGIN|COMMIT|ROLLBACK);\s*$' "$1"; }
 suite() { echo "SAVEPOINT s;"; echo "\\echo [$2]"; strip "$1"; echo "RESET ROLE;"; echo "ROLLBACK TO SAVEPOINT s;"; }

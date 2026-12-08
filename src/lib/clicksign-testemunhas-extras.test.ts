@@ -1,5 +1,7 @@
 // Testemunhas EXTRAS da captação (t_e0053841, SPEC t_79718a84, Fatia F2 — envio). Só mock: sem rede,
 // sem Clicksign real, dados fictícios. Confere o PAYLOAD HTTP postado ao cliente Clicksign mockado.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   buildCaptureSigners,
@@ -217,6 +219,35 @@ describe("envio Clicksign com testemunhas extras (t_e0053841)", () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(d.updateEnvelope).not.toHaveBeenCalled();
     expect(d.markSent).not.toHaveBeenCalled();
+  });
+
+  it("revisão 2 (#544 + #545): papel já anexado e extras alteradas são dois 409 distintos, nada vai à Clicksign", async () => {
+    const casos = [
+      { erro: "captacao_mudou", code: "captacao_mudou" },
+      { erro: "testemunhas_mudaram", code: "testemunhas:mudaram" },
+    ];
+    const codigos: string[] = [];
+    for (const c of casos) {
+      const { d, fetch } = deps([OTAVIO, PAULA]);
+      (d.insertEnvelope as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error(c.erro));
+      const r = await handleSend(d, body);
+      expect(r.status).toBe(409);
+      expect(r.body.code).toBe(c.code);
+      expect(JSON.stringify(r.body)).not.toContain("@");
+      expect(fetch).not.toHaveBeenCalled();
+      expect(d.updateEnvelope).not.toHaveBeenCalled();
+      codigos.push(String(r.body.code));
+    }
+    expect(new Set(codigos).size).toBe(2);
+    // A edge converte cada recusa do banco no seu código (MXC01 do B1; mensagem do gatilho das extras).
+    const idx = readFileSync(
+      resolve(process.cwd(), "supabase/functions/clicksign-send/index.ts"),
+      "utf8",
+    );
+    expect(idx).toContain('if (error?.code === "MXC01") throw new Error("captacao_mudou");');
+    expect(idx).toContain(
+      'if (error?.message?.includes("testemunhas_mudaram")) throw new Error("testemunhas_mudaram");',
+    );
   });
 
   it("fail-closed: falha ao ler as extras (null) ou formato estranho recusa o envio", async () => {
