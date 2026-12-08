@@ -218,7 +218,13 @@ describe("envio Clicksign com testemunhas extras (t_e0053841)", () => {
   });
 
   it("N19: modo teste com extra fora da allowlist: 422, nada enviado; dentro da allowlist: envia", async () => {
-    const base = ["ana@example.com", "caio@example.com", "vera@example.com", "gina@example.com", "tiago@example.com"];
+    const base = [
+      "ana@example.com",
+      "caio@example.com",
+      "vera@example.com",
+      "gina@example.com",
+      "tiago@example.com",
+    ];
     const allow = await Promise.all(base.map((e) => sha256Hex(e)));
     const fora = deps([PAULA], { testMode: true, allow });
     const r1 = await handleSend(fora.d, body);
@@ -263,7 +269,9 @@ describe("envio Clicksign com testemunhas extras (t_e0053841)", () => {
       testemunhasExtras: muitas,
     });
     expect(errors).toContain("No máximo 10 testemunhas extras");
-    expect(signers.filter((s) => s.papel === "testemunha")).toHaveLength(2 + MAX_TESTEMUNHAS_EXTRAS);
+    expect(signers.filter((s) => s.papel === "testemunha")).toHaveLength(
+      2 + MAX_TESTEMUNHAS_EXTRAS,
+    );
   });
 
   it("captação continua exigindo exatamente 2 testemunhas do sistema (extras não substituem)", () => {

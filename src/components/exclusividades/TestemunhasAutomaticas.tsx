@@ -11,6 +11,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { TestemunhasCaptadorCorretor } from "@/components/exclusividades/TestemunhasCaptadorCorretor";
+import { TestemunhasExtras } from "@/components/exclusividades/TestemunhasExtras";
 import { errorMessage } from "@/lib/errors";
 import {
   avisoSemGestor,
@@ -37,9 +38,23 @@ export function TestemunhasAutomaticas(props: {
   onChange: (t: TestemunhasCaptacao | null) => void;
 }) {
   // t_9e449a79: captador com CRECI assina como Corretor; testemunhas = gestor + usuário/avulsa.
-  if (props.testemunhas.modo === "captador_corretor")
-    return <TestemunhasCaptadorCorretor {...props} donos={props.donos ?? []} />;
-  return <TestemunhasPadrao {...props} />;
+  // t_e0053841: em todos os modos, logo abaixo, "Mais testemunhas" (extras).
+  return (
+    <div className="space-y-3">
+      {props.testemunhas.modo === "captador_corretor" ? (
+        <TestemunhasCaptadorCorretor {...props} donos={props.donos ?? []} />
+      ) : (
+        <TestemunhasPadrao {...props} />
+      )}
+      <TestemunhasExtras
+        db={props.db}
+        captureId={props.captureId}
+        testemunhas={props.testemunhas}
+        podeTrocar={props.podeTrocar}
+        onChange={props.onChange}
+      />
+    </div>
+  );
 }
 
 function TestemunhasPadrao({

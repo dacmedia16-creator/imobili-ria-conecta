@@ -394,7 +394,8 @@ describe("tela: captador com CRECI como Corretor", () => {
     const donos = ["11144477735"];
     expect(
       testemunhaManualErros({ nome: "Joao", cpf: "12345678900", email: "x" }, t, { donos }),
-    ).toEqual(["nome com sobrenome", "CPF válido", "e-mail válido"]);
+      // t_e0053841 (F4): a testemunha digitada não pede mais CPF (a Clicksign pede ao assinar).
+    ).toEqual(["nome com sobrenome", "e-mail válido"]);
     expect(
       testemunhaManualErros({ nome: "Caio C", cpf: "987.654.321-00", email: "c@x.com" }, t, {
         donos,

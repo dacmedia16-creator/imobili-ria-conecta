@@ -119,7 +119,9 @@ export function extrasDoBanco(raw: unknown): TestemunhaExtraEnvio[] | null {
       nome: o.nome,
       email: o.email,
       ok: o.ok === true,
-      falta: Array.isArray(o.falta) ? o.falta.filter((x): x is string => typeof x === "string") : [],
+      falta: Array.isArray(o.falta)
+        ? o.falta.filter((x): x is string => typeof x === "string")
+        : [],
     });
   }
   return out;
@@ -217,7 +219,9 @@ export async function handleSend(deps: SendDeps, body: unknown): Promise<CoreRes
   if (extras === null) {
     return fail(422, "Testemunhas incompletas", {
       code: "testemunhas:extras",
-      details: ["Não foi possível conferir as testemunhas extras. Atualize a página e tente de novo."],
+      details: [
+        "Não foi possível conferir as testemunhas extras. Atualize a página e tente de novo.",
+      ],
     });
   }
   const extrasRuins = extras.filter((x) => !x.ok);
@@ -251,7 +255,9 @@ export async function handleSend(deps: SendDeps, body: unknown): Promise<CoreRes
     corretor: ctr ? { nome: ctr.nome, email: ctr.email } : null,
     imobiliaria,
     testemunhas: [tw.corretor, tw.gestor],
-    ...(extras.length ? { testemunhasExtras: extras.map((x) => ({ nome: x.nome, email: x.email })) } : {}),
+    ...(extras.length
+      ? { testemunhasExtras: extras.map((x) => ({ nome: x.nome, email: x.email })) }
+      : {}),
   });
   if (errors.length) return fail(422, "Dados incompletos para assinatura", { details: errors });
 
