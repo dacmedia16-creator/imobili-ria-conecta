@@ -267,7 +267,9 @@ describe("runners da B1 — nenhum diagnóstico do psql vaza", () => {
 
   // t_06f1f22a (revisão 3236): a #548 (22, só índice em leads) é opcional; a #543 (15) continua obrigatória.
   it("sequência: cópia SEM a #543 (M15 false) => falha, sem SEQUENCIA OK", () => {
-    const r = roda({ ...SEM, runner: "run-captacao-papel-sequencia.sh" }, "", { STUB_M15: "false" });
+    const r = roda({ ...SEM, runner: "run-captacao-papel-sequencia.sh" }, "", {
+      STUB_M15: "false",
+    });
     expect(r.status).not.toBe(0);
     expect(r.stdout).toContain("cópia sem a migration 20270315120000 (#543) aplicada");
     expect(r.stdout).not.toContain("SEQUENCIA OK");
