@@ -27,8 +27,12 @@ export function InfoDot({
   text,
   label = "Como esse número foi calculado",
   inline = false,
+  popClassName,
 }: {
   text: string;
+  /** Troca posição e largura da explicação (ex.: dentro de um botão estreito no celular, para não sair
+   * da tela). Sem ela, vale o padrão de cada modo. */
+  popClassName?: string;
   /** Nome lido pelo leitor de tela (padrão: explicação de número). */
   label?: string;
   /** Ao lado de um selo, em vez do canto do card. A explicação abre embaixo, alinhada à esquerda
@@ -71,8 +75,9 @@ export function InfoDot({
       <div
         id={id}
         role="tooltip"
-        className={`pointer-events-none absolute z-10 w-56 max-w-[70vw] rounded-md bg-primary px-2.5 py-2 text-left text-[11px] font-normal normal-case leading-snug tracking-normal text-primary-foreground opacity-0 shadow-lg transition-opacity group-hover/info:opacity-100 group-hover/info:pointer-events-auto peer-focus-visible:opacity-100 ${
-          inline ? "left-0 top-full mt-1" : "right-0 top-6"
+        className={`pointer-events-none absolute z-10 rounded-md bg-primary px-2.5 py-2 text-left text-[11px] font-normal normal-case leading-snug tracking-normal text-primary-foreground opacity-0 shadow-lg transition-opacity group-hover/info:opacity-100 group-hover/info:pointer-events-auto peer-focus-visible:opacity-100 ${
+          popClassName ??
+          (inline ? "left-0 top-full mt-1 w-56 max-w-[70vw]" : "right-0 top-6 w-56 max-w-[70vw]")
         } ${open ? "opacity-100 pointer-events-auto" : ""}`}
       >
         {text}
