@@ -60,9 +60,13 @@ limpar() {
     DELETE FROM public.organizations WHERE id = '$ORG';" | q limpeza || { echo "ERRO: limpeza_fixture_falhou"; rl=1; }
   fi
   # Se esta execução aplicou a migration, desfaz (o banco volta como estava). Roda mesmo se a limpeza falhou.
+  # Usa o SQL de rollback JÁ preparado e validado antes de aplicar a migration ($RB_SQL); nada é lido aqui.
   if [ "$APLICOU" = 1 ]; then
-    { echo "BEGIN;"; grep -v -E '^(BEGIN|COMMIT);[[:space:]]*$' "$RB"; echo "COMMIT;"; } | q rollback_mig \
-      || { echo "ERRO: rollback_migration_falhou"; rl=1; }
+    if [ -s "$RB_SQL" ]; then
+      q rollback_mig < "$RB_SQL" || { echo "ERRO: rollback_migration_falhou"; rl=1; }
+    else
+      echo "ERRO: rollback_migration_falhou"; rl=1
+    fi
   fi
   return "$rl"
 }
@@ -76,6 +80,20 @@ ao_sair() {
   exit "$rc"
 }
 trap ao_sair EXIT
+
+# --- rollback preparado e validado ANTES de qualquer chamada ao psql (revisão 5) ---
+# Arquivo ausente, ilegível, vazio ou sem SQL depois de tirar BEGIN/COMMIT -> código fixo, sai != 0, sem OK e
+# sem enviar nada ao cliente SQL. Assim a migration nunca é aplicada sem um rollback pronto para rodar.
+RB_SQL="$TMPD/rollback_preparado.sql"
+preparar_rollback() {
+  [ -f "$RB" ] && [ -r "$RB" ] && [ -s "$RB" ] || return 1
+  local corpo
+  corpo="$(grep -v -E '^(BEGIN|COMMIT);[[:space:]]*$' "$RB")" || return 1
+  printf '%s' "$corpo" | grep -q '[^[:space:]]' || return 1
+  { echo "BEGIN;"; printf '%s\n' "$corpo"; echo "COMMIT;"; } > "$RB_SQL" || return 1
+  [ -s "$RB_SQL" ]
+}
+preparar_rollback || { echo "ERRO: rollback_sql_indisponivel"; exit 5; }
 
 ORG=c0cc0000-0000-4000-8000-0000000000a0
 U=c0cc0000-0000-4000-8000-000000000001

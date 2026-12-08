@@ -140,6 +140,51 @@ describe("runners do Cancelar envio e corrigir não vazam texto do banco", () =>
     expect(fs.readFileSync(LOG, "utf8")).toMatch(/^limpeza$[\s\S]*^rollback_mig$/m);
   });
 
+  // Revisão 5: o SQL de rollback é preparado e validado ANTES de aplicar a migration. Numa cópia do runner sem
+  // rollback utilizável, ele sai != 0 com código fixo, sem OK, sem vazar e SEM enviar nada ao cliente SQL.
+  const RB_REL = "supabase/rollback/20270320120000_captacao_cancelar_corrigir.sql";
+  const MIG_REL = "supabase/migrations/20270320120000_captacao_cancelar_corrigir.sql";
+  const CASOS_RB: Array<[string, (dest: string) => void]> = [
+    ["ausente", () => {}],
+    ["vazio", (d) => fs.writeFileSync(d, "")],
+    ["só BEGIN/COMMIT", (d) => fs.writeFileSync(d, "BEGIN;\n\nCOMMIT;\n")],
+    ["inacessível (é um diretório)", (d) => fs.mkdirSync(d)],
+  ];
+  for (const [nome, preparar] of CASOS_RB) {
+    it(`concorrência: rollback ${nome} -> sai != 0, sem OK, sem vazar e sem chamar o psql`, () => {
+      const copia = mkdtempSync(path.join(TMP, "copia-"));
+      fs.mkdirSync(path.join(copia, "supabase/tests"), { recursive: true });
+      fs.mkdirSync(path.join(copia, "supabase/migrations"), { recursive: true });
+      fs.mkdirSync(path.join(copia, "supabase/rollback"), { recursive: true });
+      fs.copyFileSync(
+        path.join(ROOT, "supabase/tests", CONC),
+        path.join(copia, "supabase/tests", CONC),
+      );
+      fs.copyFileSync(path.join(ROOT, MIG_REL), path.join(copia, MIG_REL));
+      preparar(path.join(copia, RB_REL));
+      const psql = `bash ${FAKE}`;
+      fs.writeFileSync(LOG, "");
+      const res = spawnSync("bash", [path.join(copia, "supabase/tests", CONC)], {
+        env: {
+          ...process.env,
+          PSQL_CONC: psql,
+          MARCADOR,
+          FAKE_FALHAR: "",
+          FAKE_MODO: "falha",
+          FAKE_LOG: LOG,
+          TMPDIR: TMP,
+        },
+        encoding: "utf8",
+        timeout: 60000,
+      });
+      semVazamento(res);
+      expect(res.status).toBe(5);
+      expect(res.stdout).toContain("ERRO: rollback_sql_indisponivel");
+      expect(res.stdout).not.toMatch(/^OK: /m);
+      expect(fs.readFileSync(LOG, "utf8").trim()).toBe("");
+    });
+  }
+
   it("fake-psql classifica cada chamada do runner de concorrência sem ambiguidade", () => {
     const res = rodar(CONC, "", "falha");
     expect(res.status).toBe(0);
