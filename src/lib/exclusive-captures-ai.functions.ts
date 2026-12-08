@@ -56,6 +56,9 @@ type Supa = SupabaseClient;
  * pergunta à mesma IA das Vendas (GEMINI_API_KEY, gemini-flash-latest). Uma nova tentativa em erro
  * 5xx ou JSON inválido. Nada do documento é gravado nem vai para o log.
  */
+/** Documento baixado uma única vez: os mesmos bytes vão para a IA, para o SHA-256 e para o registro (F1). */
+type ArquivoBaixado = { docId: string; storagePath: string; bytes: Uint8Array };
+
 async function readWithGemini(
   supabase: Supa,
   args: { captureId: string; storagePath: string; kind?: string },
@@ -64,8 +67,14 @@ async function readWithGemini(
   maxOutputTokens: number,
   quem: { userId: string; origem: "captacao_documento" | "captacao_contrato" },
 ): Promise<
-  | { ok: true; raw: Record<string, unknown> }
-  | { ok: false; error: string; timedOut?: boolean; aiUnavailable?: boolean }
+  | { ok: true; raw: Record<string, unknown>; arquivo: ArquivoBaixado }
+  | {
+      ok: false;
+      error: string;
+      timedOut?: boolean;
+      aiUnavailable?: boolean;
+      arquivo?: ArquivoBaixado;
+    }
 > {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return { ok: false, error: "Leitura por IA não configurada" };
@@ -93,7 +102,12 @@ async function readWithGemini(
         : ext === "webp"
           ? "image/webp"
           : "image/jpeg";
-  const b64 = Buffer.from(await blob.arrayBuffer()).toString("base64");
+  const arquivo: ArquivoBaixado = {
+    docId: (doc as { id: string }).id,
+    storagePath: args.storagePath,
+    bytes: new Uint8Array(await blob.arrayBuffer()),
+  };
+  const b64 = Buffer.from(arquivo.bytes).toString("base64");
 
   const call = async () => {
     const res = await fetch(GEMINI_URL, {
@@ -124,16 +138,17 @@ async function readWithGemini(
 
   try {
     try {
-      return { ok: true, raw: await call() };
+      return { ok: true, raw: await call(), arquivo };
     } catch (err) {
       // Tempo esgotado não repete: a tela libera e o corretor preenche manualmente.
       if (!(err as { retry?: boolean }).retry) throw err;
-      return { ok: true, raw: await call() };
+      return { ok: true, raw: await call(), arquivo };
     }
   } catch (err) {
     // Sem conteúdo do documento no log: só o código do erro.
     console.error(`leitura IA da captação falhou (doc ${doc.id}):`, (err as Error).message);
-    if (isAiTimeoutError(err)) return { ok: false, error: AI_TIMEOUT_MESSAGE, timedOut: true };
+    if (isAiTimeoutError(err))
+      return { ok: false, error: AI_TIMEOUT_MESSAGE, timedOut: true, arquivo };
     if (isAiUnavailableError(err)) {
       const d = doc as { id: string; organization_id?: string | null };
       if (d.organization_id)
@@ -145,9 +160,9 @@ async function readWithGemini(
           httpStatus: err.httpStatus,
           documentId: d.id,
         });
-      return { ok: false, error: AI_UNAVAILABLE_MESSAGE, aiUnavailable: true };
+      return { ok: false, error: AI_UNAVAILABLE_MESSAGE, aiUnavailable: true, arquivo };
     }
-    return { ok: false, error: "Não foi possível ler o documento por IA" };
+    return { ok: false, error: "Não foi possível ler o documento por IA", arquivo };
   }
 }
 
@@ -194,15 +209,52 @@ export const extractSignedContract = createServerFn({ method: "POST" })
       8192,
       { userId: context.userId, origem: "captacao_contrato" },
     );
-    if (!res.ok)
-      return {
-        ok: false as const,
-        error: res.error,
-        timedOut: res.timedOut === true,
-        ...(res.aiUnavailable ? { aiUnavailable: true as const } : {}),
-      };
     const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(
       new Date(),
     );
-    return { ok: true as const, values: sanitizeSignedContractAi(res.raw, today) };
+    return respostaContratoAssinado(res, { captureId: data.captureId, hoje: today });
   });
+
+type ResultadoLeitura = Awaited<ReturnType<typeof readWithGemini>>;
+
+/**
+ * Resposta do extractSignedContract + medição da aprovação automática (t_5e4d5f24, F1 "medir"). Exportada para teste.
+ * A medição grava a leitura no servidor (registro de assinaturas + IA) com o ID, o caminho e os MESMOS bytes que a
+ * IA leu (sem segundo download nem nova consulta: a RPC recusa documento substituído no meio da leitura). Ela NUNCA
+ * muda a resposta para a tela nem derruba a leitura: carregar o módulo, ler o PDF ou gravar pode falhar e a tela
+ * recebe exatamente a resposta legada.
+ */
+export async function respostaContratoAssinado(
+  res: ResultadoLeitura,
+  args: { captureId: string; hoje: string },
+  deps: { medir?: typeof import("./captacao-auto-leitura.server").gravarLeituraAuto } = {},
+) {
+  let values: ReturnType<typeof sanitizeSignedContractAi> | null = null;
+  if (res.ok) values = sanitizeSignedContractAi(res.raw, args.hoje);
+  if (res.arquivo) {
+    try {
+      const medir =
+        deps.medir ?? (await import("./captacao-auto-leitura.server")).gravarLeituraAuto;
+      await medir({
+        captureId: args.captureId,
+        documentId: res.arquivo.docId,
+        storagePath: res.arquivo.storagePath,
+        bytes: res.arquivo.bytes,
+        ia: values,
+        hoje: args.hoje,
+      });
+    } catch {
+      // medição é telemetria: a resposta legada da leitura segue igual
+    }
+  }
+  if (!res.ok)
+    return {
+      ok: false as const,
+      error: res.error,
+      timedOut: res.timedOut === true,
+      ...(res.aiUnavailable ? { aiUnavailable: true as const } : {}),
+    };
+  // A tela recebe os mesmos campos de antes (os sinais da leitura ficam só no servidor).
+  const { sinais: _sinais, ...paraTela } = values!;
+  return { ok: true as const, values: paraTela };
+}
