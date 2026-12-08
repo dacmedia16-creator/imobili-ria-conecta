@@ -5,9 +5,17 @@
 // gerar PDF -> gerado; enviar pela Clicksign (edge clicksign-send) -> envio NOVO running.
 // /__mock/reset?scenario=running (padrão) | assinado-parcial | sending
 import http from "node:http";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
+// O contrato-base fica fora do git (.gitignore: assets/exclusividade/*.pdf). Numa worktree limpa, aponte
+// TEMPLATE para a cópia do repositório principal (ex.: <repo>/assets/exclusividade/remax-padrao.pdf).
 const TEMPLATE = process.env.TEMPLATE || "assets/exclusividade/remax-padrao.pdf";
+if (!existsSync(TEMPLATE)) {
+  console.error(
+    `TEMPLATE ausente: ${TEMPLATE} (defina TEMPLATE=<repo>/assets/exclusividade/remax-padrao.pdf)`,
+  );
+  process.exit(2);
+}
 let lastUpload = null;
 let geradoCalls = 0;
 
@@ -268,8 +276,22 @@ function csFresh(scenario) {
     },
     signedRemote: scenario === "assinado-parcial",
     history: [
-      { id: 1, actor_id: CORRETOR, actor_nome: "Corretor Fictício", action: "enviar", detail: null, created_at: "2026-12-07T12:00:00Z" },
-      { id: 2, actor_id: GESTOR, actor_nome: "Gestor Fictício", action: "assinatura", detail: null, created_at: "2026-12-08T10:00:00Z" },
+      {
+        id: 1,
+        actor_id: CORRETOR,
+        actor_nome: "Corretor Fictício",
+        action: "enviar",
+        detail: null,
+        created_at: "2026-12-07T12:00:00Z",
+      },
+      {
+        id: 2,
+        actor_id: GESTOR,
+        actor_nome: "Gestor Fictício",
+        action: "assinatura",
+        detail: null,
+        created_at: "2026-12-08T10:00:00Z",
+      },
     ],
     cancels: 0, // PATCH na Clicksign simulada
     marks: 0, // gravações (clicksign_capture_canceled_corrigir)
@@ -303,28 +325,58 @@ function csConfig(u) {
   };
 }
 const signersList = () => [
-  { idx: 0, papel: "proprietario_1", label: "Proprietário 1", nome: "Ana Proprietária Fictícia", email: "an***@example.com", signed: cs.signedRemote, found: true, editable: false },
-  { idx: 1, papel: "corretor", label: "Corretor", nome: "Corretor Fictício", email: "co***@example.com", signed: false, found: true, editable: false },
+  {
+    idx: 0,
+    papel: "proprietario_1",
+    label: "Proprietário 1",
+    nome: "Ana Proprietária Fictícia",
+    email: "an***@example.com",
+    signed: cs.signedRemote,
+    found: true,
+    editable: false,
+  },
+  {
+    idx: 1,
+    papel: "corretor",
+    label: "Corretor",
+    nome: "Corretor Fictício",
+    email: "co***@example.com",
+    signed: false,
+    found: true,
+    editable: false,
+  },
 ];
 function edge(fn, body, u) {
   if (fn === "clicksign-manage") {
     if (body.action === "status") return [200, { ok: true, signers: signersList() }];
     if (body.action === "cancel_corrigir") {
       // Mesmas regras do servidor: identidade do envio exibido, ninguém assinou, motivo, papel.
-      if (u?.id !== GESTOR && u?.id !== capt().captor_id) return [403, { error: "Ação não autorizada" }];
+      if (u?.id !== GESTOR && u?.id !== capt().captor_id)
+        return [403, { error: "Ação não autorizada" }];
       if (capt().status === "devolvida" && cs.envelope.status === "canceled")
         return [200, { ok: true, result: "already", already: true }];
       if (Date.parse(body.envio) !== Date.parse(cs.envelope.created_at)) {
         cs.staleTried++;
         return [409, { error: "Este envio mudou. Atualize a página antes de continuar." }];
       }
-      if (cs.signedRemote) return [409, { error: "Já há assinatura neste contrato; não dá para cancelar o envio. Fale com o gestor." }];
+      if (cs.signedRemote)
+        return [
+          409,
+          {
+            error:
+              "Já há assinatura neste contrato; não dá para cancelar o envio. Fale com o gestor.",
+          },
+        ];
       cs.cancels++;
       cs.marks++;
       cs.envelope = { ...cs.envelope, status: "canceled", updated_at: new Date().toISOString() };
       capt().status = "devolvida";
       tables.exclusive_documents = tables.exclusive_documents.filter((d) => d.kind !== "gerado");
-      hist(u, "clicksign_cancelado", `Cancelado para correção: ${String(body.motivo).trim()} (TESTE)`);
+      hist(
+        u,
+        "clicksign_cancelado",
+        `Cancelado para correção: ${String(body.motivo).trim()} (TESTE)`,
+      );
       if (u.id === capt().captor_id && !cs.fila.some((f) => f.envelope === cs.envelope.id))
         cs.fila.push({ envelope: cs.envelope.id, evento: "corrigir", user_id: GESTOR });
       return [200, { ok: true, result: "canceled" }];
@@ -332,11 +384,22 @@ function edge(fn, body, u) {
     return [200, { ok: true }];
   }
   if (fn === "clicksign-send") {
-    if (u?.id !== GESTOR || capt().status !== "enviada") return [400, { error: "Não pode enviar agora" }];
-    if (!tables.exclusive_documents.some((d) => d.kind === "gerado")) return [400, { error: "Gere o PDF" }];
+    if (u?.id !== GESTOR || capt().status !== "enviada")
+      return [400, { error: "Não pode enviar agora" }];
+    if (!tables.exclusive_documents.some((d) => d.kind === "gerado"))
+      return [400, { error: "Gere o PDF" }];
     cs.sends++;
+    // Foto do que foi para a Clicksign simulada: o valor gravado na captação e o PDF gerado (último upload).
+    cs.envioValor = capt().form_data?.imovel?.valor_imovel ?? null;
+    cs.envioPdf = lastUpload;
     const now = new Date().toISOString();
-    cs.envelope = { ...cs.envelope, id: `e0000000-0000-4000-8000-00000000000${cs.sends + 1}`, status: "running", created_at: now, updated_at: now };
+    cs.envelope = {
+      ...cs.envelope,
+      id: `e0000000-0000-4000-8000-00000000000${cs.sends + 1}`,
+      status: "running",
+      created_at: now,
+      updated_at: now,
+    };
     capt().status = "em_assinatura";
     hist(u, "assinatura", null);
     return [200, { ok: true, is_test: true, signers: 4 }];
@@ -392,7 +455,11 @@ http
       // Testemunhas já resolvidas (o foco aqui é cancelar/corrigir/reenviar, não as testemunhas).
       semCreci = {
         contratoId: null,
-        manual: { nome: "Tânia Testemunha Fictícia", cpf: "39053344705", email: "tania@example.com" },
+        manual: {
+          nome: "Tânia Testemunha Fictícia",
+          cpf: "39053344705",
+          email: "tania@example.com",
+        },
         semGestor: url.searchParams.get("scenario") === "sem-gestor",
       };
       geradoCalls = 0;
@@ -414,7 +481,15 @@ http
         envio: cs.envelope.created_at,
         form_ok: !!capt().form_data?.proprietario_1?.nome_completo,
         gerado: tables.exclusive_documents.filter((d) => d.kind === "gerado").length,
+        valor: capt().form_data?.imovel?.valor_imovel ?? null,
+        envio_valor: cs.envioValor ?? null,
+        envio_pdf_bytes: cs.envioPdf ? cs.envioPdf.length : 0,
       });
+    // PDF que o envio simulado mandou para a Clicksign (para conferir o dado corrigido dentro dele).
+    if (url.pathname === "/__mock/envio-pdf") {
+      res.writeHead(200, { "content-type": "application/pdf" });
+      return res.end(cs.envioPdf ?? Buffer.alloc(0));
+    }
     // Outra aba: o envio exibido foi cancelado, corrigido e reenviado (identidade nova, ainda running).
     if (url.pathname === "/__mock/trocar-envio") {
       const now = new Date(Date.now() + 1000).toISOString();
@@ -482,11 +557,18 @@ http
         const c = capt();
         if (json._action === "devolver") {
           if (cs.envelope.status === "running")
-            return send(res, 400, { message: "Há um envio em andamento na Clicksign. Para devolver, use “Cancelar envio e corrigir”.", code: "P0001" });
+            return send(res, 400, {
+              message:
+                "Há um envio em andamento na Clicksign. Para devolver, use “Cancelar envio e corrigir”.",
+              code: "P0001",
+            });
           c.status = "devolvida";
         } else if (json._action === "enviar") {
           if (c.status !== "devolvida" && c.status !== "rascunho")
-            return send(res, 400, { message: "Só dá para enviar rascunho ou devolvida", code: "P0001" });
+            return send(res, 400, {
+              message: "Só dá para enviar rascunho ou devolvida",
+              code: "P0001",
+            });
           c.status = "enviada";
         } else return send(res, 400, { message: "Ação inválida", code: "P0001" });
         hist(u, json._action, json._detail ?? null);

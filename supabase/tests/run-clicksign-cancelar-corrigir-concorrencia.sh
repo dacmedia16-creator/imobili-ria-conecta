@@ -5,26 +5,39 @@
 # Precisa de dados GRAVADOS (COMMIT) visíveis às duas sessões: só roda em banco DESCARTÁVEL com a marca
 # max.banco_descartavel=sim (scripts/leads-origens-test/banco-descartavel.sh). A fixture fictícia é apagada no fim.
 # Uso: PSQL_CONC="docker exec -i <container> psql -U supabase_admin -d postgres" bash supabase/tests/run-clicksign-cancelar-corrigir-concorrencia.sh
+# PRIVACIDADE: nunca imprime texto vindo do banco. TODA chamada ao psql (preflight, fixture, sessões, consultas
+# pós-teste e limpeza) grava stdout+stderr em arquivo; na tela só saem códigos fixos e valores que passam por
+# lista branca ([a-z0-9_/=]). Regressão com psql falso: src/lib/runners-cancelar-corrigir-sem-vazamento.test.ts.
 set -euo pipefail
+exec 2>/dev/null
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-: "${PSQL_CONC:?defina PSQL_CONC (psql do banco DESCARTÁVEL lendo SQL do stdin)}"
+PSQL_CONC="${PSQL_CONC:-${PSQL:-}}"
+[ -n "$PSQL_CONC" ] || { echo "ERRO: defina PSQL_CONC (psql do banco DESCARTÁVEL lendo SQL do stdin)"; exit 2; }
 MIG="$ROOT/supabase/migrations/20270320120000_captacao_cancelar_corrigir.sql"
 RB="$ROOT/supabase/rollback/20270320120000_captacao_cancelar_corrigir.sql"
-APLICOU=0
-[ "$(echo "SELECT to_regprocedure('public.clicksign_capture_canceled_corrigir(uuid,uuid,text)') IS NULL;" | $PSQL_CONC -X -q -At)" = "t" ] && APLICOU=1
-q() { $PSQL_CONC -X -q -At -v ON_ERROR_STOP=1; }
-falha() { echo "ERRO: $*"; exit 1; }
-[ "$(echo "SELECT current_setting('max.banco_descartavel', true);" | q)" = "sim" ] \
-  || falha "banco sem a marca max.banco_descartavel=sim — recusado"
-ORG=c0cc0000-0000-4000-8000-0000000000a0
-U=c0cc0000-0000-4000-8000-000000000001
-CAP=c0cc0000-0000-4000-8000-0000000000c1
-[ "$(echo "SELECT count(*) FROM public.organizations WHERE id = '$ORG';" | q)" = "0" ] \
-  || falha "fixture já existe; recrie o banco descartável"
 TMPD=$(mktemp -d)
+APLICOU=0
+FIXTURE=0
+falha() { echo "ERRO: $*"; exit 1; }
+# Valor curto vindo do banco só é usado se passar na lista branca; senão vira "texto_omitido".
+seguro() { if printf '%s' "$1" | grep -qxE '[a-z0-9_/=-]{0,64}'; then printf '%s' "$1"; else printf 'texto_omitido'; fi; }
+# q ETAPA: roda o SQL do stdin; saída inteira em $TMPD/ETAPA.out. Erro do psql ou linha ERROR -> código fixo.
+q() {
+  local etapa="$1" rc=0
+  $PSQL_CONC -X -q -At -v ON_ERROR_STOP=1 > "$TMPD/$etapa.out" 2>&1 || rc=$?
+  if [ "$rc" != 0 ] || grep -qE 'ERROR|psql:' "$TMPD/$etapa.out"; then
+    echo "q_falhou:$etapa:rc=$rc" > "$TMPD/$etapa.err"
+    return 1
+  fi
+  return 0
+}
+# v ETAPA: valor de uma linha da última consulta, já filtrado pela lista branca.
+v() { seguro "$(head -n1 "$TMPD/$1.out" | tr -d '\r')"; }
+
 limpar() {
-  echo "SET session_replication_role = replica;
+  if [ "$FIXTURE" = 1 ]; then
+    echo "SET session_replication_role = replica;
     DELETE FROM public.clicksign_whatsapp_fila WHERE envelope_id IN (SELECT id FROM public.clicksign_envelopes WHERE capture_id = '$CAP');
     DELETE FROM public.clicksign_avisos WHERE envelope_id IN (SELECT id FROM public.clicksign_envelopes WHERE capture_id = '$CAP');
     DELETE FROM public.notifications WHERE exclusive_capture_id = '$CAP';
@@ -36,17 +49,32 @@ limpar() {
     DELETE FROM public.profiles WHERE id = '$U'; DELETE FROM auth.users WHERE id = '$U';
     DELETE FROM public.clicksign_org_settings WHERE organization_id = '$ORG';
     DELETE FROM public.organization_modules WHERE organization_id = '$ORG';
-    DELETE FROM public.organizations WHERE id = '$ORG';" | q >/dev/null 2>&1 || echo "aviso: limpeza da fixture falhou"
+    DELETE FROM public.organizations WHERE id = '$ORG';" | q limpeza || echo "aviso: limpeza_fixture_falhou"
+  fi
   # Se esta execução aplicou a migration, desfaz (o banco volta como estava).
-  if [ "${APLICOU:-0}" = 1 ]; then
-    { echo "BEGIN;"; grep -v -E '^(BEGIN|COMMIT);[[:space:]]*$' "$RB"; echo "COMMIT;"; } | q >/dev/null 2>&1 \
-      || echo "aviso: rollback da migration falhou"
+  if [ "$APLICOU" = 1 ]; then
+    { echo "BEGIN;"; grep -v -E '^(BEGIN|COMMIT);[[:space:]]*$' "$RB"; echo "COMMIT;"; } | q rollback_mig \
+      || echo "aviso: rollback_migration_falhou"
   fi
   rm -rf "$TMPD"
 }
 trap limpar EXIT
 
-# Migration (se ainda não aplicada) + fixture fictícia GRAVADA.
+ORG=c0cc0000-0000-4000-8000-0000000000a0
+U=c0cc0000-0000-4000-8000-000000000001
+CAP=c0cc0000-0000-4000-8000-0000000000c1
+
+# --- preflight ---
+echo "SELECT current_setting('max.banco_descartavel', true);" | q pre_marca || falha "preflight_marca"
+[ "$(v pre_marca)" = "sim" ] || falha "banco sem a marca max.banco_descartavel=sim — recusado"
+echo "SELECT to_regprocedure('public.clicksign_capture_canceled_corrigir(uuid,uuid,text)') IS NULL;" | q pre_funcao \
+  || falha "preflight_funcao"
+case "$(v pre_funcao)" in t) APLICOU=1 ;; f) ;; *) falha "preflight_funcao: resposta inesperada" ;; esac
+echo "SELECT count(*) FROM public.organizations WHERE id = '$ORG';" | q pre_fixture || falha "preflight_fixture"
+[ "$(v pre_fixture)" = "0" ] || falha "fixture já existe; recrie o banco descartável"
+
+# --- migration (se ainda não aplicada) + fixture fictícia GRAVADA ---
+FIXTURE=1
 {
   echo "BEGIN;"
   if [ "$APLICOU" = 1 ]; then
@@ -69,33 +97,41 @@ trap limpar EXIT
     SELECT '$ORG', 'captacao', '$CAP', d.id, 'env-conc', 'doc-conc', 'running', true, '$U', '[]'
     FROM public.exclusive_documents d WHERE d.capture_id = '$CAP';"
   echo "COMMIT;"
-} | q > "$TMPD/fixture.log" 2>&1 || { cat "$TMPD/fixture.log"; falha "fixture/migration"; }
-ENV=$(echo "SELECT id FROM public.clicksign_envelopes WHERE capture_id = '$CAP';" | q)
+} | q fixture || falha "fixture_ou_migration (sem saída do banco)"
+echo "SELECT id FROM public.clicksign_envelopes WHERE capture_id = '$CAP';" | q envelope || falha "consulta_envelope"
+ENV="$(v envelope)"
+printf '%s' "$ENV" | grep -qxE '[0-9a-f-]{36}' || falha "consulta_envelope: id inesperado"
 
-# Sessão 1 pega as travas (FOR UPDATE) e segura 3 s antes de confirmar; a sessão 2 chega no meio e tem de esperar.
+# --- duas sessões: a 1 pega as travas (FOR UPDATE) e segura 3 s; a 2 chega no meio e tem de esperar ---
 sessao() {
   echo "BEGIN; SET LOCAL ROLE service_role;
     SELECT 'r$1=' || public.clicksign_capture_canceled_corrigir('$ENV', '$U', 'Valor do imóvel errado');
-    SELECT pg_sleep($2); COMMIT;" | q
+    SELECT pg_sleep($2); COMMIT;" | q "s$1"
 }
-sessao 1 3 > "$TMPD/s1.out" 2>&1 &
+sessao 1 3 &
 P1=$!
 sleep 1
 T0=$(date +%s)
-sessao 2 0 > "$TMPD/s2.out" 2>&1 &
+sessao 2 0 &
 P2=$!
-wait "$P1" || { cat "$TMPD/s1.out"; falha "sessão 1"; }
-wait "$P2" || { cat "$TMPD/s2.out"; falha "sessão 2"; }
+wait "$P1" || falha "sessão_1 (sem saída do banco)"
+wait "$P2" || falha "sessão_2 (sem saída do banco)"
 ESPEROU=$(( $(date +%s) - T0 ))
-R1=$(grep -o 'r1=.*' "$TMPD/s1.out"); R2=$(grep -o 'r2=.*' "$TMPD/s2.out")
-HIST=$(echo "SELECT count(*) FROM public.exclusive_history WHERE capture_id = '$CAP' AND action = 'clicksign_cancelado';" | q)
-ST=$(echo "SELECT status FROM public.exclusive_captures WHERE id = '$CAP';" | q)
-EST=$(echo "SELECT status || '/' || last_event FROM public.clicksign_envelopes WHERE id = '$ENV';" | q)
+R1="$(seguro "$(grep -o 'r1=[a-z_]*' "$TMPD/s1.out" | head -n1 || true)")"
+R2="$(seguro "$(grep -o 'r2=[a-z_]*' "$TMPD/s2.out" | head -n1 || true)")"
+
+# --- consultas pós-teste ---
+echo "SELECT count(*) FROM public.exclusive_history WHERE capture_id = '$CAP' AND action = 'clicksign_cancelado';" \
+  | q pos_hist || falha "consulta_historico"
+echo "SELECT status FROM public.exclusive_captures WHERE id = '$CAP';" | q pos_status || falha "consulta_status"
+echo "SELECT status || '/' || last_event FROM public.clicksign_envelopes WHERE id = '$ENV';" | q pos_envio \
+  || falha "consulta_envio"
+HIST="$(v pos_hist)"; ST="$(v pos_status)"; EST="$(v pos_envio)"
 echo "  sessão 1: $R1 · sessão 2: $R2 · sessão 2 esperou ~${ESPEROU}s · histórico=$HIST · captação=$ST · envio=$EST"
 [ "$R1" = "r1=canceled" ] || falha "sessão 1 deveria cancelar"
 [ "$R2" = "r2=already" ] || falha "sessão 2 deveria receber already"
 [ "$ESPEROU" -ge 1 ] || falha "sessão 2 não esperou a trava da sessão 1 (não houve concorrência real)"
-[ "$HIST" = "1" ] || falha "histórico duplicado ($HIST)"
+[ "$HIST" = "1" ] || falha "histórico diferente de 1"
 [ "$ST" = "devolvida" ] || falha "captação deveria estar devolvida"
 [ "$EST" = "canceled/corrigir" ] || falha "envio deveria estar canceled/corrigir"
 echo "OK: concorrência real (2 sessões) -> 1 canceled + 1 already, 1 histórico"

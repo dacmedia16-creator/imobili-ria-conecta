@@ -6,8 +6,11 @@
 // Uso: TEMPLATE=<repo>/assets/exclusividade/remax-padrao.pdf MOCK_PORT=54397 node e2e/captacao-cancelar-corrigir/mock-supabase.mjs &
 //      SUPABASE_URL=http://127.0.0.1:54397 VITE_SUPABASE_URL=http://127.0.0.1:54397 npx vite dev --port 8098 &
 //      PLAYWRIGHT_FROM=<package.json com playwright> OUT_DIR=<pasta> node e2e/captacao-cancelar-corrigir/jornada.mjs
+import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 const require = createRequire(process.env.PLAYWRIGHT_FROM || import.meta.url);
 const { chromium } = require("playwright");
 const OUT = process.env.OUT_DIR || ".";
@@ -20,6 +23,23 @@ const IDS = {
   corretor: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
 };
 const MOTIVO = "Valor do imóvel errado";
+// Dado reportado no motivo: o valor do imóvel (fictício). Digitado como centavos, igual à máscara da tela.
+const VALOR_ANTIGO = "500.000,00";
+const VALOR_NOVO = "612.345,00";
+const VALOR_NOVO_DIGITOS = "61234500";
+const mesmoValor = (a, b) => String(a ?? "").includes(b);
+// Texto do PDF via pdftotext (poppler-utils), sem rede.
+const textoDoPdf = (buf) => {
+  const dir = mkdtempSync(path.join(process.env.TMPDIR || tmpdir(), "t56-pdf-"));
+  try {
+    const f = path.join(dir, "envio.pdf");
+    writeFileSync(f, buf);
+    const r = spawnSync("pdftotext", ["-layout", f, "-"], { encoding: "utf8" });
+    return r.status === 0 ? r.stdout.replace(/\u00a0/g, " ") : "";
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
 let falhas = 0;
 const check = (name, ok, extra = "") => {
   if (!ok) falhas++;
@@ -87,10 +107,11 @@ async function abrir(quem) {
   });
   return { context, page };
 }
-async function irRevisao(page) {
+const irRevisao = (page) => irEtapa(page, /Revisão e envio/);
+async function irEtapa(page, nome) {
   // Usuário fictício sem foto: o app pede "Complete seu cadastro"; dispensa e segue.
   const agoraNao = page.getByRole("button", { name: "Agora não" });
-  const etapa = page.getByRole("button", { name: /Revisão e envio/ }).first();
+  const etapa = page.getByRole("button", { name: nome }).first();
   await Promise.race([
     agoraNao.waitFor({ timeout: 90000 }).catch(() => undefined),
     etapa.waitFor({ timeout: 90000 }).catch(() => undefined),
@@ -174,7 +195,32 @@ try {
   await faixa.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${OUT}/03-faixa-recarregada-390.png` });
 
-  // ===== 3) Corretor corrige e envia ao gestor =====
+  // ===== 3) Corretor CORRIGE o dado reportado (valor do imóvel), confere gravado + recarregado, e envia =====
+  const antes = (await estado()).valor;
+  await irEtapa(page, /Dados do contrato/);
+  const campoValor = page.getByLabel("Valor do imóvel", { exact: true });
+  await campoValor.waitFor({ timeout: 30000 });
+  check("campo 'Valor do imóvel' editável na captação devolvida", await campoValor.isEnabled());
+  await campoValor.fill(VALOR_NOVO_DIGITOS);
+  const salvar = page.getByRole("button", { name: "Salvar alterações" }).first();
+  if (await salvar.isEnabled().catch(() => false)) await salvar.click();
+  for (let i = 0; i < 40 && !mesmoValor((await estado()).valor, VALOR_NOVO); i++)
+    await page.waitForTimeout(250);
+  st = await estado();
+  check(
+    "valor corrigido gravado no servidor (mock)",
+    mesmoValor(st.valor, VALOR_NOVO) && !mesmoValor(antes, VALOR_NOVO),
+    `antes=${antes} depois=${st.valor}`,
+  );
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await irEtapa(page, /Dados do contrato/);
+  const recarregado = await page.getByLabel("Valor do imóvel", { exact: true }).inputValue();
+  check(
+    "valor corrigido continua após recarregar",
+    mesmoValor(recarregado, VALOR_NOVO),
+    recarregado,
+  );
+  await page.screenshot({ path: `${OUT}/03b-dado-corrigido-390.png` });
   await irRevisao(page);
   const enviar = page.getByRole("button", { name: /^Enviar/ }).first();
   await enviar.waitFor({ timeout: 30000 });
@@ -216,8 +262,25 @@ try {
   st = await estado();
   check(
     "novo envio running com identidade nova",
-    st.sends === 1 && st.envelope === "running" && st.status === "em_assinatura" && st.envio !== envioAntigo,
+    st.sends === 1 &&
+      st.envelope === "running" &&
+      st.status === "em_assinatura" &&
+      st.envio !== envioAntigo,
     JSON.stringify(st),
+  );
+  check(
+    "envio simulado leva o valor corrigido",
+    mesmoValor(st.envio_valor, VALOR_NOVO),
+    String(st.envio_valor),
+  );
+  // O PDF regenerado pelo gestor (o que foi para a Clicksign simulada) tem o valor novo, não o antigo.
+  const pdfTxt = textoDoPdf(
+    Buffer.from(await (await fetch(`${MOCK}/__mock/envio-pdf`)).arrayBuffer()),
+  );
+  check(
+    "PDF enviado contém o valor corrigido e não o antigo",
+    pdfTxt.includes(VALOR_NOVO) && !pdfTxt.includes(VALOR_ANTIGO),
+    `bytes=${st.envio_pdf_bytes} novo=${pdfTxt.includes(VALOR_NOVO)} antigo=${pdfTxt.includes(VALOR_ANTIGO)}`,
   );
   await page.screenshot({ path: `${OUT}/04-novo-envio-390.png`, fullPage: false });
   await context.close();
@@ -254,7 +317,10 @@ try {
     tTrava.includes("Já há assinatura") && !tTrava.includes("use “Cancelar envio e corrigir”"),
     tTrava,
   );
-  check("assinatura parcial: botão de cancelar ausente", (await page.getByTestId("cancelar-envio-corrigir").count()) === 0);
+  check(
+    "assinatura parcial: botão de cancelar ausente",
+    (await page.getByTestId("cancelar-envio-corrigir").count()) === 0,
+  );
   await trava.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${OUT}/05-assinatura-parcial-390.png` });
   await context.close();
@@ -279,7 +345,11 @@ try {
   falhas++;
   console.log("FAIL exceção:", e instanceof Error ? e.message : String(e));
 } finally {
-  check("nenhuma chamada externa (Clicksign/WhatsApp/rede)", external.length === 0, external.join(","));
+  check(
+    "nenhuma chamada externa (Clicksign/WhatsApp/rede)",
+    external.length === 0,
+    external.join(","),
+  );
   check("sem erro de página", errors.length === 0, errors.slice(0, 3).join(" | "));
   await browser.close();
   console.log(falhas === 0 ? "TOTAL OK" : `TOTAL FALHAS=${falhas}`);
