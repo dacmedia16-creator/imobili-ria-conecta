@@ -73,6 +73,14 @@ estado() { # status, envelopes ativos, tem assinado
   echo "SELECT status || ' ' || (SELECT count(*) FROM public.clicksign_envelopes WHERE capture_id = c.id AND status IN ('sending','running'))
     || ' ' || coalesce(public.exclusive_tem_assinado_valido(c.id), false)::text FROM public.exclusive_captures c WHERE c.id = '$T';" | $PSQL
 }
+so_codigo() { # $1 arquivo. Exige 1 só linha não vazia "PAPEL|RESERVA <ok|zero|SQLSTATE>"; senão "INVALIDA".
+  local n; n=$(awk 'NF {n++} END {print n+0}' "$1")
+  if [ "$n" = 1 ] && grep -qE '^(PAPEL|RESERVA) (ok|zero|[0-9A-Z]{5})$' "$1"; then grep -E . "$1"; else echo INVALIDA; fi
+}
+so_estado() { # estado validado: "<status> <n> <true|false>" ou "INVALIDA"
+  local e; e=$(estado "$1" 2>/dev/null || true)
+  if printf '%s' "$e" | grep -qxE '[a-z_]+ [0-9]+ (true|false)'; then echo "$e"; else echo INVALIDA; fi
+}
 corrida() { # $1 primeiro (papel|reserva), $2 segundo, $3 alvo. Primeiro segura a trava; segundo chega 1 s depois.
   local f1 f2; f1=$(mktemp); f2=$(mktemp)
   "$1" "$3" "$ESPERA" > "$f1" 2>&1 & local p1=$!
@@ -81,15 +89,17 @@ corrida() { # $1 primeiro (papel|reserva), $2 segundo, $3 alvo. Primeiro segura 
   "$2" "$3" 0 > "$f2" 2>&1 || true
   local espera=$((SECONDS - t0))
   wait "$p1" || true
-  echo "$(tail -1 "$f1") | $(tail -1 "$f2") | esperou_trava=$([ "$espera" -ge 2 ] && echo sim || echo nao) | $(estado "$3")"
+  # Rodada 3: cada sessão tem de devolver EXATAMENTE 1 linha no formato fixo (código/SQLSTATE); senão, só "INVALIDA".
+  local l1 l2; l1=$(so_codigo "$f1" PAPEL RESERVA); l2=$(so_codigo "$f2" PAPEL RESERVA)
+  echo "$l1 | $l2 | esperou_trava=$([ "$espera" -ge 2 ] && echo sim || echo nao) | $(so_estado "$3")"
   rm -f "$f1" "$f2"
 }
-R1=$(corrida papel reserva "${ALVO[0]}"); echo "ORDEM1 papel->reserva: $R1"
-R2=$(corrida reserva papel "${ALVO[1]}"); echo "ORDEM2 reserva->papel: $R2"
+R1=$(corrida papel reserva "${ALVO[0]}")
+R2=$(corrida reserva papel "${ALVO[1]}")
 # Controle: sem a trava da reserva o teste TEM de enxergar os dois avançando.
 echo "CREATE OR REPLACE FUNCTION public.clicksign_envelope_captacao_reserva_trg() RETURNS trigger LANGUAGE plpgsql
   SECURITY DEFINER SET search_path TO '' AS 'BEGIN RETURN NEW; END';" | $PSQL > /dev/null
-R3=$(corrida papel reserva "${ALVO[2]}"); echo "CONTROLE sem trava: $R3"
+R3=$(corrida papel reserva "${ALVO[2]}")
 [ "$R1" = "PAPEL ok | RESERVA MXC01 | esperou_trava=sim | aprovada 0 true" ] || falha "ordem 1 fora do esperado"
 [ "$R2" = "RESERVA ok | PAPEL P0001 | esperou_trava=sim | em_assinatura 1 false" ] || falha "ordem 2 fora do esperado"
 # Sem a trava nova a reserva ainda espera (a FK capture_id pede FOR KEY SHARE na captação travada), mas depois AVANÇA:
@@ -98,4 +108,8 @@ case "$R3" in
   "PAPEL ok | RESERVA ok | esperou_trava="*" | aprovada 1 true") ;;
   *) falha "controle sem trava não mostrou a corrida" ;;
 esac
+# Só imprime depois de as 3 linhas terem sido conferidas contra o formato e o valor esperado.
+echo "ORDEM1 papel->reserva: $R1"
+echo "ORDEM2 reserva->papel: $R2"
+echo "CONTROLE sem trava: $R3"
 echo "CONCORRENCIA OK: as duas ordens se excluem sob a mesma trava; sem a trava o teste detecta papel aprovado + envelope ativo"

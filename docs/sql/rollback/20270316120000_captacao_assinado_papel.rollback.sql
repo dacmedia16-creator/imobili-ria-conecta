@@ -20,9 +20,19 @@ DROP FUNCTION IF EXISTS public.exclusive_aviso_aprovada_papel(uuid, uuid);
 DELETE FROM public.clicksign_whatsapp_fila WHERE evento = 'aprovada_papel' AND envelope_id IS NULL;
 DROP INDEX IF EXISTS public.clicksign_whatsapp_fila_papel_um;
 ALTER TABLE public.clicksign_whatsapp_fila DROP CONSTRAINT IF EXISTS clicksign_whatsapp_fila_papel_check;
-ALTER TABLE public.clicksign_whatsapp_fila DROP CONSTRAINT IF EXISTS clicksign_whatsapp_fila_evento_check;
-ALTER TABLE public.clicksign_whatsapp_fila ADD CONSTRAINT clicksign_whatsapp_fila_evento_check
-  CHECK (evento IN ('enviado','finalizado','recusado','prazo_perto','aprovada_auto'));
+-- Rodada 3: CHECK = VIGENTE MENOS 'aprovada_papel', na mesma ordem (mantém valores de outras migrations, ex.: 'corrigir'
+-- do #546). Sem outras migrations, volta exatamente ao de produção.
+DO $chk$ DECLARE _v text[]; BEGIN
+  SELECT array_agg(m.v[1] ORDER BY m.n) INTO _v FROM pg_constraint c,
+    regexp_matches(pg_get_constraintdef(c.oid), '''([a-z_]+)''', 'g') WITH ORDINALITY m(v, n)
+    WHERE c.conname = 'clicksign_whatsapp_fila_evento_check' AND c.conrelid = 'public.clicksign_whatsapp_fila'::regclass;
+  IF _v IS NULL OR NOT _v @> ARRAY['enviado','finalizado','recusado','prazo_perto','aprovada_auto'] THEN
+    RAISE EXCEPTION 'clicksign_whatsapp_fila_evento_check inesperado';
+  END IF;
+  ALTER TABLE public.clicksign_whatsapp_fila DROP CONSTRAINT clicksign_whatsapp_fila_evento_check;
+  EXECUTE format('ALTER TABLE public.clicksign_whatsapp_fila ADD CONSTRAINT clicksign_whatsapp_fila_evento_check CHECK (evento IN (%s))',
+    (SELECT string_agg(quote_literal(x), ',' ORDER BY n) FROM unnest(array_remove(_v, 'aprovada_papel')) WITH ORDINALITY u(x, n)));
+END $chk$;
 ALTER TABLE public.clicksign_whatsapp_fila DROP COLUMN IF EXISTS historico_id;
 ALTER TABLE public.clicksign_whatsapp_fila DROP COLUMN IF EXISTS capture_id;
 ALTER TABLE public.clicksign_whatsapp_fila ALTER COLUMN envelope_id SET NOT NULL;

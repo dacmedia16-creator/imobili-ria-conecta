@@ -268,8 +268,14 @@ describe("captacao-assinado-papel › erro mostra uma saída que ESTA pessoa pod
     expect(m.saida).toMatch(/Peça ao gestor/);
     expect(m.saida).not.toMatch(/Clicksign/);
   });
-  it("'Gere o PDF…' para o gestor aponta o cartão que ele tem", () => {
-    expect(mensagemErroPapel(GERE, GESTOR_CS).saida).toMatch(/Gerar PDF para assinatura/);
+  it("(rodada 3) 'Gere o PDF…' para o gestor aponta 'Devolver', que existe em em_assinatura — nunca o cartão de 'enviada'", () => {
+    const m = mensagemErroPapel(GERE, { ...GESTOR_CS, podeDevolver: true });
+    expect(m.saida).toMatch(/"Devolver"/);
+    expect(m.saida).not.toMatch(/cartão "Gerar PDF para assinatura"/);
+    // Gestor que NÃO vê o cartão com "Devolver" (ex.: captação própria) não recebe essa instrução.
+    expect(mensagemErroPapel(GERE, { ...GESTOR_CS, podeDevolver: false }).saida).toMatch(
+      /Peça ao gestor da equipe \(ou ao administrador\)/,
+    );
   });
   it("(falhava antes) sem o botão 'Trocar para Clicksign', a saída nunca manda usar esse botão", () => {
     for (const e of [
