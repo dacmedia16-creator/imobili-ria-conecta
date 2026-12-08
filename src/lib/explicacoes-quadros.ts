@@ -27,6 +27,24 @@ export const EXPLICA_QUADRO = {
     "Data da sua próxima conversa individual com a gestão e o que ficou combinado na última. Quem marca a data é a gestão.",
 } as const;
 
+/** Ícones "i" da Gestão Diária (Minha carreira), pedido de Denis 08/12/2026 (t_66cc6ab7). Só texto. */
+export const EXPLICA_GESTAO_DIARIA = {
+  geral:
+    "Como usar: a cada atividade feita, toque no +1 do botão correspondente. O registro conta sempre para hoje. Lançou errado? Toque em “Desfazer último toque”. A tabela mostra quanto você fez hoje, na semana (de segunda a domingo) e no mês escolhido. Só você e a sua gestão veem esses números.",
+  mes: "Escolha um mês anterior só para consultar os números. O +1 continua lançando sempre no dia de hoje.",
+  botoes: {
+    ligacao:
+      "Cada ligação para um proprietário ou cliente com o objetivo de agendar uma visita. Toque +1 depois de cada ligação. Conta na meta de contatos do seu plano.",
+    v1: "1ª visita ao proprietário: o primeiro encontro para conhecer o imóvel e o dono. Toque +1 depois de cada V1 feita.",
+    v2: "2ª visita ao proprietário, quando você apresenta o Plano de Marketing e Venda e a ACM para conquistar a captação exclusiva. Toque +1 depois de cada V2.",
+    acm: "Análise Comparativa de Mercado: o estudo de preço do imóvel comparando com imóveis parecidos da região. Toque +1 a cada ACM pronta. A meta de ACM é igual à meta de V2.",
+    visita_comprador:
+      "Cada visita a um imóvel feita junto com um cliente comprador. Toque +1 depois da visita. Aqui só conta, não tem meta.",
+    // Botão "Visita" das imobiliárias sem Meu Plano 2027.
+    visita: "Cada visita feita (com proprietário ou comprador). Toque +1 depois de cada visita.",
+  },
+} as const;
+
 /** Explicação da cor geral do termômetro (mesma regra de farolGeral). */
 export const EXPLICA_FAROL: Record<Farol, string> = {
   novo: `Você está há menos de ${DIAS_NOVO} dias na equipe, por isso ainda não há cor de produção.`,
