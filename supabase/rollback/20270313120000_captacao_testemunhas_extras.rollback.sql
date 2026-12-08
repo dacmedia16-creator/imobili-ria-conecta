@@ -3,6 +3,8 @@
 -- a 20270126120000), apaga as funções novas e a tabela exclusive_capture_witnesses (as extras gravadas
 -- somem; envelopes já enviados não são tocados: a Clicksign guarda os signatários).
 BEGIN;
+DROP TRIGGER IF EXISTS exclusive_capture_witnesses_envelope_ck ON public.clicksign_envelopes;
+DROP FUNCTION IF EXISTS public.exclusive_capture_witnesses_envelope_ck();
 DROP FUNCTION IF EXISTS public.exclusive_testemunha_candidatos_extra(uuid);
 DROP FUNCTION IF EXISTS public.exclusive_testemunha_extra_remover(uuid, uuid);
 DROP FUNCTION IF EXISTS public.exclusive_testemunha_extra_adicionar(uuid, uuid, text, text);

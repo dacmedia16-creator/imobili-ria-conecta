@@ -27,6 +27,7 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA pg_temp TO authenticated, service_role;
 \set vf  'a3000000-0000-4000-8000-000000000009'
 \set se  'a3000000-0000-4000-8000-00000000000a'
 \set gb  'b3000000-0000-4000-8000-000000000001'
+\set jr  'a3000000-0000-4000-8000-00000000000b'
 \set t1  'a3000000-0000-4000-8000-0000000000f1'
 \set unit 'a3000000-0000-4000-8000-0000000000e1'
 \set capr 'c3000000-0000-4000-8000-000000000001'
@@ -41,7 +42,7 @@ INSERT INTO public.organizations (id, slug, nome, status, cnpj, cor_primaria, co
   (:'org_b', 'teste-tx-b', 'Imobiliária Extra B', 'ativa', '00000000000272', '#112233', '#445566');
 INSERT INTO public.organization_modules (organization_id, module, enabled) VALUES
   (:'org_a', 'captacao_exclusiva', true), (:'org_b', 'captacao_exclusiva', true);
-INSERT INTO auth.users (id) SELECT unnest(ARRAY[:'g', :'tl', :'cz', :'cr', :'ad', :'co', :'cp', :'vf', :'se', :'gb']::uuid[]);
+INSERT INTO auth.users (id) SELECT unnest(ARRAY[:'g', :'tl', :'cz', :'cr', :'ad', :'co', :'cp', :'vf', :'se', :'gb', :'jr']::uuid[]);
 INSERT INTO public.profiles (id, nome, email, cpf, creci, ativo, organization_id) VALUES
   (:'g',  'Gina Gestora',    'gina@exemplo.test',   '52998224725', '12345-F', true, :'org_a'),
   (:'tl', 'Tiago Lider',     'tiago@exemplo.test',  '39053344705', '67890-F', true, :'org_a'),
@@ -52,16 +53,17 @@ INSERT INTO public.profiles (id, nome, email, cpf, creci, ativo, organization_id
   (:'cp', 'Pedro Dono',      'pedro@exemplo.test',  '78978978932', '22222-F', true, :'org_a'),
   (:'vf', 'Vera Foto',       'vera@exemplo.test',   NULL,          NULL,      true, :'org_a'),
   (:'se', 'Sem Email Teste', NULL,                  NULL,          NULL,      true, :'org_a'),
-  (:'gb', 'Gil Outra',       'gil@exemplo.test',    '32132132178', '11111-F', true, :'org_b');
+  (:'gb', 'Gil Outra',       'gil@exemplo.test',    '32132132178', '11111-F', true, :'org_b'),
+  (:'jr', 'Julia Juridico',  'julia@exemplo.test',  NULL,          NULL,      true, :'org_a');
 INSERT INTO public.organization_members (organization_id, user_id, ativo) VALUES
   (:'org_a', :'g', true), (:'org_a', :'tl', true), (:'org_a', :'cz', true), (:'org_a', :'cr', true),
   (:'org_a', :'ad', true), (:'org_a', :'co', true), (:'org_a', :'cp', true), (:'org_a', :'vf', true),
-  (:'org_a', :'se', true), (:'org_b', :'gb', true);
+  (:'org_a', :'se', true), (:'org_b', :'gb', true), (:'org_a', :'jr', true);
 INSERT INTO public.user_roles (user_id, role, organization_id) VALUES
   (:'g', 'gestor', :'org_a'), (:'tl', 'team_leader', :'org_a'), (:'cz', 'corretor', :'org_a'),
   (:'cr', 'corretor', :'org_a'), (:'ad', 'admin', :'org_a'), (:'co', 'corretor', :'org_a'),
   (:'cp', 'corretor', :'org_a'), (:'vf', 'fotografo', :'org_a'), (:'se', 'corretor', :'org_a'),
-  (:'gb', 'gestor', :'org_b');
+  (:'gb', 'gestor', :'org_b'), (:'jr', 'juridico', :'org_a');
 INSERT INTO public.teams (id, lider_id, nome, organization_id) VALUES (:'t1', :'g', 'Equipe Um', :'org_a');
 INSERT INTO public.team_members (membro_id, team_id, organization_id) VALUES
   (:'cr', :'t1', :'org_a'), (:'cz', :'t1', :'org_a'), (:'cp', :'t1', :'org_a'), (:'co', :'t1', :'org_a');
@@ -78,7 +80,7 @@ INSERT INTO public.exclusive_captures (id, captor_id, created_by, template, unit
   (:'capr', :'cr', :'cr', 'remax-padrao', :'unit', 'enviada', :'fa', 'Caio Comcreci',   '98765432100', '55555-F', :'org_a', false),
   (:'capz', :'cz', :'cz', 'remax-padrao', :'unit', 'enviada', :'fa', 'Silvia Semcreci', '11144477735', '',        :'org_a', false),
   (:'capp', :'cp', :'cp', 'remax-padrao', :'unit', 'enviada', :'fp', 'Pedro Dono',      '78978978932', '22222-F', :'org_a', false),
-  (:'capq', :'cr', :'cr', 'remax-padrao', :'unit', 'enviada', :'fa', 'Caio Comcreci',   '98765432100', '55555-F', :'org_a', false),
+  (:'capq', :'cr', :'co', 'remax-padrao', :'unit', 'enviada', :'fa', 'Caio Comcreci',   '98765432100', '55555-F', :'org_a', false),
   (:'capd', :'cr', :'cr', 'remax-padrao', :'unit', 'enviada', :'fa', 'Caio Comcreci',   '98765432100', '55555-F', :'org_a', false);
 INSERT INTO public.exclusive_documents (capture_id, kind, storage_path, file_name, uploaded_by, organization_id, created_at)
   VALUES (:'capr', 'gerado', 'x/capr.pdf', 'capr.pdf', :'g', :'org_a', now() - interval '1 minute');
@@ -225,6 +227,36 @@ SELECT pg_temp.ok(jsonb_array_length(:'env'::jsonb) = 9 AND :'env'::jsonb->0->>'
   AND :'env'::jsonb->1->>'email' = 'paula.x@exemplo.test' AND (:'env'::jsonb->1->>'ok')::bool,
   'P9: extras_envio (service_role) com nome + e-mail, na ordem em que foram adicionadas');
 
+-- Revisão 1, item 2: pessoa do sistema usa o e-mail ATUAL do cadastro (nunca a cópia de quando foi
+-- adicionada); a duplicidade é reavaliada com o e-mail novo; a tela nunca recebe o contato.
+UPDATE public.profiles SET email = 'Otavio.Novo@Exemplo.test' WHERE id = :'co';
+SET LOCAL ROLE service_role;
+SELECT public.exclusive_testemunhas_extras_envio(:'capr') AS envn \gset
+RESET ROLE;
+SELECT pg_temp.ok(:'envn'::jsonb->0->>'email' = 'otavio.novo@exemplo.test' AND (:'envn'::jsonb->0->>'ok')::bool
+  AND :'envn' NOT LIKE '%otavio@exemplo.test%',
+  'e-mail do cadastro mudou: o envio usa o e-mail novo e o antigo não aparece');
+UPDATE public.profiles SET email = 'paula.x@exemplo.test' WHERE id = :'co';
+SET LOCAL ROLE service_role;
+SELECT public.exclusive_testemunhas_extras_envio(:'capr') AS envd \gset
+RESET ROLE;
+SELECT pg_temp.ok(NOT (:'envd'::jsonb->0->>'ok')::bool AND :'envd'::jsonb->0->>'falta' LIKE '%outra testemunha extra%'
+  AND NOT (:'envd'::jsonb->1->>'ok')::bool,
+  'e-mail do cadastro passou a ser o de outra extra: as duas ficam marcadas (o envio recusa)');
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.as_user(:'g');
+SELECT public.exclusive_testemunhas(:'capr') AS tvd \gset
+RESET ROLE;
+SELECT pg_temp.ok(NOT (:'tvd'::jsonb->'extras'->0->>'ok')::bool AND :'tvd' !~ '@',
+  'duplicidade reavaliada aparece na tela sem nenhum e-mail');
+UPDATE public.profiles SET email = 'sem-arroba' WHERE id = :'co';
+SET LOCAL ROLE service_role;
+SELECT public.exclusive_testemunhas_extras_envio(:'capr') AS envi \gset
+RESET ROLE;
+SELECT pg_temp.ok(NOT (:'envi'::jsonb->0->>'ok')::bool AND :'envi'::jsonb->0->>'falta' LIKE '%e-mail válido no cadastro%',
+  'e-mail do cadastro ficou inválido: extra marcada com o que falta');
+UPDATE public.profiles SET email = 'otavio@exemplo.test' WHERE id = :'co';
+
 -- P11: adicionar/remover extra não muda pdf_ok nem a impressão digital do PDF
 SELECT public.exclusive_testemunhas_resolver(:'capr') AS r1 \gset
 SELECT pg_temp.ok(:'r1'::jsonb->>'dados' = (SELECT public.exclusive_testemunhas_resolver(:'capr')->>'dados')
@@ -268,6 +300,35 @@ SELECT pg_temp.ok(pg_temp.err(format('SELECT public.exclusive_testemunhas(%L)', 
   AND pg_temp.err(format('SELECT public.exclusive_testemunha_extra_adicionar(%L, NULL, %L, %L)',
     :'capr', 'Joana Exemplo', 'joana@exemplo.test')) IS NOT NULL,
   'N10: vistoria (fotógrafo) não vê nem adiciona');
+SELECT pg_temp.as_user(:'co');
+SELECT pg_temp.ok(pg_temp.err(format('SELECT public.exclusive_testemunha_extra_remover(%L, %L)', :'capr', :'x10')) LIKE '%não disponível%'
+  AND pg_temp.err(format('SELECT public.exclusive_testemunha_candidatos_extra(%L)', :'capr')) LIKE '%Apenas%',
+  'matriz: outro corretor não remove nem lista candidatos');
+SELECT pg_temp.ok(pg_temp.err(format('SELECT public.exclusive_testemunhas(%L)', :'capq')) LIKE '%não disponível%'
+  AND pg_temp.err(format('SELECT public.exclusive_testemunha_extra_adicionar(%L, NULL, %L, %L)',
+    :'capq', 'Outra Pessoa Exemplo', 'outra@exemplo.test')) LIKE '%não disponível%',
+  'matriz: quem criou mas não pode ver a captação não ganha acesso às testemunhas');
+SELECT pg_temp.as_user(:'vf');
+SELECT pg_temp.ok(pg_temp.err(format('SELECT public.exclusive_testemunha_extra_remover(%L, %L)', :'capr', :'x10')) IS NOT NULL
+  AND pg_temp.err(format('SELECT public.exclusive_testemunha_candidatos_extra(%L)', :'capr')) LIKE '%Apenas%',
+  'matriz: vistoria (fotógrafo) não remove nem lista candidatos');
+SELECT pg_temp.as_user(:'tl');
+SELECT pg_temp.ok(pg_temp.err(format('SELECT public.exclusive_testemunhas(%L)', :'capr')) LIKE '%não disponível%'
+  AND pg_temp.err(format('SELECT public.exclusive_testemunha_extra_adicionar(%L, NULL, %L, %L)',
+    :'capr', 'Joana Exemplo', 'joana@exemplo.test')) LIKE '%não disponível%'
+  AND pg_temp.err(format('SELECT public.exclusive_testemunha_extra_remover(%L, %L)', :'capr', :'x10')) LIKE '%não disponível%'
+  AND pg_temp.err(format('SELECT public.exclusive_testemunha_candidatos_extra(%L)', :'capr')) LIKE '%Apenas%',
+  'matriz: team leader que não lidera o captador não vê, não adiciona, não remove, não lista');
+SELECT pg_temp.as_user(:'jr');
+SELECT public.exclusive_testemunhas(:'capr') AS tj \gset
+SELECT public.exclusive_testemunha_candidatos_extra(:'capr') AS cj \gset
+SELECT pg_temp.ok((:'tj'::jsonb->>'pode_gerir')::bool AND jsonb_array_length(:'tj'::jsonb->'extras') = 9 AND :'tj' !~ '@'
+  AND jsonb_typeof(:'cj'::jsonb) = 'array' AND :'cj' !~ '@',
+  'matriz: contratos (jurídico com Clicksign) vê os nomes, sem e-mail, e lista candidatos');
+SELECT public.exclusive_testemunha_extra_adicionar(:'capr', NULL, 'Lara Contratos Exemplo', 'lara@exemplo.test') AS aj \gset
+SELECT pg_temp.ok(jsonb_array_length(public.exclusive_testemunha_extra_remover(:'capr',
+    (SELECT x->>'id' FROM jsonb_array_elements(:'aj'::jsonb->'extras') x WHERE x->>'nome' = 'Lara Contratos Exemplo')::uuid)->'extras') = 9,
+  'matriz: contratos (jurídico com Clicksign) adiciona e remove');
 SELECT pg_temp.as_user(:'gb');
 SELECT pg_temp.ok(pg_temp.err(format('SELECT public.exclusive_testemunhas(%L)', :'capr')) LIKE '%não disponível%'
   AND pg_temp.err(format('SELECT public.exclusive_testemunha_extra_adicionar(%L, NULL, %L, %L)',
@@ -408,6 +469,66 @@ DELETE FROM public.exclusive_history WHERE capture_id = :'capd';
 DELETE FROM public.exclusive_captures WHERE id = :'capd';
 SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM public.exclusive_capture_witnesses WHERE capture_id = :'capd'),
   'captação excluída: extras apagadas junto');
+
+-- 7) Reserva do envelope confere as extras com a trava da captação (revisão 1, item 1) + P15 ----------
+-- Monta os signatários como a edge (sha256 do e-mail): 2 testemunhas do sistema + as extras de agora.
+SET LOCAL ROLE service_role;
+SELECT public.exclusive_testemunhas_extras_envio(:'capr') AS envr \gset
+RESET ROLE;
+CREATE FUNCTION pg_temp.sha(_t text) RETURNS text LANGUAGE sql AS $$ SELECT encode(sha256(convert_to(_t, 'UTF8')), 'hex') $$;
+CREATE FUNCTION pg_temp.signers(_ex jsonb) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT jsonb_build_array(
+      jsonb_build_object('papel', 'proprietario_1', 'nome', 'Ana Dona Exemplo', 'email_sha256', pg_temp.sha('ana@exemplo.test')),
+      jsonb_build_object('papel', 'testemunha', 'nome', 'Gina Gestora', 'email_sha256', pg_temp.sha('gina@exemplo.test'), 'cadastro', true),
+      jsonb_build_object('papel', 'testemunha', 'nome', 'Tiago Lider', 'email_sha256', pg_temp.sha('tiago@exemplo.test'), 'cadastro', true))
+    || coalesce((SELECT jsonb_agg(jsonb_build_object('papel', 'testemunha', 'nome', e.x->>'nome',
+        'email_sha256', pg_temp.sha(e.x->>'email'), 'cadastro', true) ORDER BY e.n)
+      FROM jsonb_array_elements(_ex) WITH ORDINALITY e(x, n)), '[]'::jsonb) $$;
+CREATE FUNCTION pg_temp.reservar(_cap uuid, _signers jsonb) RETURNS text LANGUAGE sql AS $$
+  SELECT pg_temp.err(format('INSERT INTO public.clicksign_envelopes (organization_id, origem, capture_id, source_document_id,
+    status, is_test, signers, created_by) VALUES (%L, %L, %L, %L, %L, true, %L, %L)',
+    (SELECT organization_id FROM public.exclusive_captures WHERE id = _cap), 'captacao', _cap,
+    (SELECT id FROM public.exclusive_documents WHERE capture_id = _cap AND kind = 'gerado' ORDER BY created_at DESC LIMIT 1),
+    'sending', _signers, 'a3000000-0000-4000-8000-000000000002')) $$;
+SELECT pg_temp.ok(pg_temp.reservar(:'capr', pg_temp.signers(:'envr'::jsonb - (jsonb_array_length(:'envr'::jsonb) - 1)))
+    LIKE '%testemunhas_mudaram%'
+  AND pg_temp.reservar(:'capr', pg_temp.signers(:'envr'::jsonb || jsonb_build_array(jsonb_build_object('nome', 'Removida Exemplo',
+    'email', 'removida@exemplo.test')))) LIKE '%testemunhas_mudaram%'
+  AND pg_temp.reservar(:'capr', pg_temp.signers(jsonb_build_array(:'envr'::jsonb->1, :'envr'::jsonb->0)
+    || (:'envr'::jsonb - 0 - 0))) LIKE '%testemunhas_mudaram%',
+  'reserva com lista diferente da de agora (sem a nova, com a removida, fora de ordem): recusada');
+SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM public.clicksign_envelopes WHERE capture_id = :'capr'),
+  'reserva recusada não deixa linha de envelope');
+UPDATE public.profiles SET email = 'otavio.troca@exemplo.test' WHERE id = :'co';
+SELECT pg_temp.ok(pg_temp.reservar(:'capr', pg_temp.signers(:'envr'::jsonb)) LIKE '%testemunhas_mudaram%',
+  'reserva com o e-mail ANTIGO de uma pessoa do sistema: recusada (o antigo nunca recebe o link)');
+UPDATE public.profiles SET email = 'otavio@exemplo.test' WHERE id = :'co';
+SELECT coalesce(pg_temp.reservar(:'capr', pg_temp.signers(:'envr'::jsonb)), 'aceita') AS resv \gset
+SELECT pg_temp.ok(:'resv' = 'aceita', 'reserva com exatamente as extras de agora: aceita');
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.as_user(:'g');
+SELECT pg_temp.ok((public.exclusive_testemunhas(:'capr')->>'envelope_ativo')::bool
+  AND pg_temp.err(format('SELECT public.exclusive_testemunha_extra_adicionar(%L, NULL, %L, %L)',
+    :'capr', 'Joana Exemplo', 'joana@exemplo.test')) LIKE '%em envio%',
+  'envelope em envio (sending): tela recebe envelope_ativo e adicionar é recusado');
+RESET ROLE;
+-- P15: rótulo real (clicksign_papel_por_sha) e aviso "assinou" idempotente com evento repetido.
+UPDATE public.clicksign_envelopes SET status = 'running', envelope_key = 'env-r', document_key = 'doc-r'
+  WHERE capture_id = :'capr';
+CREATE FUNCTION pg_temp.papel(_cap uuid, _email text) RETURNS text LANGUAGE sql AS $$
+  SELECT public.clicksign_papel_por_sha(e, pg_temp.sha(_email)) FROM public.clicksign_envelopes e WHERE e.capture_id = _cap $$;
+SELECT pg_temp.ok(pg_temp.papel(:'capr', :'envr'::jsonb->0->>'email') = 'Testemunha 3'
+  AND pg_temp.papel(:'capr', :'envr'::jsonb->1->>'email') = 'Testemunha 4'
+  AND pg_temp.papel(:'capr', 'tiago@exemplo.test') = 'Testemunha 2',
+  'P15: clicksign_papel_por_sha devolve Testemunha 3 e 4 para as extras (e 2 para a do sistema)');
+SELECT (SELECT id FROM public.clicksign_envelopes WHERE capture_id = :'capr') AS envid \gset
+SELECT public.clicksign_aviso_assinou(:'envid', pg_temp.sha(:'envr'::jsonb->0->>'email'), 501) AS av1 \gset
+SELECT public.clicksign_aviso_assinou(:'envid', pg_temp.sha(:'envr'::jsonb->0->>'email'), 502) AS av2 \gset
+SELECT pg_temp.ok(:'av1'::int > 0 AND :'av2'::int = 0
+  AND (SELECT count(*) FROM public.clicksign_avisos WHERE envelope_id = :'envid' AND chave LIKE 'assinou:%') = 1
+  AND (SELECT count(*) FROM public.notifications WHERE tipo = 'clicksign_status' AND titulo LIKE '%Testemunha 3 assinou%')
+    = :'av1'::int,
+  'P15: aviso "Testemunha 3 assinou" sai 1 vez; evento repetido não avisa de novo');
 
 SELECT CASE WHEN ok THEN 'ok   ' ELSE 'FALHA' END || ' ' || msg FROM r;
 SELECT 'TOTAL=' || count(*) || ' ok=' || count(*) FILTER (WHERE ok) || ' falhas=' || count(*) FILTER (WHERE NOT ok) FROM r;

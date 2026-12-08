@@ -204,6 +204,21 @@ describe("envio Clicksign com testemunhas extras (t_e0053841)", () => {
     expect(d.insertEnvelope).not.toHaveBeenCalled();
   });
 
+  it("revisão 1 item 1: reserva recusada pelo banco (extras mudaram) = 409, nada vai à Clicksign", async () => {
+    const { d, fetch } = deps([OTAVIO, PAULA]);
+    (d.insertEnvelope as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error("testemunhas_mudaram"),
+    );
+    const r = await handleSend(d, body);
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe("testemunhas:mudaram");
+    expect(String(r.body.error)).toMatch(/Nada foi enviado/);
+    expect(JSON.stringify(r.body)).not.toContain("@");
+    expect(fetch).not.toHaveBeenCalled();
+    expect(d.updateEnvelope).not.toHaveBeenCalled();
+    expect(d.markSent).not.toHaveBeenCalled();
+  });
+
   it("fail-closed: falha ao ler as extras (null) ou formato estranho recusa o envio", async () => {
     for (const raw of [{ nao: "lista" }, [{ nome: "Sem Email" }], ["x"]]) {
       expect(extrasDoBanco(raw)).toBeNull();

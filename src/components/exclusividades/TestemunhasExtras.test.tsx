@@ -12,7 +12,12 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: v
 import { TestemunhasAutomaticas } from "./TestemunhasAutomaticas";
 import { ContratoSemCreci } from "./ContratoSemCreci";
 import { TestemunhaDigitadaForm } from "./TestemunhaDigitadaForm";
-import { parseTestemunhas, type TestemunhasCaptacao } from "@/lib/exclusive-clicksign";
+import { TestemunhasDaCaptacao } from "./TestemunhasDaCaptacao";
+import {
+  parseTestemunhas,
+  testemunhasParaPdf,
+  type TestemunhasCaptacao,
+} from "@/lib/exclusive-clicksign";
 
 afterEach(cleanup);
 const CAP = "11111111-1111-4111-8111-111111111111";
@@ -297,7 +302,123 @@ describe("Adicionar e remover (fluxo real com rpc mockado)", () => {
   });
 });
 
+describe("Cartão real da captação: envio em curso e cancelamento", () => {
+  for (const modo of ["padrao", "sem_creci"] as const) {
+    it(`${modo}: trava os botões no sending mesmo com status enviada; cancelamento libera`, () => {
+      const { db } = mockDb();
+      const t = tela(modo, { envelope_ativo: true });
+      const props = {
+        db,
+        captureId: CAP,
+        testemunhas: t,
+        donos: [],
+        onChange: vi.fn(),
+        status: "enviada",
+        archived: false,
+        envelopeAtivo: false,
+        semCreci: modo === "sem_creci",
+      };
+      const { rerender } = render(<TestemunhasDaCaptacao {...props} />);
+      expect(screen.getByTestId("extras-travado")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "+ Adicionar testemunha" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Remover / })).toBeNull();
+      rerender(<TestemunhasDaCaptacao {...props} testemunhas={tela(modo)} />);
+      expect(screen.getByRole("button", { name: "+ Adicionar testemunha" })).toBeTruthy();
+      expect(screen.getAllByRole("button", { name: /^Remover / })).toHaveLength(2);
+      rerender(<TestemunhasDaCaptacao {...props} testemunhas={tela(modo)} envelopeAtivo />);
+      expect(screen.queryByRole("button", { name: "+ Adicionar testemunha" })).toBeNull();
+    });
+  }
+});
+
 describe("F4: testemunha digitada 1/2 sem CPF (t_e0053841)", () => {
+  for (const qual of [1, 2] as const) {
+    it(`CPF legado da testemunha ${qual}: sem edição preserva; ao substituir envia CPF vazio`, async () => {
+      const legado = { nome: "Pessoa Anterior", cpf: "52998224725", email: "antiga@example.com" };
+      const outra = {
+        nome: "Pessoa Complementar",
+        cpf: "39053344705",
+        email: "complementar@example.com",
+      };
+      const inicial = tela("proprietario", {
+        manual_1: qual === 1 ? legado : outra,
+        manual: qual === 2 ? legado : outra,
+        corretor: pessoa("", qual === 1 ? legado.nome : outra.nome, {
+          origem: "manual",
+          cpf: qual === 1 ? legado.cpf : outra.cpf,
+        }),
+        gestor: pessoa("", qual === 2 ? legado.nome : outra.nome, {
+          origem: "manual",
+          cpf: qual === 2 ? legado.cpf : outra.cpf,
+        }),
+      });
+      const atualizada = {
+        ...MODOS.proprietario,
+        aplica: true,
+        ok: true,
+        problemas: [],
+        pdf_gerado: true,
+        pdf_ok: true,
+        manual_1: qual === 1 ? { nome: "Pessoa Nova", cpf: "", email: "nova@example.com" } : outra,
+        manual: qual === 2 ? { nome: "Pessoa Nova", cpf: "", email: "nova@example.com" } : outra,
+        corretor: pessoa("", qual === 1 ? "Pessoa Nova" : outra.nome, {
+          origem: "manual",
+          cpf: qual === 1 ? "" : outra.cpf,
+        }),
+        gestor: pessoa("", qual === 2 ? "Pessoa Nova" : outra.nome, {
+          origem: "manual",
+          cpf: qual === 2 ? "" : outra.cpf,
+        }),
+      };
+      const { db, rpc } = mockDb({ exclusive_testemunha_manual_salvar: atualizada });
+      const onChange = vi.fn();
+      render(
+        <TestemunhaDigitadaForm
+          db={db}
+          captureId={CAP}
+          qual={qual}
+          testemunhas={inicial}
+          donos={[]}
+          dica=""
+          onChange={onChange}
+        />,
+      );
+      const form = screen.getByTestId(`testemunha-${qual}-manual`);
+      expect(form.textContent).not.toMatch(/CPF/);
+      expect(
+        screen.getByRole("button", { name: `Salvar testemunha ${qual}` }).hasAttribute("disabled"),
+      ).toBe(true);
+      expect(rpc).not.toHaveBeenCalled();
+      expect((qual === 1 ? inicial.manual1 : inicial.manual)?.cpf).toBe(legado.cpf);
+      const campos = {
+        testemunha_1: { nome: "", rg: "", cpf: "" },
+        testemunha_2: { nome: "", rg: "", cpf: "" },
+      };
+      // Sem salvar, o PDF legado continua com o CPF que já pertencia à pessoa anterior.
+      expect(testemunhasParaPdf(campos, inicial)[`testemunha_${qual}`].cpf).toBe(legado.cpf);
+      fireEvent.change(screen.getByLabelText("Nome completo"), {
+        target: { value: "Pessoa Nova" },
+      });
+      fireEvent.change(screen.getByLabelText("E-mail (recebe o link da assinatura)"), {
+        target: { value: "nova@example.com" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: `Salvar testemunha ${qual}` }));
+      await waitFor(() =>
+        expect(rpc).toHaveBeenCalledWith("exclusive_testemunha_manual_salvar", {
+          _id: CAP,
+          _qual: qual,
+          _nome: "Pessoa Nova",
+          _cpf: "",
+          _email: "nova@example.com",
+        }),
+      );
+      expect(onChange).toHaveBeenCalled();
+      const pdf = testemunhasParaPdf(campos, onChange.mock.calls[0][0]);
+      expect(pdf[`testemunha_${qual}`]).toEqual({ nome: "Pessoa Nova", rg: "", cpf: "" });
+      expect(pdf[`testemunha_${qual}`].cpf).not.toBe(legado.cpf);
+    });
+  }
+
   it("formulário só com nome + e-mail; salva sem CPF", async () => {
     const { db, rpc } = mockDb({
       exclusive_testemunha_manual_salvar: { ...MODOS.sem_creci, extras: [] },

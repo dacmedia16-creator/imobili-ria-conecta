@@ -34,9 +34,11 @@ SELECT 'extras_lidos=' || count(*) FILTER (WHERE public.exclusive_testemunhas_ex
 SQL
   echo "ROLLBACK;"
 } | $PSQL -X -q -At -v ON_ERROR_STOP=1 > "$OUT" 2>&1 && rc=0 || rc=$?
-cat "$OUT"
-[ "$rc" = 0 ] || { echo "RESULTADO: psql saiu com $rc"; exit 1; }
-val() { awk -F= -v k="$1" '$1==k {print $2}' "$OUT"; }
+# psql/PLpgSQL podem trazer dado de captação em DETAIL/CONTEXT até num erro. Nunca imprima texto livre.
+# Em erro, só a classe de saída; em sucesso, somente as oito contagens permitidas abaixo.
+[ "$rc" = 0 ] || { echo "RESULTADO: erro_sql rc=$rc (sem saída do banco)"; exit 1; }
+awk -F= '$1 ~ /^(captacoes|com_pdf_ok_antes|dados_mudou|pdf_ok_mudou|testemunhas_mudou|ok_virou_falso|ok_virou_verdadeiro_so_por_cpf|ok_virou_verdadeiro_outro_motivo|extras_lidos)$/ && $2 ~ /^[0-9]+$/ {print}' "$OUT"
+val() { awk -F= -v k="$1" '$1==k && $2 ~ /^[0-9]+$/ {print $2}' "$OUT"; }
 erro=0
 [ "$(val captacoes)" -gt 0 ] || { echo "ERRO: nenhuma captação"; erro=1; }
 for k in dados_mudou pdf_ok_mudou testemunhas_mudou ok_virou_falso ok_virou_verdadeiro_outro_motivo; do
