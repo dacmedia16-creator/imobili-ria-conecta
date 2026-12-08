@@ -1,0 +1,156 @@
+import { useState } from "react";
+import { AlertTriangle, CheckCircle2, Info } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  BOTAO_CONFIRMA_SIM,
+  BOTAO_CONFIRMA_VOLTAR,
+  BOTAO_CONTINUAR,
+  BOTAO_DATA_ERRADA,
+  BOTAO_ENVIAR_GESTOR,
+  CONFIRMA_DATA_ERRADA,
+  mensagensAuto,
+  type TelaAuto,
+} from "@/lib/captacao-auto-textos";
+
+/**
+ * Envio do cadastro manual com a imobiliária no modo `valendo` (F2, cartão t_e37cca2b; SPEC t_29c5d321 §5).
+ * "Hub pensado para o corretor": uma coluna, mensagem acima do botão, botões de 48px, e "Enviar para o gestor"
+ * sempre visível. Só a–d desligam o Enviar (decisão B); avisos e motivos só informam.
+ * A data lida não é editável aqui: só aparece um campo quando a leitura não tem data (caso a).
+ * Fora de `valendo` não desenha nada (a tela continua a de hoje).
+ */
+export function EnvioAutoManual({
+  tela,
+  busy,
+  rotuloEnviar,
+  pendencias,
+  hoje,
+  onEnviar,
+  onInformarData,
+  onEnviarGestor,
+}: {
+  tela: TelaAuto | null;
+  busy: boolean;
+  rotuloEnviar: string;
+  /** Pendências do formulário (ex.: Plano de Marketing): também desligam o Enviar principal. */
+  pendencias: number;
+  hoje: string;
+  onEnviar: () => void;
+  onInformarData: (data: string) => void;
+  onEnviarGestor: (dataErrada: boolean) => void;
+}) {
+  const [data, setData] = useState("");
+  const [confirmando, setConfirmando] = useState(false);
+  if (!tela || tela.modo !== "valendo" || !tela.manual) return null;
+  const m = mensagensAuto(tela.avaliacao);
+  const grande = "h-12 w-full text-base";
+  return (
+    <div className="space-y-3" data-testid="envio-auto">
+      {m.bloqueios.map((b) => (
+        <p
+          key={b.codigo}
+          role="alert"
+          data-testid={`auto-bloqueio-${b.codigo}`}
+          className="flex gap-2 rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-900"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{b.texto}</span>
+        </p>
+      ))}
+      {m.pedeData && (
+        <div className="space-y-2" data-testid="auto-informar-data">
+          <Label htmlFor="auto-data">Data de assinatura que aparece no contrato</Label>
+          <Input
+            id="auto-data"
+            type="date"
+            className="h-12 w-full text-base"
+            min="2000-01-01"
+            max={hoje}
+            value={data}
+            onChange={(e) => setData(e.target.value)}
+          />
+          <Button
+            className={grande}
+            variant="secondary"
+            disabled={busy || !data}
+            onClick={() => onInformarData(data)}
+          >
+            {BOTAO_CONTINUAR}
+          </Button>
+        </div>
+      )}
+      {m.avisos.map((a) => (
+        <p
+          key={a.codigo}
+          data-testid={`auto-aviso-${a.codigo}`}
+          className="flex gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
+        >
+          <Info className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{a.texto}</span>
+        </p>
+      ))}
+      {m.tudoCerto && (
+        <p
+          data-testid="auto-tudo-certo"
+          className="flex gap-2 rounded-md border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900"
+        >
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{m.tudoCerto}</span>
+        </p>
+      )}
+      <Button
+        className={grande}
+        data-testid="auto-enviar"
+        disabled={busy || !m.podeEnviar || pendencias > 0}
+        onClick={onEnviar}
+      >
+        {rotuloEnviar}
+      </Button>
+      {confirmando ? (
+        <div
+          className="space-y-2 rounded-md border p-3 text-sm"
+          role="group"
+          data-testid="auto-confirma-data"
+        >
+          <p>{CONFIRMA_DATA_ERRADA}</p>
+          <Button
+            className={grande}
+            disabled={busy}
+            onClick={() => {
+              setConfirmando(false);
+              onEnviarGestor(true);
+            }}
+          >
+            {BOTAO_CONFIRMA_SIM}
+          </Button>
+          <Button className={grande} variant="outline" onClick={() => setConfirmando(false)}>
+            {BOTAO_CONFIRMA_VOLTAR}
+          </Button>
+        </div>
+      ) : (
+        m.mostraDataErrada && (
+          <Button
+            className={grande}
+            variant="ghost"
+            disabled={busy}
+            data-testid="auto-data-errada"
+            onClick={() => setConfirmando(true)}
+          >
+            {BOTAO_DATA_ERRADA}
+          </Button>
+        )
+      )}
+      <Button
+        className={grande}
+        variant="outline"
+        disabled={busy}
+        data-testid="auto-enviar-gestor"
+        onClick={() => onEnviarGestor(false)}
+      >
+        {BOTAO_ENVIAR_GESTOR}
+      </Button>
+    </div>
+  );
+}
