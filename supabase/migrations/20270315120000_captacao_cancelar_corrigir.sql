@@ -109,6 +109,14 @@ REVOKE ALL ON FUNCTION public.clicksign_capture_canceled_corrigir(uuid, uuid, te
 GRANT EXECUTE ON FUNCTION public.clicksign_capture_canceled_corrigir(uuid, uuid, text) TO service_role;
 
 -- 3) Fatia 2: "Devolver" com envio ativo (produção d1694227… + TRAVA_DEVOLVER) -----------------------------------
+-- Falha FECHADO: se a exclusive_transition no banco não for a de produção conhecida (ex.: outro PR que também a
+-- recria, como o #543, entrou antes), aborta em vez de apagar a mudança do outro. Aí rebase e recopie o corpo.
+DO $guard$ BEGIN
+  IF md5(pg_get_functiondef('public.exclusive_transition(uuid,text,text)'::regprocedure))
+     <> 'd1694227e1c42eae02d4eba80eadce4c' THEN
+    RAISE EXCEPTION 'exclusive_transition diferente da produção conhecida (d1694227…): outra migration a mudou; refaça a partir do pg_get_functiondef atual';
+  END IF;
+END $guard$;
 CREATE OR REPLACE FUNCTION public.exclusive_transition(_id uuid, _action text, _detail text DEFAULT NULL::text)
  RETURNS void
  LANGUAGE plpgsql

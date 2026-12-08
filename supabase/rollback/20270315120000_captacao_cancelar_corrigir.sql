@@ -4,6 +4,12 @@
 -- normal e editável). O cancelamento na Clicksign não se desfaz (envia-se de novo). Publicar junto o frontend
 -- anterior (sem o botão "Cancelar envio e corrigir").
 BEGIN;
+-- Só desfaz a exclusive_transition se ela ainda for a desta migration (md5 1b98ce4fda4ca7b504df7aa3e41e3fc0); senão aborta.
+DO $guard$ BEGIN
+  IF md5(pg_get_functiondef('public.exclusive_transition(uuid,text,text)'::regprocedure)) <> '1b98ce4fda4ca7b504df7aa3e41e3fc0' THEN
+    RAISE EXCEPTION 'exclusive_transition não é a desta migration: outra migration a mudou depois; rollback manual';
+  END IF;
+END $guard$;
 DROP FUNCTION IF EXISTS public.clicksign_capture_cancel_authorize(uuid);
 DROP FUNCTION IF EXISTS public.clicksign_capture_canceled_corrigir(uuid, uuid, text);
 CREATE OR REPLACE FUNCTION public.exclusive_transition(_id uuid, _action text, _detail text DEFAULT NULL::text)
