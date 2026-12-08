@@ -12,6 +12,7 @@ import {
   SELO_PRONTA_ASSINATURA,
   textoBotaoEnvio,
   textoConfiraConflito,
+  textoGerarPdfAssinatura,
   textoPdfOficial,
   textoPendenciaManual,
   TEXTO_MANUAL_ENVIO,
@@ -81,6 +82,14 @@ describe("captação própria do gestor/TL: textos", () => {
     );
   });
 
+  it("cartão 'Gerar PDF para assinatura' sem corretor/gestor na captação própria", () => {
+    const proprio = textoGerarPdfAssinatura(true);
+    semGestor(proprio);
+    expect(proprio.toLowerCase()).not.toMatch(/corretor/);
+    expect(proprio).toContain("Plano de Marketing");
+    expect(textoGerarPdfAssinatura(false)).toContain("Só gestor, team leader ou ADM pode gerar.");
+  });
+
   it("passo Revisão deixa clara a escolha Clicksign × já assinado", () => {
     expect(OPCAO_ASSINAR_SISTEMA.titulo).toBe("Assinar pelo sistema (Clicksign)");
     expect(OPCAO_JA_ASSINADO.titulo).toBe("Já tenho assinado");
@@ -101,6 +110,7 @@ describe("tela da captação: sem textos fixos de gestor que ignoram a captaçã
     expect(t).not.toContain("O PDF oficial é gerado pelo gestor depois do envio");
     expect(t).not.toContain("O gestor confere e aprova");
     expect(t).not.toContain('label: "Envio ao gestor"');
+    expect(t).not.toContain("Confira os dados enviados pelo corretor e gere o PDF");
     expect(plano(lista)).not.toContain("confira e o gestor aprova");
     expect(lista).not.toContain("SELO_ETAPA[c.status]");
   });
