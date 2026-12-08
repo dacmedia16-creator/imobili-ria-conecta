@@ -124,6 +124,26 @@ export async function enviarAoGestorAuto(
     _data_errada: !!mostrada,
     _document_id: mostrada?.documentId ?? null,
     _leitura_em: mostrada?.leituraEm ?? null,
+    _so_encaminhar: false,
+  });
+  check(error);
+  return resultado(data);
+}
+
+/**
+ * Saída do estado de erro da tela ("Enviar para o gestor" quando a conferência falhou): pedido EXPLÍCITO de análise
+ * humana. O banco deixa a captação em 'enviada' e nunca aprova, mesmo que a conferência volte antes do toque.
+ */
+export async function encaminharAoGestorAuto(
+  captureId: string,
+  client: SupabaseClient = db(),
+): Promise<ResultadoEnvioAuto> {
+  const { data, error } = await client.rpc("exclusive_auto_enviar_gestor", {
+    _id: captureId,
+    _data_errada: false,
+    _document_id: null,
+    _leitura_em: null,
+    _so_encaminhar: true,
   });
   check(error);
   return resultado(data);

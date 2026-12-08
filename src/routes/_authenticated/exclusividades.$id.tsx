@@ -263,6 +263,7 @@ import {
 import { TransferirCaptacaoDialog } from "@/components/exclusividades/TransferirCaptacaoDialog";
 import { EnvioAutoManual } from "@/components/exclusividades/EnvioAutoManual";
 import {
+  encaminharAoGestorAuto,
   enviarAoGestorAuto,
   enviarAuto,
   informarDataAuto,
@@ -1129,6 +1130,19 @@ function ExclusiveDetail() {
       const aprovada = r.status === "aprovada";
       void avisarTransicao("enviar", id, notifyCaptureTransition, aprovada);
       toast.success(aprovada ? TEXTO_ENVIADO_GESTOR : TEXTO_ENVIADO_GESTOR_AGUARDA);
+    });
+  // Saída do estado de erro: pedido explícito de análise humana. O banco deixa em 'enviada' e nunca aprova,
+  // mesmo que a conferência volte a funcionar antes do toque.
+  const encaminharGestor = () =>
+    run(async () => {
+      if (dossieMissing) {
+        setStep("dossie");
+        throw new Error("Marque ao menos 1 ação no Plano de Marketing antes de continuar.");
+      }
+      await autosave.flush();
+      const r = await encaminharAoGestorAuto(id);
+      void avisarTransicao("enviar", id, notifyCaptureTransition, r.status === "aprovada");
+      toast.success(TEXTO_ENVIADO_GESTOR_AGUARDA);
     });
   // PR3b: 'aprovar' saiu (assinou -> aprovada automaticamente). O "Enviar" do cadastro manual já aprova.
   const action = (name: "enviar" | "assinatura" | "devolver") =>
@@ -2789,13 +2803,13 @@ function ExclusiveDetail() {
                       {BOTAO_TENTAR_DE_NOVO}
                     </Button>
                     {telaAutoErroValendo && (
-                      // `valendo` confirmado: saída segura. O banco reavalia; indisponível = vai ao gestor sem aprovar.
+                      // `valendo` confirmado: saída segura. Pedido explícito: o banco deixa em 'enviada', nunca aprova.
                       <Button
                         className="h-12 w-full text-base"
                         variant="outline"
                         disabled={busy}
                         data-testid="auto-erro-enviar-gestor"
-                        onClick={() => enviarGestor(null)}
+                        onClick={encaminharGestor}
                       >
                         {BOTAO_ENVIAR_GESTOR}
                       </Button>

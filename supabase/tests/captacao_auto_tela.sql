@@ -391,7 +391,7 @@ SELECT pg_temp.ok('LEGADO sem config (= so_registrar): enviar de hoje aprova com
   AND (pg_temp.ult('F2G5')).modo = 'so_registrar', coalesce(pg_temp.e('g5l'), pg_temp.st('F2G5')));
 SELECT pg_temp.ok('ENVIAR/ENVIAR_GESTOR/DATA_VIGENTE: grants (app chama so as 2 portas; data_vigente interna)',
   has_function_privilege('authenticated', 'public.exclusive_auto_enviar(uuid)', 'execute')
-  AND has_function_privilege('authenticated', 'public.exclusive_auto_enviar_gestor(uuid,boolean,uuid,timestamptz)', 'execute')
+  AND has_function_privilege('authenticated', 'public.exclusive_auto_enviar_gestor(uuid,boolean,uuid,timestamptz,boolean)', 'execute')
   AND NOT has_function_privilege('anon', 'public.exclusive_auto_enviar(uuid)', 'execute')
   AND NOT has_function_privilege('authenticated', 'public.exclusive_auto_data_vigente(uuid)', 'execute')
   AND NOT has_function_privilege('anon', 'public.exclusive_auto_data_vigente(uuid)', 'execute'));
@@ -457,7 +457,50 @@ SELECT pg_temp.acao('lb', pg_temp.tr('CA', 'F2LB'));
 SELECT pg_temp.manual('F2LC'); SELECT pg_temp.grava('F2LC');
 SELECT pg_temp.acao('lc', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar(%L)', pg_temp.cap('F2LC'))));
 SELECT pg_temp.acao('lc2', pg_temp.eg('CA', 'F2LC'));
+-- Saída do estado de erro (_so_encaminhar): falha PERSISTENTE da avaliação -> enviada, sem aprovar, sem data.
+CREATE OR REPLACE FUNCTION pg_temp.enc(_k text, _nome text, _errada boolean DEFAULT false) RETURNS text LANGUAGE sql AS $c$
+  SELECT pg_temp.faz(_k, format('SELECT public.exclusive_auto_enviar_gestor(%L, %L, NULL, NULL, true)',
+    pg_temp.cap(_nome), _errada)) $c$;
+SELECT pg_temp.manual('F2LF', 'CA', jsonb_build_object('data_assinatura', pg_temp.h(30)::text)); SELECT pg_temp.grava('F2LF');
+SELECT pg_temp.acao('lf', pg_temp.enc('CA', 'F2LF'));
 DO $d$ BEGIN EXECUTE (SELECT d FROM _avdef); END $d$;
+SELECT pg_temp.ok('ENCAMINHAR (saida do erro) com avaliacao indisponivel: enviada, sem aprovar, signed_on intacto, historico e registro por escolha',
+  pg_temp.e('lf') IS NULL AND pg_temp.st('F2LF') = 'enviada|-' AND pg_temp.nh('F2LF', 'aprovar') = 0
+  AND EXISTS (SELECT 1 FROM public.exclusive_history WHERE capture_id = pg_temp.cap('F2LF') AND action = 'enviar'
+            AND detail = 'Enviada ao gestor pelo corretor: conferência automática indisponível')
+  AND (pg_temp.ult('F2LF')).enviado_por_escolha, coalesce(pg_temp.e('lf'), pg_temp.st('F2LF')));
+-- Avaliação RECUPERADA antes do clique (captação elegível, sem bloqueio): o pedido explícito continua só encaminhando.
+SELECT pg_temp.manual('F2LG', 'CA', jsonb_build_object('data_assinatura', pg_temp.h(30)::text)); SELECT pg_temp.grava('F2LG');
+UPDATE public.exclusive_captures SET signed_on = pg_temp.h(40) WHERE id = pg_temp.cap('F2LG');
+SELECT pg_temp.ok('ENCAMINHAR controle: F2LG e elegivel (avaliacao sem bloqueio) depois da recuperacao',
+  pg_temp.arr(pg_temp.av('F2LG'), 'bloqueios') = '' AND pg_temp.av('F2LG')->>'destino' <> 'bloqueado', pg_temp.av('F2LG')::text);
+SELECT pg_temp.acao('lg', pg_temp.enc('CA', 'F2LG'));
+SELECT pg_temp.ok('ENCAMINHAR com avaliacao recuperada antes do clique: enviada (NAO aprovada), signed_on legado intacto, sem aprovar no historico',
+  pg_temp.e('lg') IS NULL AND pg_temp.st('F2LG') = 'enviada|' || pg_temp.h(40) AND pg_temp.nh('F2LG', 'aprovar') = 0
+  AND pg_temp.nh('F2LG', 'enviar') = 1 AND (pg_temp.ult('F2LG')).enviado_por_escolha
+  AND (SELECT status FROM public.exclusive_captures WHERE id = pg_temp.cap('F2LG')) = 'enviada',
+  coalesce(pg_temp.e('lg'), pg_temp.st('F2LG')));
+SELECT pg_temp.ok('ENCAMINHAR grava 1 registro so (sem duplicar pelo aprovador)',
+  (SELECT count(*) FROM public.exclusive_auto_registro WHERE capture_id = pg_temp.cap('F2LG')) = 1);
+-- Controle normal elegível na mesma situação: Enviar principal (e o gestor sem a marca) aprova como antes.
+SELECT pg_temp.manual('F2LH', 'CA', jsonb_build_object('data_assinatura', pg_temp.h(30)::text)); SELECT pg_temp.grava('F2LH');
+SELECT pg_temp.acao('lh', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar(%L)', pg_temp.cap('F2LH'))));
+SELECT pg_temp.manual('F2LI', 'CA', jsonb_build_object('data_assinatura', pg_temp.h(30)::text)); SELECT pg_temp.grava('F2LI');
+SELECT pg_temp.acao('li', pg_temp.eg('CA', 'F2LI'));
+SELECT pg_temp.ok('ENCAMINHAR controle normal elegivel: Enviar e Enviar para o gestor sem a marca aprovam com a data lida',
+  pg_temp.e('lh') IS NULL AND pg_temp.st('F2LH') = 'aprovada|' || pg_temp.h(10)
+  AND pg_temp.e('li') IS NULL AND pg_temp.st('F2LI') = 'aprovada|' || pg_temp.h(10),
+  concat_ws(' / ', pg_temp.e('lh'), pg_temp.st('F2LH'), pg_temp.e('li'), pg_temp.st('F2LI')));
+-- Marca + "data errada" juntos, fora do autor, e fora de 'valendo': recusado sem efeito.
+SELECT pg_temp.manual('F2LJ'); SELECT pg_temp.grava('F2LJ');
+SELECT pg_temp.acao('lj1', pg_temp.enc('CA', 'F2LJ', true));
+SELECT pg_temp.acao('lj2', pg_temp.enc('GA', 'F2LJ'));
+SELECT pg_temp.modo('A', 'so_registrar'); SELECT pg_temp.acao('lj3', pg_temp.enc('CA', 'F2LJ'));
+SELECT pg_temp.modo('A', 'valendo');
+SELECT pg_temp.ok('ENCAMINHAR negado: junto com data errada, por outra pessoa, fora de valendo; nada gravado',
+  pg_temp.e('lj1') = 'Ação não permitida' AND pg_temp.e('lj2') = 'Ação não permitida' AND pg_temp.e('lj3') = 'Ação não permitida'
+  AND pg_temp.st('F2LJ') = 'rascunho|-' AND (pg_temp.ult('F2LJ')).id IS NULL AND NOT (pg_temp.lt('F2LJ')).data_contestada,
+  concat_ws(' / ', pg_temp.e('lj1'), pg_temp.e('lj2'), pg_temp.e('lj3')));
 SELECT pg_temp.ok('AVALIACAO indisponivel: legado e Enviar recusam sem efeito; Enviar para o gestor -> enviada, sem aprovar',
   pg_temp.e('lb') LIKE 'Não consegui conferir o contrato agora%' AND pg_temp.st('F2LB') = 'rascunho|-'
   AND pg_temp.nh('F2LB', 'enviar') = 0 AND pg_temp.e('lc') LIKE 'Não consegui conferir%'

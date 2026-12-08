@@ -15,6 +15,7 @@
 #      MUTACAO=3 ... o registrar ignora a marca de "Enviar para o gestor" (AUTO_ESCOLHA): a suíte TEM de falhar.
 #      MUTACAO=4 ... o envio não grava a data da leitura no servidor (AUTO_DATA_SERVIDOR): a suíte TEM de falhar.
 #      MUTACAO=5 ... o registrar não chama o portão em 'valendo' (AUTO_PORTAO: legado sem regra B): TEM de falhar.
+#      MUTACAO=6 ... a saída do erro ("Enviar para o gestor") ignora _so_encaminhar (AUTO_ENCAMINHAR): TEM de falhar.
 # Sai com código 1 em erro do psql, asserção falsa ou número de testes diferente do esperado.
 # Saída: só nome do teste, OK/FAIL e códigos/contagens (dados 100% fictícios; nenhum dado de cliente).
 set -euo pipefail
@@ -24,7 +25,7 @@ RAIZ=$(cd "$DIR/../.." && pwd)
 F1="$RAIZ/supabase/migrations/20270315120000_captacao_auto_medir.sql"
 MIG="$RAIZ/supabase/migrations/20270327120000_captacao_auto_tela.sql"
 RB="$RAIZ/docs/sql/rollback/20270327120000_captacao_auto_tela.rollback.sql"
-ESPERADOS=255
+ESPERADOS=261
 # md5(pg_get_functiondef) lido na PRODUÇÃO em 08/12/2026 (endpoint só leitura), já com a F1 aplicada.
 MD5_PROD="exclusive_aprovar_auto:50b7daac6679a136851101d599d5af43,exclusive_auto_avaliar:1b2565764a92c9dcd17d40e7e870d9bf,exclusive_auto_registrar:674cdeede9ca962436fd9df62a7dd55a,exclusive_confirmar_data_assinatura:4c0ad0e6c234afa455760e1c91844eef,exclusive_set_signed_on:19ea7e02bb2972ea08f8b91d68432618,exclusive_transition:d1fcacac1a2211676dd71f81e737baad"
 NOMES="'exclusive_aprovar_auto', 'exclusive_auto_avaliar', 'exclusive_auto_registrar', 'exclusive_confirmar_data_assinatura', 'exclusive_set_signed_on', 'exclusive_transition'"
@@ -51,6 +52,7 @@ mig() {
     3) sem_tx "$MIG" | grep -v -- '-- AUTO_ESCOLHA' ;;
     4) sem_tx "$MIG" | grep -v -- '-- AUTO_DATA_SERVIDOR' ;;
     5) sem_tx "$MIG" | grep -v -- '-- AUTO_PORTAO' ;;
+    6) sem_tx "$MIG" | sed 's/OR coalesce(_so_encaminhar, false) THEN -- AUTO_ENCAMINHAR/THEN/' ;;
     *) sem_tx "$MIG" ;;
   esac
 }
@@ -91,7 +93,7 @@ OUT=$({
   sem_tx "$RB"
   ok "rollback F2: md5 das 6 funcoes volta ao de producao atual" "($MD5_AGORA) = '$MD5_PROD'"
   ok "rollback F2: atributos = producao" "($ATRIB) = \$a\$$ATRIB_PROD\$a\$"
-  ok "rollback F2: 7 funcoes novas removidas; tabelas da F1 continuam" "to_regprocedure('public.exclusive_auto_tela(uuid)') IS NULL AND to_regprocedure('public.exclusive_auto_enviar(uuid)') IS NULL AND to_regprocedure('public.exclusive_auto_data_vigente(uuid)') IS NULL AND to_regprocedure('public.exclusive_auto_data_travada(uuid)') IS NULL AND to_regprocedure('public.exclusive_auto_informar_data(uuid,date)') IS NULL AND to_regprocedure('public.exclusive_auto_enviar_gestor(uuid,boolean,uuid,timestamptz)') IS NULL AND to_regprocedure('public.exclusive_auto_portao(uuid)') IS NULL AND to_regclass('public.exclusive_auto_leitura') IS NOT NULL"
+  ok "rollback F2: 7 funcoes novas removidas; tabelas da F1 continuam" "to_regprocedure('public.exclusive_auto_tela(uuid)') IS NULL AND to_regprocedure('public.exclusive_auto_enviar(uuid)') IS NULL AND to_regprocedure('public.exclusive_auto_data_vigente(uuid)') IS NULL AND to_regprocedure('public.exclusive_auto_data_travada(uuid)') IS NULL AND to_regprocedure('public.exclusive_auto_informar_data(uuid,date)') IS NULL AND to_regprocedure('public.exclusive_auto_enviar_gestor(uuid,boolean,uuid,timestamptz,boolean)') IS NULL AND to_regprocedure('public.exclusive_auto_portao(uuid)') IS NULL AND to_regclass('public.exclusive_auto_leitura') IS NOT NULL"
   echo "INSERT INTO _t (nome, ok, info) SELECT 'rollback F2: catalogo de funcoes, tabelas e politicas volta igual (fingerprint)', h = ($FP), 'ok' FROM _fp;"
   echo "SELECT CASE WHEN ok THEN 'OK   ' ELSE 'FAIL ' END || nome FROM _t ORDER BY n;"
   echo "SELECT 'RESULTADO ' || count(*) FILTER (WHERE ok) || '/' || count(*) FROM _t;"

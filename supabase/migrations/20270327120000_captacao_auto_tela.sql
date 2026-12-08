@@ -17,7 +17,7 @@
 --    (status, histórico, data, registro). Sem bloqueio => grava signed_on = data da leitura vigente (servidor), que o
 --    aprovador usa. "Enviar para o gestor" com bloqueio não passa pelo aprovador (vai para 'enviada').
 -- 6) exclusive_auto_enviar(_id): Enviar principal em 'valendo' = o 'enviar' de hoje (o portão faz a regra).
--- 7) exclusive_auto_enviar_gestor(_id, _data_errada, _document_id, _leitura_em): "Enviar para o gestor" / "A data está
+-- 7) exclusive_auto_enviar_gestor(_id, _data_errada, _document_id, _leitura_em, _so_encaminhar): "Enviar para o gestor" / "A data está
 --    errada" (G6, vinculado ao documento E à versão da leitura mostrados quando o corretor abriu a confirmação), só em
 --    'valendo'. Com bloqueio (inclusive sem leitura/sem data/avaliação indisponível): vai para 'enviada' aguardando o
 --    gestor, sem aprovar e sem inventar data. Sem bloqueio: mesmo envio do item 6, por escolha.
@@ -178,19 +178,28 @@ END $function$;
 --   aprovada com selo e registrada como escolha do corretor.
 -- _data_errada (G6): vale só para a leitura MOSTRADA quando o corretor abriu a confirmação: _document_id = assinado
 -- atual E _leitura_em = versão da leitura (lido_em). Releitura ou troca de arquivo no meio = recusa, nada marcado.
+-- _so_encaminhar (saída do estado de erro da tela, decisão MAX Principal 08/12): pedido EXPLÍCITO de análise humana.
+--   Sempre 'enviada', NUNCA passa pelo aprovador, mesmo que a avaliação volte a funcionar entre a tela e o clique;
+--   não grava data (signed_on fica como está). Não combina com _data_errada.
+-- Assinatura de 4 parâmetros (rodadas anteriores, nunca publicada): removida para não haver sobrecarga ambígua.
+DROP FUNCTION IF EXISTS public.exclusive_auto_enviar_gestor(uuid, boolean, uuid, timestamptz);
 CREATE OR REPLACE FUNCTION public.exclusive_auto_enviar_gestor(_id uuid, _data_errada boolean DEFAULT false,
-    _document_id uuid DEFAULT NULL, _leitura_em timestamptz DEFAULT NULL)
+    _document_id uuid DEFAULT NULL, _leitura_em timestamptz DEFAULT NULL, _so_encaminhar boolean DEFAULT false)
  RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO ''
 AS $function$
 DECLARE _c public.exclusive_captures%ROWTYPE; _d public.exclusive_documents%ROWTYPE; _r jsonb; _n int;
   _detalhe text := CASE WHEN coalesce(_data_errada, false)
-    THEN 'Enviada ao gestor: o corretor indicou que a data está errada' ELSE 'Enviada ao gestor pelo corretor' END;
+    THEN 'Enviada ao gestor: o corretor indicou que a data está errada'
+    WHEN coalesce(_so_encaminhar, false)
+    THEN 'Enviada ao gestor pelo corretor: conferência automática indisponível'
+    ELSE 'Enviada ao gestor pelo corretor' END;
 BEGIN
   SELECT * INTO _c FROM public.exclusive_captures WHERE id = _id FOR UPDATE;
   IF NOT FOUND OR auth.uid() IS NULL OR _c.captor_id IS DISTINCT FROM auth.uid() OR NOT _c.manual
      OR _c.status NOT IN ('rascunho', 'devolvida') OR _c.archived_at IS NOT NULL OR _c.discarded_at IS NOT NULL
      OR coalesce((SELECT modo FROM public.exclusive_auto_config WHERE organization_id = _c.organization_id),
                  'so_registrar') <> 'valendo'
+     OR (coalesce(_so_encaminhar, false) AND coalesce(_data_errada, false))
   THEN RAISE EXCEPTION 'Ação não permitida'; END IF;
   IF coalesce(_data_errada, false) THEN
     SELECT * INTO _d FROM public.exclusive_documents WHERE capture_id = _id AND kind = 'assinado'
@@ -210,7 +219,8 @@ BEGIN
   EXCEPTION WHEN others THEN
     _r := jsonb_build_object('bloqueios', jsonb_build_array('erro'), 'destino', 'erro');
   END;
-  IF jsonb_array_length(coalesce(_r->'bloqueios', '[]'::jsonb)) > 0 THEN
+  IF jsonb_array_length(coalesce(_r->'bloqueios', '[]'::jsonb)) > 0
+     OR coalesce(_so_encaminhar, false) THEN -- AUTO_ENCAMINHAR
     -- Mesmas condições do 'enviar' manual de hoje (exclusive_transition), sem aprovar.
     IF NOT coalesce(public.exclusive_is_editor(_id, auth.uid()), false) OR nullif(trim(_c.broker_name), '') IS NULL
     THEN RAISE EXCEPTION 'Ação não permitida'; END IF;
@@ -264,11 +274,11 @@ BEGIN
 END $function$;
 
 REVOKE ALL ON FUNCTION public.exclusive_auto_data_travada(uuid), public.exclusive_auto_tela(uuid),
-  public.exclusive_auto_informar_data(uuid, date), public.exclusive_auto_enviar_gestor(uuid, boolean, uuid, timestamptz),
+  public.exclusive_auto_informar_data(uuid, date), public.exclusive_auto_enviar_gestor(uuid, boolean, uuid, timestamptz, boolean),
   public.exclusive_auto_enviar(uuid), public.exclusive_auto_data_vigente(uuid), public.exclusive_auto_portao(uuid)
   FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.exclusive_auto_tela(uuid), public.exclusive_auto_informar_data(uuid, date),
-  public.exclusive_auto_enviar_gestor(uuid, boolean, uuid, timestamptz), public.exclusive_auto_enviar(uuid) TO authenticated;
+  public.exclusive_auto_enviar_gestor(uuid, boolean, uuid, timestamptz, boolean), public.exclusive_auto_enviar(uuid) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.exclusive_auto_data_travada(uuid) TO mt_1b_definer;
 
 -- exclusive_set_signed_on: corpo de PRODUÇÃO (08/12/2026) + 1 linha (AUTO_DATA_TRAVADA). Dono/ACL preservados.

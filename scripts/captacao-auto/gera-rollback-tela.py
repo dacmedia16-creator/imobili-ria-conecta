@@ -15,7 +15,7 @@ out = """-- Rollback da F2 (20270327120000_captacao_auto_tela). Volta ao estado 
 -- produção) e exclusive_auto_registrar (corpo da F1, 20270315120000). CREATE OR REPLACE preserva dono e ACL.
 -- GERADO por scripts/captacao-auto/gera-rollback-tela.py. A suíte confere md5 = produção depois do rollback.
 BEGIN;
-DROP FUNCTION IF EXISTS public.exclusive_auto_enviar_gestor(uuid, boolean, uuid, timestamptz);
+DROP FUNCTION IF EXISTS public.exclusive_auto_enviar_gestor(uuid, boolean, uuid, timestamptz, boolean);
 DROP FUNCTION IF EXISTS public.exclusive_auto_enviar(uuid);
 DROP FUNCTION IF EXISTS public.exclusive_auto_data_vigente(uuid);
 DROP FUNCTION IF EXISTS public.exclusive_auto_informar_data(uuid, date);

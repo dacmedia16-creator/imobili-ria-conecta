@@ -397,7 +397,13 @@ describe("T17–T20 bloqueios a–d na rota: texto exato, Enviar desligado, Envi
       fireEvent.click(within(caixa).getByRole("button", { name: BOTAO_ENVIAR_GESTOR }));
       await waitFor(() => expect(db.toasts).toContain(TEXTO_ENVIADO_GESTOR_AGUARDA));
       expect(chamadas("exclusive_auto_enviar_gestor")).toEqual([
-        { _id: ID, _data_errada: false, _document_id: null, _leitura_em: null },
+        {
+          _id: ID,
+          _data_errada: false,
+          _document_id: null,
+          _leitura_em: null,
+          _so_encaminhar: false,
+        },
       ]);
       expect(escritas()).toEqual(["exclusive_auto_enviar_gestor"]);
       expect(JSON.stringify(chamadas("exclusive_auto_enviar_gestor"))).not.toMatch(
@@ -420,6 +426,7 @@ describe("T24 'A data está errada' leva o contrato mostrado", () => {
       _data_errada: true,
       _document_id: DOC,
       _leitura_em: "2026-11-30T12:00:01+00:00",
+      _so_encaminhar: false,
     });
   });
   it("leitura atualizada entre abrir e confirmar: confirmação cancelada, nada enviado; depois fixa a NOVA", async () => {
@@ -454,6 +461,7 @@ describe("T24 'A data está errada' leva o contrato mostrado", () => {
       _data_errada: true,
       _document_id: "doc-2",
       _leitura_em: "2026-11-30T12:05:00+00:00",
+      _so_encaminhar: false,
     });
   });
 });
@@ -490,9 +498,30 @@ describe("erro de avaliação NÃO é so_registrar (chamador real)", () => {
     fireEvent.click(saida);
     await waitFor(() => expect(db.toasts).toContain(TEXTO_ENVIADO_GESTOR_AGUARDA));
     expect(chamadas("exclusive_auto_enviar_gestor")).toEqual([
-      { _id: ID, _data_errada: false, _document_id: null, _leitura_em: null },
+      { _id: ID, _data_errada: false, _document_id: null, _leitura_em: null, _so_encaminhar: true },
     ]);
     expect(escritas()).toEqual(["exclusive_auto_enviar_gestor"]);
+  });
+  it("conferência volta ANTES do toque: a saída do erro pede só encaminhar (servidor deixa enviada, não aprova)", async () => {
+    prepara();
+    db.telaErro = { message: "x", code: "" };
+    // Servidor simulado com a regra: sem a marca explícita, a conferência recuperada aprovaria.
+    db.aoEnviar = (a) =>
+      (a as Row)._so_encaminhar === true
+        ? { status: "enviada", destino: "auto" }
+        : { status: "aprovada", destino: "auto" };
+    monta();
+    fireEvent.click(await screen.findByRole("button", { name: /Envio e aprovação/ }));
+    const erro = await screen.findByTestId("auto-erro");
+    db.telaErro = null; // a conferência voltou entre a tela e o toque
+    fireEvent.click(within(erro).getByTestId("auto-erro-enviar-gestor"));
+    await waitFor(() => expect(db.toasts).toContain(TEXTO_ENVIADO_GESTOR_AGUARDA));
+    expect(chamadas("exclusive_auto_enviar_gestor")).toHaveLength(1);
+    expect((chamadas("exclusive_auto_enviar_gestor")[0] as Row)._so_encaminhar).toBe(true);
+    expect(db.capture.status).toBe("enviada");
+    expect(db.toasts).not.toContain(TEXTO_APROVADA);
+    expect(chamadas("exclusive_auto_enviar")).toEqual([]);
+    expect(chamadas("exclusive_transition")).toEqual([]);
   });
   it("retorno inválido (avaliação malformada) = erro, nunca a tela de hoje", async () => {
     prepara({

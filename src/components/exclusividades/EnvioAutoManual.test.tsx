@@ -12,6 +12,7 @@ vi.mock("@/integrations/supabase/client", () => ({ supabase: { rpc: vi.fn() } })
 
 import { EnvioAutoManual } from "./EnvioAutoManual";
 import {
+  encaminharAoGestorAuto,
   enviarAoGestorAuto,
   enviarAuto,
   informarDataAuto,
@@ -269,17 +270,45 @@ describe("T25 payload real do RPC (cliente simulado) não leva data quando a dat
       ["exclusive_auto_enviar", { _id: "cap-1" }],
       [
         "exclusive_auto_enviar_gestor",
-        { _id: "cap-1", _data_errada: false, _document_id: null, _leitura_em: null },
+        {
+          _id: "cap-1",
+          _data_errada: false,
+          _document_id: null,
+          _leitura_em: null,
+          _so_encaminhar: false,
+        },
       ],
       [
         "exclusive_auto_enviar_gestor",
-        { _id: "cap-1", _data_errada: true, _document_id: "doc-9", _leitura_em: "v9" },
+        {
+          _id: "cap-1",
+          _data_errada: true,
+          _document_id: "doc-9",
+          _leitura_em: "v9",
+          _so_encaminhar: false,
+        },
       ],
     ]);
     for (const [, args] of rpc.mock.calls) {
       expect(Object.keys(args)).not.toContain("_date");
       expect(JSON.stringify(args)).not.toMatch(/\d{4}-\d{2}-\d{2}/);
     }
+  });
+  it("saída do estado de erro: pedido explícito de só encaminhar, sem data nem G6", async () => {
+    const { rpc, client } = cliente();
+    await encaminharAoGestorAuto("cap-1", client);
+    expect(rpc.mock.calls).toEqual([
+      [
+        "exclusive_auto_enviar_gestor",
+        {
+          _id: "cap-1",
+          _data_errada: false,
+          _document_id: null,
+          _leitura_em: null,
+          _so_encaminhar: true,
+        },
+      ],
+    ]);
   });
   it("informar data (só caso a) leva a data digitada; tela só lê pelo id", async () => {
     const { rpc, client } = cliente();
