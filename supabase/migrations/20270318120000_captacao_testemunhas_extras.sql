@@ -7,7 +7,7 @@
 -- Desenho: tabela nova, escrita só pelas RPCs (SECURITY DEFINER); RLS ligada e SEM policy (o e-mail é
 -- dado pessoal e nunca vai à tela). A edge lê nome+e-mail por função só de service_role.
 -- Funções existentes: só exclusive_testemunhas(uuid) é recriada (corpo de produção literal + chave extras).
--- Rollback: supabase/rollback/20270313120000_captacao_testemunhas_extras.rollback.sql
+-- Rollback: supabase/rollback/20270318120000_captacao_testemunhas_extras.rollback.sql
 BEGIN;
 
 -- 1) Tabela -------------------------------------------------------------------------------------------

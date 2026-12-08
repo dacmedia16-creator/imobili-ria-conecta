@@ -1,4 +1,4 @@
--- Rollback de 20270314120000_captacao_testemunhas_digitadas_sem_cpf (t_e0053841): volta os 2 corpos EXATOS de antes (pg_get_functiondef).
+-- Rollback de 20270319120000_captacao_testemunhas_digitadas_sem_cpf (t_e0053841): volta os 2 corpos EXATOS de antes (pg_get_functiondef).
 -- Testemunhas digitadas sem CPF voltam a ficar incompletas (pedem CPF) até alguém digitar o CPF.
 BEGIN;
 
