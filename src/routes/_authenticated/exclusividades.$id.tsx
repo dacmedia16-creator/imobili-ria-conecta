@@ -261,6 +261,30 @@ import {
   tituloCartaoEnvio,
 } from "@/lib/captacao-textos-proprio";
 import { TransferirCaptacaoDialog } from "@/components/exclusividades/TransferirCaptacaoDialog";
+import { EnvioAutoManual } from "@/components/exclusividades/EnvioAutoManual";
+import {
+  encaminharAoGestorAuto,
+  enviarAoGestorAuto,
+  enviarAuto,
+  informarDataAuto,
+  lerTelaAuto,
+  type LeituraMostrada,
+  type TelaAutoFalha,
+} from "@/lib/captacao-auto-db";
+import {
+  autoValendo,
+  BOTAO_ENVIAR_GESTOR,
+  BOTAO_TENTAR_DE_NOVO,
+  dataBr,
+  textoDataLida,
+  TEXTO_APROVADA,
+  TEXTO_ENVIADO_GESTOR,
+  TEXTO_ENVIADO_GESTOR_AGUARDA,
+  TEXTO_ERRO_TELA_AUTO,
+  TEXTO_ERRO_TELA_AUTO_VALENDO,
+  TEXTO_MANUAL_ENVIO_VALENDO,
+  type TelaAuto,
+} from "@/lib/captacao-auto-textos";
 import {
   avisoContratoOutroCorretor,
   contratoNaTransferencia,
@@ -417,6 +441,18 @@ function ExclusiveDetail() {
     if (!signedStep && step === "assinado") setStep("revisao");
   }, [signedStep, step]);
   const [reading, setReading] = useState<{ ok: boolean; filled: string[] } | null>(null);
+  // F2 aprovação automática (t_e37cca2b): modo da imobiliária + avaliação do banco. Só muda a tela em `valendo`.
+  // "erro" = não deu para saber o modo/avaliação: NÃO vira tela de hoje (oferece "Tentar de novo").
+  // "erro_valendo" = `valendo` confirmado mas a conferência falhou: "Tentar de novo" + "Enviar para o gestor".
+  const [telaAuto, setTelaAuto] = useState<TelaAuto | TelaAutoFalha | null>(null);
+  const valendo = autoValendo(telaAuto);
+  const telaAutoErro = (telaAuto === "erro" || telaAuto === "erro_valendo") && !!capture?.manual;
+  const telaAutoErroValendo = telaAuto === "erro_valendo" && !!capture?.manual;
+  const orgRef = useRef<string | null>(null);
+  // exclusive_captures é lida com select("*"): organization_id vem junto (o tipo Capture não o declara).
+  orgRef.current = (capture as { organization_id?: string } | null)?.organization_id ?? null;
+  const manualRef = useRef(false);
+  manualRef.current = !!capture?.manual;
   const navigate = useNavigate();
   const archived = !!capture?.archived_at;
   const editable = !archived && (capture?.status === "rascunho" || capture?.status === "devolvida");
@@ -531,6 +567,12 @@ function ExclusiveDetail() {
       .catch(() => setVendaInfo({ pode_virar: false, venda: null }));
     // Falha aqui = null: a tela mostra o aviso e o envio pela Clicksign fica bloqueado.
     testemunhasCaptacao(supabase as unknown as SupabaseClient, id).then(setTestemunhas);
+    // Só o cadastro manual consulta o modo; falha = null = tela de hoje.
+    if (result.capture.manual)
+      setTelaAuto(
+        await lerTelaAuto(id, (result.capture as { organization_id?: string }).organization_id),
+      );
+    else setTelaAuto(null);
     setDirty(false);
   }, [id]);
   useEffect(() => {
@@ -560,7 +602,9 @@ function ExclusiveDetail() {
     setDirty(false);
     // O exclusive_save apaga o PDF gerado antigo (não pode ser submetido depois da edição).
     setDocs((list) => list.filter((d) => d.kind !== "gerado"));
-  }, []);
+    // F2: prazo/comissão corrigidos no formulário mudam a avaliação (caso b) -> reavalia no banco.
+    if (manualRef.current) void lerTelaAuto(id, orgRef.current).then(setTelaAuto);
+  }, [id]);
   const autosave = useCaptureAutosave({
     enabled: editable && !busy,
     dirty,
@@ -1024,6 +1068,9 @@ function ExclusiveDetail() {
         () => null,
       );
       const current = formRef.current;
+      // F2 (valendo): a leitura já foi gravada no servidor; vai direto ao envio, que mostra a data lida e as
+      // mensagens (caminho feliz no celular: anexar -> Enviar). A avaliação é relida no reload do run().
+      if (valendo) setStep("revisao");
       if (!res?.ok || !current) {
         setReading({ ok: false, filled: [] });
         toast.info(
@@ -1047,6 +1094,61 @@ function ExclusiveDetail() {
           ? `Contrato lido • ${filled.length} ${filled.length === 1 ? "campo preenchido" : "campos preenchidos"}. Confira os dados.`
           : "Contrato lido. Os campos encontrados já estavam preenchidos.",
       );
+    });
+  // F2: nova tentativa de ler modo/avaliação quando a primeira falhou.
+  const tentarTelaDeNovo = () =>
+    run(async () => {
+      const t = await lerTelaAuto(id, orgRef.current);
+      setTelaAuto(t);
+      if (t === "erro" || t === "erro_valendo") throw new Error(TEXTO_ERRO_TELA_AUTO);
+    });
+  // F2 (valendo) Enviar: só o id. O banco reavalia, recusa a–d e grava a data da leitura (servidor).
+  const enviarValendo = () =>
+    run(async () => {
+      if (dossieMissing) {
+        setStep("dossie");
+        throw new Error("Marque ao menos 1 ação no Plano de Marketing antes de continuar.");
+      }
+      await autosave.flush();
+      const r = await enviarAuto(id);
+      void avisarTransicao("enviar", id, notifyCaptureTransition, r.status === "aprovada");
+      toast.success(r.status === "aprovada" ? TEXTO_APROVADA : TEXTO_ENVIADO_GESTOR_AGUARDA);
+    });
+  // F2 caso (a): a leitura não tem data; o corretor digita a do documento (vai com selo G7).
+  const informarData = (data: string) =>
+    run(async () => {
+      await autosave.flush();
+      await informarDataAuto(id, data);
+      toast.success(`Data ${dataBr(data)} registrada.`);
+    });
+  // F2 "Enviar para o gestor" / "A data está errada": mesmo envio de hoje, marcado como escolha do corretor.
+  // mostrada = contrato + versão da leitura fixados quando o corretor abriu "A data está errada" (null = só enviar).
+  const enviarGestor = (mostrada: LeituraMostrada | null) =>
+    run(async () => {
+      if (dossieMissing) {
+        setStep("dossie");
+        throw new Error("Marque ao menos 1 ação no Plano de Marketing antes de continuar.");
+      }
+      await autosave.flush();
+      // Sem data no payload: com bloqueio vai para 'enviada' (aguarda o gestor); sem bloqueio aprova com selo e a
+      // data da leitura gravada pelo banco. Com a avaliação indisponível, o banco manda ao gestor sem aprovar.
+      const r = await enviarAoGestorAuto(id, mostrada);
+      const aprovada = r.status === "aprovada";
+      void avisarTransicao("enviar", id, notifyCaptureTransition, aprovada);
+      toast.success(aprovada ? TEXTO_ENVIADO_GESTOR : TEXTO_ENVIADO_GESTOR_AGUARDA);
+    });
+  // Saída do estado de erro: pedido explícito de análise humana. O banco deixa em 'enviada' e nunca aprova,
+  // mesmo que a conferência volte a funcionar antes do toque.
+  const encaminharGestor = () =>
+    run(async () => {
+      if (dossieMissing) {
+        setStep("dossie");
+        throw new Error("Marque ao menos 1 ação no Plano de Marketing antes de continuar.");
+      }
+      await autosave.flush();
+      const r = await encaminharAoGestorAuto(id);
+      void avisarTransicao("enviar", id, notifyCaptureTransition, r.status === "aprovada");
+      toast.success(TEXTO_ENVIADO_GESTOR_AGUARDA);
     });
   // PR3b: 'aprovar' saiu (assinou -> aprovada automaticamente). O "Enviar" do cadastro manual já aprova.
   const action = (name: "enviar" | "assinatura" | "devolver") =>
@@ -1172,6 +1274,11 @@ function ExclusiveDetail() {
   const docKinds = ownerDocKinds(docs);
   // Plano de Marketing é obrigatório também no manual (mesma regra da captação normal).
   if (manualCheck && dossieMissing) manualCheck.required.push(planoFaltaTexto);
+  // F2 (valendo): a data vem da leitura do servidor (ou dos casos a–d da avaliação), não do campo do formulário.
+  if (manualCheck && valendo)
+    manualCheck.required = manualCheck.required.filter(
+      (r) => r !== "Data de assinatura do contrato",
+    );
   const missing = manualCheck
     ? [...manualCheck.required]
     : missingRequirements(form, dirty ? docs.filter((d) => d.kind !== "gerado") : docs, cpf, creci);
@@ -1377,7 +1484,15 @@ function ExclusiveDetail() {
             <div className="flex items-center gap-2">
               {attached && <FileCheck2 aria-label="Enviado" className="h-4 w-4 text-emerald-600" />}
               {canUpload && (
-                <label className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-3 py-1.5 text-sm hover:bg-muted">
+                <label
+                  className={
+                    // F2 (valendo): o anexo do contrato é o 1º toque do caminho feliz no celular -> alvo de 48px.
+                    valendo && manual && kind === "assinado"
+                      ? "inline-flex min-h-12 min-w-32 cursor-pointer items-center justify-center gap-1 rounded-md border px-4 py-2 text-base hover:bg-muted"
+                      : "inline-flex cursor-pointer items-center gap-1 rounded-md border px-3 py-1.5 text-sm hover:bg-muted"
+                  }
+                  data-testid={valendo && manual && kind === "assinado" ? "auto-anexar" : undefined}
+                >
                   <Upload className="h-4 w-4" /> {attached ? "Substituir" : "Enviar"}
                   <input
                     type="file"
@@ -2187,28 +2302,38 @@ function ExclusiveDetail() {
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
                 <p className="text-muted-foreground">{textoPendenciaManual(propriaTexto)}</p>
-                <div className="flex flex-wrap items-end gap-2">
-                  <div className="space-y-1">
-                    <Label htmlFor="manual-signed">Data de assinatura do contrato</Label>
-                    <Input
-                      id="manual-signed"
-                      type="date"
-                      className="w-44"
-                      max={hojeSaoPaulo()}
-                      value={form.data_assinatura ?? ""}
-                      disabled={!editable || busy}
-                      onChange={(e) => {
-                        const v = e.target.value;
-                        setForm((f) => (f ? { ...f, data_assinatura: v || undefined } : f));
-                        setDirty(true);
-                      }}
-                    />
-                  </div>
-                  <p className="pb-2 text-xs text-muted-foreground">
-                    Informe a data em que o contrato foi assinado. O prazo da exclusividade e o
-                    alerta de vencimento contam a partir desta data.
+                {valendo ? (
+                  <p className="text-sm" data-testid="auto-data-lida">
+                    {textoDataLida(telaAuto.avaliacao)}
                   </p>
-                </div>
+                ) : telaAutoErro ? (
+                  <p className="text-sm text-amber-900" data-testid="auto-data-erro">
+                    {telaAutoErroValendo ? TEXTO_ERRO_TELA_AUTO_VALENDO : TEXTO_ERRO_TELA_AUTO}
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap items-end gap-2">
+                    <div className="space-y-1">
+                      <Label htmlFor="manual-signed">Data de assinatura do contrato</Label>
+                      <Input
+                        id="manual-signed"
+                        type="date"
+                        className="w-44"
+                        max={hojeSaoPaulo()}
+                        value={form.data_assinatura ?? ""}
+                        disabled={!editable || busy}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setForm((f) => (f ? { ...f, data_assinatura: v || undefined } : f));
+                          setDirty(true);
+                        }}
+                      />
+                    </div>
+                    <p className="pb-2 text-xs text-muted-foreground">
+                      Informe a data em que o contrato foi assinado. O prazo da exclusividade e o
+                      alerta de vencimento contam a partir desta data.
+                    </p>
+                  </div>
+                )}
                 {signedDoc && (
                   <Button
                     size="sm"
@@ -2613,7 +2738,7 @@ function ExclusiveDetail() {
                   </div>
                 ) : manual ? (
                   <p className="text-sm" data-testid="texto-envio-manual">
-                    {TEXTO_MANUAL_ENVIO}
+                    {valendo ? TEXTO_MANUAL_ENVIO_VALENDO : TEXTO_MANUAL_ENVIO}
                   </p>
                 ) : (
                   <p className="text-sm">
@@ -2649,9 +2774,47 @@ function ExclusiveDetail() {
                     </Button>
                   </div>
                 )}
-                <Button disabled={busy || missing.length > 0} onClick={() => action("enviar")}>
-                  {textoBotaoEnvio({ proprioGestor, manual, dirty })}
-                </Button>
+                {valendo ? (
+                  <EnvioAutoManual
+                    tela={telaAuto}
+                    busy={busy}
+                    rotuloEnviar={textoBotaoEnvio({ proprioGestor, manual, dirty })}
+                    pendencias={missing.length}
+                    hoje={hojeSaoPaulo()}
+                    onEnviar={enviarValendo}
+                    onInformarData={informarData}
+                    onEnviarGestor={enviarGestor}
+                  />
+                ) : telaAutoErro ? (
+                  <div className="space-y-2" data-testid="auto-erro">
+                    <p role="alert" className="text-sm text-amber-900">
+                      {telaAutoErroValendo ? TEXTO_ERRO_TELA_AUTO_VALENDO : TEXTO_ERRO_TELA_AUTO}
+                    </p>
+                    <Button
+                      className="h-12 w-full text-base"
+                      disabled={busy}
+                      onClick={tentarTelaDeNovo}
+                    >
+                      {BOTAO_TENTAR_DE_NOVO}
+                    </Button>
+                    {telaAutoErroValendo && (
+                      // `valendo` confirmado: saída segura. Pedido explícito: o banco deixa em 'enviada', nunca aprova.
+                      <Button
+                        className="h-12 w-full text-base"
+                        variant="outline"
+                        disabled={busy}
+                        data-testid="auto-erro-enviar-gestor"
+                        onClick={encaminharGestor}
+                      >
+                        {BOTAO_ENVIAR_GESTOR}
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  <Button disabled={busy || missing.length > 0} onClick={() => action("enviar")}>
+                    {textoBotaoEnvio({ proprioGestor, manual, dirty })}
+                  </Button>
+                )}
               </CardContent>
             </Card>
           )}
