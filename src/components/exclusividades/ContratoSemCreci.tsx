@@ -19,6 +19,7 @@ import {
   type TestemunhasCaptacao,
 } from "@/lib/exclusive-clicksign";
 import { TestemunhaDigitadaForm } from "@/components/exclusividades/TestemunhaDigitadaForm";
+import { TestemunhasExtras } from "@/components/exclusividades/TestemunhasExtras";
 
 /**
  * Também usado quando o captador é PROPRIETÁRIO (t_77132312, com ou sem CRECI): as duas testemunhas
@@ -192,7 +193,7 @@ export function ContratoSemCreci({
           qual={1}
           testemunhas={t}
           donos={donos}
-          dica="Não pode ser proprietário do imóvel nem o corretor do contrato. O nome e o CPF saem no PDF (RG em branco)."
+          dica="Não pode ser proprietário do imóvel nem o corretor do contrato. Só nome e e-mail: o nome sai no PDF (CPF e RG em branco) e a Clicksign pede o CPF na hora de assinar."
           onChange={onChange}
         />
       )}
@@ -205,8 +206,8 @@ export function ContratoSemCreci({
           donos={donos}
           dica={
             prop
-              ? "Não pode ser proprietário, a testemunha 1 nem o corretor do contrato. O nome e o CPF saem no PDF (RG em branco)."
-              : "Não pode ser o captador, proprietário nem o corretor do contrato. O nome e o CPF saem no PDF (RG em branco)."
+              ? "Não pode ser proprietário, a testemunha 1 nem o corretor do contrato. Só nome e e-mail: o nome sai no PDF (CPF e RG em branco) e a Clicksign pede o CPF na hora de assinar."
+              : "Não pode ser o captador, proprietário nem o corretor do contrato. Só nome e e-mail: o nome sai no PDF (CPF e RG em branco) e a Clicksign pede o CPF na hora de assinar."
           }
           onChange={onChange}
         />
@@ -228,6 +229,14 @@ export function ContratoSemCreci({
           de novo.
         </p>
       )}
+      {/* t_e0053841: "Mais testemunhas" (extras) também neste modo. */}
+      <TestemunhasExtras
+        db={db}
+        captureId={captureId}
+        testemunhas={t}
+        podeTrocar={podeTrocar}
+        onChange={onChange}
+      />
     </div>
   );
 }

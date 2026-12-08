@@ -23,7 +23,13 @@ describe("webhook: evento sign → aviso só no sino", () => {
   const SLUG = "a".repeat(32);
   const SECRET = "segredo-webhook";
   const DOCKEY = "66666666-6666-4666-8666-666666666666";
-  const env = { id: "row-1", envelope_key: "e", document_key: DOCKEY, capture_id: CAP, organization_id: ORG };
+  const env = {
+    id: "row-1",
+    envelope_key: "e",
+    document_key: DOCKEY,
+    capture_id: CAP,
+    organization_id: ORG,
+  };
   function deps(opts: { seen?: boolean; envelope?: boolean; notice?: () => Promise<number> } = {}) {
     const d: WebhookDeps = {
       fetch: vi.fn(async () => new Response("nao deveria chamar", { status: 500 })),
@@ -55,13 +61,15 @@ describe("webhook: evento sign → aviso só no sino", () => {
     expect(r).toMatchObject({ status: 200, body: { result: "noted:sign:3" } });
     const sha = await sha256Hex("ana@example.com");
     expect(d.signNotice).toHaveBeenCalledWith("row-1", sha, 42);
-    expect(JSON.stringify((d.signNotice as any).mock.calls)).not.toMatch(/@/);
+    expect(JSON.stringify(vi.mocked(d.signNotice!).mock.calls)).not.toMatch(/@/);
     expect(d.fetch).not.toHaveBeenCalled();
     expect(d.attachSigned).not.toHaveBeenCalled();
   });
   it("payload sem e-mail: sha nulo (o banco usa o id do evento)", async () => {
     expect(await signerEmailSha({ event: { name: "sign" } })).toBeNull();
-    expect(await signerEmailSha({ event: { data: { signer: { email: "sem-arroba" } } } })).toBeNull();
+    expect(
+      await signerEmailSha({ event: { data: { signer: { email: "sem-arroba" } } } }),
+    ).toBeNull();
     const d = deps();
     const s = await signed({ event: { name: "sign" }, document: { key: DOCKEY } });
     await handleWebhook(d, SLUG, s.raw, { hmac: s.hmac, event: null });
@@ -93,6 +101,25 @@ describe("webhook: evento sign → aviso só no sino", () => {
     const r = await handleWebhook(d, SLUG, s.raw, { hmac: s.hmac, event: null });
     expect(r.body.result).toBe("noted:add_signer");
     expect(d.signNotice).not.toHaveBeenCalled();
+  });
+});
+
+describe("fila de correção sem motivo pessoal", () => {
+  it("avisa gestor a partir do evento corrigir e não leva motivo em canal externo", () => {
+    const texto = textoWhatsClicksign(
+      {
+        evento: "corrigir",
+        origem: "captacao",
+        ref_id: CAP,
+        rotulo: "Captação #123",
+        prazo: null,
+        is_test: true,
+      },
+      URL_APP,
+    );
+    expect(texto).toContain("Envio cancelado para correção");
+    expect(texto).toContain(`/exclusividades/${CAP}`);
+    expect(texto).not.toMatch(/Motivo:|@/);
   });
 });
 
@@ -221,7 +248,9 @@ describe("texto das 4 mensagens (sem CPF, e-mail ou nome de cliente)", () => {
     expect(t).not.toMatch(/@|\d{3}\.\d{3}\.\d{3}-\d{2}/);
   });
   it("modo teste marca (TESTE) no título", () => {
-    expect(textoWhatsClicksign(pend({ is_test: true }), URL_APP)).toMatch(/^\*Contrato enviado para assinatura\* \(TESTE\)/);
+    expect(textoWhatsClicksign(pend({ is_test: true }), URL_APP)).toMatch(
+      /^\*Contrato enviado para assinatura\* \(TESTE\)/,
+    );
   });
   it("texto final em ASCII para o ZionTalk", () => {
     const t = whatsappText(textoWhatsClicksign(pend({ evento: "prazo_perto" }), URL_APP));

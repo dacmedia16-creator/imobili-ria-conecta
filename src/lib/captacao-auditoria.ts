@@ -57,6 +57,11 @@ export function textoProprietarioRemovido(detail: string | null | undefined): st
  * PR3b: o evento 'aprovada' (aprovação manual do gestor) saiu. Entrou 'aprovada_manual': o cadastro manual com o
  * contrato assinado vira aprovada no próprio "Enviar" e o líder, os co-líderes e o admin são avisados para conferir.
  */
+/**
+ * t_56fe674e: o "Cancelar envio e corrigir" NÃO passa por aqui. O aviso ao gestor/TL é gravado pelo banco na
+ * mesma transação do cancelamento (clicksign_capture_canceled_corrigir: sino + fila do WhatsApp, chave
+ * única por envio), para não haver dois caminhos nem aviso duplicado em retry.
+ */
 export type EventoCaptacao = "enviada" | "devolvida" | "aprovada_manual";
 
 /** Ação da tela → aviso. 'assinatura' não avisa ninguém; 'enviar' do cadastro manual = aprovada_manual. */
@@ -64,6 +69,37 @@ export function eventoDaAcao(acao: string, manual = false): EventoCaptacao | nul
   if (acao === "enviar") return manual ? "aprovada_manual" : "enviada";
   if (acao === "devolver") return "devolvida";
   return null;
+}
+
+/** Histórico gravado pelo "Cancelar envio e corrigir" (clicksign_capture_canceled_corrigir). */
+export const ACAO_CANCELADO_CORRIGIR = "clicksign_cancelado";
+export const PREFIXO_CANCELADO_CORRIGIR = "Cancelado para correção: ";
+
+/**
+ * Último cancelamento para correção, para a faixa da captação devolvida ("Cancelado por … em …: motivo").
+ * Só vale se for o evento mais recente entre devolução e cancelamento (senão a faixa da devolução vale).
+ */
+export function ultimoCancelamentoCorrigir(
+  history: Pick<CaptureEvent, "action" | "detail" | "created_at" | "actor_nome">[],
+): Devolucao | null {
+  const ultima = [...history]
+    .filter(
+      (h) =>
+        h.action === "devolver" ||
+        (h.action === ACAO_CANCELADO_CORRIGIR &&
+          (h.detail ?? "").startsWith(PREFIXO_CANCELADO_CORRIGIR)),
+    )
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+  if (!ultima || ultima.action !== ACAO_CANCELADO_CORRIGIR) return null;
+  return {
+    motivo:
+      (ultima.detail ?? "").slice(PREFIXO_CANCELADO_CORRIGIR.length).trim() ||
+      "Motivo não informado",
+    quem: ultima.actor_nome?.trim() || "usuário",
+    quando: new Date(ultima.created_at).toLocaleDateString("pt-BR", {
+      timeZone: "America/Sao_Paulo",
+    }),
+  };
 }
 
 /**

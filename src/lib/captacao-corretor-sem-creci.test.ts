@@ -240,9 +240,9 @@ describe("tela: modo do contrato", () => {
     expect(
       testemunhaManualErros({ nome: "Carla S", cpf: "11144477735", email: "c@x.com" }, t),
     ).toContain("ser outra pessoa (o captador já é a testemunha 1)");
+    // t_e0053841 (F4): a testemunha digitada não pede mais CPF (a Clicksign pede ao assinar).
     expect(testemunhaManualErros({ nome: "Joao", cpf: "12345678900", email: "x" }, t)).toEqual([
       "nome com sobrenome",
-      "CPF válido",
       "e-mail válido",
     ]);
     expect(
