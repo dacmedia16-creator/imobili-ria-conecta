@@ -21,12 +21,20 @@ FP="SELECT 'f' k, p.oid::regprocedure::text n, md5(pg_get_functiondef(p.oid)) ||
   UNION ALL SELECT 'r', c.oid::regclass::text, '' FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace
   WHERE s.nspname = 'public' AND c.relkind IN ('r', 'i')"
 OUT="$(mktemp "${TMPDIR:-/tmp}/seq-tx.XXXXXX")"
-trap 'rm -f "$OUT"' EXIT
+PRE="$(mktemp "${TMPDIR:-/tmp}/seq-pre.XXXXXX")"
+trap 'rm -f "$OUT" "$PRE"' EXIT
+# Consulta preliminar (#543 já no banco?): stdout e stderr vão para arquivo; nunca para a tela. Falha ou
+# resposta fora de t/f interrompe ANTES da sequência, só com código fixo (revisão focada, comentário 3178).
+echo "SELECT to_regclass('public.exclusive_auto_config') IS NULL;" | $PSQL -X -q -At -v ON_ERROR_STOP=1 > "$PRE" 2>&1 \
+  && rc_pre=0 || rc_pre=$?
+[ "$rc_pre" = 0 ] || { echo "RESULTADO: erro_sql_preliminar rc=$rc_pre (sem saída do banco)"; exit 1; }
+SEM_543="$(cat "$PRE")"
+case "$SEM_543" in t|f) ;; *) echo "RESULTADO: erro_sql_preliminar resposta_invalida (sem saída do banco)"; exit 1 ;; esac
 {
   echo "BEGIN;"
   echo "DO \$\$ BEGIN IF to_regrole('mt_1b_definer') IS NOT NULL THEN GRANT USAGE ON SCHEMA auth TO mt_1b_definer; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO mt_1b_definer; GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO mt_1b_definer; END IF; END \$\$;"
   echo "SET client_min_messages = warning;"
-  if [ "$(echo "SELECT to_regclass('public.exclusive_auto_config') IS NULL;" | $PSQL -X -q -At)" = "t" ]; then
+  if [ "$SEM_543" = "t" ]; then
     strip "$M/20270315120000_captacao_auto_medir.sql"; echo "\\echo [#543 aplicada]"
   else echo "\\echo [#543 já no banco]"; fi
   strip "$M/20270316120000_captacao_assinado_papel.sql"; echo "\\echo [#544 aplicada]"
