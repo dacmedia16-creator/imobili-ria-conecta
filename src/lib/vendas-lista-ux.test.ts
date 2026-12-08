@@ -16,7 +16,7 @@ describe("tela Vendas — melhorias de interface (t_9a7afb5a)", () => {
   });
 
   it("2. celular: texto curto na busca", () => {
-    expect(tela).toContain('"Código, imóvel ou pessoa…"');
+    expect(tela).toContain('"Código, imóvel, cliente ou corretor…"');
   });
 
   it("3. lista vazia fala Registrar venda e traz o botão", () => {
