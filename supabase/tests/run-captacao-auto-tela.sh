@@ -21,8 +21,8 @@ DIR=$(cd "$(dirname "$0")" && pwd)
 RAIZ=$(cd "$DIR/../.." && pwd)
 : "${PSQL:?defina PSQL (psql da homologação lendo SQL do stdin, com ON_ERROR_STOP)}"
 F1="$RAIZ/supabase/migrations/20270315120000_captacao_auto_medir.sql"
-MIG="$RAIZ/supabase/migrations/20270321120000_captacao_auto_tela.sql"
-RB="$RAIZ/docs/sql/rollback/20270321120000_captacao_auto_tela.rollback.sql"
+MIG="$RAIZ/supabase/migrations/20270327120000_captacao_auto_tela.sql"
+RB="$RAIZ/docs/sql/rollback/20270327120000_captacao_auto_tela.rollback.sql"
 ESPERADOS=240
 # md5(pg_get_functiondef) lido na PRODUÇÃO em 08/12/2026 (endpoint só leitura), já com a F1 aplicada.
 MD5_PROD="exclusive_aprovar_auto:50b7daac6679a136851101d599d5af43,exclusive_auto_avaliar:1b2565764a92c9dcd17d40e7e870d9bf,exclusive_auto_registrar:674cdeede9ca962436fd9df62a7dd55a,exclusive_confirmar_data_assinatura:4c0ad0e6c234afa455760e1c91844eef,exclusive_set_signed_on:19ea7e02bb2972ea08f8b91d68432618,exclusive_transition:d1fcacac1a2211676dd71f81e737baad"

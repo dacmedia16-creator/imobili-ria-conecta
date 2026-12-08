@@ -18,9 +18,9 @@
 -- 7) exclusive_auto_registrar: corpo da F1 + enviado_por_escolha também pela marca da transação (AUTO_ESCOLHA).
 -- 8) exclusive_set_signed_on e exclusive_confirmar_data_assinatura: corpo de PRODUÇÃO + 1 linha (AUTO_DATA_TRAVADA):
 --    em 'valendo', o captador não altera data que veio da leitura (o gestor corrige). Fora disso, igual a hoje.
--- Versão 20270321120000: acima da main/produção (20270315120000), #544 (20270316120000), #546 (20270317120000),
--- #545 (20270318120000, 20270319120000) e da reserva 20270320120000 (conferido em 08/12/2026).
--- Rollback: docs/sql/rollback/20270321120000_captacao_auto_tela.rollback.sql
+-- Versão 20270327120000 (coordenação t_8d81adb1): acima da main (20270322120000, #548), B1 #544 (→20270323120000),
+-- #545 (→20270324120000/25), #546 (→20270326120000) e de todos os PRs abertos (08/12/2026).
+-- Rollback: docs/sql/rollback/20270327120000_captacao_auto_tela.rollback.sql
 BEGIN;
 
 -- 1) Data travada ------------------------------------------------------------------------------------------------

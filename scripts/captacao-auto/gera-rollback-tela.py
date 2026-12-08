@@ -10,7 +10,7 @@ f1 = open(mig_f1, encoding="utf-8").read()
 m = re.search(r"CREATE OR REPLACE FUNCTION public\.exclusive_auto_registrar\(.*?END \$function\$;", f1, re.S)
 if not m:
     raise SystemExit("registrar da F1 não encontrado")
-out = """-- Rollback da F2 (20270321120000_captacao_auto_tela). Volta ao estado de produção de 08/12/2026:
+out = """-- Rollback da F2 (20270327120000_captacao_auto_tela). Volta ao estado de produção de 08/12/2026:
 -- remove as 6 funções novas e recria exclusive_set_signed_on, exclusive_confirmar_data_assinatura (pg_get_functiondef de
 -- produção) e exclusive_auto_registrar (corpo da F1, 20270315120000). CREATE OR REPLACE preserva dono e ACL.
 -- GERADO por scripts/captacao-auto/gera-rollback-tela.py. A suíte confere md5 = produção depois do rollback.
