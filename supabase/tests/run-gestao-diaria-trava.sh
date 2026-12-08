@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gestão Diária, trava D2 (t_3fb22707; Denis 07/12, opção 2) — migration 20270307120000.
+# Gestão Diária, trava D2 (t_3fb22707; Denis 07/12, opção 2) — migration 20270309120000.
 # Roda na HOMOLOGAÇÃO (ou clone), numa ÚNICA transação DESFEITA no fim. Nunca produção. Nada fica gravado.
 #   1) base: corpo de carreira_diario_validar() = md5 de PRODUÇÃO + atributos (search_path, SECURITY DEFINER,
 #      volatilidade, dono, ACL) e trigger; fixture sintética org A × org B;
@@ -15,9 +15,9 @@ set -euo pipefail
 DIR=$(cd "$(dirname "$0")" && pwd)
 RAIZ=$(cd "$DIR/../.." && pwd)
 : "${PSQL:?defina PSQL (psql da homologação lendo SQL do stdin)}"
-MIG=${MIG:-"$RAIZ/supabase/migrations/20270307120000_diario_admin_nao_lanca.sql"}
-RB="$RAIZ/supabase/rollback/20270307120000_diario_admin_nao_lanca.sql"
-ESPERADOS=${ESPERADOS:-45}
+MIG=${MIG:-"$RAIZ/supabase/migrations/20270309120000_diario_admin_nao_lanca.sql"}
+RB="$RAIZ/supabase/rollback/20270309120000_diario_admin_nao_lanca.sql"
+ESPERADOS=${ESPERADOS:-47}
 PROD_MD5=55d34e5d31fcc5473ff2a12f58f8b941
 sem_tx() { grep -v -E '^(BEGIN|COMMIT|ROLLBACK);[[:space:]]*$' "$1"; }
 F="'public.carreira_diario_validar()'::regprocedure"
@@ -40,7 +40,12 @@ trap 'rm -f "$SAIDA"' EXIT
   echo "SELECT pg_temp.ok('migration: corpo mudou (portão aplicado)', md5(prosrc) <> '$PROD_MD5') FROM pg_proc WHERE oid = $F;"
   echo "SELECT pg_temp.ok('migration: atributos, dono, ACL e trigger iguais aos de produção', $ATRIB = (SELECT a FROM _atrib), $ATRIB);"
   echo "SELECT pg_temp.casos_depois();"
+  # schema_migrations: simula o registro que o CLI faz ao aplicar 20270309120000; o rollback tem de tirar só essa linha.
+  echo "CREATE TEMP TABLE _sm AS SELECT version FROM supabase_migrations.schema_migrations WHERE version <> '20270309120000';"
+  echo "INSERT INTO supabase_migrations.schema_migrations (version, name) VALUES ('20270309120000', 'diario_admin_nao_lanca') ON CONFLICT DO NOTHING;"
   sem_tx "$RB"
+  echo "SELECT pg_temp.ok('rollback: versão 20270309120000 removida de schema_migrations', NOT EXISTS (SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = '20270309120000'));"
+  echo "SELECT pg_temp.ok('rollback: demais versões de schema_migrations intactas', (SELECT count(*) FROM supabase_migrations.schema_migrations) = (SELECT count(*) FROM _sm) AND NOT EXISTS (SELECT version FROM _sm EXCEPT SELECT version FROM supabase_migrations.schema_migrations));"
   echo "SELECT pg_temp.ok('rollback: corpo = produção (md5 $PROD_MD5)', md5(prosrc) = '$PROD_MD5', md5(prosrc)) FROM pg_proc WHERE oid = $F;"
   echo "SELECT pg_temp.ok('rollback: atributos, dono, ACL e trigger = base', $ATRIB = (SELECT a FROM _atrib));"
   echo "SELECT pg_temp.casos_rollback();"

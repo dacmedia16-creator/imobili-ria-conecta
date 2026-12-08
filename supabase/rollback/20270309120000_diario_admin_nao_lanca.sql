@@ -1,5 +1,6 @@
--- ROLLBACK de 20270307120000 (t_3fb22707): volta o corpo de PRODUÇÃO literal de carreira_diario_validar()
--- (pg_get_functiondef de 07/12/2026, md5(prosrc) = 55d34e5d31fcc5473ff2a12f58f8b941). Nenhum dado é tocado.
+-- ROLLBACK de 20270309120000 (t_3fb22707): volta o corpo de PRODUÇÃO literal de carreira_diario_validar()
+-- (pg_get_functiondef de 07/12/2026, md5(prosrc) = 55d34e5d31fcc5473ff2a12f58f8b941). Nenhum dado é tocado; só a linha 20270309120000
+-- de supabase_migrations.schema_migrations é removida.
 -- Aborta se o corpo, o search_path ou o SECURITY DEFINER não voltarem iguais aos de produção.
 BEGIN;
 CREATE OR REPLACE FUNCTION public.carreira_diario_validar()
@@ -35,4 +36,9 @@ DO $$ BEGIN
     RAISE EXCEPTION 'rollback não restaurou o corpo/atributos de produção de carreira_diario_validar()';
   END IF;
 END $$;
+DO $h$ BEGIN
+  IF to_regclass('supabase_migrations.schema_migrations') IS NOT NULL THEN
+    DELETE FROM supabase_migrations.schema_migrations WHERE version = '20270309120000';
+  END IF;
+END $h$;
 COMMIT;
