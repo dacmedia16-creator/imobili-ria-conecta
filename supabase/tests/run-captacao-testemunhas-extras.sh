@@ -50,10 +50,16 @@ trap 'rm -f "$OUT"' EXIT
   echo "\\echo [reaplicada ok]"
   echo "ROLLBACK;"
 } | $PSQL -X -q -At -v ON_ERROR_STOP=1 > "$OUT" 2>&1 && rc=0 || rc=$?
-awk '/^\[|^(FALHA|TOTAL=|rollback)|ERROR|LINE|DETAIL|CONTEXT|psql:/' "$OUT"
-[ "$rc" = 0 ] || { echo "RESULTADO: psql saiu com $rc"; exit 1; }
-if awk '/ERROR|psql:/ {e=1} END {exit !e}' "$OUT"; then echo "RESULTADO: ERRO SQL"; exit 1; fi
-awk '/^\[reaplicada ok\]/ {e=1} END {exit !e}' "$OUT" || { echo "RESULTADO: não chegou ao fim"; exit 1; }
+# Erro do PostgreSQL pode trazer dado pessoal (ERROR/DETAIL/CONTEXT/LINE). Nunca imprimir texto do banco:
+# na falha, só o código de saída e a contagem de linhas de erro; no sucesso, só linhas de uma lista branca
+# (marcadores fixos deste runner e contagens numéricas).
+nerros="$(awk '/ERROR|psql:/ {n++} END {print n+0}' "$OUT")"
+[ "$rc" = 0 ] || { echo "RESULTADO: erro_sql rc=$rc linhas_erro=$nerros (sem saída do banco)"; exit 1; }
+[ "$nerros" = 0 ] || { echo "RESULTADO: erro_sql rc=0 linhas_erro=$nerros (sem saída do banco)"; exit 1; }
+awk '/^\[reaplicada ok\]$/ {e=1} END {exit !e}' "$OUT" || { echo "RESULTADO: não chegou ao fim"; exit 1; }
+SUITES_RE="$(IFS='|'; echo "${ANTIGAS[*]}")"
+awk -v s="^\\\\[((antes|com|depois) ($SUITES_RE)|nova|migration 31[89] ok|rollback ok|reaplicada ok)\\\\]\$" \
+  '$0 ~ s || /^TOTAL=[0-9]+ ok=[0-9]+ falhas=[0-9]+$/ || /^rollback: [a-z_]+=[0-9]+$/' "$OUT"
 
 bloco() { awk -v b="[$1]" '$0==b {on=1; next} /^\[/ {on=0} on' "$OUT"; }
 falhas_de() { bloco "$1" | awk '/^FALHA / {sub(/^FALHA /, ""); print}' | sort; }
@@ -74,8 +80,7 @@ for s in "${ANTIGAS[@]}"; do
     [ "$(campo "$f $s" ok)" = "$oa" ] || { echo "ERRO: [$f $s] verdadeiras $(campo "$f $s" ok) <> $oa"; erro=1; }
     [ "$(oks_de "$f $s")" = "$oa" ] || { echo "ERRO: [$f $s] linhas ok $(oks_de "$f $s") <> $oa"; erro=1; }
     [ "$(falhas_de "$f $s")" = "$(falhas_de "antes $s")" ] || {
-      echo "ERRO: [$f $s] falhas diferentes de antes"
-      comm -3 <(falhas_de "antes $s") <(falhas_de "$f $s") | sed 's/^/  diferenca: /'
+      echo "ERRO: [$f $s] falhas diferentes de antes (diferencas=$(comm -3 <(falhas_de "antes $s") <(falhas_de "$f $s") | awk 'END{print NR}'))"
       erro=1
     }
   done

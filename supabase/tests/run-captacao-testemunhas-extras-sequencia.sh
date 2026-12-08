@@ -48,10 +48,16 @@ trap 'rm -f "$OUT"' EXIT
   echo "\\echo [reaplicada ok]"
   echo "ROLLBACK;"
 } | $PSQL -X -q -At -v ON_ERROR_STOP=1 > "$OUT" 2>&1 && rc=0 || rc=$?
-awk '/^\[|^(TOTAL=|rollback|seq:)|ERROR|psql:/' "$OUT" | grep -v '^\[nova\]$' || true
-[ "$rc" = 0 ] || { echo "RESULTADO: psql saiu com $rc"; exit 1; }
-if grep -qE 'ERROR|psql:' "$OUT"; then echo "RESULTADO: ERRO SQL"; exit 1; fi
-grep -q '^\[reaplicada ok\]' "$OUT" || { echo "RESULTADO: não chegou ao fim"; exit 1; }
+# Erro do PostgreSQL pode trazer dado pessoal (ERROR/DETAIL/CONTEXT/LINE). Nunca imprimir texto do banco:
+# na falha, só o código de saída e a contagem de linhas de erro; no sucesso, só linhas de uma lista branca
+# (marcadores fixos deste runner e contagens numéricas).
+nerros="$(awk '/ERROR|psql:/ {n++} END {print n+0}' "$OUT")"
+[ "$rc" = 0 ] || { echo "RESULTADO: erro_sql rc=$rc linhas_erro=$nerros (sem saída do banco)"; exit 1; }
+[ "$nerros" = 0 ] || { echo "RESULTADO: erro_sql rc=0 linhas_erro=$nerros (sem saída do banco)"; exit 1; }
+grep -qx '\[reaplicada ok\]' "$OUT" || { echo "RESULTADO: não chegou ao fim"; exit 1; }
+awk '/^\[(#543 aplicada|#543 já no banco|#544 aplicada|318 aplicada|319 aplicada|rollback ok|reaplicada ok)\]$/ \
+  || /^TOTAL=[0-9]+ ok=[0-9]+ falhas=[0-9]+$/ || /^rollback: [a-z_0-9]+=[0-9]+$/ \
+  || /^seq: gatilhos_reserva=[a-z_,]*$/' "$OUT"
 e=0
 grep -qx "TOTAL=$TOTAL_NOVA ok=$TOTAL_NOVA falhas=0" "$OUT" || { echo "ERRO: suíte nova diferente de $TOTAL_NOVA/$TOTAL_NOVA"; e=1; }
 grep -qx 'seq: gatilhos_reserva=clicksign_envelope_captacao_reserva,exclusive_capture_witnesses_envelope_ck' "$OUT" \

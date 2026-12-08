@@ -11,6 +11,9 @@
 # Imprime só códigos e contagens (sem nome, e-mail ou telefone). Sai != 0 em qualquer divergência.
 # Uso: PSQL="docker exec -i extras-conc-pg psql -U supabase_admin -d postgres" bash supabase/tests/run-captacao-testemunhas-extras-concorrencia.sh
 set -euo pipefail
+# Erro do PostgreSQL pode trazer dado pessoal: este runner nunca escreve em stderr (o psql de cada sessão
+# vai para arquivo e só vira código curto) e o "obtido=" só mostra valores da lista branca [a-z0-9_:].
+exec 2>/dev/null
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 PSQL="${PSQL:?defina PSQL (banco DESCARTÁVEL; nunca produção)}"
@@ -83,7 +86,7 @@ reservar_sql() {
 codigo() {
   if grep -q "testemunhas_mudaram" "$1"; then echo "recusada:testemunhas_mudaram"
   elif grep -q "em envio ou em assinatura" "$1"; then echo "recusada:envelope_ativo"
-  elif grep -q "ERROR" "$1"; then [ -n "${DEPURAR:-}" ] && grep -m1 -o "ERROR:.\{0,160\}" "$1" >&2; echo "erro_inesperado"
+  elif grep -q "ERROR" "$1"; then echo "erro_inesperado"
   else echo "ok"; fi
 }
 conta() { echo "SELECT count(*) FROM $1;" | Q; }
@@ -96,7 +99,8 @@ espera_bloqueio() { # confirma que a 2ª sessão está mesmo esperando a trava (
   echo 0
 }
 erro=0
-check() { if [ "$2" = "$3" ]; then echo "ok    $1 ($2)"; else echo "FALHA $1: obtido=$2 esperado=$3"; erro=1; fi; }
+seguro() { if printf '%s' "$1" | grep -qxE '[a-z0-9_:]{0,40}'; then printf '%s' "$1"; else echo "texto_omitido"; fi; }
+check() { if [ "$2" = "$3" ]; then echo "ok    $1 ($2)"; else echo "FALHA $1: obtido=$(seguro "$2") esperado=$3"; erro=1; fi; }
 
 # --- Ordem 1a: edição (adicionar) segura a trava; reserva com a lista lida antes espera e é recusada ---
 ANTIGA="$(ler_signers)"
