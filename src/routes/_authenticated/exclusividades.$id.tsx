@@ -251,6 +251,7 @@ import {
   ROTULO_PASSO_MANUAL_ENVIO,
   textoBotaoEnvio,
   textoConfiraConflito,
+  textoGerarPdfAssinatura,
   textoPdfOficial,
   textoPendenciaManual,
   TEXTO_MANUAL_ENVIO,
@@ -2549,11 +2550,7 @@ function ExclusiveDetail() {
                 <CardTitle>Gerar PDF para assinatura</CardTitle>
               </CardHeader>
               <CardContent className="space-y-3 text-sm">
-                <p>
-                  Confira os dados enviados pelo corretor e gere o PDF para assinatura: só o
-                  contrato e o Plano de Marketing, sem os documentos anexados. Só gestor, team
-                  leader ou ADM pode gerar.
-                </p>
+                <p>{textoGerarPdfAssinatura(propriaTexto)}</p>
                 {dossieCatalog(dossieActions).length > 0 && (
                   <p>
                     {selectedDossie(dossieActions, dossieIds).length
