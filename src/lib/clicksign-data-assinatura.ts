@@ -103,6 +103,44 @@ export function dataAssinaturaClicksign(texto: string, hoje?: string): LeituraDa
   return { ok: true, data: ultima, assinaturas: doLog || carimbos.length };
 }
 
+/**
+ * Leitura completa do registro de assinaturas (aprovação automática da captação manual, t_5e4d5f24 / F1).
+ * Mesmo critério de `dataAssinaturaClicksign` (a `data` é exatamente a dela), mais:
+ * - `rodadas`: quantos "Processo de assinatura finalizado" o registro tem (2+ = mais de uma rodada);
+ * - `dataLimite`: alguma rodada terminou por "data limite para assinatura foi atingida" (envelope incompleto).
+ * Nenhum texto do PDF sai daqui: só datas, contagens e booleanos.
+ */
+export type RegistroAssinaturas = {
+  /** O PDF tem o registro de assinaturas (marca da Clicksign e pelo menos uma assinatura). */
+  temRegistro: boolean;
+  /** Data da última assinatura quando o registro é confiável (igual a `dataAssinaturaClicksign`). */
+  data: string | null;
+  rodadas: number;
+  dataLimite: boolean;
+  assinaturas: number;
+};
+
+export function registroAssinaturas(texto: string, hoje?: string): RegistroAssinaturas {
+  const l = dataAssinaturaClicksign(texto, hoje);
+  const t = (texto ?? "").replace(/\s+/g, " ").trim();
+  let rodadas = 0;
+  let dataLimite = false;
+  for (const m of t.matchAll(FINALIZADO)) {
+    rodadas++;
+    if (/data\s+limite/i.test(m[1] ?? "")) dataLimite = true;
+  }
+  const temRegistro =
+    l.ok ||
+    (l.motivo !== "sem_texto" && l.motivo !== "sem_clicksign" && l.motivo !== "sem_assinaturas");
+  return {
+    temRegistro,
+    data: l.ok ? l.data : null,
+    rodadas,
+    dataLimite,
+    assinaturas: l.assinaturas,
+  };
+}
+
 /** Texto curto para a tela quando não há data confiável. */
 export function motivoSemData(l: LeituraDataAssinatura): string | null {
   if (l.ok) return null;

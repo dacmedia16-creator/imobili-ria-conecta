@@ -194,15 +194,27 @@ export const extractSignedContract = createServerFn({ method: "POST" })
       8192,
       { userId: context.userId, origem: "captacao_contrato" },
     );
-    if (!res.ok)
-      return {
-        ok: false as const,
-        error: res.error,
-        timedOut: res.timedOut === true,
-        ...(res.aiUnavailable ? { aiUnavailable: true as const } : {}),
-      };
     const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(
       new Date(),
     );
-    return { ok: true as const, values: sanitizeSignedContractAi(res.raw, today) };
+    const values = res.ok ? sanitizeSignedContractAi(res.raw, today) : null;
+    // Aprovação automática (t_5e4d5f24, F1 "medir"): grava a leitura no servidor (registro de assinaturas + IA).
+    // Nunca muda a resposta para a tela nem derruba a leitura: falha aqui só deixa a medição sem leitura.
+    const { gravarLeituraAuto } = await import("./captacao-auto-leitura.server");
+    await gravarLeituraAuto(context.supabase as unknown as Supa, {
+      captureId: data.captureId,
+      storagePath: data.storagePath,
+      ia: values,
+      hoje: today,
+    });
+    if (!res.ok || !values)
+      return {
+        ok: false as const,
+        error: res.ok ? "Não foi possível ler o documento por IA" : res.error,
+        timedOut: !res.ok && res.timedOut === true,
+        ...(!res.ok && res.aiUnavailable ? { aiUnavailable: true as const } : {}),
+      };
+    // A tela recebe os mesmos campos de antes (os sinais da leitura ficam só no servidor).
+    const { sinais: _sinais, ...paraTela } = values;
+    return { ok: true as const, values: paraTela };
   });
