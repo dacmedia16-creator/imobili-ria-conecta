@@ -71,8 +71,10 @@ export function bloqueioAnexoPapel(p: {
  * O que a pessoa consegue fazer na tela, para a saída do erro nunca mandar clicar num botão que ela não tem.
  * - podeTrocarClicksign: o botão "Trocar para Clicksign" aparece para ela (ClicksignEnvio: podeTrocarCaptacaoParaClicksign).
  * - gestor: gere a captação (gestor/TL da equipe ou admin).
+ * - podeDevolver: o cartão "Conferência do gestor" (com o botão "Devolver") aparece para ela NESTA etapa
+ *   (em_assinatura). É a única forma de refazer o PDF para assinatura: devolvida -> corretor reenvia -> o PDF é gerado.
  */
-export type SaidasPapel = { podeTrocarClicksign: boolean; gestor: boolean };
+export type SaidasPapel = { podeTrocarClicksign: boolean; gestor: boolean; podeDevolver?: boolean };
 
 /** Saída quando o papel não serve mais (etapa mudou, Clicksign ativa) — só o que a pessoa pode usar. */
 function saidaSemPapel(s: SaidasPapel): string {
@@ -92,11 +94,13 @@ export function mensagemErroPapel(
 ): { texto: string; saida: string | null } {
   const e = erro || "";
   if (/Gere o PDF/i.test(e))
+    // Em em_assinatura o cartão "Gerar PDF para assinatura" NÃO aparece (só em 'enviada') e o banco não aceita o PDF
+    // gerado nesta etapa. A recuperação real é devolver a captação (motivo obrigatório) para o PDF ser refeito.
     return {
       texto: "Esta captação ainda não tem o PDF para assinatura gerado no sistema.",
-      saida: s.gestor
-        ? 'Gere o PDF para assinatura no cartão "Gerar PDF para assinatura" e anexe de novo.'
-        : "Peça ao gestor da equipe para gerar o PDF para assinatura. Depois anexe de novo.",
+      saida: s.podeDevolver
+        ? 'Escreva o motivo e toque em "Devolver" no cartão "Conferência do gestor". Quando a captação voltar, gere o PDF, escolha "Manual – papel" e anexe de novo.'
+        : "Peça ao gestor da equipe (ou ao administrador) para devolver a captação e gerar o PDF de novo. Depois anexe o contrato assinado.",
     };
   if (/Informe a data|futura|01\/01\/2000/i.test(e))
     return {

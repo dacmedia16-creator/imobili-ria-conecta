@@ -263,9 +263,21 @@ ALTER TABLE public.clicksign_whatsapp_fila ALTER COLUMN envelope_id DROP NOT NUL
 ALTER TABLE public.clicksign_whatsapp_fila ADD COLUMN IF NOT EXISTS capture_id uuid
   REFERENCES public.exclusive_captures(id) ON DELETE CASCADE;
 ALTER TABLE public.clicksign_whatsapp_fila ADD COLUMN IF NOT EXISTS historico_id bigint;
-ALTER TABLE public.clicksign_whatsapp_fila DROP CONSTRAINT IF EXISTS clicksign_whatsapp_fila_evento_check;
-ALTER TABLE public.clicksign_whatsapp_fila ADD CONSTRAINT clicksign_whatsapp_fila_evento_check
-  CHECK (evento IN ('enviado','finalizado','recusado','prazo_perto','aprovada_auto','aprovada_papel'));
+-- Rodada 3: o CHECK é recomposto a partir do VIGENTE (+ 'aprovada_papel'), na mesma ordem, como faz o #546 com
+-- 'corrigir': qualquer ordem de aplicação preserva os valores de outras migrations. Idempotente.
+DO $chk$ DECLARE _v text[]; BEGIN
+  SELECT array_agg(m.v[1] ORDER BY m.n) INTO _v FROM pg_constraint c,
+    regexp_matches(pg_get_constraintdef(c.oid), '''([a-z_]+)''', 'g') WITH ORDINALITY m(v, n)
+    WHERE c.conname = 'clicksign_whatsapp_fila_evento_check' AND c.conrelid = 'public.clicksign_whatsapp_fila'::regclass;
+  IF _v IS NULL OR NOT _v @> ARRAY['enviado','finalizado','recusado','prazo_perto','aprovada_auto'] THEN
+    RAISE EXCEPTION 'clicksign_whatsapp_fila_evento_check inesperado';
+  END IF;
+  IF NOT 'aprovada_papel' = ANY(_v) THEN
+    ALTER TABLE public.clicksign_whatsapp_fila DROP CONSTRAINT clicksign_whatsapp_fila_evento_check;
+    EXECUTE format('ALTER TABLE public.clicksign_whatsapp_fila ADD CONSTRAINT clicksign_whatsapp_fila_evento_check CHECK (evento IN (%s))',
+      (SELECT string_agg(quote_literal(x), ',' ORDER BY n) FROM unnest(_v || ARRAY['aprovada_papel']) WITH ORDINALITY u(x, n)));
+  END IF;
+END $chk$;
 ALTER TABLE public.clicksign_whatsapp_fila DROP CONSTRAINT IF EXISTS clicksign_whatsapp_fila_papel_check;
 ALTER TABLE public.clicksign_whatsapp_fila ADD CONSTRAINT clicksign_whatsapp_fila_papel_check
   CHECK (CASE WHEN evento = 'aprovada_papel' THEN envelope_id IS NULL AND capture_id IS NOT NULL AND historico_id IS NOT NULL

@@ -2716,6 +2716,11 @@ function ExclusiveDetail() {
                   podeTrocarClicksign:
                     clicksignModo.disponivel && docs.some((d) => d.kind === "gerado"),
                   gestor: manager,
+                  // Mesma condição que mostra o cartão "Conferência do gestor" (com "Devolver") logo abaixo.
+                  podeDevolver: mostraConferenciaGestor({
+                    mostraCartao: mostraCartaoGestor({ manager, status: capture.status, manual }),
+                    proprioGestor: propriaTexto,
+                  }),
                 }}
                 onEnviar={async (arquivo, data) => {
                   // O aviso ao líder, co-líderes e admin nasce no banco, na mesma transação (fila do WhatsApp).
