@@ -14,6 +14,11 @@ M="${MARCADOR:?}"
 ENT="$(cat)"
 tem() { printf '%s' "$ENT" | grep -qE "$1"; }
 etapa() {
+  # Runner de concorrência: 1ª linha "-- etapa:NOME" identifica a chamada sem adivinhar pelo SQL
+  # (ex.: o DELETE da limpeza também cita exclusive_history e não pode cair em pos_hist).
+  local marca
+  marca="$(printf '%s\n' "$ENT" | head -n1 | sed -n 's/^-- etapa:\([a-z0-9_]*\)$/\1/p')"
+  if [ -n "$marca" ]; then echo "$marca"; return; fi
   if tem "SAVEPOINT suite"; then echo suite
   elif tem "SAVEPOINT direto"; then echo sequencia
   elif tem "max.banco_descartavel"; then echo pre_marca
@@ -31,6 +36,8 @@ etapa() {
   else echo outra; fi
 }
 E="$(etapa)"
+# FAKE_LOG (opcional): registra a etapa de cada chamada, em ordem, para a regressão conferir a classificação.
+[ -n "${FAKE_LOG:-}" ] && echo "$E" >> "$FAKE_LOG"
 F1=d1fcacac1a2211676dd71f81e737baad
 PROD=d1694227e1c42eae02d4eba80eadce4c
 SP='{"search_path=\"\""}'

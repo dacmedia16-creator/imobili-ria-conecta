@@ -23,9 +23,11 @@ falha() { echo "ERRO: $*"; exit 1; }
 # Valor curto vindo do banco só é usado se passar na lista branca; senão vira "texto_omitido".
 seguro() { if printf '%s' "$1" | grep -qxE '[a-z0-9_/=-]{0,64}'; then printf '%s' "$1"; else printf 'texto_omitido'; fi; }
 # q ETAPA: roda o SQL do stdin; saída inteira em $TMPD/ETAPA.out. Erro do psql ou linha ERROR -> código fixo.
+# A 1ª linha enviada é o comentário SQL "-- etapa:ETAPA" (inofensivo no psql): identifica cada chamada de forma
+# inequívoca para o psql falso da regressão.
 q() {
   local etapa="$1" rc=0
-  $PSQL_CONC -X -q -At -v ON_ERROR_STOP=1 > "$TMPD/$etapa.out" 2>&1 || rc=$?
+  { echo "-- etapa:$etapa"; cat; } | $PSQL_CONC -X -q -At -v ON_ERROR_STOP=1 > "$TMPD/$etapa.out" 2>&1 || rc=$?
   if [ "$rc" != 0 ] || grep -qE 'ERROR|psql:' "$TMPD/$etapa.out"; then
     echo "q_falhou:$etapa:rc=$rc" > "$TMPD/$etapa.err"
     return 1
@@ -35,7 +37,13 @@ q() {
 # v ETAPA: valor de uma linha da última consulta, já filtrado pela lista branca.
 v() { seguro "$(head -n1 "$TMPD/$1.out" | tr -d '\r')"; }
 
+# Teardown obrigatório (limpeza da fixture + rollback da migration). Roda UMA vez: no fim do caminho feliz
+# (antes do OK) ou no trap de saída. Devolve != 0 se qualquer passo falhar; cada falha vira código fixo.
+TEARDOWN_FEITO=0
 limpar() {
+  local rl=0
+  [ "$TEARDOWN_FEITO" = 1 ] && return 0
+  TEARDOWN_FEITO=1
   if [ "$FIXTURE" = 1 ]; then
     echo "SET session_replication_role = replica;
     DELETE FROM public.clicksign_whatsapp_fila WHERE envelope_id IN (SELECT id FROM public.clicksign_envelopes WHERE capture_id = '$CAP');
@@ -49,16 +57,25 @@ limpar() {
     DELETE FROM public.profiles WHERE id = '$U'; DELETE FROM auth.users WHERE id = '$U';
     DELETE FROM public.clicksign_org_settings WHERE organization_id = '$ORG';
     DELETE FROM public.organization_modules WHERE organization_id = '$ORG';
-    DELETE FROM public.organizations WHERE id = '$ORG';" | q limpeza || echo "aviso: limpeza_fixture_falhou"
+    DELETE FROM public.organizations WHERE id = '$ORG';" | q limpeza || { echo "ERRO: limpeza_fixture_falhou"; rl=1; }
   fi
-  # Se esta execução aplicou a migration, desfaz (o banco volta como estava).
+  # Se esta execução aplicou a migration, desfaz (o banco volta como estava). Roda mesmo se a limpeza falhou.
   if [ "$APLICOU" = 1 ]; then
     { echo "BEGIN;"; grep -v -E '^(BEGIN|COMMIT);[[:space:]]*$' "$RB"; echo "COMMIT;"; } | q rollback_mig \
-      || echo "aviso: rollback_migration_falhou"
+      || { echo "ERRO: rollback_migration_falhou"; rl=1; }
   fi
-  rm -rf "$TMPD"
+  return "$rl"
 }
-trap limpar EXIT
+# Saída: preserva a falha anterior (rc != 0); se tudo tinha passado e o teardown falhar, sai 4.
+ao_sair() {
+  local rc=$? rl=0
+  set +e
+  limpar || rl=$?
+  rm -rf "$TMPD"
+  if [ "$rc" = 0 ] && [ "$rl" != 0 ]; then rc=4; fi
+  exit "$rc"
+}
+trap ao_sair EXIT
 
 ORG=c0cc0000-0000-4000-8000-0000000000a0
 U=c0cc0000-0000-4000-8000-000000000001
@@ -134,4 +151,6 @@ echo "  sessão 1: $R1 · sessão 2: $R2 · sessão 2 esperou ~${ESPEROU}s · hi
 [ "$HIST" = "1" ] || falha "histórico diferente de 1"
 [ "$ST" = "devolvida" ] || falha "captação deveria estar devolvida"
 [ "$EST" = "canceled/corrigir" ] || falha "envio deveria estar canceled/corrigir"
+# OK só depois de a limpeza e o rollback terminarem com sucesso.
+limpar || { echo "ERRO: teardown_falhou"; exit 4; }
 echo "OK: concorrência real (2 sessões) -> 1 canceled + 1 already, 1 histórico"

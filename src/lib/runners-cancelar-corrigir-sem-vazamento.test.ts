@@ -4,7 +4,7 @@
 // texto vindo do banco pode aparecer em stdout NEM em stderr, e o runner tem de sair != 0 quando algo falha.
 // Usa um psql FALSO (supabase/tests/fake-psql-cancelar-corrigir.sh) com marcador sintético; não toca em banco.
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync } from "node:fs";
+import fs, { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -15,10 +15,13 @@ const MARCADOR = "MARCADOR_SINTETICO_t56_NAO_PODE_VAZAR";
 const TMP = mkdtempSync(path.join(process.env.TMPDIR || tmpdir(), "runner-t56-"));
 chmodSync(FAKE, 0o755);
 afterAll(() => rmSync(TMP, { recursive: true, force: true }));
+// Log das etapas que o psql falso reconheceu na última execução (zerado a cada rodar()).
+const LOG = path.join(TMP, "etapas.log");
 
 type Modo = "falha" | "rc0" | "valor" | "ruido";
 function rodar(runner: string, falhar: string, modo: Modo) {
   const psql = `bash ${FAKE}`;
+  fs.writeFileSync(LOG, "");
   return spawnSync("bash", [path.join(ROOT, "supabase/tests", runner)], {
     env: {
       ...process.env,
@@ -29,6 +32,7 @@ function rodar(runner: string, falhar: string, modo: Modo) {
       MARCADOR,
       FAKE_FALHAR: falhar,
       FAKE_MODO: modo,
+      FAKE_LOG: LOG,
       TMPDIR: TMP,
       DEPURAR: "1",
     },
@@ -65,8 +69,9 @@ const FRONTEIRAS: Array<[string, string]> = [
   [CONC, "pos_status"],
   [CONC, "pos_envio"],
 ];
-// Limpeza e rollback da migration rodam no trap: o runner já passou, mas a saída deles também não pode vazar.
-const SO_NO_FIM: Array<[string, string]> = [
+// Teardown obrigatório (limpeza da fixture e rollback da migration): falha em qualquer um tem de sair != 0,
+// sem imprimir OK e sem vazar texto do banco.
+const TEARDOWN: Array<[string, string]> = [
   [CONC, "limpeza"],
   [CONC, "rollback_mig"],
 ];
@@ -97,12 +102,63 @@ describe("runners do Cancelar envio e corrigir não vazam texto do banco", () =>
     });
   }
 
-  for (const [runner, fronteira] of SO_NO_FIM) {
-    for (const modo of ["falha", "rc0", "valor", "ruido"] as const) {
+  for (const [runner, fronteira] of TEARDOWN) {
+    for (const modo of ["falha", "rc0"] as const) {
+      it(`${runner} @ ${fronteira} (${modo}): teardown falhou -> sai != 0, sem OK e sem vazar`, () => {
+        const res = rodar(runner, fronteira, modo);
+        semVazamento(res);
+        expect(res.status).not.toBe(0);
+        expect(res.stdout).not.toMatch(/^OK: /m);
+        expect(res.stdout).toContain(
+          fronteira === "limpeza"
+            ? "ERRO: limpeza_fixture_falhou"
+            : "ERRO: rollback_migration_falhou",
+        );
+      });
+    }
+    // Limpeza/rollback não leem valor: "valor" e "ruido" só não podem vazar (e o caminho segue verde).
+    for (const modo of ["valor", "ruido"] as const) {
       it(`${runner} @ ${fronteira} (${modo}): marcador não aparece`, () => {
         const res = rodar(runner, fronteira, modo);
         semVazamento(res);
+        expect(res.status).toBe(0);
       });
     }
   }
+
+  it("concorrência: falha na limpeza NÃO impede o rollback da migration", () => {
+    const res = rodar(CONC, "limpeza", "falha");
+    expect(res.status).not.toBe(0);
+    expect(res.stdout).not.toContain("rollback_migration_falhou");
+    expect(fs.readFileSync(LOG, "utf8")).toMatch(/^limpeza$[\s\S]*^rollback_mig$/m);
+  });
+
+  it("concorrência: falha anterior (s1) é preservada e o teardown ainda roda", () => {
+    const res = rodar(CONC, "s1", "falha");
+    semVazamento(res);
+    expect(res.status).toBe(1);
+    expect(fs.readFileSync(LOG, "utf8")).toMatch(/^limpeza$[\s\S]*^rollback_mig$/m);
+  });
+
+  it("fake-psql classifica cada chamada do runner de concorrência sem ambiguidade", () => {
+    const res = rodar(CONC, "", "falha");
+    expect(res.status).toBe(0);
+    const etapas = fs.readFileSync(LOG, "utf8").trim().split("\n").sort();
+    expect(etapas).toEqual(
+      [
+        "envelope",
+        "fixture",
+        "limpeza",
+        "pos_envio",
+        "pos_hist",
+        "pos_status",
+        "pre_fixture",
+        "pre_funcao",
+        "pre_marca",
+        "rollback_mig",
+        "s1",
+        "s2",
+      ].sort(),
+    );
+  });
 });
