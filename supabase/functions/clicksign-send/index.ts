@@ -105,6 +105,8 @@ Deno.serve(async (req) => {
           .select("id")
           .single();
         if (error?.code === "23505") throw new Error("duplicate");
+        // B1 rodada 2: a reserva trava a captação e recusa se o assinado em papel já entrou (MXC01).
+        if (error?.code === "MXC01") throw new Error("captacao_mudou");
         if (error) throw new Error("envelope_insert_failed");
         return data.id as string;
       },

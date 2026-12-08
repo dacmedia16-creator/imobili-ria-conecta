@@ -9,7 +9,9 @@ import { normalizePhone, whatsappText } from "./room-reservation-reminders";
  * prazo perto de vencer. Texto sem CPF, e-mail ou nome de cliente.
  */
 /** aprovada_auto: todos assinaram e a captação já foi aprovada automaticamente (t_e433a198/t_2cbd375c). */
-export type EventoWhats = "enviado" | "finalizado" | "recusado" | "prazo_perto" | "aprovada_auto";
+/** aprovada_papel (B1, t_2f8dfddf): contrato assinado em papel anexado; líder, co-líderes e admin conferem. */
+export type EventoWhats =
+  "enviado" | "finalizado" | "recusado" | "prazo_perto" | "aprovada_auto" | "aprovada_papel";
 
 export type PendenteWhats = {
   id: number;
@@ -54,6 +56,11 @@ export function textoWhatsClicksign(
         "O contrato assinado já está disponível para baixar no sistema.",
         "A captação foi aprovada automaticamente.",
       ]);
+    case "aprovada_papel":
+      return corpo("Captação aprovada: contrato em papel", [
+        "O contrato assinado em papel foi anexado e a captação já conta como aprovada.",
+        "Confira o contrato e a data de assinatura.",
+      ]);
     case "recusado":
       return corpo("Assinatura recusada", [
         "Um signatário recusou a assinatura na Clicksign e o envio foi cancelado.",
@@ -95,13 +102,18 @@ export async function runClicksignAvisos(
     const chave = `${phone}|${p.ref_id}|${p.evento}`;
     if (!phone || resolvido || usados.has(chave)) {
       out.ignorados++;
-      await db.marcar(p.id, "ignorado", resolvido ? "prazo_resolvido" : phone ? "duplicado" : "sem_whatsapp");
+      await db.marcar(
+        p.id,
+        "ignorado",
+        resolvido ? "prazo_resolvido" : phone ? "duplicado" : "sem_whatsapp",
+      );
       continue;
     }
     usados.add(chave);
     let erro: string | null = null;
     try {
-      if (!(await send(phone, whatsappText(textoWhatsClicksign(p, appUrl))))) erro = "ziontalk_send_failed";
+      if (!(await send(phone, whatsappText(textoWhatsClicksign(p, appUrl)))))
+        erro = "ziontalk_send_failed";
     } catch {
       erro = "ziontalk_request_failed";
     }
