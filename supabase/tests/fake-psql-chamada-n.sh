@@ -83,6 +83,15 @@ if [ "${FAKE_FALHAR_EM:?}" != "$N" ]; then
   exit 0
 fi
 if [ "${FAKE_MODO:-falha}" = lixo ]; then echo "$M"; exit 0; fi
+# Injeções ISOLADAS (comentário 3210): resposta aprovada completa MAIS uma única linha extra. Sai 0.
+#   seq_isolada      -> + cópia de "seq: gatilhos_reserva=" com sufixo sintético
+#   rb_contraditorio -> + "rollback: diferentes=1" (contradiz o "=0" já presente)
+#   total_contraditorio -> + "TOTAL=91 ok=90 falhas=1" (contradiz o TOTAL aprovado)
+case "${FAKE_MODO:-falha}" in
+  seq_isolada) aprovado "$(rotulo)"; echo "seq: gatilhos_reserva=clicksign_envelope_captacao_reserva,$M"; exit 0 ;;
+  rb_contraditorio) aprovado "$(rotulo)"; echo "rollback: diferentes=1"; exit 0 ;;
+  total_contraditorio) aprovado "$(rotulo)"; echo "TOTAL=91 ok=90 falhas=1"; exit 0 ;;
+esac
 # prefixo/misto (comentário 3191/decisão MAX): linhas que COMEÇAM como uma resposta válida (contagem, t/sim,
 # TOTAL=, rollback:, seq:, marcador [..]) e terminam com o marcador sintético, em maiúsculas e minúsculas
 # (o minúsculo cabe em listas brancas do tipo [a-z0-9_]). "prefixo" só devolve essas linhas; "misto" devolve

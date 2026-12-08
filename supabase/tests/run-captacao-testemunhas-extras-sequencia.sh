@@ -74,15 +74,18 @@ declare -A VISTA=()
 RECON=()
 while IFS= read -r l; do
   case "$l" in '['*|TOTAL=*|rollback:*|seq:*) ;; *) continue ;; esac
-  if [[ "$l" =~ $MARCA_RE ]]; then r="[${BASH_REMATCH[1]}]"
+  # k = CHAVE do resultado (comentário 3210): a unicidade é por chave, não pela linha inteira; assim
+  # "rollback: diferentes=0" seguido de "rollback: diferentes=1" é repetição (contradição), não duas linhas.
+  if [[ "$l" =~ $MARCA_RE ]]; then r="[${BASH_REMATCH[1]}]"; k="$r"
   elif [[ "$l" =~ $TOTAL_RE ]]; then
-    r="TOTAL=$((10#${BASH_REMATCH[1]})) ok=$((10#${BASH_REMATCH[2]})) falhas=$((10#${BASH_REMATCH[3]}))"
-  elif [[ "$l" =~ $RB_RE ]]; then r="rollback: ${BASH_REMATCH[1]}=$((10#${BASH_REMATCH[2]}))"
-  elif [ "$l" = "$SEQ_OK" ]; then r="$SEQ_OK"
-  elif [[ "$l" == 'seq: gatilhos_reserva='* ]]; then r="seq: gatilhos_reserva=diferente"
+    r="TOTAL=$((10#${BASH_REMATCH[1]})) ok=$((10#${BASH_REMATCH[2]})) falhas=$((10#${BASH_REMATCH[3]}))"; k="TOTAL"
+  elif [[ "$l" =~ $RB_RE ]]; then r="rollback: ${BASH_REMATCH[1]}=$((10#${BASH_REMATCH[2]}))"; k="rollback:${BASH_REMATCH[1]}"
+  elif [ "$l" = "$SEQ_OK" ]; then r="$SEQ_OK"; k="seq:gatilhos_reserva"
+  # seq: fora do valor EXATO esperado é rejeitado NA HORA (não vira "diferente" para ser conferido depois).
+  elif [[ "$l" == seq:* ]]; then echo "RESULTADO: erro_formato seq_diferente (sem saída do banco)"; exit 1
   else echo "RESULTADO: erro_formato linha_fora_do_formato (sem saída do banco)"; exit 1; fi
-  [ -z "${VISTA[$r]+x}" ] || { echo "RESULTADO: erro_formato linha_repetida (sem saída do banco)"; exit 1; }
-  VISTA[$r]=1
+  [ -z "${VISTA[$k]+x}" ] || { echo "RESULTADO: erro_formato chave_repetida (sem saída do banco)"; exit 1; }
+  VISTA[$k]=1
   RECON+=("$r")
 done < "$OUT"
 printf '%s\n' "${RECON[@]}"
