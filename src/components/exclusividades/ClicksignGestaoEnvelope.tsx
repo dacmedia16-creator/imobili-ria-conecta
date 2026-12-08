@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AlertTriangle, Mail, Pencil, RefreshCw, Send } from "lucide-react";
@@ -45,7 +45,13 @@ export function ClicksignGestaoEnvelope({
   canManage = true,
   podeCorrigirContato = false,
   onChanged,
+  acaoExtra,
 }: {
+  /**
+   * Ação extra abaixo da lista (t_56fe674e: "Cancelar envio e corrigir"). Recebe se alguém já assinou;
+   * só é chamada depois que a lista da Clicksign carregou.
+   */
+  acaoExtra?: (algumAssinou: boolean) => ReactNode;
   db: SupabaseClient;
   captureId: string;
   envelope: ClicksignEnvelopeInfo;
@@ -292,6 +298,7 @@ export function ClicksignGestaoEnvelope({
             : ""}
         </p>
       )}
+      {acaoExtra && signers && acaoExtra(signers.some((s) => s.signed))}
       {aviso && (
         <p
           role="status"

@@ -201,6 +201,25 @@ Deno.serve(async (req) => {
         if (error) throw new Error("cancel_record_failed");
         return data as string;
       },
+      // "Cancelar envio e corrigir" (t_56fe674e): quem envia ou o corretor captador (regra no banco).
+      async authorizeCancel(captureId) {
+        const { data, error } = await user.rpc("clicksign_capture_cancel_authorize", {
+          _id: captureId,
+        });
+        if (error) throw new Error(error.message);
+        const d = (data ?? {}) as { org?: string; envelope?: string; already?: boolean };
+        if (!d.org || !d.envelope) throw new Error("Envelope não disponível");
+        return { org: d.org, envelope: d.envelope, already: d.already === true };
+      },
+      async markCanceledCorrigir(envelopeRow, motivo) {
+        const { data, error } = await admin.rpc("clicksign_capture_canceled_corrigir", {
+          _envelope: envelopeRow,
+          _actor: who.user.id,
+          _motivo: motivo,
+        });
+        if (error) throw new Error("cancel_record_failed");
+        return data as string;
+      },
       async syncCaptureSigner(envelopeRow, idx, email) {
         const { data, error } = await admin.rpc("clicksign_capture_signer_sync", {
           _envelope: envelopeRow,

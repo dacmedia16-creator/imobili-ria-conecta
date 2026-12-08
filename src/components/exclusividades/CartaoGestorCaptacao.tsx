@@ -27,7 +27,10 @@ export function CartaoConferenciaGestor({
   onReason,
   onDevolver,
   onVerPlano,
+  devolverBloqueado = null,
 }: {
+  /** t_56fe674e (Fatia 2): envio ativo na Clicksign. Texto = Devolver travado (o banco também recusa). */
+  devolverBloqueado?: string | null;
   status: string;
   busy: boolean;
   temAssinado: boolean;
@@ -75,8 +78,17 @@ export function CartaoConferenciaGestor({
             {AVISO_SEM_ASSINADO}
           </p>
         )}
-        {status === "em_assinatura" && (
+        {status === "em_assinatura" && !devolverBloqueado && (
           <p className="text-xs text-amber-800">Ao devolver: {avisoClicksign}</p>
+        )}
+        {devolverBloqueado && (
+          <p
+            role="status"
+            data-testid="devolver-bloqueado-clicksign"
+            className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+          >
+            {devolverBloqueado}
+          </p>
         )}
         <div className="flex gap-2">
           <Input
@@ -84,9 +96,14 @@ export function CartaoConferenciaGestor({
             placeholder="Motivo da devolução (obrigatório)"
             maxLength={1000}
             value={reason}
+            disabled={!!devolverBloqueado}
             onChange={(e) => onReason(e.target.value)}
           />
-          <Button variant="outline" disabled={busy || !reason.trim()} onClick={() => onDevolver()}>
+          <Button
+            variant="outline"
+            disabled={busy || !reason.trim() || !!devolverBloqueado}
+            onClick={() => onDevolver()}
+          >
             Devolver
           </Button>
         </div>

@@ -37,7 +37,9 @@ import {
   mostrarEscolhaCaptacao,
   podeTrocarCaptacaoParaClicksign,
   podeTrocarCaptacaoParaPapel,
+  podeCancelarCorrigir,
 } from "@/lib/exclusive-clicksign";
+import { CancelarEnvioCorrigir } from "@/components/exclusividades/CancelarEnvioCorrigir";
 import { canReconcile } from "@/lib/sale-clicksign";
 import {
   EscolhaAssinaturaVenda,
@@ -69,7 +71,13 @@ export function ClicksignEnvio({
   testemunhas,
   onTestemunhas,
   podeCorrigirContato = false,
+  ehCaptador = false,
+  onCancelarCorrigir,
 }: {
+  /** Quem vê é o corretor captador: também pode "Cancelar envio e corrigir" (t_56fe674e, decisão 1). */
+  ehCaptador?: boolean;
+  /** Depois de um "Cancelar envio e corrigir" feito agora por esta pessoa (aviso ao gestor). */
+  onCancelarCorrigir?: () => void;
   /** Corretor captador ou gestor da captação: "Corrigir contato" em Signatários (t_867f464c). */
   podeCorrigirContato?: boolean;
   captureId: string;
@@ -234,6 +242,22 @@ export function ClicksignEnvio({
               await refresh();
               await onSent();
             }}
+            acaoExtra={
+              podeCancelarCorrigir(config, status, ehCaptador)
+                ? (algumAssinou) => (
+                    <CancelarEnvioCorrigir
+                      db={db}
+                      captureId={captureId}
+                      algumAssinou={algumAssinou}
+                      onCanceled={async (r) => {
+                        await refresh();
+                        await onSent();
+                        if (!r.already) onCancelarCorrigir?.();
+                      }}
+                    />
+                  )
+                : undefined
+            }
           />
         )}
         {trocarParaPapel && (

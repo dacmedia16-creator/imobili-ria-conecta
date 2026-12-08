@@ -168,6 +168,7 @@ import {
   avisarTransicao,
   textoProprietarioRemovido,
   ultimaDevolucao,
+  ultimoCancelamentoCorrigir,
 } from "@/lib/captacao-auditoria";
 import {
   autorAprovacaoAutomatica,
@@ -181,6 +182,7 @@ import {
   CartaoDesfazerAprovada,
 } from "@/components/exclusividades/CartaoGestorCaptacao";
 import { notifyCaptureTransition } from "@/lib/captacao-notifications.functions";
+import { CORRIGIR_TEXTOS } from "../../../supabase/functions/_shared/clicksign-corrigir";
 import {
   AVISO_VENDA_CORRECAO,
   CORRECAO_TRAVADOS,
@@ -613,6 +615,8 @@ function ExclusiveDetail() {
   const dossieMissing = dossieMissingFor(dossieActions, dossieIds);
   const planoFaltaTexto = "Plano de Marketing: marque ao menos 1 ação";
   const devolucao = ultimaDevolucao(history);
+  // t_56fe674e: devolvida pelo "Cancelar envio e corrigir" (o mais recente entre devolver e cancelar).
+  const cancelamentoCorrigir = ultimoCancelamentoCorrigir(history);
   // Cadastro manual: vitais já marcadas (defaultDossieSelection) para o corretor conferir; entra no
   // rascunho como alteração a salvar, para o gestor receber o que o corretor viu.
   const prefillDossie = manual && editable && !dossieLoading && form?.dossie === undefined;
@@ -1198,7 +1202,7 @@ function ExclusiveDetail() {
   const temPendencias =
     pendenciasVisiveis.length > 0 ||
     conflicts.length > 0 ||
-    (capture.status === "devolvida" && !!devolucao) ||
+    (capture.status === "devolvida" && (!!devolucao || !!cancelamentoCorrigir)) ||
     archived ||
     !!avisoTransferida;
   const pendingSuggestions = suggestions.map((suggestion) => ({
@@ -1906,7 +1910,16 @@ function ExclusiveDetail() {
               <p className="mt-1 text-xs">{textoConfiraConflito(propriaTexto)}</p>
             </div>
           )}
-          {capture.status === "devolvida" && devolucao && (
+          {capture.status === "devolvida" && cancelamentoCorrigir && (
+            <div role="alert" className="text-sm" data-testid="faixa-cancelado-corrigir">
+              <strong>Envio cancelado para correção</strong>: Cancelado por{" "}
+              {cancelamentoCorrigir.quem} em {cancelamentoCorrigir.quando}:{" "}
+              {cancelamentoCorrigir.motivo}
+              <br />
+              Corrija os dados e envie de novo ao gestor: ele gera o PDF e envia pela Clicksign.
+            </div>
+          )}
+          {capture.status === "devolvida" && devolucao && !cancelamentoCorrigir && (
             <div role="alert" className="text-sm">
               <strong>Devolvida para ajuste</strong> por {devolucao.quem} em {devolucao.quando}.
               <br />
@@ -2714,6 +2727,10 @@ function ExclusiveDetail() {
                 testemunhas={testemunhas}
                 onTestemunhas={setTestemunhas}
                 podeCorrigirContato={capture.captor_id === user?.id || manager}
+                ehCaptador={!!user?.id && capture.captor_id === user.id}
+                onCancelarCorrigir={() =>
+                  void avisarTransicao("cancelar_corrigir", capture.id, notifyCaptureTransition)
+                }
               />
             )}
           {/* PR3b: não há mais aprovação pelo gestor; assinou -> aprovada automaticamente. */}
@@ -2749,6 +2766,9 @@ function ExclusiveDetail() {
                 onReason={setReason}
                 onDevolver={() => action("devolver")}
                 onVerPlano={() => setStep("dossie")}
+                devolverBloqueado={
+                  clicksignModo.envelopeAtivo ? CORRIGIR_TEXTOS.devolverBloqueado : null
+                }
               />
             )}
           {step === approvalStep && manual && manager && capture.status === "enviada" && (

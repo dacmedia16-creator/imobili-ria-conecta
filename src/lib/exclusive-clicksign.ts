@@ -809,6 +809,43 @@ export async function cancelCaptureClicksignPapel(
   return typeof d.warning === "string" ? { warning: d.warning } : {};
 }
 
+// ---------- "Cancelar envio e corrigir" (SPEC t_b5013681, cartão t_56fe674e) ----------
+
+/**
+ * Mostra "Cancelar envio e corrigir": captação em assinatura com envio rodando na Clicksign e quem envia
+ * (can_send) ou o corretor captador. A tela só esconde; o servidor confere papel, organização e que ninguém
+ * assinou (clicksign_capture_cancel_authorize + Clicksign).
+ */
+export function podeCancelarCorrigir(
+  config: ClicksignCaptureConfig,
+  status: string,
+  ehCaptador: boolean,
+): boolean {
+  return (
+    config.enabled &&
+    status === "em_assinatura" &&
+    config.envelope?.status === "running" &&
+    (config.can_send || ehCaptador)
+  );
+}
+
+/** Cancela o envio na Clicksign e devolve a captação para correção (edge clicksign-manage). */
+export async function cancelarEnvioCorrigir(
+  db: SupabaseClient,
+  input: { captureId: string; motivo: string },
+): Promise<{ result: string; already: boolean; warning?: string }> {
+  const d = await invokeManage(
+    db,
+    { capture_id: input.captureId, action: "cancel_corrigir", motivo: input.motivo.trim() },
+    "A Clicksign não confirmou o cancelamento. Nada mudou; tente de novo.",
+  );
+  return {
+    result: String(d.result ?? ""),
+    already: d.already === true,
+    ...(typeof d.warning === "string" ? { warning: d.warning } : {}),
+  };
+}
+
 // ---------- envelope em assinatura: quem falta, reenviar aviso, editar signatário ----------
 
 export type ManagedSigner = {

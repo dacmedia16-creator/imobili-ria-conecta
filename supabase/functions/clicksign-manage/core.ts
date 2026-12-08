@@ -23,6 +23,7 @@ import {
   type StoredSigner,
 } from "../_shared/clicksign.ts";
 import { SALE_EDITABLE_PAPEIS } from "../_shared/clicksign-venda.ts";
+import { CORRIGIR_TEXTOS, motivoCorrigirErro } from "../_shared/clicksign-corrigir.ts";
 
 /** Espera mínima entre dois "Reenviar aviso" do mesmo envelope (o banco aplica; aqui é o texto). */
 export const NOTIFY_COOLDOWN_MIN = 10;
@@ -104,6 +105,16 @@ export type ManageDeps = {
    * Ausente = não sincroniza (venda).
    */
   syncCaptureSigner?(envelopeRow: string, idx: number, email: string): Promise<string>;
+  /**
+   * Captação, ação cancel_corrigir (t_56fe674e): clicksign_capture_cancel_authorize com o JWT do usuário
+   * (gestor/TL/jurídico/ADM que envia ou o corretor captador). already = este cancelamento já valeu (2ª aba).
+   */
+  authorizeCancel?(id: string): Promise<{ org: string; envelope: string; already?: boolean }>;
+  /**
+   * Captação, ação cancel_corrigir: clicksign_capture_canceled_corrigir (service_role) DEPOIS que a Clicksign
+   * confirmou o cancelamento. A captação volta para devolvida. Retorna canceled | already.
+   */
+  markCanceledCorrigir?(envelopeRow: string, motivo: string): Promise<string>;
   actorId: string;
   fetch: FetchLike;
   clicksignBase?: string;
@@ -190,11 +201,13 @@ export async function handleManage(
     action !== "status" &&
     action !== "notify" &&
     action !== "edit_signer" &&
-    !(action === "cancel_papel" && kind === "captacao")
+    !(action === "cancel_papel" && kind === "captacao") &&
+    !(action === "cancel_corrigir" && kind === "captacao")
   ) {
     return fail(400, "Ação inválida");
   }
   if (action === "cancel_papel" && !deps.markCanceledPapel) return fail(501, "Ação indisponível");
+  if (action === "cancel_corrigir") return cancelCorrigir(deps, id, b.motivo);
   const editable = EDITABLE[kind];
 
   // Leitura (status) aceita quem só acompanha; escrita (notify/edit/cancel) segue no authorize.
@@ -518,4 +531,104 @@ export async function handleManage(
       ...(warnings.length ? { warning: warnings.join(" ") } : {}),
     },
   };
+}
+
+/** Status do documento na Clicksign (running | closed | canceled …); undefined = sem status na resposta. */
+async function documentStatus(client: ClicksignClient, ctx: ManageContext) {
+  const d = await client.getDocument(ctx.envelopeKey, ctx.documentKey);
+  const st = (d as { data?: { attributes?: { status?: unknown } } })?.data?.attributes?.status;
+  return typeof st === "string" ? st : undefined;
+}
+
+/**
+ * "Cancelar envio e corrigir" da captação (SPEC t_b5013681, cartão t_56fe674e). Ordem (R1, R7, R8):
+ * motivo → autorização (JWT) → trava → confere na Clicksign que ninguém assinou e o documento segue
+ * rodando → cancela na Clicksign → SÓ ENTÃO grava no banco (captação volta para devolvida). Falha antes
+ * do cancelamento = nada muda e a trava é solta. Nunca devolve nem registra e-mail.
+ */
+async function cancelCorrigir(
+  deps: ManageDeps,
+  id: string,
+  rawMotivo: unknown,
+): Promise<CoreResult> {
+  const motivoErr = motivoCorrigirErro(rawMotivo);
+  if (motivoErr) return fail(422, motivoErr);
+  const motivo = (rawMotivo as string).trim();
+  if (!deps.authorizeCancel || !deps.markCanceledCorrigir) return fail(501, "Ação indisponível");
+
+  let auth: { org: string; envelope: string; already?: boolean };
+  try {
+    auth = await deps.authorizeCancel(id);
+  } catch (e) {
+    return fail(403, e instanceof Error ? e.message : "Ação não autorizada");
+  }
+  if (auth.already) {
+    return {
+      status: 200,
+      body: { ok: true, result: "already", already: true, message: CORRIGIR_TEXTOS.ja },
+    };
+  }
+  const ctx = await deps.loadContext(auth.org, auth.envelope);
+  if (!ctx.token) return fail(503, "Chave da Clicksign não configurada para esta imobiliária");
+  const client = new ClicksignClient(ctx.token, deps.fetch, deps.clicksignBase);
+
+  // A trava só existe para envio running: se outra aba acabou de cancelar, cai aqui (409, nada muda).
+  const lock = await deps.lock(auth.envelope, "edit").catch(() => "busy" as const);
+  if (lock !== "ok")
+    return fail(409, "Outra ação está em andamento neste envio. Aguarde e atualize a página.");
+  const release = () => deps.done(auth.envelope, { action: null }).catch(() => undefined);
+
+  // R1: ninguém assinou e o documento ainda está rodando (ou já cancelado lá: duas abas / webhook).
+  let docSt: string | undefined;
+  try {
+    const states = await readStates(client, ctx);
+    if (states.some((s) => s.signed)) {
+      await release();
+      return fail(409, CORRIGIR_TEXTOS.jaAssinou);
+    }
+    docSt = await documentStatus(client, ctx);
+  } catch (e) {
+    await release();
+    const code = e instanceof ClicksignError ? `${e.step}:${e.status}` : "internal";
+    return fail(502, CORRIGIR_TEXTOS.falhaConsulta, { code });
+  }
+  if (docSt !== "canceled" && docSt !== "running") {
+    await release();
+    return fail(409, CORRIGIR_TEXTOS.jaAssinou, { code: `document:${docSt ?? "?"}` });
+  }
+
+  if (docSt === "running") {
+    try {
+      await client.cancelDocument(ctx.envelopeKey, ctx.documentKey);
+    } catch (e) {
+      // Pode ter sido cancelado agora por outra aba: confere antes de desistir (R7/R8).
+      const st = await documentStatus(client, ctx).catch(() => undefined);
+      if (st !== "canceled") {
+        await release();
+        const code = e instanceof ClicksignError ? `${e.step}:${e.status}` : "internal";
+        return fail(502, CORRIGIR_TEXTOS.falhaClicksign, { code });
+      }
+    }
+  }
+
+  // Daqui em diante o envio JÁ está cancelado na Clicksign: falha do banco vira aviso.
+  try {
+    const res = await deps.markCanceledCorrigir(auth.envelope, motivo);
+    // 'canceled' já soltou a trava no banco; 'already' (outra aba gravou antes) solta aqui.
+    if (res !== "canceled") await release();
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        result: res,
+        ...(res === "already" ? { already: true, message: CORRIGIR_TEXTOS.ja } : {}),
+      },
+    };
+  } catch {
+    await release();
+    return {
+      status: 200,
+      body: { ok: true, result: "unrecorded", warning: CORRIGIR_TEXTOS.registroFalhou },
+    };
+  }
 }
