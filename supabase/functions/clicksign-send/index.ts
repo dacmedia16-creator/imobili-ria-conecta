@@ -4,7 +4,7 @@
 // Logs: só ids, status e código HTTP — nunca token, segredo ou e-mail.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { TETO_CORPO_PADRAO, lerJsonLimitado } from "../_shared/ler-corpo.ts";
-import { handleSend, testemunhasDoBanco } from "./core.ts";
+import { extrasDoBanco, handleSend, testemunhasDoBanco } from "./core.ts";
 
 const headers = {
   "Access-Control-Allow-Origin": "*",
@@ -49,7 +49,7 @@ Deno.serve(async (req) => {
         return data as string;
       },
       async loadContext(org, captureId) {
-        const [cap, settings, imob, token, gerado, tw] = await Promise.all([
+        const [cap, settings, imob, token, gerado, tw, extrasLidas] = await Promise.all([
           admin
             .from("exclusive_captures")
             .select("form_data")
@@ -71,14 +71,19 @@ Deno.serve(async (req) => {
             .single(),
           // Testemunhas automáticas (t_e8078685): corretor + gestor da equipe, decididos no banco.
           admin.rpc("exclusive_testemunhas_resolver", { _id: captureId }),
+          // Testemunhas extras (t_e0053841): nome + e-mail, só service_role.
+          admin.rpc("exclusive_testemunhas_extras_envio", { _id: captureId }),
         ]);
         if (cap.error || settings.error || imob.error || token.error || gerado.error || tw.error) {
           throw new Error("context_unavailable");
         }
+        // Falha ao ler as extras = null: o envio recusa com mensagem (nunca envia sem elas).
+        const extras = extrasLidas.error ? null : extrasDoBanco(extrasLidas.data);
         return {
           organizationId: org,
           form: (cap.data.form_data ?? {}) as Record<string, unknown>,
           testemunhas: testemunhasDoBanco(tw.data),
+          testemunhasExtras: extras,
           imobiliaria: (imob.data ?? []) as Array<{ id: string; nome: string; email: string }>,
           testMode: settings.data.test_mode,
           allowlistSha256: settings.data.test_allowlist_sha256 ?? [],

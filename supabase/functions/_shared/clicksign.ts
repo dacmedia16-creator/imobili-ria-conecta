@@ -114,7 +114,16 @@ export type BuildInput = {
   /** Signatários da Imobiliária JÁ filtrados pelo servidor (usuários da org, com e-mail do cadastro). */
   imobiliaria: PersonInput[];
   testemunhas: PersonInput[];
+  /**
+   * Testemunhas EXTRAS da captação (t_e0053841): assinam como testemunha depois das 2 do sistema
+   * (Testemunha 3, 4, …), só com nome + e-mail (a Clicksign pede o CPF a elas na hora de assinar).
+   * Ausente/vazio = envelope igual ao de antes. A venda não usa.
+   */
+  testemunhasExtras?: PersonInput[];
 };
+
+/** Teto de testemunhas extras por captação (t_e0053841; o banco também trava em 10). */
+export const MAX_TESTEMUNHAS_EXTRAS = 10;
 
 /** Monta e valida os signatários da captação. Retorna erros legíveis (sem e-mail na mensagem). */
 export function buildCaptureSigners(input: BuildInput): {
@@ -154,6 +163,12 @@ export function buildCaptureSigners(input: BuildInput): {
   input.testemunhas
     .slice(0, WITNESS_COUNT)
     .forEach((p, i) => push("testemunha", p, `${LABEL.testemunha} ${i + 1}`));
+  const extras = input.testemunhasExtras ?? [];
+  if (extras.length > MAX_TESTEMUNHAS_EXTRAS)
+    errors.push(`No máximo ${MAX_TESTEMUNHAS_EXTRAS} testemunhas extras`);
+  extras
+    .slice(0, MAX_TESTEMUNHAS_EXTRAS)
+    .forEach((p, i) => push("testemunha", p, `${LABEL.testemunha} ${WITNESS_COUNT + i + 1}`));
   const seen = new Map<string, string>();
   signers.forEach((s, i) => {
     if (!s.email) return;

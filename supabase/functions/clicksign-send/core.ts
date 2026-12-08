@@ -14,6 +14,7 @@ import {
   deadlineIso,
   fileTooBigMessage,
   MAX_CLICKSIGN_FILE_BYTES,
+  normName,
   notifySigners,
   sendFailure,
   sha256Hex,
@@ -99,6 +100,31 @@ export function testemunhasDoBanco(raw: unknown): TestemunhasAuto {
   };
 }
 
+/** Testemunha extra (t_e0053841), como vem de exclusive_testemunhas_extras_envio (service_role). */
+export type TestemunhaExtraEnvio = PersonInput & { ok: boolean; falta: string[] };
+
+/**
+ * Converte a resposta de exclusive_testemunhas_extras_envio. Ausente = sem extras (resposta antiga).
+ * Formato estranho = null (o envio recusa: fail-closed, nunca envia sem as extras que o staff pôs).
+ */
+export function extrasDoBanco(raw: unknown): TestemunhaExtraEnvio[] | null {
+  if (raw === null || raw === undefined) return [];
+  if (!Array.isArray(raw)) return null;
+  const out: TestemunhaExtraEnvio[] = [];
+  for (const v of raw) {
+    if (!v || typeof v !== "object") return null;
+    const o = v as Record<string, unknown>;
+    if (typeof o.nome !== "string" || typeof o.email !== "string") return null;
+    out.push({
+      nome: o.nome,
+      email: o.email,
+      ok: o.ok === true,
+      falta: Array.isArray(o.falta) ? o.falta.filter((x): x is string => typeof x === "string") : [],
+    });
+  }
+  return out;
+}
+
 export const TESTEMUNHAS_PDF_MSG =
   "As testemunhas impressas no PDF não são as atuais (a testemunha mudou depois de gerar). Gere o PDF para assinatura de novo.";
 
@@ -111,6 +137,11 @@ export type SendContext = {
    * contrato assina como Corretor e o captador é a testemunha 1 (t_c0453ded).
    */
   testemunhas: TestemunhasAuto;
+  /**
+   * Testemunhas extras (t_e0053841), na ordem de assinatura (Testemunha 3, 4, …). Ausente = nenhuma.
+   * null = não deu para ler (o envio recusa).
+   */
+  testemunhasExtras?: TestemunhaExtraEnvio[] | null;
   /** Signatários válidos da imobiliária (usuários ativos da org com e-mail do cadastro). */
   imobiliaria: Array<{ id: string; nome: string; email: string }>;
   testMode: boolean;
@@ -181,6 +212,24 @@ export async function handleSend(deps: SendDeps, body: unknown): Promise<CoreRes
   if (!tw.pdfOk) {
     return fail(422, TESTEMUNHAS_PDF_MSG, { code: "testemunhas:pdf" });
   }
+  // Testemunhas extras (t_e0053841): conferidas no banco (mesma pessoa, cadastro). Só nome na mensagem.
+  const extras = ctx.testemunhasExtras === undefined ? [] : ctx.testemunhasExtras;
+  if (extras === null) {
+    return fail(422, "Testemunhas incompletas", {
+      code: "testemunhas:extras",
+      details: ["Não foi possível conferir as testemunhas extras. Atualize a página e tente de novo."],
+    });
+  }
+  const extrasRuins = extras.filter((x) => !x.ok);
+  if (extrasRuins.length) {
+    return fail(422, "Testemunhas incompletas", {
+      code: "testemunhas:extras",
+      details: extrasRuins.map(
+        (x) =>
+          `Testemunha extra ${normName(x.nome) || "sem nome"}: falta ${x.falta.join(", ") || "dados"}. Remova e adicione outra pessoa.`,
+      ),
+    });
+  }
   // Quem assina como Corretor (sem CRECI: gestor/TL, t_c0453ded; com CRECI: o captador, t_9e449a79).
   // Se ele também foi marcado "pela imobiliária", assina uma vez só (como Corretor).
   const ctr = tw.contrato ?? null;
@@ -202,6 +251,7 @@ export async function handleSend(deps: SendDeps, body: unknown): Promise<CoreRes
     corretor: ctr ? { nome: ctr.nome, email: ctr.email } : null,
     imobiliaria,
     testemunhas: [tw.corretor, tw.gestor],
+    ...(extras.length ? { testemunhasExtras: extras.map((x) => ({ nome: x.nome, email: x.email })) } : {}),
   });
   if (errors.length) return fail(422, "Dados incompletos para assinatura", { details: errors });
 
