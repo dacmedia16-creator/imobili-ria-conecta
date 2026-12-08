@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { XCircle } from "lucide-react";
@@ -45,7 +45,18 @@ export function CancelarEnvioCorrigir({
   const [open, setOpen] = useState(false);
   const [motivo, setMotivo] = useState("");
   const [busy, setBusy] = useState(false);
+  // Envio fixado AO ABRIR o diálogo: se a tela recarregar com outro envio enquanto está aberto, o
+  // diálogo fecha em vez de mandar a confirmação para o envio novo (revisão 2).
+  const [alvo, setAlvo] = useState<string | null>(null);
   const erro = motivoCorrigirErro(motivo);
+
+  useEffect(() => {
+    if (open && alvo && alvo !== envio && !busy) {
+      setOpen(false);
+      setAlvo(null);
+      toast.info(CORRIGIR_TEXTOS.envioMudou);
+    }
+  }, [open, alvo, envio, busy]);
 
   if (algumAssinou) {
     return (
@@ -56,10 +67,10 @@ export function CancelarEnvioCorrigir({
   }
 
   const confirmar = async () => {
-    if (erro || busy) return;
+    if (erro || busy || !alvo) return;
     setBusy(true);
     try {
-      const r = await cancelarEnvioCorrigir(db, { captureId, motivo, envio });
+      const r = await cancelarEnvioCorrigir(db, { captureId, motivo, envio: alvo });
       if (r.result === "unrecorded") {
         toast.warning(r.warning ?? CORRIGIR_TEXTOS.registroFalhou, { duration: 12000 });
         return; // Mantém motivo/identidade do envio para repetir a gravação idempotente.
@@ -68,6 +79,7 @@ export function CancelarEnvioCorrigir({
       else if (r.already) toast.info(CORRIGIR_TEXTOS.ja);
       else toast.success(CORRIGIR_TEXTOS.sucesso);
       setOpen(false);
+      setAlvo(null);
       setMotivo("");
       await onCanceled({ already: r.already });
     } catch (e) {
@@ -83,11 +95,21 @@ export function CancelarEnvioCorrigir({
         variant="outline"
         className="min-h-11 w-full border-red-300 text-red-700 hover:bg-red-50 sm:w-auto"
         data-testid="cancelar-envio-corrigir"
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          setAlvo(envio);
+          setOpen(true);
+        }}
       >
         <XCircle className="mr-1 h-4 w-4" /> Cancelar envio e corrigir
       </Button>
-      <Dialog open={open} onOpenChange={(o) => !busy && setOpen(o)}>
+      <Dialog
+        open={open}
+        onOpenChange={(o) => {
+          if (busy) return;
+          setOpen(o);
+          if (!o) setAlvo(null);
+        }}
+      >
         <DialogContent className="max-w-md max-sm:h-full max-sm:max-w-full max-sm:overflow-x-hidden">
           <DialogHeader>
             <DialogTitle>Cancelar envio e corrigir?</DialogTitle>
@@ -116,7 +138,10 @@ export function CancelarEnvioCorrigir({
               variant="outline"
               className="min-h-11"
               disabled={busy}
-              onClick={() => setOpen(false)}
+              onClick={() => {
+                setOpen(false);
+                setAlvo(null);
+              }}
             >
               Voltar
             </Button>

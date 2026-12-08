@@ -10,18 +10,14 @@ import { toast } from "sonner";
 import { ClicksignGestaoEnvelope } from "@/components/exclusividades/ClicksignGestaoEnvelope";
 import { CancelarEnvioCorrigir } from "@/components/exclusividades/CancelarEnvioCorrigir";
 import { CartaoConferenciaGestor } from "@/components/exclusividades/CartaoGestorCaptacao";
+import { readFileSync } from "node:fs";
 import {
+  orientacaoDevolver,
   podeCancelarCorrigir,
   type ClicksignCaptureConfig,
   type ClicksignEnvelopeInfo,
 } from "./exclusive-clicksign";
-import {
-  avisoCancelarCorrigirVale,
-  eventoDaAcao,
-  motivoDoCancelamento,
-  textoAvisoCaptacao,
-  ultimoCancelamentoCorrigir,
-} from "./captacao-auditoria";
+import { eventoDaAcao, textoAvisoCaptacao, ultimoCancelamentoCorrigir } from "./captacao-auditoria";
 import { CORRIGIR_TEXTOS } from "../../supabase/functions/_shared/clicksign-corrigir";
 
 vi.mock("sonner", () => ({
@@ -291,26 +287,64 @@ describe("U2/U3 diálogo, payload e resultado", () => {
 });
 
 describe("aviso ao gestor (decisão 3) e Fatia 2 na tela", () => {
-  it("só avisa quando o corretor captador cancelou para correção", () => {
-    const d = "Cancelado para correção: Valor errado";
-    expect(eventoDaAcao("cancelar_corrigir")).toBe("cancelada_corrigir");
-    expect(avisoCancelarCorrigirVale(d, "c1", "c1")).toBe(true);
-    expect(avisoCancelarCorrigirVale(d, "gestor", "c1")).toBe(false);
-    expect(avisoCancelarCorrigirVale("Assinatura cancelada na Clicksign: segue…", "c1", "c1")).toBe(
-      false,
-    );
-    expect(avisoCancelarCorrigirVale(d, "c1", null)).toBe(false);
-    expect(motivoDoCancelamento(`${d} (TESTE)`)).toBe("Valor errado");
+  it("aviso ao gestor só pelo banco: o caminho direto (sino + WhatsApp no navegador) não aceita o evento", () => {
+    // Revisão 2: o aviso é gravado na transação de clicksign_capture_canceled_corrigir (sino + fila com chave
+    // única; ver supabase/tests/clicksign_cancelar_corrigir.sql, retry = mesmas 2 linhas). Não há 2º caminho.
+    const fonte = readFileSync("src/lib/captacao-notifications.functions.ts", "utf8");
+    expect(fonte).not.toContain("cancelada_corrigir");
+    expect(fonte).toContain('evento: z.enum(["enviada", "devolvida", "aprovada_manual"])');
+    expect(eventoDaAcao("cancelar_corrigir")).toBeNull();
+    const rota = readFileSync("src/routes/_authenticated/exclusividades.$id.tsx", "utf8");
+    expect(rota).not.toMatch(/avisarTransicao\(\s*["']cancelar_corrigir/);
+    const comp = readFileSync("src/components/exclusividades/CancelarEnvioCorrigir.tsx", "utf8");
+    expect(comp).not.toMatch(/notifyCaptureTransition|avisarTransicao/);
+    // Eventos legados seguem iguais.
+    expect(eventoDaAcao("enviar")).toBe("enviada");
+    expect(eventoDaAcao("devolver")).toBe("devolvida");
+    expect(eventoDaAcao("enviar", true)).toBe("aprovada_manual");
     const t = textoAvisoCaptacao({
-      evento: "cancelada_corrigir",
+      evento: "devolvida",
       captureId: CAP,
       corretor: "Carlos",
-      motivo: "Valor errado",
+      motivo: "Falta IPTU",
       appUrl: "https://app.exemplo",
     });
-    expect(t.whatsapp).toContain("Envio cancelado para correção");
-    expect(t.whatsapp).not.toContain("Valor errado");
-    expect(t.whatsapp).not.toMatch(/@/);
+    expect(t.whatsapp).toContain("Captação devolvida para ajuste");
+  });
+
+  const orient = (p: Partial<Parameters<typeof orientacaoDevolver>[0]>) =>
+    orientacaoDevolver({
+      status: "em_assinatura",
+      envelope: { status: "running" },
+      algumAssinou: false,
+      temAssinado: false,
+      podeCancelar: true,
+      podeConferir: false,
+      ...p,
+    });
+  it("orientação do Devolver leva a uma ação que a tela oferece", () => {
+    expect(orient({})).toBe(CORRIGIR_TEXTOS.devolverBloqueado);
+    // Assinatura parcial remota SEM PDF assinado anexado (temAssinado false): não manda cancelar.
+    expect(orient({ algumAssinou: true })).toBe(CORRIGIR_TEXTOS.devolverAssinado);
+    expect(orient({ temAssinado: true })).toBe(CORRIGIR_TEXTOS.devolverAssinado);
+    // Lista ainda não carregou: o botão também espera a lista; texto de cancelar (servidor confere).
+    expect(orient({ algumAssinou: null })).toBe(CORRIGIR_TEXTOS.devolverBloqueado);
+    // Quem não pode cancelar (gestor/TL de outra equipe vê o card): pede a quem enviou.
+    expect(orient({ podeCancelar: false })).toBe(CORRIGIR_TEXTOS.devolverPecaQuemEnviou);
+    // sending: "Conferir na Clicksign" só quando o botão existe; senão aguardar.
+    expect(orient({ envelope: { status: "sending" }, podeConferir: true })).toBe(
+      CORRIGIR_TEXTOS.devolverSending,
+    );
+    expect(orient({ envelope: { status: "sending" } })).toBe(
+      CORRIGIR_TEXTOS.devolverSendingAguarde,
+    );
+    expect(CORRIGIR_TEXTOS.devolverSending).toContain("Conferir na Clicksign");
+    expect(CORRIGIR_TEXTOS.devolverSendingAguarde).not.toContain("Conferir na Clicksign");
+    // Nada vivo na Clicksign: Devolver livre (o banco também não trava).
+    for (const st of ["canceled", "closed", "error"] as const)
+      expect(orient({ envelope: { status: st } })).toBeNull();
+    expect(orient({ envelope: null })).toBeNull();
+    expect(orient({ status: "enviada" })).toBeNull();
   });
 
   it("Devolver com assinatura não indica cancelamento impossível", () => {
@@ -341,5 +375,50 @@ describe("aviso ao gestor (decisão 3) e Fatia 2 na tela", () => {
     );
     const b = screen.getByRole("button", { name: "Devolver" }) as HTMLButtonElement;
     expect(b.disabled).toBe(true);
+  });
+});
+
+describe("diálogo preso ao envio exibido (revisão 2)", () => {
+  it("tela recarrega com outro envio enquanto o diálogo está aberto: fecha, não envia para o novo", async () => {
+    const { db, invoke } = fakeDb();
+    const props = {
+      db,
+      captureId: CAP,
+      envio: env.created_at,
+      algumAssinou: false,
+      onCanceled: vi.fn(),
+    };
+    const { rerender } = render(createElement(CancelarEnvioCorrigir, props));
+    fireEvent.click(screen.getByTestId("cancelar-envio-corrigir"));
+    fireEvent.change(screen.getByLabelText("Por que está corrigindo?"), {
+      target: { value: "Prazo errado no contrato" },
+    });
+    rerender(createElement(CancelarEnvioCorrigir, { ...props, envio: "2026-12-09T10:00:00.000Z" }));
+    await waitFor(() => expect(screen.queryByTestId("corrigir-confirmar")).toBeNull());
+    expect(toast.info).toHaveBeenCalledWith(CORRIGIR_TEXTOS.envioMudou);
+    expect(invoke).not.toHaveBeenCalled();
+    // Reabrindo, vale o envio NOVO (o que a pessoa está vendo agora).
+    fireEvent.click(screen.getByTestId("cancelar-envio-corrigir"));
+    fireEvent.change(screen.getByLabelText("Por que está corrigindo?"), {
+      target: { value: "Prazo errado no contrato" },
+    });
+    fireEvent.click(screen.getByTestId("corrigir-confirmar"));
+    await waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
+    expect(invoke.mock.calls[0][1].body.envio).toBe("2026-12-09T10:00:00.000Z");
+  });
+
+  it("mesma identidade re-renderizada (refresh sem mudança): diálogo continua aberto", async () => {
+    const { db } = fakeDb();
+    const props = {
+      db,
+      captureId: CAP,
+      envio: env.created_at,
+      algumAssinou: false,
+      onCanceled: vi.fn(),
+    };
+    const { rerender } = render(createElement(CancelarEnvioCorrigir, props));
+    fireEvent.click(screen.getByTestId("cancelar-envio-corrigir"));
+    rerender(createElement(CancelarEnvioCorrigir, { ...props }));
+    expect(screen.getByTestId("corrigir-confirmar")).toBeTruthy();
   });
 });

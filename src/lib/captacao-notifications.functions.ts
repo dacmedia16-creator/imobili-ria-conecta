@@ -12,9 +12,6 @@ import {
   ZIONTALK_URL,
 } from "@/lib/sale-notifications.functions";
 import {
-  ACAO_CANCELADO_CORRIGIR,
-  avisoCancelarCorrigirVale,
-  motivoDoCancelamento,
   enviarAvisosCaptacao,
   textoAvisoCaptacao,
   type DestinoAviso,
@@ -23,16 +20,14 @@ import {
 
 const Input = z.object({
   captureId: z.string().uuid(),
-  evento: z.enum(["enviada", "devolvida", "aprovada_manual", "cancelada_corrigir"]),
+  evento: z.enum(["enviada", "devolvida", "aprovada_manual"]),
 });
 
 // PR3b: 'aprovada_manual' = o "Enviar" do cadastro manual que o banco já aprovou (último histórico = 'aprovar').
-// t_56fe674e: 'cancelada_corrigir' = "Cancelar envio e corrigir" (histórico clicksign_cancelado com o prefixo).
 const ACAO_DO_EVENTO: Record<EventoCaptacao, string> = {
   enviada: "enviar",
   devolvida: "devolver",
   aprovada_manual: "aprovar",
-  cancelada_corrigir: ACAO_CANCELADO_CORRIGIR,
 };
 
 /** Só vale como aviso a transição que esta pessoa acabou de gravar (evita aviso forjado/repetido). */
@@ -80,7 +75,7 @@ export const notifyCaptureTransition = createServerFn({ method: "POST" })
         .select("action, actor_id, detail, created_at")
         .eq("organization_id", orgId)
         .eq("capture_id", capture.id)
-        .in("action", ["enviar", "devolver", "aprovar", "assinatura", ACAO_CANCELADO_CORRIGIR])
+        .in("action", ["enviar", "devolver", "aprovar", "assinatura"])
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();
@@ -97,23 +92,16 @@ export const notifyCaptureTransition = createServerFn({ method: "POST" })
         Date.now() - new Date(ultima.created_at).getTime() > JANELA_MS
       )
         return vazio;
-      // Cancelar e corrigir: só avisa quando quem cancelou foi o corretor captador (decisão 3 do MAX Principal),
-      // e só o cancelamento para correção (o "assinar no papel" também grava clicksign_cancelado).
-      if (
-        data.evento === "cancelada_corrigir" &&
-        !avisoCancelarCorrigirVale(ultima.detail, userId, capture.captor_id)
-      )
-        return vazio;
 
       // aprovada_manual (PR3b, pergunta 3): líder e co-líderes do captador + admin da imobiliária conferem.
       const papel =
-        data.evento === "enviada" || data.evento === "cancelada_corrigir"
+        data.evento === "enviada"
           ? "gestor"
           : data.evento === "aprovada_manual"
             ? "gestao"
             : "corretor";
       const ids =
-        data.evento === "enviada" || data.evento === "cancelada_corrigir"
+        data.evento === "enviada"
           ? await leaderIdsForCorretor(admin, orgId, capture.captor_id)
           : data.evento === "aprovada_manual"
             ? [
@@ -158,12 +146,7 @@ export const notifyCaptureTransition = createServerFn({ method: "POST" })
         evento: data.evento,
         captureId: capture.id,
         corretor: capture.broker_name,
-        motivo:
-          data.evento === "devolvida"
-            ? ultima.detail
-            : data.evento === "cancelada_corrigir"
-              ? motivoDoCancelamento(ultima.detail)
-              : null,
+        motivo: data.evento === "devolvida" ? ultima.detail : null,
         appUrl: APP_URL,
       });
 

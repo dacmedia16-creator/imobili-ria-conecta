@@ -46,7 +46,10 @@ export function ClicksignGestaoEnvelope({
   podeCorrigirContato = false,
   onChanged,
   acaoExtra,
+  onAssinaturas,
 }: {
+  /** t_56fe674e (Fatia 2): avisa se a lista da Clicksign mostra alguém assinado (null = não carregou). */
+  onAssinaturas?: (algumAssinou: boolean | null) => void;
   /**
    * Ação extra abaixo da lista (t_56fe674e: "Cancelar envio e corrigir"). Recebe se alguém já assinou;
    * só é chamada depois que a lista da Clicksign carregou.
@@ -83,6 +86,9 @@ export function ClicksignGestaoEnvelope({
   useEffect(() => {
     void load();
   }, [load]);
+  useEffect(() => {
+    onAssinaturas?.(signers ? signers.some((s) => s.signed) : null);
+  }, [signers, onAssinaturas]);
   // Atualiza o contador do "Reenviar aviso" a cada 30 s.
   useEffect(() => {
     const t = window.setInterval(() => setNow(Date.now()), 30000);

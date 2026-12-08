@@ -38,6 +38,7 @@ import {
   podeTrocarCaptacaoParaClicksign,
   podeTrocarCaptacaoParaPapel,
   podeCancelarCorrigir,
+  orientacaoDevolver,
 } from "@/lib/exclusive-clicksign";
 import { CancelarEnvioCorrigir } from "@/components/exclusividades/CancelarEnvioCorrigir";
 import { canReconcile } from "@/lib/sale-clicksign";
@@ -93,12 +94,18 @@ export function ClicksignEnvio({
   /** "Manual – papel": registra a captação em em_assinatura sem Clicksign. */
   onManual?: () => Promise<void>;
   /** Informa à tela se a Clicksign está disponível e se há envelope ativo. */
-  onModo?: (m: { disponivel: boolean; envelopeAtivo: boolean }) => void;
+  onModo?: (m: {
+    disponivel: boolean;
+    envelopeAtivo: boolean;
+    /** t_56fe674e (Fatia 2): orientação do Devolver travado; null = livre. */
+    devolver: string | null;
+  }) => void;
 }) {
   const [config, setConfig] = useState<ClicksignCaptureConfig>(CLICKSIGN_DISABLED);
   const [open, setOpen] = useState(false);
   const [imob, setImob] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [algumAssinou, setAlgumAssinou] = useState<boolean | null>(null);
 
   const refresh = useCallback(
     () => clicksignCaptureConfig(db, captureId).then(setConfig),
@@ -114,8 +121,18 @@ export function ClicksignEnvio({
         config.enabled &&
         (!canStartEnvelope(config.envelope) ||
           (status === "em_assinatura" && config.envelope?.status === "canceled")),
+      devolver: config.enabled
+        ? orientacaoDevolver({
+            status,
+            envelope: config.envelope,
+            algumAssinou,
+            temAssinado,
+            podeCancelar: podeCancelarCorrigir(config, status, ehCaptador),
+            podeConferir: canReconcile(config.can_send, config.envelope ?? null, Date.now()),
+          })
+        : null,
     });
-  }, [config, onModo, status]);
+  }, [config, onModo, status, algumAssinou, temAssinado, ehCaptador]);
 
   const errors = useMemo(
     () =>
@@ -260,6 +277,7 @@ export function ClicksignEnvio({
               await refresh();
               await onSent();
             }}
+            onAssinaturas={setAlgumAssinou}
             acaoExtra={
               podeCancelarCorrigir(config, status, ehCaptador)
                 ? (algumAssinou) => (

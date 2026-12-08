@@ -24,6 +24,7 @@ import {
 } from "../_shared/clicksign.ts";
 import { SALE_EDITABLE_PAPEIS } from "../_shared/clicksign-venda.ts";
 import { CORRIGIR_TEXTOS, motivoCorrigirErro } from "../_shared/clicksign-corrigir.ts";
+import { mesmoEnvio } from "./cancel-adapter.ts";
 
 /** Espera mínima entre dois "Reenviar aviso" do mesmo envelope (o banco aplica; aqui é o texto). */
 export const NOTIFY_COOLDOWN_MIN = 10;
@@ -607,7 +608,7 @@ async function cancelCorrigir(
   } catch (e) {
     return fail(403, e instanceof Error ? e.message : "Ação não autorizada");
   }
-  if (!auth.created_at || auth.created_at !== envio)
+  if (!mesmoEnvio(auth.created_at, envio))
     return fail(409, "Este envio mudou. Atualize a página antes de continuar.");
   if (auth.already) {
     return {

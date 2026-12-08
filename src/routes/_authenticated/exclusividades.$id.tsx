@@ -181,7 +181,6 @@ import {
   CartaoDesfazerAprovada,
 } from "@/components/exclusividades/CartaoGestorCaptacao";
 import { notifyCaptureTransition } from "@/lib/captacao-notifications.functions";
-import { CORRIGIR_TEXTOS } from "../../../supabase/functions/_shared/clicksign-corrigir";
 import {
   AVISO_VENDA_CORRECAO,
   CORRECAO_TRAVADOS,
@@ -389,7 +388,11 @@ function ExclusiveDetail() {
   const [signedInfo, setSignedInfo] = useState<ClicksignSignedInfo | null | "unknown">(null);
   // Com a Clicksign ligada, a escolha "Como vai ser assinado?" (ClicksignEnvio) substitui o botão
   // "Registrar envio para assinatura externa"; sem Clicksign, o botão continua igual.
-  const [clicksignModo, setClicksignModo] = useState({ disponivel: false, envelopeAtivo: false });
+  const [clicksignModo, setClicksignModo] = useState<{
+    disponivel: boolean;
+    envelopeAtivo: boolean;
+    devolver: string | null;
+  }>({ disponivel: false, envelopeAtivo: false, devolver: null });
   const signedDocId = currentSigned?.id ?? null;
   useEffect(() => {
     if (!signedStep) {
@@ -2742,13 +2745,7 @@ function ExclusiveDetail() {
                 onReason={setReason}
                 onDevolver={() => action("devolver")}
                 onVerPlano={() => setStep("dossie")}
-                devolverBloqueado={
-                  clicksignModo.envelopeAtivo
-                    ? currentSigned
-                      ? CORRIGIR_TEXTOS.devolverAssinado
-                      : CORRIGIR_TEXTOS.devolverBloqueado
-                    : null
-                }
+                devolverBloqueado={clicksignModo.devolver}
               />
             )}
           {step === approvalStep && manual && manager && capture.status === "enviada" && (

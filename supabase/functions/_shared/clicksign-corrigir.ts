@@ -32,8 +32,15 @@ export const CORRIGIR_TEXTOS = {
   falhaConsulta: "Não foi possível consultar a Clicksign agora. Nada mudou; tente de novo.",
   registroFalhou:
     "Cancelado na Clicksign, mas o registro no ADM MAX falhou. Toque de novo em “Cancelar envio e corrigir”; se continuar, avise o suporte.",
+  envioMudou: "Este envio mudou enquanto a janela estava aberta. Confira a tela e tente de novo.",
   devolverBloqueado:
     "Há um envio em andamento na Clicksign. Para devolver, use “Cancelar envio e corrigir”.",
+  devolverPecaQuemEnviou:
+    "Há um envio em andamento na Clicksign. Para devolver, peça a quem enviou (ou ao corretor captador) para usar “Cancelar envio e corrigir”.",
+  devolverSending:
+    "O envio para a Clicksign ainda não foi confirmado. Aguarde alguns minutos e use “Conferir na Clicksign” antes de devolver.",
+  devolverSendingAguarde:
+    "O envio para a Clicksign ainda não foi confirmado. Aguarde alguns minutos e atualize a página antes de devolver.",
   devolverAssinado:
     "Já há assinatura neste contrato. Não dá para cancelar o envio nem devolver a captação; fale com o gestor.",
 } as const;

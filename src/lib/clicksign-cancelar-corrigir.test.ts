@@ -7,6 +7,12 @@ import {
   CORRIGIR_TEXTOS,
   motivoCorrigirErro,
 } from "../../supabase/functions/_shared/clicksign-corrigir.ts";
+import {
+  cancelCorrigirDeps,
+  mesmoEnvio,
+  parseCancelAuthorize,
+  type RpcClient,
+} from "../../supabase/functions/clicksign-manage/cancel-adapter.ts";
 
 const CAP = "11111111-1111-4111-8111-111111111111";
 const ENV = "77777777-7777-4777-8777-777777777777";
@@ -394,5 +400,126 @@ describe("motivoCorrigirErro (R2)", () => {
     expect(motivoCorrigirErro("x".repeat(201))).not.toBeNull();
     expect(motivoCorrigirErro("a@b")).not.toBeNull();
     expect(motivoCorrigirErro("cpf 11144477735")).not.toBeNull();
+  });
+});
+
+// Revisão 2 (P0): o adaptador REAL da edge (cancel-adapter.ts, usado pelo index.ts) com RPCs falsas no
+// formato do PostgREST (timestamptz em jsonb: "+00:00" e microssegundos). Sem rede, sem Clicksign real.
+describe("cancel_corrigir — adaptador real da edge (RPC mockada)", () => {
+  const PG_ENVIO = "2026-12-08T00:00:00+00:00"; // o mesmo instante que ENVIO, como o jsonb devolve
+  function rpcs(seq: Array<Record<string, unknown>>, mark: Array<"canceled" | "already" | "erro">) {
+    const chamadas: Array<{ fn: string; args: Record<string, unknown> }> = [];
+    const user: RpcClient = {
+      rpc: async (fn, args) => {
+        chamadas.push({ fn, args });
+        return { data: seq.length > 1 ? seq.shift() : seq[0], error: null };
+      },
+    };
+    const admin: RpcClient = {
+      rpc: async (fn, args) => {
+        chamadas.push({ fn, args });
+        const r = mark.length > 1 ? mark.shift() : mark[0];
+        return r === "erro" ? { data: null, error: { message: "x" } } : { data: r, error: null };
+      },
+    };
+    return { chamadas, deps: cancelCorrigirDeps(user, admin, "actor-1") };
+  }
+  const auth = (extra: Record<string, unknown> = {}) => ({
+    org: "org",
+    envelope: "row-1",
+    created_at: PG_ENVIO,
+    already: false,
+    recover: false,
+    ...extra,
+  });
+  async function rodar(
+    seq: Array<Record<string, unknown>>,
+    mark: Array<"canceled" | "already" | "erro">,
+    opts: Opts = {},
+  ) {
+    const t = await setup(opts);
+    const r = rpcs(seq, mark);
+    t.deps.authorizeCancel = r.deps.authorizeCancel;
+    t.deps.markCanceledCorrigir = r.deps.markCanceledCorrigir;
+    return { t, r };
+  }
+
+  it("encaminha created_at, already e recover; recusa sem identidade", () => {
+    expect(parseCancelAuthorize(auth({ recover: true }))).toEqual({
+      org: "org",
+      envelope: "row-1",
+      created_at: PG_ENVIO,
+      already: false,
+      recover: true,
+    });
+    expect(() => parseCancelAuthorize({ org: "org", envelope: "row-1" })).toThrow();
+    expect(() =>
+      parseCancelAuthorize({ org: "org", envelope: "row-1", created_at: "x" }),
+    ).toThrow();
+    expect(mesmoEnvio(PG_ENVIO, ENVIO)).toBe(true);
+    expect(mesmoEnvio("2026-12-09T00:00:00+00:00", ENVIO)).toBe(false);
+  });
+
+  it("envio atual (identidade no formato do banco): cancela 1x e grava 1x", async () => {
+    const { t, r } = await rodar([auth()], ["canceled"]);
+    const res = await handleManage(t.deps, body({ envio: PG_ENVIO }));
+    expect(res.status).toBe(200);
+    expect(res.body.result).toBe("canceled");
+    expect(t.cancels()).toBe(1);
+    const marks = r.chamadas.filter((c) => c.fn === "clicksign_capture_canceled_corrigir");
+    expect(marks).toEqual([
+      {
+        fn: "clicksign_capture_canceled_corrigir",
+        args: { _envelope: "row-1", _actor: "actor-1", _motivo: MOTIVO },
+      },
+    ]);
+  });
+
+  it("aba antiga (envio novo no banco): 409 sem tocar o provedor nem gravar", async () => {
+    const { t, r } = await rodar(
+      [auth({ created_at: "2026-12-09T10:00:00.123456+00:00" })],
+      ["canceled"],
+    );
+    const res = await handleManage(t.deps, body());
+    expect(res.status).toBe(409);
+    expect(t.fetch).not.toHaveBeenCalled();
+    expect(t.lock).not.toHaveBeenCalled();
+    expect(r.chamadas.map((c) => c.fn)).toEqual(["clicksign_capture_cancel_authorize"]);
+  });
+
+  it("already: 200 sem Clicksign", async () => {
+    const { t } = await rodar([auth({ already: true })], ["canceled"]);
+    const res = await handleManage(t.deps, body());
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ already: true });
+    expect(t.fetch).not.toHaveBeenCalled();
+  });
+
+  it("webhook antes + falha da RPC + nova tentativa (recover): sem novo PATCH, grava 1x", async () => {
+    const { t, r } = await rodar([auth(), auth({ recover: true })], ["erro", "canceled"], {
+      docStatus: ["running", "canceled"],
+    });
+    const a = await handleManage(t.deps, body());
+    expect(a.body.result).toBe("unrecorded");
+    expect(t.cancels()).toBe(1);
+    const b = await handleManage(t.deps, body());
+    expect(b.status).toBe(200);
+    expect(b.body.result).toBe("canceled");
+    expect(t.cancels()).toBe(1); // nenhum PATCH a mais
+    expect(t.lock).toHaveBeenCalledTimes(1); // recover não pede trava de running
+    expect(r.chamadas.filter((c) => c.fn === "clicksign_capture_canceled_corrigir")).toHaveLength(
+      2,
+    );
+  });
+
+  it("retorno inesperado da gravação vira 'unrecorded' (nunca sucesso falso)", async () => {
+    const t = await setup();
+    const admin: RpcClient = { rpc: async () => ({ data: "outra", error: null }) };
+    const user: RpcClient = { rpc: async () => ({ data: auth(), error: null }) };
+    const d = cancelCorrigirDeps(user, admin, "actor-1");
+    t.deps.authorizeCancel = d.authorizeCancel;
+    t.deps.markCanceledCorrigir = d.markCanceledCorrigir;
+    const res = await handleManage(t.deps, body());
+    expect(res.body.result).toBe("unrecorded");
   });
 });
