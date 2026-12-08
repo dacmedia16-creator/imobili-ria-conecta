@@ -2,8 +2,9 @@
 # B1 rodada 4 (t_2f8dfddf): ensaio da SEQUÊNCIA VIGENTE das migrations, na CÓPIA DESCARTÁVEL e dentro de BEGIN…ROLLBACK
 # (nada fica). Pilha vigente (decisão MAX Principal 08/12, t_5cdc5fd5): produção já tem até 20270322120000 (#548); a B1 (#544) é a
 # 20270323120000. Os PRs seguintes (#545/#546) se alinham ao blob final da B1 depois da publicação e NÃO entram aqui.
-#   1) confere que a cópia está na pilha de produção: migrations 15 (tabela exclusive_auto_config) e 22 (índice
-#      leads_contatos_abertos_gin) presentes e o CHECK clicksign_whatsapp_fila_evento_check = o de produção;
+#   1) confere que a cópia está na pilha de produção: migration 15 (#543, tabela exclusive_auto_config) OBRIGATÓRIA e o
+#      CHECK clicksign_whatsapp_fila_evento_check = o de produção. A 22 (#548, só o índice leads_contatos_abertos_gin)
+#      é OPCIONAL (t_06f1f22a, revisão 3236): não toca a fila nem o CHECK, e a cópia local pode vir sem ela;
 #   2) aplica a 23 (B1) -> CHECK = produção + 'aprovada_papel';
 #   3) aplica a 23 DE NOVO (idempotente) -> CHECK igual ao do passo 2;
 #   4) rollback da 23 -> CHECK volta ao conjunto de produção.
@@ -28,7 +29,7 @@ trap 'rm -f "$BRUTO"' EXIT
 {
   echo "BEGIN;"
   echo "SET LOCAL client_min_messages = warning;"
-  echo "SELECT 'M22 ' || (to_regclass('public.exclusive_auto_config') IS NOT NULL AND to_regclass('public.leads_contatos_abertos_gin') IS NOT NULL)::text;"
+  echo "SELECT 'M15 ' || (to_regclass('public.exclusive_auto_config') IS NOT NULL)::text;"
   echo "\\set passo producao_22"; echo "$CK"
   echo "\\o /dev/null"; semtx "$B1"
   echo "\\o"; echo "\\set passo b1_23"; echo "$CK"
@@ -45,16 +46,16 @@ VAZIAS=$(awk '!NF {n++} END {print n+0}' "$BRUTO")
 [ "$BRUTAS" = 5 ] && [ "$VAZIAS" = 0 ] && [ "$(tail -c 1 "$BRUTO" | od -An -c | tr -d ' ')" = '\n' ] \
   || falha "esperava exatamente 5 linhas não vazias; recebeu $BRUTAS linha(s), $VAZIAS vazia(s) (texto suprimido)"
 OUT=$(cat "$BRUTO")
-EXTRA=$(printf '%s\n' "$OUT" | awk 'NF && !/^(CK [a-z0-9_]+ [a-z_,]+|M22 (true|false))$/ {n++} END {print n+0}')
+EXTRA=$(printf '%s\n' "$OUT" | awk 'NF && !/^(CK [a-z0-9_]+ [a-z_,]+|M15 (true|false))$/ {n++} END {print n+0}')
 [ "$EXTRA" = 0 ] || falha "$EXTRA linha(s) fora do formato (texto suprimido)"
-# Rodada 5: exatamente 5 linhas, uma por chave (M22 + os 4 checkpoints), na ordem. Passo extra, faltando ou repetido
+# Rodada 5: exatamente 5 linhas, uma por chave (M15 + os 4 checkpoints), na ordem. Passo extra, faltando ou repetido
 # => falha antes de imprimir qualquer coisa.
 CHAVES=$(printf '%s\n' "$OUT" | awk 'NF {print $1 == "CK" ? $1 " " $2 : $1}' | paste -sd'|' -)
-[ "$CHAVES" = "M22|CK producao_22|CK b1_23|CK b1_23_de_novo|CK rb_23" ] \
-  || falha "esperava exatamente 5 linhas (M22 + 4 checkpoints); recebeu $(printf '%s\n' "$OUT" | awk 'NF {n++} END {print n+0}')"
+[ "$CHAVES" = "M15|CK producao_22|CK b1_23|CK b1_23_de_novo|CK rb_23" ] \
+  || falha "esperava exatamente 5 linhas (M15 + 4 checkpoints); recebeu $(printf '%s\n' "$OUT" | awk 'NF {n++} END {print n+0}')"
 L() { printf '%s\n' "$OUT" | awk -v k="$1 " 'index($0, k) == 1 {n++; v = substr($0, length(k) + 1)} END {if (n == 1) print v; else print "DUPLICADA_OU_AUSENTE"}'; }
 PROD="enviado,finalizado,recusado,prazo_perto,aprovada_auto"
-[ "$(L M22)" = "true" ] || falha "cópia sem as migrations 20270315120000 (#543) e 20270322120000 (#548) aplicadas"
+[ "$(L M15)" = "true" ] || falha "cópia sem a migration 20270315120000 (#543) aplicada"
 [ "$(L "CK producao_22")" = "$PROD" ] || falha "CHECK de partida diferente da produção"
 [ "$(L "CK b1_23")" = "$PROD,aprovada_papel" ] || falha "B1 não acrescentou só aprovada_papel"
 [ "$(L "CK b1_23_de_novo")" = "$PROD,aprovada_papel" ] || falha "B1 reaplicada mudou o CHECK"

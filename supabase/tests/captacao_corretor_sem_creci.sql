@@ -120,8 +120,9 @@ SELECT pg_temp.ok(pg_temp.err(format('SELECT public.exclusive_testemunha_2_manua
   :'caps', 'Carla Semcreci', '111.444.777-35', 'x@exemplo.test')) LIKE '%testemunha 1%',
   'testemunha 2 = captador (CPF com máscara): recusada');
 SELECT pg_temp.ok(pg_temp.err(format('SELECT public.exclusive_testemunha_2_manual_salvar(%L, %L, %L, %L)',
-  :'caps', 'Joao', '12345678900', 'sem-arroba')) ~ 'nome com sobrenome.*CPF válido.*e-mail válido',
-  'testemunha 2 sem sobrenome, CPF inválido e e-mail inválido: recusada dizendo o que falta');
+  :'caps', 'Joao', '12345678900', 'sem-arroba')) ~ 'nome com sobrenome.*e-mail válido',
+  -- t_e0053841 (F4): CPF da digitada opcional; o oráculo confere nome e e-mail (antes e depois da F4).
+  'testemunha 2 sem sobrenome e e-mail inválido: recusada dizendo o que falta');
 SELECT public.exclusive_testemunha_2_manual_salvar(:'caps', '  Paula   Exemplo ', '987.654.321-00', 'Paula@Exemplo.test') AS m1 \gset
 SELECT pg_temp.ok((:'m1'::jsonb->>'ok')::bool AND (:'m1'::jsonb->'gestor'->>'origem') = 'manual'
   AND (:'m1'::jsonb->'gestor'->>'nome') = 'Paula Exemplo' AND (:'m1'::jsonb->'gestor'->>'cpf') = '98765432100'

@@ -232,7 +232,7 @@ export function TestemunhasCaptadorCorretor({
                 qual={2}
                 testemunhas={t}
                 donos={donos}
-                dica="Nome completo, CPF e e-mail. Não pode ser o captador, proprietário nem a testemunha 1. Salvar a avulsa substitui a testemunha 2 escolhida da lista."
+                dica="Nome completo e e-mail (sem CPF: a Clicksign pede na hora de assinar). Não pode ser o captador, proprietário nem a testemunha 1. Salvar a avulsa substitui a testemunha 2 escolhida da lista."
                 onChange={onChange}
               />
             </>

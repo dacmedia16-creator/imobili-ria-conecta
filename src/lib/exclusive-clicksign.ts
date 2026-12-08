@@ -13,6 +13,7 @@ import {
   WITNESS_COUNT,
   captureOwnerList,
   papelLabel,
+  MAX_TESTEMUNHAS_EXTRAS,
 } from "../../supabase/functions/_shared/clicksign.ts";
 import { creciReal } from "./exclusive-captures-ocr";
 
@@ -151,6 +152,12 @@ export type TestemunhasCaptacao = {
   podeGerir: boolean;
   /** Impressão digital de nome+CPF das testemunhas (só para quem gere; vai de volta ao fixar). */
   dados?: string;
+  /** Testemunhas extras (t_e0053841): só nome, na ordem de assinatura (Testemunha 3, 4, …). */
+  extras?: TestemunhaExtra[];
+  /** Teto de extras por captação (vem do banco; 10). */
+  extrasMax?: number;
+  /** Há envelope em envio ('sending') ou em assinatura ('running'): testemunhas travadas (t_e0053841). */
+  envelopeAtivo?: boolean;
 };
 
 function pessoa(v: unknown): TestemunhaPessoa | null {
@@ -215,6 +222,9 @@ export function parseTestemunhas(raw: unknown): TestemunhasCaptacao | null {
     pdfOk: r.pdf_ok === true,
     podeGerir: r.pode_gerir === true,
     ...(typeof r.dados === "string" ? { dados: r.dados } : {}),
+    extras: parseExtras(r.extras),
+    extrasMax: typeof r.extras_max === "number" ? r.extras_max : MAX_TESTEMUNHAS_EXTRAS,
+    envelopeAtivo: r.envelope_ativo === true,
   };
 }
 
@@ -341,10 +351,19 @@ export function usarTestemunhasAuto(t: TestemunhasCaptacao | null): boolean {
     t.aplica &&
     t.ok &&
     !!t.gestor &&
-    !!t.corretor.cpf &&
-    !!t.gestor.cpf &&
+    cpfParaPdfOk(t.corretor) &&
+    cpfParaPdfOk(t.gestor) &&
     t.corretor.id !== t.gestor.id
   );
+}
+
+/**
+ * CPF pronto para o PDF. Do cadastro: obrigatório. Digitada (origem manual, t_e0053841 F4): pode ficar
+ * em branco (a Clicksign pede o CPF na assinatura), mas o campo precisa ter vindo (só quem gere o vê).
+ */
+function cpfParaPdfOk(p: TestemunhaPessoa | null | undefined): boolean {
+  if (!p) return false;
+  return !!p.cpf || (p.origem === "manual" && typeof p.cpf === "string");
 }
 
 // ---------- captador que também é proprietário (t_77132312) ----------
@@ -352,7 +371,9 @@ export function usarTestemunhasAuto(t: TestemunhasCaptacao | null): boolean {
 
 /** As duas testemunhas digitadas estão completas (com CPF visível para quem gera). */
 export function testemunhasDigitadasOk(t: TestemunhasCaptacao | null): boolean {
-  return !!t && !!t.captadorProprietario && t.ok && !!t.corretor.cpf && !!t.gestor?.cpf;
+  return (
+    !!t && !!t.captadorProprietario && t.ok && cpfParaPdfOk(t.corretor) && cpfParaPdfOk(t.gestor)
+  );
 }
 
 /**
@@ -375,8 +396,8 @@ function contratoSemCreciOk(t: TestemunhasCaptacao): boolean {
     !!t.contrato?.ok &&
     !!t.contrato.cpf &&
     !!t.contrato.creci &&
-    !!t.gestor?.cpf &&
-    !!t.corretor.cpf
+    cpfParaPdfOk(t.gestor) &&
+    cpfParaPdfOk(t.corretor)
   );
 }
 
@@ -461,7 +482,7 @@ export function testemunhaManualErros(
   const cpf = m.cpf.replace(/\D/g, "");
   const so = (x?: string | null) => (x ?? "").replace(/\D/g, "");
   if (!/^\S+\s+\S+/.test(nome)) erros.push("nome com sobrenome");
-  if (!validCpfDigits(cpf)) erros.push("CPF válido");
+  // t_e0053841 (F4): CPF não é mais pedido na testemunha digitada (a Clicksign pede ao assinar).
   if (!validEmail(m.email)) erros.push("e-mail válido");
   if (cpf && (opts.donos ?? []).some((d) => so(d) === cpf))
     erros.push("ser outra pessoa (não pode ser proprietário do imóvel)");
@@ -1081,4 +1102,129 @@ export function signedOrigin(
   }
   if (!info) return "Upload manual (anexado no ADM MAX)";
   return `Clicksign${info.is_test ? " (TESTE)" : ""}, anexado automaticamente`;
+}
+
+// ---------- testemunhas extras da captação (t_e0053841) ----------
+// Além das testemunhas 1 e 2, quem gere a captação pode pôr mais testemunhas (teto 10), em todos os
+// modos: pessoa do sistema (usuário da mesma imobiliária) ou digitada (só nome completo + e-mail; a
+// Clicksign pede o CPF à testemunha na hora de assinar). Não saem no PDF: assinam no envelope.
+// A tela nunca recebe o e-mail delas; o banco (exclusive_testemunha_extra_*) confere tudo.
+
+export { MAX_TESTEMUNHAS_EXTRAS };
+
+export type TestemunhaExtra = {
+  id: string;
+  nome: string;
+  origem: "usuario" | "manual";
+  ok: boolean;
+  falta: string[];
+};
+
+function parseExtras(v: unknown): TestemunhaExtra[] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .filter((x): x is Record<string, unknown> => !!x && typeof x === "object")
+    .map((o) => ({
+      id: typeof o.id === "string" ? o.id : "",
+      nome: typeof o.nome === "string" ? o.nome : "",
+      origem: o.origem === "usuario" ? ("usuario" as const) : ("manual" as const),
+      ok: o.ok === true,
+      falta: Array.isArray(o.falta)
+        ? o.falta.filter((f): f is string => typeof f === "string")
+        : [],
+    }))
+    .filter((x) => !!x.id);
+}
+
+/** Pessoas do sistema que podem ser testemunha extra (só quem gere; sem e-mail nem CPF). */
+export type CandidatoExtra = { id: string; nome: string; ok: boolean; falta: string | null };
+
+export async function candidatosExtra(
+  db: SupabaseClient,
+  captureId: string,
+): Promise<CandidatoExtra[]> {
+  const { data, error } = await db.rpc("exclusive_testemunha_candidatos_extra", { _id: captureId });
+  if (error) throw new Error(error.message);
+  return (Array.isArray(data) ? (data as Array<Record<string, unknown>>) : []).map((c) => ({
+    id: String(c.id ?? ""),
+    nome: typeof c.nome === "string" ? c.nome : "",
+    ok: c.ok === true,
+    falta: typeof c.falta === "string" ? c.falta : null,
+  }));
+}
+
+/**
+ * Adiciona uma testemunha extra: pessoa do sistema (`{ userId }`) OU digitada (`{ nome, email }`).
+ * Só a chave do caminho escolhido vai no payload (a outra fica de fora, não como null).
+ */
+export async function adicionarTestemunhaExtra(
+  db: SupabaseClient,
+  captureId: string,
+  p: { userId: string } | { nome: string; email: string },
+): Promise<TestemunhasCaptacao | null> {
+  const args =
+    "userId" in p
+      ? { _id: captureId, _user: p.userId }
+      : { _id: captureId, _nome: p.nome, _email: p.email };
+  const { data, error } = await db.rpc("exclusive_testemunha_extra_adicionar", args);
+  if (error) throw new Error(error.message);
+  return parseTestemunhas(data);
+}
+
+export async function removerTestemunhaExtra(
+  db: SupabaseClient,
+  captureId: string,
+  extraId: string,
+): Promise<TestemunhasCaptacao | null> {
+  const { data, error } = await db.rpc("exclusive_testemunha_extra_remover", {
+    _id: captureId,
+    _extra: extraId,
+  });
+  if (error) throw new Error(error.message);
+  return parseTestemunhas(data);
+}
+
+/** Erros da testemunha extra digitada, iguais aos do banco (o banco confere de novo). */
+export function testemunhaExtraErros(m: { nome: string; email: string }): string[] {
+  const erros: string[] = [];
+  if (!validSignerName(m.nome)) erros.push("nome completo (nome e sobrenome)");
+  if (!validEmail(m.email)) erros.push("e-mail válido");
+  return erros;
+}
+
+/** Texto do resumo do envio: "" sem extras; senão " + N testemunha(s) extra(s)". */
+export function resumoExtras(t: TestemunhasCaptacao | null): string {
+  const n = t?.extras?.length ?? 0;
+  if (!n) return "";
+  return n === 1 ? " + 1 testemunha extra" : ` + ${n} testemunhas extras`;
+}
+
+/** Extras com problema (conflito novo depois de salvar): bloqueia o envio na tela, com o que fazer. */
+export function extrasProblemas(t: TestemunhasCaptacao | null): string[] {
+  return (t?.extras ?? [])
+    .filter((x) => !x.ok)
+    .map(
+      (x) =>
+        `Testemunha extra ${x.nome || "sem nome"}: falta ${x.falta.join(", ") || "dados"}. Remova e adicione outra pessoa.`,
+    );
+}
+
+/**
+ * Pode mexer nas testemunhas (1, 2 e extras) na tela da captação (t_e0053841)? Antes da assinatura,
+ * não arquivada e SEM envelope em envio/assinatura — inclusive durante o 'sending', quando a captação
+ * ainda está "enviada". O envelope vem de duas fontes (resposta das testemunhas e config da Clicksign);
+ * qualquer uma ativa trava. Envelope cancelado/erro libera de novo. O banco confere tudo outra vez.
+ */
+export function podeTrocarTestemunhas(p: {
+  archived: boolean;
+  status: string;
+  testemunhas: TestemunhasCaptacao | null;
+  envelopeAtivo: boolean;
+}): boolean {
+  return (
+    !p.archived &&
+    ["rascunho", "devolvida", "enviada"].includes(p.status) &&
+    !p.envelopeAtivo &&
+    p.testemunhas?.envelopeAtivo !== true
+  );
 }

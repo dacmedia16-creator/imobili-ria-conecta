@@ -26,6 +26,8 @@ import {
   reconcileClicksign,
   corretorContratoAssina,
   cpfsProprietarios,
+  extrasProblemas,
+  resumoExtras,
   sendDialogErrors,
   sendToClicksign,
   type ClicksignCaptureConfig,
@@ -110,12 +112,16 @@ export function ClicksignEnvio({
   const errors = useMemo(
     () =>
       config.enabled
-        ? sendDialogErrors({
-            form,
-            imobiliariaIds: imob,
-            testemunhas,
-            pdfSize: config.pdf_size,
-          })
+        ? [
+            ...sendDialogErrors({
+              form,
+              imobiliariaIds: imob,
+              testemunhas,
+              pdfSize: config.pdf_size,
+            }),
+            // t_e0053841: extra com conflito novo (marcada pelo banco) trava o envio com o que fazer.
+            ...extrasProblemas(testemunhas),
+          ]
         : [],
     [config, form, imob, testemunhas],
   );
@@ -278,8 +284,8 @@ export function ClicksignEnvio({
                   : testemunhas?.modo === "captador_corretor"
                     ? "testemunhas (o gestor da equipe e a testemunha 2 escolhida ou avulsa)"
                     : "testemunhas (o corretor da captação e o gestor da equipe dele)"}
-              . Prazo: {config.deadline_days} dias. Quando todos assinarem, o PDF assinado é anexado
-              sozinho; a aprovação continua manual.
+              {resumoExtras(testemunhas)}. Prazo: {config.deadline_days} dias. Quando todos
+              assinarem, o PDF assinado é anexado sozinho; a aprovação continua manual.
             </p>
             <Button disabled={busy || !!bloqueioAbrir} onClick={() => setOpen(true)}>
               Enviar pela Clicksign

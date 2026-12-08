@@ -130,8 +130,10 @@ SELECT pg_temp.ok(pg_temp.err(format('SELECT public.exclusive_testemunha_gestor_
 
 -- 3) Testemunha 2 avulsa --------------------------------------------------------------------------------
 SELECT pg_temp.ok(pg_temp.err(format('SELECT public.exclusive_testemunha_manual_salvar(%L, 2, %L, %L, %L)',
-  :'capr', 'Joao', '123.456.789-00', 'x')) LIKE '%nome com sobrenome%CPF válido%e-mail válido%',
-  'avulsa: nome sem sobrenome, CPF e e-mail inválidos recusados');
+  :'capr', 'Joao', '123.456.789-00', 'x')) LIKE '%nome com sobrenome%e-mail válido%',
+  -- t_e0053841 (F4): o CPF da digitada deixou de ser exigido; o oráculo confere só nome e e-mail (vale
+  -- antes e depois da F4). CPF opcional: suíte captacao_testemunhas_extras.sql.
+  'avulsa: nome sem sobrenome e e-mail inválido recusados');
 SELECT pg_temp.ok(pg_temp.err(format('SELECT public.exclusive_testemunha_manual_salvar(%L, 2, %L, %L, %L)',
   :'capr', 'Caio Outro', '987.654.321-00', 'c2@exemplo.test')) LIKE '%captador, que assina como Corretor%',
   'avulsa com o CPF do captador: recusada');
