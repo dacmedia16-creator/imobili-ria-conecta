@@ -299,6 +299,30 @@ export async function uploadCaptureDocument(
   return path;
 }
 /**
+ * B1 (t_2f8dfddf): captação normal assinada no PAPEL. Sobe o PDF e chama a porta exclusive_anexar_assinado_papel, que
+ * anexa, grava a data e aprova na mesma transação (o banco confere quem pode, a etapa e a Clicksign de novo).
+ */
+export async function anexarAssinadoPapel(id: string, file: File, signedOn: string) {
+  if (file.type !== "application/pdf" || file.size > 16 * 1024 * 1024 || file.size === 0)
+    throw new Error("Envie o contrato assinado em PDF de até 16 MB");
+  const path = await storageOrganizationPath(`${id}/${crypto.randomUUID()}.pdf`);
+  const { error } = await bucket().upload(path, file, { upsert: false, contentType: file.type });
+  check(error);
+  // RPC nova (20270323120000) ainda fora dos tipos gerados: chamada sem tipagem.
+  const rpc = db.rpc as unknown as (
+    fn: string,
+    args: Record<string, unknown>,
+  ) => Promise<{ error: { message: string } | null }>;
+  const { error: rpcError } = await rpc.call(db, "exclusive_anexar_assinado_papel", {
+    _id: id,
+    _path: path,
+    _file_name: file.name,
+    _signed_on: signedOn,
+  });
+  check(rpcError);
+  return path;
+}
+/**
  * "Outros documentos" (t_33900b4d): envia o arquivo e registra com a descrição. Nunca substitui:
  * o banco põe na 1ª vaga livre (até 10) e confere quem pode (exclusive_register_outro).
  */

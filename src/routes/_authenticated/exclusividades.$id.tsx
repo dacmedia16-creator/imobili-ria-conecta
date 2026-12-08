@@ -24,6 +24,7 @@ import {
   addressConflicts,
   type AddressConflict,
   uploadCaptureDocument,
+  anexarAssinadoPapel,
   confirmarDataAssinatura,
   vendaDaCaptacao,
   corrigirCaptacaoAprovada,
@@ -119,6 +120,8 @@ import {
 import { TestemunhasAutomaticas } from "@/components/exclusividades/TestemunhasAutomaticas";
 import { ContratoSemCreci } from "@/components/exclusividades/ContratoSemCreci";
 import { ClicksignEnvio } from "@/components/exclusividades/ClicksignEnvio";
+import { CartaoAnexarPapel } from "@/components/exclusividades/CartaoAnexarPapel";
+import { mostraCartaoPapel } from "@/lib/captacao-assinado-papel";
 import { OwnerBlocks } from "@/components/exclusividades/OwnerBlocks";
 import { useCaptureAutosave } from "@/components/exclusividades/useCaptureAutosave";
 import { AutosaveStatus } from "@/components/vendas/shared";
@@ -2714,6 +2717,38 @@ function ExclusiveDetail() {
                 testemunhas={testemunhas}
                 onTestemunhas={setTestemunhas}
                 podeCorrigirContato={capture.captor_id === user?.id || manager}
+              />
+            )}
+          {/* B1 (t_2f8dfddf): assinatura no papel -> o captador ou o gestor anexa o assinado com a data e aprova. */}
+          {step === "revisao" &&
+            mostraCartaoPapel({
+              manual,
+              status: capture.status,
+              archived,
+              envelopeAtivo: clicksignModo.envelopeAtivo,
+              captador: capture.captor_id === user?.id,
+              gestor: manager,
+              temAssinado: !!currentSigned,
+            }) && (
+              <CartaoAnexarPapel
+                hoje={hojeSaoPaulo()}
+                // ClicksignEnvio só mostra "Trocar para Clicksign" com contrato gerado.
+                saidas={{
+                  podeTrocarClicksign:
+                    clicksignModo.disponivel && docs.some((d) => d.kind === "gerado"),
+                  gestor: manager,
+                  // Mesma condição que mostra o cartão "Conferência do gestor" (com "Devolver") logo abaixo.
+                  podeDevolver: mostraConferenciaGestor({
+                    mostraCartao: mostraCartaoGestor({ manager, status: capture.status, manual }),
+                    proprioGestor: propriaTexto,
+                  }),
+                }}
+                onEnviar={async (arquivo, data) => {
+                  // O aviso ao líder, co-líderes e admin nasce no banco, na mesma transação (fila do WhatsApp).
+                  await anexarAssinadoPapel(id, arquivo, data);
+                  toast.success("Contrato assinado anexado. Captação aprovada.");
+                  await reload();
+                }}
               />
             )}
           {/* PR3b: não há mais aprovação pelo gestor; assinou -> aprovada automaticamente. */}

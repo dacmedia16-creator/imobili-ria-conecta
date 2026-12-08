@@ -53,9 +53,10 @@ describe("captacao-sem-aprovacao › não existe mais aprovação pelo botão", 
 
 describe("captacao-sem-aprovacao › portas da aprovação (só Clicksign e cadastro manual)", () => {
   const MIGS = ler("supabase/migrations/20270225120000_captacao_fim_aprovacao.sql");
-  it("exclusive_aprovar_auto aceita só as origens 'clicksign' e 'manual'", () => {
+  // B1 (t_2f8dfddf, Denis 08/12): + 'papel' (captação normal assinada no papel, anexada com a data). Nada além disso.
+  it("exclusive_aprovar_auto aceita só as origens 'clicksign', 'manual' e 'papel' (B1)", () => {
     const { corpo } = ultimaDefinicao("exclusive_aprovar_auto");
-    expect(corpo).toContain("_origem NOT IN ('clicksign', 'manual')");
+    expect(corpo).toContain("_origem NOT IN ('clicksign', 'manual', 'papel')");
     expect(corpo).not.toContain("assinatura_externa");
   });
   it("só clicksign_attach_signed e o enviar do cadastro manual chamam exclusive_aprovar_auto", () => {
@@ -79,12 +80,18 @@ describe("captacao-sem-aprovacao › portas da aprovação (só Clicksign e cada
       /GRANT EXECUTE ON FUNCTION public\.exclusive_aprovar_auto[^;]*(authenticated|anon|service_role)/,
     );
   });
-  it("register_document não aceita o assinado do fluxo normal (sem 'assinado anexado e não aprovado')", () => {
+  // B1 (t_2f8dfddf): chamado direto continua recusado; só a porta exclusive_anexar_assinado_papel (que aprova na mesma
+  // transação) passa. O comportamento é provado no banco por supabase/tests/run-captacao-assinado-papel.sh.
+  it("register_document não aceita o assinado do fluxo normal fora da porta do papel (sem 'assinado anexado e não aprovado')", () => {
     const { corpo } = ultimaDefinicao("exclusive_register_document");
-    const ramo = corpo.split("ELSIF _kind = 'assinado' THEN")[1]?.split("ELSIF")[0] ?? "";
-    expect(semComentario(ramo).trim()).toBe(
-      "RAISE EXCEPTION 'No fluxo normal o contrato assinado chega pela Clicksign';",
+    const ramo = semComentario(
+      corpo.split("ELSIF _kind = 'assinado' THEN")[1]?.split("ELSIF")[0] ?? "",
+    ).replace(/\s+/g, " ");
+    expect(ramo).toContain(
+      "IF position('function public.exclusive_anexar_assinado_papel(uuid,text,text,date)' IN _ctx) = 0 THEN RAISE EXCEPTION 'No fluxo normal o contrato assinado chega pela Clicksign",
     );
+    const porta = ultimaDefinicao("exclusive_anexar_assinado_papel").corpo;
+    expect(porta).toContain("PERFORM public.exclusive_aprovar_auto(_id, 'papel')");
   });
 });
 
