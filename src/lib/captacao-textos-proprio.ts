@@ -33,6 +33,13 @@ export function textoPdfOficial(propria: boolean): string {
     : "O PDF oficial é gerado pelo gestor depois do envio.";
 }
 
+/** Cartão "Gerar PDF para assinatura" (captação enviada, PDF ainda a gerar ou regerar). */
+export function textoGerarPdfAssinatura(propria: boolean): string {
+  return propria
+    ? "Gere o PDF para assinatura: só o contrato e o Plano de Marketing, sem os documentos anexados."
+    : "Confira os dados enviados pelo corretor e gere o PDF para assinatura: só o contrato e o Plano de Marketing, sem os documentos anexados. Só gestor, team leader ou ADM pode gerar.";
+}
+
 /** Cadastro manual com o contrato anexado: o envio aprova na hora (vale para todos). */
 export const TEXTO_MANUAL_ENVIO =
   "Contrato assinado anexado. Ao enviar, a captação é aprovada na hora: passa a contar como assinada, entra no mapa e no alerta de vencimento.";
