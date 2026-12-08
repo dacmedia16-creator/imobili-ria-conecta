@@ -24,6 +24,7 @@ import {
   addressConflicts,
   type AddressConflict,
   uploadCaptureDocument,
+  anexarAssinadoPapel,
   confirmarDataAssinatura,
   vendaDaCaptacao,
   corrigirCaptacaoAprovada,
@@ -119,6 +120,8 @@ import {
 import { TestemunhasAutomaticas } from "@/components/exclusividades/TestemunhasAutomaticas";
 import { ContratoSemCreci } from "@/components/exclusividades/ContratoSemCreci";
 import { ClicksignEnvio } from "@/components/exclusividades/ClicksignEnvio";
+import { CartaoAnexarPapel } from "@/components/exclusividades/CartaoAnexarPapel";
+import { mostraCartaoPapel } from "@/lib/captacao-assinado-papel";
 import { OwnerBlocks } from "@/components/exclusividades/OwnerBlocks";
 import { useCaptureAutosave } from "@/components/exclusividades/useCaptureAutosave";
 import { AutosaveStatus } from "@/components/vendas/shared";
@@ -2714,6 +2717,30 @@ function ExclusiveDetail() {
                 testemunhas={testemunhas}
                 onTestemunhas={setTestemunhas}
                 podeCorrigirContato={capture.captor_id === user?.id || manager}
+              />
+            )}
+          {/* B1 (t_2f8dfddf): assinatura no papel -> o captador ou o gestor anexa o assinado com a data e aprova. */}
+          {step === "revisao" &&
+            mostraCartaoPapel({
+              manual,
+              status: capture.status,
+              archived,
+              envelopeAtivo: clicksignModo.envelopeAtivo,
+              captador: capture.captor_id === user?.id,
+              gestor: manager,
+              temAssinado: !!currentSigned,
+            }) && (
+              <CartaoAnexarPapel
+                hoje={hojeSaoPaulo()}
+                onEnviar={async (arquivo, data) => {
+                  await anexarAssinadoPapel(id, arquivo, data);
+                  // Aviso (sino + WhatsApp) ao líder, co-líderes e admin; falha do aviso nunca desfaz a aprovação.
+                  void notifyCaptureTransition({
+                    data: { captureId: id, evento: "aprovada_papel" },
+                  }).catch(() => undefined);
+                  toast.success("Contrato assinado anexado. Captação aprovada.");
+                  await reload();
+                }}
               />
             )}
           {/* PR3b: não há mais aprovação pelo gestor; assinou -> aprovada automaticamente. */}

@@ -57,7 +57,7 @@ export function textoProprietarioRemovido(detail: string | null | undefined): st
  * PR3b: o evento 'aprovada' (aprovação manual do gestor) saiu. Entrou 'aprovada_manual': o cadastro manual com o
  * contrato assinado vira aprovada no próprio "Enviar" e o líder, os co-líderes e o admin são avisados para conferir.
  */
-export type EventoCaptacao = "enviada" | "devolvida" | "aprovada_manual";
+export type EventoCaptacao = "enviada" | "devolvida" | "aprovada_manual" | "aprovada_papel";
 
 /** Ação da tela → aviso. 'assinatura' não avisa ninguém; 'enviar' do cadastro manual = aprovada_manual. */
 export function eventoDaAcao(acao: string, manual = false): EventoCaptacao | null {
@@ -114,6 +114,13 @@ export function textoAvisoCaptacao(p: {
       whatsapp: `*Captação devolvida para ajuste*\n\nCaptação: #${codigo}\nMotivo: ${motivo || "abra a captação para ver"}\n\nAcesse: ${link}`,
     };
   const corretor = p.corretor?.trim() || "corretor";
+  // B1 (t_2f8dfddf): captação normal assinada no papel e anexada pelo captador/gestor -> já aprovada; gestão confere.
+  if (p.evento === "aprovada_papel")
+    return {
+      titulo: `Captação aprovada (contrato em papel): confira (#${codigo})`,
+      mensagem: `Contrato assinado em papel anexado na captação de ${corretor}. A captação já conta; confira a data.`,
+      whatsapp: `*Captação aprovada: contrato em papel*\n\nCaptação: #${codigo}\nCorretor: ${corretor}\nO contrato assinado em papel foi anexado e a captação já conta como aprovada. Confira o contrato e a data de assinatura.\n\nAcesse: ${link}`,
+    };
   if (p.evento === "aprovada_manual")
     return {
       titulo: `Cadastro manual aprovado: confira (#${codigo})`,
