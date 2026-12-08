@@ -58,6 +58,7 @@ import {
 } from "@/lib/painel-equipe-calc";
 
 import { PainelGestaoDiaria } from "@/components/gestao-diaria/PainelGestaoDiaria";
+import { mostraPainelNoPainelEquipe } from "@/lib/gestao-diaria-painel";
 import {
   FarolEquipe,
   PrevisaoTrimestre,
@@ -351,7 +352,7 @@ const SELECT_CLS =
   "h-9 w-full rounded-md border bg-background px-2 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-ring sm:w-auto";
 
 function PainelEquipePage() {
-  const { hasAny, loading: authLoading } = useAuth();
+  const { hasAny, roles, loading: authLoading } = useAuth();
   const allowed = hasAny([...PAPEIS_PAINEL_EQUIPE]);
   const isAdmin = hasAny(["admin", "super_admin"]);
   const hoje = hojeSaoPaulo();
@@ -491,14 +492,18 @@ function PainelEquipePage() {
         </div>
       </header>
 
-      {/* Gestão diária por corretor (t_15372fcf, Denis 08/12): só leitura, só as equipes que este papel já vê aqui
-          (painel_equipe_equipes); a RPC gestao_diaria_painel recusa equipe alheia. Sem "Empresa toda". */}
-      <section aria-label="Gestão diária por corretor" data-testid="painel-equipe-gestao-diaria">
-        <PainelGestaoDiaria
-          modo="equipe"
-          equipes={equipes ? equipes.map((e) => ({ id: e.id, nome: e.nome })) : null}
-        />
-      </section>
+      {/* Gestão diária por corretor (t_15372fcf, Denis 08/12): só leitura, só gestor/TL/co-líder, só as equipes
+          que este papel já vê aqui (painel_equipe_equipes); a RPC gestao_diaria_painel recusa equipe alheia. Sem
+          "Empresa toda". Admin/super_admin continuam vendo a tela antiga daqui, mas o painel novo deles fica só em
+          Minha imobiliária (devolução 1 da revisão do PR #538). */}
+      {mostraPainelNoPainelEquipe(roles) ? (
+        <section aria-label="Gestão diária por corretor" data-testid="painel-equipe-gestao-diaria">
+          <PainelGestaoDiaria
+            modo="equipe"
+            equipes={equipes ? equipes.map((e) => ({ id: e.id, nome: e.nome })) : null}
+          />
+        </section>
+      ) : null}
 
       {carregando || !dados ? (
         <PainelSkeleton />

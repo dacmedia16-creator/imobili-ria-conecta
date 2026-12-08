@@ -2,16 +2,16 @@
 -- dentro do BEGIN … ROLLBACK do runner. Fixture: gestao_diaria_painel_fixture.sql. Dados fictícios.
 CREATE FUNCTION pg_temp.casos() RETURNS void LANGUAGE plpgsql AS $c$
 DECLARE m1 date := pg_temp.m('m1'); m0 date := pg_temp.m('m0'); r jsonb; x jsonb; tot_painel int; tot_real int;
-  todos text := 'c1,c2,c3,csem,g0,g1,tl0,tl1';
+  todos text := 'c1,c2,c3,cl1,csem,g0,g1,tl0,tl1';
 BEGIN
   -- ===== Permissão por papel =====
   r := pg_temp.painel('adm', m1);
   PERFORM pg_temp.ok('admin, NULL = empresa toda (todas as equipes + sem equipe)', pg_temp.quem(r) = todos, pg_temp.quem(r) || coalesce(pg_temp.erro(r), ''));
-  PERFORM pg_temp.ok('admin: só gente da própria org (fixture)', pg_temp.so_fixture(r) AND pg_temp.n(r) = 8, r::text);
+  PERFORM pg_temp.ok('admin: só gente da própria org (fixture)', pg_temp.so_fixture(r) AND pg_temp.n(r) = 9, r::text);
   r := pg_temp.painel('sa', m1);
   PERFORM pg_temp.ok('super_admin, NULL = empresa toda', pg_temp.quem(r) = todos, pg_temp.quem(r) || coalesce(pg_temp.erro(r), ''));
   r := pg_temp.painel('adm', m1, pg_temp.fx('t1'));
-  PERFORM pg_temp.ok('admin com T1: só T1', pg_temp.quem(r) = 'c1,tl1', pg_temp.quem(r));
+  PERFORM pg_temp.ok('admin com T1: só T1', pg_temp.quem(r) = 'c1,cl1,tl1', pg_temp.quem(r));
   r := pg_temp.painel('sa', m1, pg_temp.fx('t2'));
   PERFORM pg_temp.ok('super_admin com T2: só T2', pg_temp.quem(r) = 'c2,g1', pg_temp.quem(r));
   r := pg_temp.painel('adm', m1, pg_temp.fx('t3'));
@@ -20,15 +20,28 @@ BEGIN
   PERFORM pg_temp.ok('super_admin com equipe da org B: 42501', pg_temp.erro(pg_temp.painel('sa', m1, pg_temp.fx('tb'))) = '42501');
 
   r := pg_temp.painel('tl1', m1);
-  PERFORM pg_temp.ok('TL, NULL: só a própria equipe (T1)', pg_temp.quem(r) = 'c1,tl1', pg_temp.quem(r) || coalesce(pg_temp.erro(r), ''));
+  PERFORM pg_temp.ok('TL, NULL: só a própria equipe (T1)', pg_temp.quem(r) = 'c1,cl1,tl1', pg_temp.quem(r) || coalesce(pg_temp.erro(r), ''));
   r := pg_temp.painel('tl1', m1, pg_temp.fx('t1'));
-  PERFORM pg_temp.ok('TL com a própria equipe: ok', pg_temp.quem(r) = 'c1,tl1', pg_temp.quem(r));
+  PERFORM pg_temp.ok('TL com a própria equipe: ok', pg_temp.quem(r) = 'c1,cl1,tl1', pg_temp.quem(r));
   PERFORM pg_temp.ok('TL com equipe alheia (T2): 42501', pg_temp.erro(pg_temp.painel('tl1', m1, pg_temp.fx('t2'))) = '42501');
   PERFORM pg_temp.ok('TL com equipe da org B: 42501', pg_temp.erro(pg_temp.painel('tl1', m1, pg_temp.fx('tb'))) = '42501');
   r := pg_temp.painel('g1', m1);
   PERFORM pg_temp.ok('gestor, NULL: só a própria equipe (T2)', pg_temp.quem(r) = 'c2,g1', pg_temp.quem(r) || coalesce(pg_temp.erro(r), ''));
   PERFORM pg_temp.ok('gestor com equipe alheia (T1): 42501', pg_temp.erro(pg_temp.painel('g1', m1, pg_temp.fx('t1'))) = '42501');
   PERFORM pg_temp.ok('gestor com equipe alheia (T3): 42501', pg_temp.erro(pg_temp.painel('g1', m1, pg_temp.fx('t3'))) = '42501');
+  -- Co-líder (team_leader com vínculo explícito em team_co_leaders na T1, sem ser lider_id) — devolução 1 da revisão.
+  r := pg_temp.painel('cl1', m1);
+  PERFORM pg_temp.ok('co-líder, NULL: só a equipe que co-lidera (T1)', pg_temp.quem(r) = 'c1,cl1,tl1', pg_temp.quem(r) || coalesce(pg_temp.erro(r), ''));
+  r := pg_temp.painel('cl1', m1, pg_temp.fx('t1'));
+  PERFORM pg_temp.ok('co-líder com a equipe que co-lidera (T1): ok', pg_temp.quem(r) = 'c1,cl1,tl1', pg_temp.quem(r) || coalesce(pg_temp.erro(r), ''));
+  PERFORM pg_temp.ok('co-líder com equipe alheia (T2): 42501', pg_temp.erro(pg_temp.painel('cl1', m1, pg_temp.fx('t2'))) = '42501');
+  PERFORM pg_temp.ok('co-líder com equipe alheia sem líder (T3): 42501', pg_temp.erro(pg_temp.painel('cl1', m1, pg_temp.fx('t3'))) = '42501');
+  PERFORM pg_temp.ok('co-líder com equipe da org B: 42501', pg_temp.erro(pg_temp.painel('cl1', m1, pg_temp.fx('tb'))) = '42501');
+  -- Controle: sem o vínculo em team_co_leaders, o mesmo TL (só membro da T1) não vê nada (42501).
+  DELETE FROM public.team_co_leaders WHERE team_id = pg_temp.fx('t1') AND user_id = pg_temp.fx('cl1');
+  PERFORM pg_temp.ok('controle: sem o vínculo de co-líder, o mesmo TL dá 42501', pg_temp.erro(pg_temp.painel('cl1', m1)) = '42501');
+  INSERT INTO public.team_co_leaders (team_id, user_id, organization_id) VALUES (pg_temp.fx('t1'), pg_temp.fx('cl1'), pg_temp.fx('org_a'));
+
   r := pg_temp.painel('g0', m1);
   PERFORM pg_temp.ok('gestor sem equipe: lista vazia, sem erro', pg_temp.n(r) = 0, r::text);
   PERFORM pg_temp.ok('TL sem equipe: 42501', pg_temp.erro(pg_temp.painel('tl0', m1)) = '42501');
@@ -49,9 +62,9 @@ BEGIN
   PERFORM pg_temp.ok('admin, 13 meses atrás: 22023', pg_temp.erro(pg_temp.painel('adm', (m0 - interval '13 months')::date)) = '22023');
   PERFORM pg_temp.ok('admin, mês NULL: 22023', pg_temp.erro(pg_temp.painel('adm', NULL)) = '22023');
   r := pg_temp.painel('adm', (m0 - interval '12 months')::date);
-  PERFORM pg_temp.ok('admin, 12 meses atrás: ok', pg_temp.n(r) = 8, coalesce(pg_temp.erro(r), ''));
+  PERFORM pg_temp.ok('admin, 12 meses atrás: ok', pg_temp.n(r) = 9, coalesce(pg_temp.erro(r), ''));
   r := pg_temp.painel('tl1', (m0 - interval '12 months')::date);
-  PERFORM pg_temp.ok('TL, 12 meses atrás: ok', pg_temp.n(r) = 2, coalesce(pg_temp.erro(r), ''));
+  PERFORM pg_temp.ok('TL, 12 meses atrás: ok', pg_temp.n(r) = 3, coalesce(pg_temp.erro(r), ''));
   PERFORM pg_temp.ok('_mes no dia 15 = mesmo resultado do dia 1', pg_temp.painel('adm', m1 + 14) = pg_temp.painel('adm', m1));
 
   -- ===== Contagens do mês m1 =====
@@ -103,7 +116,7 @@ BEGIN
     = 'acm,captacao,equipe_id,equipe_nome,ligacao,nome,user_id,v1,v2,venda,visita_comprador');
   PERFORM pg_temp.ok('ordem: equipe (sem equipe por último), depois nome',
     (SELECT string_agg(f.k, ',' ORDER BY o) FROM jsonb_array_elements(pg_temp.painel('adm', m1)) WITH ORDINALITY a(x, o)
-       JOIN _fx f ON f.v::text = a.x ->> 'user_id') = 'c1,tl1,c2,g1,c3,csem,g0,tl0');
+       JOIN _fx f ON f.v::text = a.x ->> 'user_id') = 'c1,cl1,tl1,c2,g1,c3,csem,g0,tl0');
 END $c$;
 
 -- Atributos e ACL (antes de executar os casos).

@@ -8,7 +8,6 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { readFileSync } from "node:fs";
 import { createElement } from "react";
 
 const chamadas = vi.hoisted(() => ({
@@ -16,6 +15,10 @@ const chamadas = vi.hoisted(() => ({
   escritas: [] as string[],
   linhas: [] as Record<string, unknown>[],
   erro: null as null | { message: string; code: string },
+  /** Páginas pedidas ao painel: [de, ate] e a ordem pedida. */
+  paginas: [] as { de: number; ate: number; ordem: string[] }[],
+  /** Falha só a partir desta página (índice 0 = 1ª). */
+  falhaNaPagina: null as null | number,
 }));
 const relogio = vi.hoisted(() => ({ hoje: "2026-12-08" }));
 
@@ -37,8 +40,27 @@ vi.mock("@/integrations/supabase/client", () => {
             ],
             error: null,
           });
-        if (chamadas.erro) return Promise.resolve({ data: null, error: chamadas.erro });
-        return Promise.resolve({ data: chamadas.linhas, error: null });
+        // gestao_diaria_painel: builder PostgREST com .order() e .range(); simula o teto de 1000 linhas.
+        const ordem: string[] = [];
+        const b = {
+          order: (col: string) => {
+            ordem.push(col);
+            return b;
+          },
+          range: (de: number, ate: number) => {
+            const idx = chamadas.paginas.length;
+            chamadas.paginas.push({ de, ate, ordem: [...ordem] });
+            if (chamadas.erro) return Promise.resolve({ data: null, error: chamadas.erro });
+            if (chamadas.falhaNaPagina !== null && idx >= chamadas.falhaNaPagina)
+              return Promise.resolve({
+                data: null,
+                error: { message: "Falha na página seguinte", code: "57014" },
+              });
+            const n = Math.min(ate - de + 1, 1000);
+            return Promise.resolve({ data: chamadas.linhas.slice(de, de + n), error: null });
+          },
+        };
+        return b;
       },
       from: () => ({
         insert: escrever("insert"),
@@ -76,6 +98,8 @@ beforeEach(() => {
   chamadas.rpc = [];
   chamadas.escritas = [];
   chamadas.erro = null;
+  chamadas.paginas = [];
+  chamadas.falhaNaPagina = null;
   chamadas.linhas = [L("a", "t1", 4), L("b", "t1", 5), L("c", "t2", 7), L("d", null, 2)];
   relogio.hoje = "2026-12-08";
 });
@@ -247,22 +271,54 @@ describe("modo equipe (/painel-equipe: gestor/TL)", () => {
   });
 });
 
-describe("pontos de entrada (um componente só)", () => {
-  const ler = (f: string) => readFileSync(f, "utf8");
-  const mi = ler("src/routes/_authenticated/minha-imobiliaria.tsx");
-  const pe = ler("src/routes/_authenticated/painel-equipe.tsx");
-  const mc = ler("src/routes/_authenticated/minha-carreira.tsx");
-  it("Minha imobiliária usa o painel em modo imobiliária (ADM), atrás da guarda podeVerMinhaImobiliaria", () => {
-    expect(mi).toMatch(/<PainelGestaoDiaria modo="imobiliaria" ehAdm \/>/);
-    expect(mi).toMatch(/requireRoles\(context\.auth, podeVerMinhaImobiliaria\)/);
+// Pontos de entrada por papel: src/routes/_authenticated/painel-gestao-diaria-rotas.test.tsx (guarda executada e
+// página renderizada). Minha carreira sem painel de equipe: minha-carreira-abas.test.tsx (renderizada por papel).
+
+describe("leitura completa acima do teto de 1000 linhas do PostgREST (devolução 2)", () => {
+  const muitas = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      ...L(`u${String(i).padStart(4, "0")}`, i % 2 ? "t1" : "t2", 1),
+      v1: 2,
+      venda: i === n - 1 ? 7 : 0,
+    }));
+
+  it("1.001 linhas: duas páginas na ordem estável; a última linha aparece e o total soma as 1.001", async () => {
+    chamadas.linhas = muitas(1001);
+    render(createElement(PainelGestaoDiaria, { modo: "imobiliaria", ehAdm: true }));
+    await screen.findByTestId("pgd-tabela");
+    expect(chamadas.paginas.map((p) => [p.de, p.ate])).toStrictEqual([
+      [0, 999],
+      [1000, 1999],
+    ]);
+    for (const p of chamadas.paginas)
+      expect(p.ordem).toStrictEqual(["equipe_nome", "nome", "user_id"]);
+    const linhas = screen.getAllByTestId("pgd-linha");
+    expect(linhas).toHaveLength(1001);
+    expect(linhas[1000].textContent).toContain("Pessoa u1000");
+    const total = screen.getByTestId("pgd-total");
+    expect(within(total).getByText("Total (1001)")).toBeTruthy();
+    expect(total.querySelector('[data-col="ligacao"]')?.textContent).toBe("1001");
+    expect(total.querySelector('[data-col="v1"]')?.textContent).toBe("2002");
+    expect(total.querySelector('[data-col="venda"]')?.textContent).toBe("7");
   });
-  it("/painel-equipe usa o mesmo painel em modo equipe, com as equipes que o papel já vê ali", () => {
-    expect(pe).toMatch(/<PainelGestaoDiaria\s+modo="equipe"/);
-    expect(pe).toMatch(/requireRoles\(context\.auth, podeAcessarPainelEquipe\)/);
-    expect(pe).not.toMatch(/modo="imobiliaria"/);
+
+  it("exatamente 1.000 linhas: pede a 2ª página (vazia) antes de fechar o total", async () => {
+    chamadas.linhas = muitas(1000);
+    render(createElement(PainelGestaoDiaria, { modo: "imobiliaria", ehAdm: true }));
+    await screen.findByTestId("pgd-tabela");
+    expect(chamadas.paginas).toHaveLength(2);
+    expect(within(screen.getByTestId("pgd-total")).getByText("Total (1000)")).toBeTruthy();
   });
-  it("Minha carreira NÃO tem painel de equipe (Denis 08/12)", () => {
-    expect(mc).not.toMatch(/PainelGestaoDiaria/);
-    expect(mc).not.toMatch(/gestao_diaria_painel/);
+
+  it("falha na 2ª página: mostra erro e NENHUM subtotal (nem tabela, nem cartões)", async () => {
+    chamadas.linhas = muitas(1001);
+    chamadas.falhaNaPagina = 1;
+    render(createElement(PainelGestaoDiaria, { modo: "imobiliaria", ehAdm: true }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(chamadas.paginas).toHaveLength(2);
+    expect(screen.queryByTestId("pgd-tabela")).toBeNull();
+    expect(screen.queryByTestId("pgd-total")).toBeNull();
+    expect(screen.queryByTestId("pgd-cartoes")).toBeNull();
+    expect(screen.queryByText(/Total \(/)).toBeNull();
   });
 });

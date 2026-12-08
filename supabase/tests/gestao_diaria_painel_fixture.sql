@@ -20,7 +20,8 @@ INSERT INTO _fx (k, v) VALUES
   ('fin', 'e3000000-0000-4000-8000-00000000a00b'),  -- financeiro
   ('ina', 'e3000000-0000-4000-8000-00000000a00c'),  -- corretor inativo
   ('admb', 'e3000000-0000-4000-8000-00000000b001'), -- admin da org B
-  ('corb', 'e3000000-0000-4000-8000-00000000b002'); -- corretor da org B (equipe TB)
+  ('corb', 'e3000000-0000-4000-8000-00000000b002'), -- corretor da org B (equipe TB)
+  ('cl1', 'e3000000-0000-4000-8000-00000000a00d');  -- co-líder (team_leader) da T1 via team_co_leaders, não titular
 CREATE FUNCTION pg_temp.fx(_k text) RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT v FROM _fx WHERE k = _k $$;
 CREATE TEMP TABLE _mes AS
   SELECT date_trunc('month', (now() AT TIME ZONE 'America/Sao_Paulo'))::date AS m0,
@@ -47,6 +48,7 @@ INSERT INTO public.user_roles (user_id, role, organization_id)
     ('csem', 'corretor', 'org_a'), ('tl1', 'team_leader', 'org_a'), ('g1', 'gestor', 'org_a'),
     ('g0', 'gestor', 'org_a'), ('tl0', 'team_leader', 'org_a'), ('adm', 'admin', 'org_a'),
     ('sa', 'super_admin', 'org_a'), ('fin', 'financeiro', 'org_a'), ('ina', 'corretor', 'org_a'),
+    ('cl1', 'team_leader', 'org_a'),
     ('admb', 'admin', 'org_b'), ('corb', 'corretor', 'org_b')) AS x(k, r, o);
 INSERT INTO public.teams (id, nome, lider_id, organization_id, created_at) VALUES
   (pg_temp.fx('t1'), 'GDP Equipe 1', pg_temp.fx('tl1'), pg_temp.fx('org_a'), now() - interval '3 years'),
@@ -62,7 +64,12 @@ INSERT INTO public.team_membership_history (membro_id, team_id, vigente_de, orga
   (pg_temp.fx('c3'), pg_temp.fx('t3'), now() - interval '2 years', pg_temp.fx('org_a')),
   (pg_temp.fx('tl1'), pg_temp.fx('t1'), now() - interval '2 years', pg_temp.fx('org_a')),
   (pg_temp.fx('g1'), pg_temp.fx('t2'), now() - interval '2 years', pg_temp.fx('org_a')),
+  (pg_temp.fx('cl1'), pg_temp.fx('t1'), now() - interval '2 years', pg_temp.fx('org_a')),
   (pg_temp.fx('corb'), pg_temp.fx('tb'), now() - interval '2 years', pg_temp.fx('org_b'));
+
+-- Co-líder com VÍNCULO EXPLÍCITO (team_co_leaders), sem ser o lider_id da equipe.
+INSERT INTO public.team_co_leaders (team_id, user_id, organization_id)
+  VALUES (pg_temp.fx('t1'), pg_temp.fx('cl1'), pg_temp.fx('org_a'));
 
 -- Diário (fora do trigger de validação, que limita o dia a hoje-31: a fixture precisa de meses passados).
 INSERT INTO public.carreira_diario (organization_id, user_id, dia, tipo, quantidade)

@@ -6,11 +6,17 @@ Cartão t_15372fcf (fábrica t_36afb170, spec t_b020837b). Base: PR #535 (PR A, 
 
 - **Denis 07/12:** admin/super_admin (broker/dono) **só acompanham**, não lançam. `podeVerMinhaCarreira` não muda.
 - **Denis 08/12 (prevalece sobre a D5a da spec):**
-  - **Minha carreira** mostra só os números da própria pessoa, para qualquer papel. **Não tem** subaba "Equipe"
-    nem painel de equipe, nem para gestor/TL.
+  - **Minha carreira** não ganha o painel novo (`gestao_diaria_painel`) nem subaba "Equipe", para nenhum papel.
+    **Exceção legada, que não muda:** a subaba "Minha semana" mantém o **Diário completo** de antes. Para
+    gestor/TL, ele já tinha o botão "Diário da equipe" / "Equipe: feito x meta" (`carreira_diario_equipe` /
+    `EquipeMetas`), quando o Diário está habilitado. Esse bloco não é o painel novo: não foi criado nem ampliado
+    aqui, e continua filtrado por `papeisNaCarreira` (admin/super_admin não herdam a visão de equipe ali).
   - **Gestor/TL (e co-líder)** veem o painel por corretor em **/painel-equipe** ("Painel da Equipe"), só a própria
-    equipe (mesma regra de `podeAcessarPainelEquipe` + `painel_equipe_equipes`).
-  - **admin/super_admin** veem todas as equipes e "Empresa toda" em **Minha imobiliária**, só leitura.
+    equipe (`painel_equipe_equipes` + a RPC). O co-líder tem papel gestor/TL; o vínculo em `team_co_leaders` é
+    conferido no banco.
+  - **admin/super_admin** veem o painel novo **só em Minha imobiliária**, com todas as equipes e "Empresa toda",
+    só leitura. Em /painel-equipe, continuam entrando na tela antiga como antes (a guarda da rota não muda), mas
+    **sem** o bloco novo, nem quando acumulam gestor/TL (`mostraPainelNoPainelEquipe`).
   - Sem botão de lançar nos painéis. Ninguém vê mais do que hoje. Financeiro continua sem acesso.
 
 ## Banco: `gestao_diaria_painel(_mes date, _equipe_id uuid DEFAULT NULL)`
@@ -30,13 +36,21 @@ Migration `20270310120000_gestao_diaria_painel.sql` (acima da main `20270308` e 
 
 | Item | corretor | TL | gestor | admin | super_admin | financeiro | outra org | anon |
 |---|---|---|---|---|---|---|---|---|
-| Subaba/painel de equipe em Minha carreira | não | não | não | não (sem a rota) | não | não | — | — |
-| Painel em /painel-equipe | não (rota) | só a equipe dele | só a equipe dele | (já via o Painel da Equipe; sem "Empresa toda") | idem | não (rota) | só a própria org | — |
+| Painel novo em Minha carreira | não | não | não | não (sem a rota) | não | não | — | — |
+| Diário completo legado (Minha semana) | só o próprio | botão de equipe legado | botão de equipe legado | — | — | — | — | — |
+| Painel novo em /painel-equipe | não (rota) | só a equipe dele (co-líder: a que co-lidera) | só a equipe dele | não (tela antiga sim) | não (tela antiga sim) | não (rota) | só a própria org | — |
 | Painel em Minha imobiliária | não (rota) | não (rota) | não (rota) | todas + "Empresa toda" | todas + "Empresa toda" | não (rota) | só a própria org | — |
 | RPC com `_equipe_id` NULL | 42501 | só as próprias | só as próprias (sem equipe: vazio) | empresa toda | empresa toda | 42501 | só a própria org | 42501 |
 | RPC com equipe alheia (mesma org) | 42501 | 42501 | 42501 | permitido | permitido | 42501 | — | 42501 |
 | RPC com equipe de outra org | 42501 | 42501 | 42501 | 42501 | 42501 | 42501 | 42501 | 42501 |
 | Botão de lançar (+1) no painel | não existe | não existe | não existe | não existe | não existe | — | — | — |
+
+## Leitura completa (teto do PostgREST)
+
+A tela lê a RPC em páginas de 1000 linhas (`max_rows` do PostgREST), com ordem estável igual à da função:
+`equipe_nome` (nulos por último), `nome`, `user_id`. A leitura só para quando uma página vem menor que 1000.
+Se qualquer página falhar, a tela mostra o erro e **nenhum** total, tabela ou cartão, para não exibir um subtotal
+como se fosse o total (`lerPainelCompleto` em `src/lib/gestao-diaria-painel.ts`).
 
 ## Minha carreira em subabas (`?aba=`)
 
@@ -46,8 +60,9 @@ hoje, vouchers de fotos, Minhas captações e Oportunidades. O link antigo `?aba
 
 ## Testes
 
-- SQL: `PSQL=... bash supabase/tests/run-gestao-diaria-painel.sh` (BEGIN…ROLLBACK, 62 asserções) e
+- SQL: `PSQL=... bash supabase/tests/run-gestao-diaria-painel.sh` (BEGIN…ROLLBACK, 68 asserções, com co-líder via `team_co_leaders` e controle sem o vínculo) e
   `bash supabase/tests/test-gestao-diaria-painel-mutacao.sh` (10 mutantes). Ensaio com dado real (só contagens):
   `supabase/tests/sim_unica_gestao_diaria_painel.sql`.
-- Vitest: `src/components/gestao-diaria/PainelGestaoDiaria.test.tsx`,
-  `src/routes/_authenticated/minha-carreira-abas.test.tsx`.
+- Vitest: `src/components/gestao-diaria/PainelGestaoDiaria.test.tsx` (inclui 1.001 linhas e falha da 2ª página),
+  `src/routes/_authenticated/painel-gestao-diaria-rotas.test.tsx` (guarda executada e página renderizada por
+  papel, nos dois pontos de entrada, mais o menu), `src/routes/_authenticated/minha-carreira-abas.test.tsx`.

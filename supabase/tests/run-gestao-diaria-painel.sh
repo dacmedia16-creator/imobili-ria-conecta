@@ -4,7 +4,7 @@
 # ÚNICA transação DESFEITA no fim. Nunca produção. Nada fica gravado.
 #   1) base: a função não existe; assinatura (md5) de TODAS as outras funções de public guardada;
 #   2) migration -> atributos/ACL; matriz por papel (admin, super_admin, TL, gestor, gestor/TL sem equipe, corretor,
-#      financeiro, inativo, anon, outra org); contagens do mês (bordas do mês, virada de ano, fuso SP), captação,
+#      financeiro, inativo, anon, outra org, co-líder via team_co_leaders + controle sem vínculo); contagens do mês (bordas do mês, virada de ano, fuso SP), captação,
 #      venda = metas_equipe_realizado, colunas, ordem; nenhuma outra função mudou;
 #   3) rollback -> função removida, registro da versão removido e só ele; outras funções iguais à base. ROLLBACK.
 # Uso: PSQL="bash <dir>/psql-teste.sh" bash supabase/tests/run-gestao-diaria-painel.sh
@@ -16,7 +16,7 @@ RAIZ=$(cd "$DIR/../.." && pwd)
 : "${PSQL:?defina PSQL (psql do banco de teste lendo SQL do stdin)}"
 MIG=${MIG:-"$RAIZ/supabase/migrations/20270310120000_gestao_diaria_painel.sql"}
 RB="$RAIZ/supabase/rollback/20270310120000_gestao_diaria_painel.sql"
-ESPERADOS=${ESPERADOS:-62}
+ESPERADOS=${ESPERADOS:-68}
 sem_tx() { grep -v -E '^(BEGIN|COMMIT|ROLLBACK);[[:space:]]*$' "$1"; }
 OUTRAS="(SELECT md5(string_agg(p.oid::regprocedure::text || ':' || md5(p.prosrc) || ':' || coalesce(p.proconfig::text, '') || ':' || p.prosecdef::text || ':' || coalesce(p.proacl::text, ''), ',' ORDER BY p.oid::regprocedure::text)) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname <> 'gestao_diaria_painel')"
 SAIDA=$(mktemp)

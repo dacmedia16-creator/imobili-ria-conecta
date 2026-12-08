@@ -10,6 +10,7 @@ import {
   useMinhaImobiliaria,
 } from "@/components/minha-imobiliaria/MinhaImobiliaria";
 import { PainelGestaoDiaria } from "@/components/gestao-diaria/PainelGestaoDiaria";
+import { mostraPainelNaImobiliaria } from "@/lib/gestao-diaria-painel";
 
 // Minha imobiliária (cartão t_f7f1b3e4; maquete v2 aprovada por Denis em 20/11/2026, tópico 6238).
 // Três camadas: rota (aqui: só admin e Administrador principal), menu e RPC (minha_imobiliaria_resumo e
@@ -42,7 +43,7 @@ function MinhaImobiliariaPage() {
         }
       />
       <MinhaImobiliaria dados={dados} erro={erro} />
-      {podeVerMinhaImobiliaria(roles) ? (
+      {mostraPainelNaImobiliaria(roles) ? (
         <section aria-label="Gestão diária por corretor" data-testid="mi-gestao-diaria">
           <PainelGestaoDiaria modo="imobiliaria" ehAdm />
         </section>

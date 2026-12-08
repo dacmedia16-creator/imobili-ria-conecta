@@ -10,8 +10,8 @@ import {
   EMPRESA_TODA,
   agruparPorEquipe,
   argsPainel,
+  lerPainelCompleto,
   mostraEmpresaToda,
-  normalizarLinhas,
   somar,
   type LinhaPainel,
   type ModoPainel,
@@ -91,18 +91,29 @@ export function PainelGestaoDiaria({
   useEffect(() => {
     if (!chave) return;
     let vivo = true;
-    void db.rpc("gestao_diaria_painel", JSON.parse(chave)).then(({ data, error }) => {
-      if (!vivo) return;
-      setEstado(
-        error
-          ? {
-              chave,
-              linhas: null,
-              erro: errorMessage(error, "Não foi possível carregar o painel."),
-            }
-          : { chave, linhas: normalizarLinhas(data), erro: null },
-      );
-    });
+    const payload = JSON.parse(chave) as Record<string, string>;
+    // Leitura completa em páginas (teto de 1000 linhas do PostgREST), com ordem estável igual à da RPC:
+    // equipe (sem equipe por último), nome, user_id. Falha em qualquer página = erro na tela, nunca subtotal.
+    lerPainelCompleto((de, ate) =>
+      db
+        .rpc("gestao_diaria_painel", payload)
+        .order("equipe_nome", { ascending: true, nullsFirst: false })
+        .order("nome", { ascending: true })
+        .order("user_id", { ascending: true })
+        .range(de, ate),
+    ).then(
+      (linhas) => {
+        if (vivo) setEstado({ chave, linhas, erro: null });
+      },
+      (error: unknown) => {
+        if (vivo)
+          setEstado({
+            chave,
+            linhas: null,
+            erro: errorMessage(error, "Não foi possível carregar o painel."),
+          });
+      },
+    );
     return () => {
       vivo = false;
     };

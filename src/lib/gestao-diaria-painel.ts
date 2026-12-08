@@ -117,3 +117,50 @@ export function argsPainel(
 export function mostraEmpresaToda(modo: ModoPainel, ehAdm: boolean): boolean {
   return modo === "imobiliaria" && ehAdm;
 }
+
+const PAPEIS_ADM = ["admin", "super_admin"] as const;
+const PAPEIS_LIDER = ["gestor", "team_leader"] as const;
+const temPapel = (roles: readonly string[], lista: readonly string[]) =>
+  roles.some((r) => lista.includes(r));
+
+/**
+ * Onde o painel novo aparece (Denis 08/12; devolução 1 da revisão do PR #538):
+ * - /painel-equipe: só gestor/TL (o co-líder tem papel gestor/TL e o vínculo em team_co_leaders, que o banco
+ *   confere). Quem também é admin/super_admin NÃO vê o bloco novo ali: o painel dele fica em Minha imobiliária.
+ *   A tela antiga do Painel da Equipe continua aberta ao admin, como antes (a guarda da rota não muda).
+ * - Minha imobiliária: admin/super_admin (a rota já só deixa esses entrarem).
+ */
+export function mostraPainelNoPainelEquipe(roles: readonly string[]): boolean {
+  return temPapel(roles, PAPEIS_LIDER) && !temPapel(roles, PAPEIS_ADM);
+}
+export function mostraPainelNaImobiliaria(roles: readonly string[]): boolean {
+  return temPapel(roles, PAPEIS_ADM);
+}
+
+/** Teto de linhas por pedido do PostgREST do ADM (max_rows = 1000; ver src/lib/leads-db.ts). */
+export const PAGINA_PAINEL = 1000;
+
+/** Uma página da RPC: [de, ate] inclusivos, na ordem estável equipe_nome (nulos por último), nome, user_id. */
+export type LerPaginaPainel = (
+  de: number,
+  ate: number,
+) => PromiseLike<{ data: unknown; error: unknown }>;
+
+/**
+ * Lê TODAS as linhas do painel em páginas de PAGINA_PAINEL (devolução 2 da revisão: "Empresa toda" pode passar do
+ * teto do PostgREST). Para quando uma página vem com menos que o tamanho pedido. Se QUALQUER página falhar, lança o
+ * erro: a tela mostra a falha e nunca um subtotal como se fosse o total.
+ */
+export async function lerPainelCompleto(
+  lerPagina: LerPaginaPainel,
+  tamanho = PAGINA_PAINEL,
+): Promise<LinhaPainel[]> {
+  const out: LinhaPainel[] = [];
+  for (let de = 0; ; de += tamanho) {
+    const { data, error } = await lerPagina(de, de + tamanho - 1);
+    if (error) throw error;
+    if (!Array.isArray(data)) throw new Error("Resposta inválida do painel.");
+    out.push(...normalizarLinhas(data));
+    if (data.length < tamanho) return out;
+  }
+}
