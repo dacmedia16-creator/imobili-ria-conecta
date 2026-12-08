@@ -144,6 +144,7 @@ describe("rota renderizada: quem monta a Gestão Diária", () => {
     async (roles) => {
       busca.atual = { aba: "gestao" };
       montarRota(roles);
+      // Sem Gestão Diária, abre a 1ª subaba que existe para o papel (Minha semana, com o Diário).
       expect(await screen.findByTestId("stub-diario")).toBeTruthy();
       expect(screen.queryByTestId("stub-gd")).toBeNull();
       expect(screen.queryByTestId("aba-gestao")).toBeNull();
@@ -166,10 +167,17 @@ describe("rota renderizada: admin/super_admin não herdam a visão de equipe den
     [["gestor"], "gestor"],
     [["team_leader", "corretor"], "team_leader,corretor"],
   ])("%j: Diário, Meu Plano, Conquistas e 1:1 veem só %s", async (roles, vistos) => {
-    busca.atual = { aba: "mais" };
-    montarRota(roles);
-    for (const id of ["stub-diario", "stub-plano", "stub-conq"])
+    // PR B (t_15372fcf): cada bloco está na sua subaba; o filtro de papéis vale em todas.
+    for (const [aba, id] of [
+      ["semana", "stub-diario"],
+      ["plano", "stub-plano"],
+      ["conquistas", "stub-conq"],
+    ]) {
+      busca.atual = { aba };
+      montarRota(roles);
       expect((await screen.findByTestId(id)).textContent).toBe(vistos);
+      cleanup();
+    }
     expect(lider.visto.every((r) => !r.includes("admin") && !r.includes("super_admin"))).toBe(true);
   });
 });

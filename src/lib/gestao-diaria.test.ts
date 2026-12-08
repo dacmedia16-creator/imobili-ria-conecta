@@ -13,12 +13,12 @@ import { periodoAtual } from "@/lib/minha-carreira";
 import { inicioSemana } from "@/lib/minha-carreira-diario";
 
 describe("subaba de Minha carreira (?aba=)", () => {
-  it("sem aba ou com aba inválida abre a Gestão Diária; 'mais' abre o resto", () => {
+  it("sem aba ou com aba inválida abre a Gestão Diária; o link antigo 'mais' abre Minha semana", () => {
     expect(abaCarreira(undefined)).toBe("gestao");
     expect(abaCarreira("xyz")).toBe("gestao");
     expect(abaCarreira(1)).toBe("gestao");
     expect(abaCarreira("gestao")).toBe("gestao");
-    expect(abaCarreira("mais")).toBe("mais");
+    expect(abaCarreira("mais")).toBe("semana");
   });
 });
 
