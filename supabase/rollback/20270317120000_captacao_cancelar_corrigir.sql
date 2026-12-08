@@ -1,4 +1,4 @@
--- Rollback de 20270316120000_captacao_cancelar_corrigir.sql (cartão t_56fe674e). Remove as 2 funções novas e devolve
+-- Rollback de 20270317120000_captacao_cancelar_corrigir.sql (cartão t_56fe674e). Remove as 2 funções novas e devolve
 -- exclusive_transition à definição do F1 anterior (md5 d1fcacac1a2211676dd71f81e737baad, cópia literal).
 -- Não apaga histórico, envelopes nem captações: as que foram canceladas para correção ficam "Devolvidas" (estado
 -- normal e editável). O cancelamento na Clicksign não se desfaz (envia-se de novo). Publicar junto o frontend
@@ -13,10 +13,17 @@ END $guard$;
 DROP FUNCTION IF EXISTS public.clicksign_capture_cancel_authorize(uuid);
 DROP FUNCTION IF EXISTS public.clicksign_capture_canceled_corrigir(uuid, uuid, text);
 -- Só a fila desta ação é revertida; avisos internos/histórico de cancelamentos já feitos permanecem.
+-- CHECK = vigente MENOS 'corrigir' (mantém valores de outras migrations, ex.: 'aprovada_papel' do B1 #544).
 DELETE FROM public.clicksign_whatsapp_fila WHERE evento = 'corrigir';
-ALTER TABLE public.clicksign_whatsapp_fila DROP CONSTRAINT clicksign_whatsapp_fila_evento_check;
-ALTER TABLE public.clicksign_whatsapp_fila ADD CONSTRAINT clicksign_whatsapp_fila_evento_check
-  CHECK (evento IN ('enviado','finalizado','recusado','prazo_perto','aprovada_auto'));
+DO $chk$ DECLARE _v text[]; BEGIN
+  SELECT array_agg(DISTINCT m[1] ORDER BY m[1]) INTO _v FROM pg_constraint c,
+    regexp_matches(pg_get_constraintdef(c.oid), '''([a-z_]+)''', 'g') m
+    WHERE c.conname = 'clicksign_whatsapp_fila_evento_check' AND c.conrelid = 'public.clicksign_whatsapp_fila'::regclass;
+  _v := array_remove(_v, 'corrigir');
+  ALTER TABLE public.clicksign_whatsapp_fila DROP CONSTRAINT clicksign_whatsapp_fila_evento_check;
+  EXECUTE format('ALTER TABLE public.clicksign_whatsapp_fila ADD CONSTRAINT clicksign_whatsapp_fila_evento_check CHECK (evento IN (%s))',
+    (SELECT string_agg(quote_literal(x), ',' ORDER BY x) FROM unnest(_v) x));
+END $chk$;
 CREATE OR REPLACE FUNCTION public.exclusive_transition(_id uuid, _action text, _detail text DEFAULT NULL::text)
  RETURNS void
  LANGUAGE plpgsql

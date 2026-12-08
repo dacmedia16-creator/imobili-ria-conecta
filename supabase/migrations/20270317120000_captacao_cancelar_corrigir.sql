@@ -1,7 +1,7 @@
 -- Captação: "Cancelar envio e corrigir" (SPEC t_b5013681, cartão t_56fe674e; migration aprovada pelo MAX Principal,
 -- aditiva, com rollback). Envelope enviado à Clicksign, ninguém assinou, há dado errado: cancela o envio, a captação
 -- volta para "Devolvida" (já editável, sem status novo) com todos os dados, e o fluxo normal recomeça.
--- Rollback: supabase/rollback/20270316120000_captacao_cancelar_corrigir.sql
+-- Rollback: supabase/rollback/20270317120000_captacao_cancelar_corrigir.sql
 --
 -- 1) clicksign_capture_cancel_authorize(_id) (NOVA, authenticated, chamada pela edge clicksign-manage com o JWT do
 --    usuário): quem pode = quem já envia (clicksign_capture_sender_ok) OU o corretor captador que vê a captação
@@ -21,9 +21,20 @@ BEGIN;
 
 -- A fila Clicksign existente (rotina Nitro a cada 5 minutos) passa a aceitar a transição de correção.
 -- A chave por envelope + destinatário evita dois avisos em retry/webhook; texto externo não leva motivo.
-ALTER TABLE public.clicksign_whatsapp_fila DROP CONSTRAINT clicksign_whatsapp_fila_evento_check;
-ALTER TABLE public.clicksign_whatsapp_fila ADD CONSTRAINT clicksign_whatsapp_fila_evento_check
-  CHECK (evento IN ('enviado','finalizado','recusado','prazo_perto','aprovada_auto','corrigir'));
+-- O CHECK é recomposto a partir do VIGENTE (+ 'corrigir'): preserva valores de outras migrations (B1 #544:
+-- 'aprovada_papel'), qualquer que seja a ordem.
+DO $chk$ DECLARE _v text[]; BEGIN
+  SELECT array_agg(DISTINCT m[1] ORDER BY m[1]) INTO _v FROM pg_constraint c,
+    regexp_matches(pg_get_constraintdef(c.oid), '''([a-z_]+)''', 'g') m
+    WHERE c.conname = 'clicksign_whatsapp_fila_evento_check' AND c.conrelid = 'public.clicksign_whatsapp_fila'::regclass;
+  IF _v IS NULL OR NOT _v @> ARRAY['enviado','finalizado','recusado','prazo_perto','aprovada_auto'] THEN
+    RAISE EXCEPTION 'clicksign_whatsapp_fila_evento_check inesperado: %', _v;
+  END IF;
+  _v := (SELECT array_agg(DISTINCT x ORDER BY x) FROM unnest(_v || ARRAY['corrigir']) x);
+  ALTER TABLE public.clicksign_whatsapp_fila DROP CONSTRAINT clicksign_whatsapp_fila_evento_check;
+  EXECUTE format('ALTER TABLE public.clicksign_whatsapp_fila ADD CONSTRAINT clicksign_whatsapp_fila_evento_check CHECK (evento IN (%s))',
+    (SELECT string_agg(quote_literal(x), ',' ORDER BY x) FROM unnest(_v) x));
+END $chk$;
 
 -- 1) Autorização (JWT do usuário) ------------------------------------------------------------------------------
 CREATE FUNCTION public.clicksign_capture_cancel_authorize(_id uuid) RETURNS jsonb

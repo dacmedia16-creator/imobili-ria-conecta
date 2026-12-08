@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# "Cancelar envio e corrigir" (migration 20270316120000, cartão t_56fe674e) numa ÚNICA transação revertida:
+# "Cancelar envio e corrigir" (migration 20270317120000, cartão t_56fe674e) numa ÚNICA transação revertida:
 #   0) ponto de partida = exclusive_transition depois da F1 #543 (md5 d1fcacac…) e as 2 funções novas ainda não existem;
 #   1) ANTES da migration a suíte TEM de falhar (as funções não existem: "falhou antes");
 #   2) migration -> atributos das 3 funções -> suíte (TOTAL fixo, nenhuma FALHA);
@@ -12,7 +12,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 PSQL="${PSQL:?defina PSQL (banco local descartável ou homologação; nunca produção)}"
-V=20270316120000
+V=20270317120000
 MIG="$ROOT/supabase/migrations/${V}_captacao_cancelar_corrigir.sql"
 RB="$ROOT/supabase/rollback/${V}_captacao_cancelar_corrigir.sql"
 SUITE="$HERE/clicksign_cancelar_corrigir.sql"

@@ -9,8 +9,8 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 : "${PSQL_CONC:?defina PSQL_CONC (psql do banco DESCARTÁVEL lendo SQL do stdin)}"
-MIG="$ROOT/supabase/migrations/20270316120000_captacao_cancelar_corrigir.sql"
-RB="$ROOT/supabase/rollback/20270316120000_captacao_cancelar_corrigir.sql"
+MIG="$ROOT/supabase/migrations/20270317120000_captacao_cancelar_corrigir.sql"
+RB="$ROOT/supabase/rollback/20270317120000_captacao_cancelar_corrigir.sql"
 APLICOU=0
 [ "$(echo "SELECT to_regprocedure('public.clicksign_capture_canceled_corrigir(uuid,uuid,text)') IS NULL;" | $PSQL_CONC -X -q -At)" = "t" ] && APLICOU=1
 q() { $PSQL_CONC -X -q -At -v ON_ERROR_STOP=1; }
