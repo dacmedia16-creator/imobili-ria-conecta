@@ -8,6 +8,9 @@ import {
   geoQueries,
   parseBRL,
   EMPTY_FILTERS,
+  filtersActive,
+  mesAssinatura,
+  opcoesMesAssinatura,
   SITUATION_LABEL,
   situation,
 } from "./exclusive-captures-dashboard";
@@ -164,5 +167,62 @@ describe("painel de captações", () => {
     expect(q[1]).toBe("Rua Comendador Vicente Amaral, Sorocaba, SP, Brasil");
     expect(q[2]).toBe("Jardim Guarujá, Sorocaba, SP, Brasil");
     expect(q.join(" ")).not.toContain("Fulano");
+  });
+});
+
+describe("filtro Mês (assinatura) — signed_on", () => {
+  const hoje = "2026-12-08";
+  it("pega o mês pelo texto da data, sem fuso (1º e último dia não escorregam)", () => {
+    expect(mesAssinatura({ signed_on: "2026-12-01" })).toBe("2026-12");
+    expect(mesAssinatura({ signed_on: "2026-11-30" })).toBe("2026-11");
+    expect(mesAssinatura({ signed_on: null })).toBe("sem");
+    expect(mesAssinatura({ signed_on: "" })).toBe("sem");
+  });
+  it("filtra o mês certo, inclusive na virada de ano", () => {
+    const list = [
+      mk({ id: "dez26", signed_on: "2026-12-01" }),
+      mk({ id: "nov26", signed_on: "2026-11-30" }),
+      mk({ id: "jan27", signed_on: "2027-01-01" }),
+      mk({ id: "dez25", signed_on: "2025-12-31" }),
+      mk({ id: "sem", signed_on: null }),
+    ];
+    const ids = (m: string) =>
+      applyFilters(list, { ...EMPTY_FILTERS, mesAssinatura: m }, hoje).map((c) => c.id);
+    expect(ids("2026-12")).toEqual(["dez26"]);
+    expect(ids("2027-01")).toEqual(["jan27"]);
+    expect(ids("2025-12")).toEqual(["dez25"]);
+    expect(ids("sem")).toEqual(["sem"]);
+    expect(ids("")).toHaveLength(5);
+  });
+  it("soma com os outros filtros", () => {
+    const list = [
+      mk({ id: "a", signed_on: "2026-12-05", broker_name: "Bia" }),
+      mk({ id: "b", signed_on: "2026-12-10", broker_name: "Ana" }),
+      mk({ id: "c", signed_on: "2026-11-10", broker_name: "Bia" }),
+    ];
+    const r = applyFilters(
+      list,
+      { ...EMPTY_FILTERS, mesAssinatura: "2026-12", corretor: "Bia" },
+      hoje,
+    );
+    expect(r.map((c) => c.id)).toEqual(["a"]);
+    expect(filtersActive({ ...EMPTY_FILTERS, mesAssinatura: "2026-12" })).toBe(true);
+  });
+  it("opções: mais recente primeiro, formato dez/2026, 'Sem data' só se houver", () => {
+    expect(
+      opcoesMesAssinatura([
+        { signed_on: "2026-11-30" },
+        { signed_on: "2027-01-01" },
+        { signed_on: "2026-12-01" },
+        { signed_on: "2026-12-20" },
+        { signed_on: null },
+      ]),
+    ).toEqual([
+      ["2027-01", "jan/2027"],
+      ["2026-12", "dez/2026"],
+      ["2026-11", "nov/2026"],
+      ["sem", "Sem data de assinatura"],
+    ]);
+    expect(opcoesMesAssinatura([{ signed_on: "2026-03-15" }])).toEqual([["2026-03", "mar/2026"]]);
   });
 });

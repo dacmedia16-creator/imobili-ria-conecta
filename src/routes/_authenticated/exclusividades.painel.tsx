@@ -369,8 +369,8 @@ function CapturesDashboard() {
                 />
                 {siteShown && soltos.length > 0 && (
                   <p className="text-xs text-muted-foreground">
-                    {filters.situacao || filters.unidade
-                      ? "Anúncios do site ocultos: os filtros de situação e unidade valem só para captações."
+                    {filters.situacao || filters.unidade || filters.mesAssinatura
+                      ? "Anúncios do site ocultos: os filtros de situação, unidade e mês de assinatura valem só para captações."
                       : `${siteOnMap.length} anúncio(s) RE/MAX de venda no mapa (pinos vermelhos menores), do ${siteFonte === "xml" ? "XML RE/MAX" : "site RE/MAX"}, coleta de ${site[0] ? formatDateBR(site[0].coleta.slice(0, 10)) : "—"}. Captação com contorno vermelho já está anunciada. ${textoForaDoMapa(foraDoMapa, siteFonte)}`}
                   </p>
                 )}

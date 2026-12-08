@@ -79,6 +79,8 @@ export type Filters = {
   bairro: string;
   situacao: string;
   busca: string;
+  /** Mês da data de assinatura (signed_on) em "AAAA-MM"; "sem" = sem data; "" = todos. */
+  mesAssinatura: string;
 };
 export const EMPTY_FILTERS: Filters = {
   periodo: "tudo",
@@ -87,6 +89,7 @@ export const EMPTY_FILTERS: Filters = {
   bairro: "",
   situacao: "",
   busca: "",
+  mesAssinatura: "",
 };
 const fold = (x: string) =>
   x
@@ -96,6 +99,37 @@ const fold = (x: string) =>
     .trim();
 const dayMs = 86_400_000;
 const utc = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
+
+/** Mês "AAAA-MM" da data de assinatura (signed_on é date: lê o texto, sem fuso). Sem data → "sem". */
+export function mesAssinatura(c: Pick<Capture, "signed_on">): string {
+  const s = c.signed_on ?? "";
+  return /^\d{4}-\d{2}/.test(s) ? s.slice(0, 7) : "sem";
+}
+const MESES_CURTOS = [
+  "jan",
+  "fev",
+  "mar",
+  "abr",
+  "mai",
+  "jun",
+  "jul",
+  "ago",
+  "set",
+  "out",
+  "nov",
+  "dez",
+];
+/** Opções do filtro "Mês (assinatura)": meses existentes, do mais recente ao mais antigo; "Sem data" só se houver. */
+export function opcoesMesAssinatura(captures: Pick<Capture, "signed_on">[]): [string, string][] {
+  const meses = new Set(captures.map(mesAssinatura));
+  const comData = [...meses].filter((m) => m !== "sem").sort((a, b) => b.localeCompare(a));
+  const opcoes = comData.map((m): [string, string] => [
+    m,
+    `${MESES_CURTOS[Number(m.slice(5, 7)) - 1] ?? m.slice(5, 7)}/${m.slice(0, 4)}`,
+  ]);
+  if (meses.has("sem")) opcoes.push(["sem", "Sem data de assinatura"]);
+  return opcoes;
+}
 /** Uma captação passa nos filtros? (período pela data de criação, em São Paulo). Não olha arquivamento. */
 export function matchFilters(
   c: Capture,
@@ -111,6 +145,7 @@ export function matchFilters(
   if (f.unidade && captureUnitKey(c, units) !== f.unidade) return false;
   if (f.bairro && bairroLabel(c) !== f.bairro) return false;
   if (f.situacao && situation(c, today, vendidas).s !== f.situacao) return false;
+  if (f.mesAssinatura && mesAssinatura(c) !== f.mesAssinatura) return false;
   if (f.busca) {
     const i = c.form_data.imovel;
     const hay = fold([i?.endereco, i?.bairro, i?.tipo_imovel, c.broker_name].join(" "));
