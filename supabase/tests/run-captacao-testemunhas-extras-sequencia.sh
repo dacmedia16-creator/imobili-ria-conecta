@@ -63,9 +63,31 @@ nerros="$(awk '/ERROR|psql:/ {n++} END {print n+0}' "$OUT")"
 [ "$rc" = 0 ] || { echo "RESULTADO: erro_sql rc=$rc linhas_erro=$nerros (sem saída do banco)"; exit 1; }
 [ "$nerros" = 0 ] || { echo "RESULTADO: erro_sql rc=0 linhas_erro=$nerros (sem saída do banco)"; exit 1; }
 grep -qx '\[reaplicada ok\]' "$OUT" || { echo "RESULTADO: não chegou ao fim"; exit 1; }
-awk '/^\[(#543 aplicada|#543 já no banco|#544 aplicada|318 aplicada|319 aplicada|rollback ok|reaplicada ok)\]$/ \
-  || /^TOTAL=[0-9]+ ok=[0-9]+ falhas=[0-9]+$/ || /^rollback: [a-z_0-9]+=[0-9]+$/ \
-  || /^seq: gatilhos_reserva=[a-z_,]*$/' "$OUT"
+# Regex EXATA da linha inteira: toda linha que começa como saída deste runner ([marca], TOTAL=, rollback:,
+# seq:) tem de casar inteira com um formato permitido e aparecer uma vez só; senão, código fixo e saída != 0.
+# Só se imprime a linha RECONSTRUÍDA (nomes fixos + números), nunca a linha lida.
+MARCA_RE='^\[(#543 aplicada|#543 já no banco|#544 aplicada|318 aplicada|319 aplicada|nova|rollback ok|reaplicada ok)\]$'
+TOTAL_RE='^TOTAL=([0-9]+) ok=([0-9]+) falhas=([0-9]+)$'
+RB_RE='^rollback: (diferentes|faltando|trava_b1|tabela)=([0-9]+)$'
+SEQ_OK='seq: gatilhos_reserva=clicksign_envelope_captacao_reserva,exclusive_capture_witnesses_envelope_ck'
+declare -A VISTA=()
+RECON=()
+while IFS= read -r l; do
+  case "$l" in '['*|TOTAL=*|rollback:*|seq:*) ;; *) continue ;; esac
+  if [[ "$l" =~ $MARCA_RE ]]; then r="[${BASH_REMATCH[1]}]"
+  elif [[ "$l" =~ $TOTAL_RE ]]; then
+    r="TOTAL=$((10#${BASH_REMATCH[1]})) ok=$((10#${BASH_REMATCH[2]})) falhas=$((10#${BASH_REMATCH[3]}))"
+  elif [[ "$l" =~ $RB_RE ]]; then r="rollback: ${BASH_REMATCH[1]}=$((10#${BASH_REMATCH[2]}))"
+  elif [ "$l" = "$SEQ_OK" ]; then r="$SEQ_OK"
+  elif [[ "$l" == 'seq: gatilhos_reserva='* ]]; then r="seq: gatilhos_reserva=diferente"
+  else echo "RESULTADO: erro_formato linha_fora_do_formato (sem saída do banco)"; exit 1; fi
+  [ -z "${VISTA[$r]+x}" ] || { echo "RESULTADO: erro_formato linha_repetida (sem saída do banco)"; exit 1; }
+  VISTA[$r]=1
+  RECON+=("$r")
+done < "$OUT"
+printf '%s\n' "${RECON[@]}"
+# Daqui em diante as conferências leem só as linhas reconstruídas.
+printf '%s\n' "${RECON[@]}" > "$OUT"
 e=0
 grep -qx "TOTAL=$TOTAL_NOVA ok=$TOTAL_NOVA falhas=0" "$OUT" || { echo "ERRO: suíte nova diferente de $TOTAL_NOVA/$TOTAL_NOVA"; e=1; }
 grep -qx 'seq: gatilhos_reserva=clicksign_envelope_captacao_reserva,exclusive_capture_witnesses_envelope_ck' "$OUT" \

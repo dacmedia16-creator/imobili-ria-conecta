@@ -99,7 +99,17 @@ espera_bloqueio() { # confirma que a 2ª sessão está mesmo esperando a trava (
   echo 0
 }
 erro=0
-seguro() { if printf '%s' "$1" | grep -qxE '[a-z0-9_:]{0,40}'; then printf '%s' "$1"; else echo "texto_omitido"; fi; }
+# Regex EXATA do valor INTEIRO (sem quebra de linha): número -> reconstruído; código -> só da lista fixa;
+# qualquer outra coisa (inclusive contagem válida seguida de texto) -> texto_omitido. Nunca ecoa o valor lido.
+seguro() {
+  if [[ "$1" =~ ^[0-9]{1,9}$ ]]; then echo "$((10#$1))"
+  else
+    case "$1" in
+      ok|t|f|recusada:testemunhas_mudaram|recusada:envelope_ativo|recusada:duplicidade|recusada:captacao_mudou|erro_inesperado) echo "$1" ;;
+      *) echo "texto_omitido" ;;
+    esac
+  fi
+}
 check() { if [ "$2" = "$3" ]; then echo "ok    $1 ($2)"; else echo "FALHA $1: obtido=$(seguro "$2") esperado=$3"; erro=1; fi; }
 
 # --- Ordem 1a: edição (adicionar) segura a trava; reserva com a lista lida antes espera e é recusada ---

@@ -83,6 +83,27 @@ if [ "${FAKE_FALHAR_EM:?}" != "$N" ]; then
   exit 0
 fi
 if [ "${FAKE_MODO:-falha}" = lixo ]; then echo "$M"; exit 0; fi
+# prefixo/misto (comentário 3191/decisão MAX): linhas que COMEÇAM como uma resposta válida (contagem, t/sim,
+# TOTAL=, rollback:, seq:, marcador [..]) e terminam com o marcador sintético, em maiúsculas e minúsculas
+# (o minúsculo cabe em listas brancas do tipo [a-z0-9_]). "prefixo" só devolve essas linhas; "misto" devolve
+# a resposta aprovada normal MAIS essas linhas. Sai 0 (o psql não acusou erro).
+m="$(printf '%s' "$M" | tr '[:upper:]' '[:lower:]')"
+validas() {
+  aprovado "$(rotulo)"
+  printf '%s\n' 1 t sim ok captacoes=5 extras_lidos=5 dados_mudou=0 "TOTAL=91 ok=91 falhas=0" \
+    "rollback: diferentes=0" "rollback: funcoes_diferentes=0" "rollback: tabela=0" \
+    "seq: gatilhos_reserva=clicksign_envelope_captacao_reserva,exclusive_capture_witnesses_envelope_ck" \
+    "[reaplicada ok]" "[nova]" "recusada:testemunhas_mudaram"
+}
+com_marcador() {
+  while IFS= read -r l; do
+    printf '%s\n' "$l=$M" "$l $M" "$l$M" "$l=$m" "$l,$m" "${l}_$m" "$l $m" "$l"$'\n'"$M"
+  done
+}
+case "${FAKE_MODO:-falha}" in
+  prefixo) validas | com_marcador; exit 0 ;;
+  misto) aprovado "$(rotulo)"; validas | com_marcador; exit 0 ;;
+esac
 erro() {
   echo "psql:<stdin>:12: ERROR:  duplicate key value violates unique constraint $M"
   echo "ERROR:  $M"

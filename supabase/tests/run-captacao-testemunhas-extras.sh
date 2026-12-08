@@ -58,8 +58,28 @@ nerros="$(awk '/ERROR|psql:/ {n++} END {print n+0}' "$OUT")"
 [ "$nerros" = 0 ] || { echo "RESULTADO: erro_sql rc=0 linhas_erro=$nerros (sem saída do banco)"; exit 1; }
 awk '/^\[reaplicada ok\]$/ {e=1} END {exit !e}' "$OUT" || { echo "RESULTADO: não chegou ao fim"; exit 1; }
 SUITES_RE="$(IFS='|'; echo "${ANTIGAS[*]}")"
-awk -v s="^\\\\[((antes|com|depois) ($SUITES_RE)|nova|migration 31[89] ok|rollback ok|reaplicada ok)\\\\]\$" \
-  '$0 ~ s || /^TOTAL=[0-9]+ ok=[0-9]+ falhas=[0-9]+$/ || /^rollback: [a-z_]+=[0-9]+$/' "$OUT"
+# Regex EXATA da linha inteira: toda linha que começa como saída deste runner ([marca], TOTAL=, rollback:)
+# tem de casar inteira com um formato permitido e aparecer no máximo uma vez; senão, código fixo e saída != 0.
+# Só se imprime a linha RECONSTRUÍDA (nomes fixos + números), nunca a linha lida.
+MARCA_RE="^\\[((antes|com|depois) ($SUITES_RE)|nova|migration 31[89] ok|rollback ok|reaplicada ok)\\]\$"
+TOTAL_RE='^TOTAL=([0-9]+) ok=([0-9]+) falhas=([0-9]+)$'
+RB_RE='^rollback: (funcoes_diferentes|funcoes_faltando|tabela|gatilho)=([0-9]+)$'
+declare -A VISTA=()
+RECON=()
+while IFS= read -r l; do
+  case "$l" in '['*|TOTAL=*|rollback:*) ;; *) continue ;; esac
+  if [[ "$l" =~ $MARCA_RE ]]; then r="[${BASH_REMATCH[1]}]"
+  elif [[ "$l" =~ $TOTAL_RE ]]; then
+    r="TOTAL=$((10#${BASH_REMATCH[1]})) ok=$((10#${BASH_REMATCH[2]})) falhas=$((10#${BASH_REMATCH[3]}))"
+  elif [[ "$l" =~ $RB_RE ]]; then r="rollback: ${BASH_REMATCH[1]}=$((10#${BASH_REMATCH[2]}))"
+  else echo "RESULTADO: erro_formato linha_fora_do_formato (sem saída do banco)"; exit 1; fi
+  case "$r" in TOTAL=*) ;; *)
+    [ -z "${VISTA[$r]+x}" ] || { echo "RESULTADO: erro_formato linha_repetida (sem saída do banco)"; exit 1; }
+    VISTA[$r]=1 ;;
+  esac
+  RECON+=("$r")
+done < "$OUT"
+printf '%s\n' "${RECON[@]}"
 
 bloco() { awk -v b="[$1]" '$0==b {on=1; next} /^\[/ {on=0} on' "$OUT"; }
 falhas_de() { bloco "$1" | awk '/^FALHA / {sub(/^FALHA /, ""); print}' | sort; }

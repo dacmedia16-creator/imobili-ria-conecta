@@ -14,7 +14,9 @@ const FAKE = path.join(ROOT, "supabase/tests/fake-psql-chamada-n.sh");
 const MARCADOR = "MARCADOR_SINTETICO_c41b7e_NAO_PODE_VAZAR";
 const TMP = mkdtempSync(path.join(process.env.TMPDIR || tmpdir(), "runner-cada-"));
 afterAll(() => rmSync(TMP, { recursive: true, force: true }));
-const MODOS = ["falha", "rc0", "lixo"] as const;
+// prefixo/misto (comentário 3191): linha que começa como contagem/código válido e termina com o marcador.
+const MODOS = ["falha", "rc0", "lixo", "prefixo", "misto"] as const;
+const MARCADOR_MIN = MARCADOR.toLowerCase();
 type Modo = (typeof MODOS)[number];
 let seq = 0;
 
@@ -120,7 +122,7 @@ describe("runners das testemunhas extras: marcador injetado em cada chamada psql
     it(`${c.runner}: ${c.chamadas} chamadas, cada uma com erro (falha/rc0/lixo) não vaza e sai != 0`, async () => {
       const base = await rodar(c.runner, 0, "falha");
       expect(base.log.length).toBe(c.chamadas);
-      expect(base.stdout + base.stderr).not.toContain(MARCADOR);
+      expect((base.stdout + base.stderr).toLowerCase()).not.toContain(MARCADOR_MIN);
       if (c.saiZeroSemFalha) expect(base.status).toBe(0);
       const rotulos = new Set(base.log.map((l) => l.split(" ")[1]));
       expect([...rotulos].sort()).toEqual([...c.pontos].sort());
@@ -138,9 +140,9 @@ describe("runners das testemunhas extras: marcador injetado em cada chamada psql
         if (!rot) problemas.push(`chamada ${n} (${modo}) não alcançada`);
         cobertos.add(rot);
         if (r.status === 0) problemas.push(`chamada ${n} ${rot} (${modo}): saiu 0`);
-        if (r.stdout.includes(MARCADOR))
+        if (r.stdout.toLowerCase().includes(MARCADOR_MIN))
           problemas.push(`chamada ${n} ${rot} (${modo}): marcador em stdout`);
-        if (r.stderr.includes(MARCADOR))
+        if (r.stderr.toLowerCase().includes(MARCADOR_MIN))
           problemas.push(`chamada ${n} ${rot} (${modo}): marcador em stderr`);
         if (/(^|\n)(psql:|ERROR|DETAIL|CONTEXT|LINE \d|HINT)/.test(`${r.stdout}\n${r.stderr}`)) {
           problemas.push(`chamada ${n} ${rot} (${modo}): linha crua do psql`);
