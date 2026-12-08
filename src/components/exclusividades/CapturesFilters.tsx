@@ -10,6 +10,7 @@ import {
   bairroLabel,
   EMPTY_FILTERS,
   filtersActive,
+  opcoesMesAssinatura,
   SITUATION_LABEL,
   type Filters,
 } from "@/lib/exclusive-captures-dashboard";
@@ -67,7 +68,7 @@ export function CapturesFilters({
   const set = (k: keyof Filters) => (v: string) => onChange({ ...value, [k]: v });
   return (
     <div className="space-y-3">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
         <Select
           label="Período (criação)"
           value={value.periodo}
@@ -79,6 +80,12 @@ export function CapturesFilters({
             ["180", "Últimos 180 dias"],
             ["365", "Últimos 12 meses"],
           ]}
+        />
+        <Select
+          label="Mês (assinatura)"
+          value={value.mesAssinatura}
+          onChange={set("mesAssinatura")}
+          options={[["", "Todos"], ...opcoesMesAssinatura(captures)]}
         />
         <Select
           label="Corretor"

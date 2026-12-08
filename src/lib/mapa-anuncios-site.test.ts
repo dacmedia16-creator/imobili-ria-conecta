@@ -293,3 +293,11 @@ describe("localização inválida vinda do site (t_9f374e4d)", () => {
     expect(s.foraDoMapa).toBe(1);
   });
 });
+
+describe("filterSiteListings + mês de assinatura", () => {
+  it("mês de assinatura (conceito da captação) esconde a camada de anúncios", () => {
+    expect(
+      filterSiteListings([mk()], { ...EMPTY_FILTERS, mesAssinatura: "2026-12" }, true),
+    ).toEqual([]);
+  });
+});

@@ -145,10 +145,11 @@ export const siteBairroLabel = (l: SiteListing) =>
 /**
  * Anúncios soltos que passam nos filtros do painel. Situação e unidade são conceitos da captação:
  * com um desses filtros ligado, a camada some (evita misturar o que não dá para comparar).
+ * O mês de assinatura também é da captação (anúncio não tem contrato): ligado, a camada some.
  * Período não se aplica (o anúncio é o retrato da última coleta).
  */
 export function filterSiteListings(list: SiteListing[], f: Filters, shown: boolean): SiteListing[] {
-  if (!shown || f.situacao || f.unidade) return [];
+  if (!shown || f.situacao || f.unidade || f.mesAssinatura) return [];
   return list.filter((l) => {
     if (l.transacao !== "venda") return false;
     if (f.corretor && (l.corretor || "—") !== f.corretor) return false;
