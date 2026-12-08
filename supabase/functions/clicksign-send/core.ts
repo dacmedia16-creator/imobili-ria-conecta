@@ -30,6 +30,8 @@ export const ACTIVATE_UNKNOWN_MSG =
 export const POST_ACTIVATE_MSG =
   "Enviado à Clicksign, mas o registro no ADM MAX não foi concluído. Não reenvie; avise o suporte " +
   "para atualizar o status da captação.";
+export const CAPTACAO_MUDOU_MSG =
+  "O contrato assinado em papel já foi anexado nesta captação. Nada foi enviado à Clicksign; atualize a página.";
 export const NOTIFY_FAILED_MSG =
   "Enviado, mas a notificação falhou; use “Reenviar aviso” na captação.";
 
@@ -325,6 +327,11 @@ export async function handleSend(deps: SendDeps, body: unknown): Promise<CoreRes
     }
     if (e instanceof Error && e.message === "testemunhas_mudaram") {
       return fail(409, TESTEMUNHAS_MUDARAM_MSG, { code: "testemunhas:mudaram" });
+    }
+    // B1 rodada 2 (t_2f8dfddf): o contrato assinado em papel entrou entre a autorização e a reserva. A reserva é
+    // recusada no banco sob a mesma trava da captação; nada vai à Clicksign.
+    if (e instanceof Error && e.message === "captacao_mudou") {
+      return fail(409, CAPTACAO_MUDOU_MSG, { code: "captacao_mudou" });
     }
     throw e;
   }

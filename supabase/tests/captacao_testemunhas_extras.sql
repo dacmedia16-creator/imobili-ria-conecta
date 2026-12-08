@@ -1,4 +1,4 @@
--- Suíte: testemunhas EXTRAS da captação (20270313120000) e testemunhas digitadas sem CPF (20270314120000),
+-- Suíte: testemunhas EXTRAS da captação (20270318120000) e testemunhas digitadas sem CPF (20270319120000),
 -- t_e0053841 / SPEC t_79718a84. Roda DENTRO de transação revertida (run-captacao-testemunhas-extras.sh), em
 -- banco local descartável; nunca em produção. Dados 100% fictícios, criados aqui.
 -- Imobiliária A: gestor G (líder T1, CRECI), TL (team leader), admin AD, corretores cr (T1, CRECI real),
@@ -255,6 +255,28 @@ SELECT public.exclusive_testemunhas_extras_envio(:'capr') AS envi \gset
 RESET ROLE;
 SELECT pg_temp.ok(NOT (:'envi'::jsonb->0->>'ok')::bool AND :'envi'::jsonb->0->>'falta' LIKE '%e-mail válido no cadastro%',
   'e-mail do cadastro ficou inválido: extra marcada com o que falta');
+-- Revisão 2, item 1: o UNIQUE não pode usar a cópia antiga do e-mail da pessoa do sistema. Depois que o
+-- cadastro troca de e-mail, o endereço ANTIGO fica livre para outra testemunha legítima; o ATUAL é recusado.
+UPDATE public.profiles SET email = 'otavio.novo2@exemplo.test' WHERE id = :'co';
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.as_user(:'g');
+-- (o ATUAL primeiro: a captação já tem 9 extras e a legítima completa o teto de 10)
+SELECT coalesce(pg_temp.err(format('SELECT public.exclusive_testemunha_extra_adicionar(%L, NULL, %L, %L)',
+  :'capr', 'Duplicada Atual', 'Otavio.Novo2@Exemplo.test')), 'aceita') AS addatu \gset
+SELECT coalesce(pg_temp.err(format('SELECT public.exclusive_testemunha_extra_adicionar(%L, NULL, %L, %L)',
+  :'capr', 'Legitima Antigo', 'otavio@exemplo.test')), 'aceita') AS addant \gset
+RESET ROLE;
+SELECT pg_temp.ok(:'addant' = 'aceita',
+  'e-mail ANTIGO de pessoa do sistema (já trocado no cadastro): liberado para outra testemunha digitada');
+SELECT pg_temp.ok(:'addatu' LIKE '%outra testemunha extra%'
+  AND NOT EXISTS (SELECT 1 FROM public.exclusive_capture_witnesses
+    WHERE capture_id = :'capr' AND user_id IS NULL AND email = 'otavio.novo2@exemplo.test'),
+  'e-mail ATUAL de pessoa do sistema: recusado para outra testemunha digitada (sem linha gravada)');
+SELECT pg_temp.ok(pg_temp.err(format('INSERT INTO public.exclusive_capture_witnesses (organization_id, capture_id, nome, email) VALUES (%L, %L, %L, %L)',
+  :'org_a', :'capr', 'Outra Copia', 'otavio@exemplo.test')) LIKE '%email_uq%',
+  'duas digitadas com o mesmo e-mail na mesma captação: o índice único ainda recusa (defesa no banco)');
+DELETE FROM public.exclusive_capture_witnesses WHERE capture_id = :'capr' AND user_id IS NULL
+  AND email = 'otavio@exemplo.test';
 UPDATE public.profiles SET email = 'otavio@exemplo.test' WHERE id = :'co';
 
 -- P11: adicionar/remover extra não muda pdf_ok nem a impressão digital do PDF

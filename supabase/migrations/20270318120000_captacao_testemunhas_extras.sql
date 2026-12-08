@@ -7,7 +7,7 @@
 -- Desenho: tabela nova, escrita só pelas RPCs (SECURITY DEFINER); RLS ligada e SEM policy (o e-mail é
 -- dado pessoal e nunca vai à tela). A edge lê nome+e-mail por função só de service_role.
 -- Funções existentes: só exclusive_testemunhas(uuid) é recriada (corpo de produção literal + chave extras).
--- Rollback: supabase/rollback/20270313120000_captacao_testemunhas_extras.rollback.sql
+-- Rollback: supabase/rollback/20270318120000_captacao_testemunhas_extras.rollback.sql
 BEGIN;
 
 -- 1) Tabela -------------------------------------------------------------------------------------------
@@ -25,9 +25,15 @@ CREATE TABLE IF NOT EXISTS public.exclusive_capture_witnesses (
   CONSTRAINT exclusive_capture_witnesses_nome_ck
     CHECK (nome = btrim(regexp_replace(nome, '\s+', ' ', 'g')) AND nome ~ '^\S+\s+\S+' AND length(nome) <= 200),
   CONSTRAINT exclusive_capture_witnesses_email_ck
-    CHECK (email = lower(btrim(email)) AND email ~ '^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$' AND length(email) <= 254),
-  CONSTRAINT exclusive_capture_witnesses_email_uq UNIQUE (capture_id, email)
+    CHECK (email = lower(btrim(email)) AND email ~ '^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$' AND length(email) <= 254)
 );
+-- Unicidade alinhada ao e-mail EFETIVO (revisão 2): pessoa do sistema é única por usuário (o e-mail dela é o
+-- de hoje no cadastro, a coluna `email` é só a cópia de quando foi adicionada e não pode bloquear ninguém);
+-- digitada é única pelo e-mail digitado. A colisão cruzada (digitada × e-mail ATUAL de pessoa do sistema)
+-- é conferida por exclusive_testemunha_extra_conflito com a captação travada (FOR UPDATE em
+-- exclusive_testemunhas_editavel), então duas inclusões concorrentes se serializam e a segunda vê a primeira.
+CREATE UNIQUE INDEX IF NOT EXISTS exclusive_capture_witnesses_email_uq
+  ON public.exclusive_capture_witnesses (capture_id, email) WHERE user_id IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS exclusive_capture_witnesses_user_uq
   ON public.exclusive_capture_witnesses (capture_id, user_id) WHERE user_id IS NOT NULL;
 COMMENT ON TABLE public.exclusive_capture_witnesses IS

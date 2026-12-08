@@ -165,6 +165,11 @@ Orientações:
 - "comissao_percentual": só o número (ex.: 6 ou 5,5).
 - "data_assinatura": data em que o contrato foi assinado (normalmente no fim, "cidade, dia de mês de ano"), formato AAAA-MM-DD.
 - "data_vencimento": só se o contrato escrever a data final da exclusividade, formato AAAA-MM-DD.
+- "data_inicio": só se o contrato escrever uma data de início da exclusividade diferente da assinatura, formato AAAA-MM-DD.
+- "data_manuscrita": true se a data de assinatura foi escrita à mão; false se impressa/digitada; null se não houver data.
+- "eh_contrato": true se o documento é um contrato de autorização de venda com exclusividade; false se for outro documento.
+- "legivel": false se o arquivo está ilegível (borrado, cortado, escuro) a ponto de não dar para ler o contrato.
+- "assinatura_proprietario": true se há assinatura (à mão ou eletrônica) do proprietário; false se o campo dele está em branco; null se não der para saber.
 - "foro_comarca"/"foro_estado": cláusula de foro.
 
 Campos:
@@ -177,6 +182,11 @@ Campos:
   "comissao_percentual": string|null,
   "data_assinatura": string|null,
   "data_vencimento": string|null,
+  "data_inicio": string|null,
+  "data_manuscrita": boolean|null,
+  "eh_contrato": boolean|null,
+  "legivel": boolean|null,
+  "assinatura_proprietario": boolean|null,
   "foro_comarca": string|null,
   "foro_estado": string|null
 }`;
@@ -190,6 +200,18 @@ export type SignedContractValues = {
   imovel: Record<string, string>;
   condicoes: Record<string, string>;
   data_assinatura?: string;
+  /**
+   * Sinais da leitura para a aprovação automática (t_5e4d5f24 / F1). Só vão para o servidor
+   * (exclusive_auto_leitura); a tela continua usando só os campos acima. Ausente = a IA não disse.
+   */
+  sinais?: SinaisContrato;
+};
+export type SinaisContrato = {
+  data_inicio?: string;
+  data_manuscrita?: boolean;
+  eh_contrato?: boolean;
+  legivel?: boolean;
+  assinatura_proprietario?: boolean;
 };
 /** Limite de proprietários lidos do contrato (mesmo limite do banco: 60). */
 const MAX_AI_OWNERS = 60;
@@ -240,6 +262,19 @@ export function sanitizeSignedContractAi(
     .trim();
   if (/^\d{1,2}([.,]\d{1,2})?$/.test(pct) && Number(pct.replace(",", ".")) > 0)
     out.condicoes.comissao_percentual_numero = pct.replace(".", ",");
+  const sinais: SinaisContrato = {};
+  const inicio = isoDate(raw.data_inicio);
+  // Início futuro é válido (vigência ainda não começou), mas limitado a 1 ano para descartar lixo.
+  if (inicio && inicio <= `${Number(today.slice(0, 4)) + 1}${today.slice(4)}`)
+    sinais.data_inicio = inicio;
+  for (const key of [
+    "data_manuscrita",
+    "eh_contrato",
+    "legivel",
+    "assinatura_proprietario",
+  ] as const)
+    if (typeof raw[key] === "boolean") sinais[key] = raw[key] as boolean;
+  if (Object.keys(sinais).length) out.sinais = sinais;
   for (const key of ["foro_comarca", "foro_estado"] as const) {
     const v = raw[key];
     if (typeof v === "string" && v.trim() && !/^null$/i.test(v.trim()))

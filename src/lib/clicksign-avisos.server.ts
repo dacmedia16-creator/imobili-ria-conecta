@@ -9,8 +9,16 @@ import { normalizePhone, whatsappText } from "./room-reservation-reminders";
  * prazo perto de vencer. Texto sem CPF, e-mail ou nome de cliente.
  */
 /** aprovada_auto: todos assinaram e a captação já foi aprovada automaticamente (t_e433a198/t_2cbd375c). */
+/** aprovada_papel (B1, t_2f8dfddf): contrato assinado em papel anexado; líder, co-líderes e admin conferem. */
+/** corrigir (t_56fe674e): o corretor cancelou o envio para corrigir; gestor/TL elegíveis são avisados. */
 export type EventoWhats =
-  "enviado" | "finalizado" | "recusado" | "prazo_perto" | "aprovada_auto" | "corrigir";
+  | "enviado"
+  | "finalizado"
+  | "recusado"
+  | "prazo_perto"
+  | "aprovada_auto"
+  | "aprovada_papel"
+  | "corrigir";
 
 export type PendenteWhats = {
   id: number;
@@ -58,6 +66,11 @@ export function textoWhatsClicksign(
       return corpo("Contrato assinado por todos", [
         "O contrato assinado já está disponível para baixar no sistema.",
         "A captação foi aprovada automaticamente.",
+      ]);
+    case "aprovada_papel":
+      return corpo("Captação aprovada: contrato em papel", [
+        "O contrato assinado em papel foi anexado e a captação já conta como aprovada.",
+        "Confira o contrato e a data de assinatura.",
       ]);
     case "recusado":
       return corpo("Assinatura recusada", [

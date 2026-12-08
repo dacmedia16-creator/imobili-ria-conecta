@@ -5,7 +5,7 @@
 -- impressão digital dos PDFs já gerados não muda. "Mesma pessoa" das novas = mesmo e-mail.
 -- Corpos gerados do pg_get_functiondef de produção/teste; únicas mudanças: a linha do CPF em
 -- exclusive_testemunha_digitada e 4 textos do resolvedor que pediam CPF.
--- Rollback: supabase/rollback/20270314120000_captacao_testemunhas_digitadas_sem_cpf.rollback.sql
+-- Rollback: supabase/rollback/20270319120000_captacao_testemunhas_digitadas_sem_cpf.rollback.sql
 BEGIN;
 
 CREATE OR REPLACE FUNCTION public.exclusive_testemunha_digitada(_m jsonb, _evitar jsonb)
