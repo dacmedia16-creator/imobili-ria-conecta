@@ -51,7 +51,15 @@ function fresh(scenario = "sem-pdf") {
       { organization_id: ORG, user_id: CORRETOR, ativo: true },
       { organization_id: ORG, user_id: GESTOR, ativo: true },
     ],
-    organizations: [{ id: ORG, slug: "ficticia", nome: "Imobiliária Fictícia", status: "ativa", legacy_default: true }],
+    organizations: [
+      {
+        id: ORG,
+        slug: "ficticia",
+        nome: "Imobiliária Fictícia",
+        status: "ativa",
+        legacy_default: true,
+      },
+    ],
     profiles: [
       { id: CORRETOR, nome: "Corretor Fictício", organization_id: ORG, ativo: true },
       { id: GESTOR, nome: "Gestor Fictício", organization_id: ORG, ativo: true },
@@ -60,7 +68,17 @@ function fresh(scenario = "sem-pdf") {
     // (a captação não tem ação marcada → gerarPdfAssinatura recusa, igual à produção).
     owner_feedback_actions:
       scenario === "falha"
-        ? [{ id: "a1", list: "marketing", category: "Divulgação", label: "Fotos profissionais", weight: 1, sort: 1, active: true }]
+        ? [
+            {
+              id: "a1",
+              list: "marketing",
+              category: "Divulgação",
+              label: "Fotos profissionais",
+              weight: 1,
+              sort: 1,
+              active: true,
+            },
+          ]
         : [],
     exclusive_captures: [
       {
@@ -87,7 +105,11 @@ function fresh(scenario = "sem-pdf") {
             owner("Carla Proprietária Fictícia", "Rua Fictícia C, 3"),
             owner("Davi Proprietário Fictício", "Rua Fictícia D, 4"),
           ],
-          imovel: { endereco: "Rua do Imóvel Fictício, 200", municipio: "Sorocaba", estado: "São Paulo" },
+          imovel: {
+            endereco: "Rua do Imóvel Fictício, 200",
+            municipio: "Sorocaba",
+            estado: "São Paulo",
+          },
         },
       },
     ],
@@ -97,9 +119,19 @@ function fresh(scenario = "sem-pdf") {
     ],
     exclusive_units: [
       {
-        id: UNIT, organization_id: ORG, nome: "Unidade Fictícia", creci: "99999-J", razao_social: "FICTICIA LTDA",
-        endereco: "Rua Exemplo, 100", cidade: "Sorocaba", estado: "São Paulo", cnpj: "11.222.333/0001-81",
-        nome_comercial: "RE/MAX FICTÍCIA", legacy_template: null, contrato_antigo: false, ativo: true,
+        id: UNIT,
+        organization_id: ORG,
+        nome: "Unidade Fictícia",
+        creci: "99999-J",
+        razao_social: "FICTICIA LTDA",
+        endereco: "Rua Exemplo, 100",
+        cidade: "Sorocaba",
+        estado: "São Paulo",
+        cnpj: "11.222.333/0001-81",
+        nome_comercial: "RE/MAX FICTÍCIA",
+        legacy_template: null,
+        contrato_antigo: false,
+        ativo: true,
       },
     ],
   };
@@ -158,19 +190,30 @@ http
     }
     if (url.pathname === "/__mock/gerado") return send(res, 200, { calls: geradoCalls });
     if (url.pathname === "/__mock/log") return send(res, 200, log.splice(0));
-    if (url.pathname === "/__mock/state") return send(res, 200, { status: tables.exclusive_captures[0].status });
+    if (url.pathname === "/__mock/state")
+      return send(res, 200, { status: tables.exclusive_captures[0].status });
     if (url.pathname === "/__mock/upload") {
       res.writeHead(200, { "content-type": "application/octet-stream" });
       return res.end(lastUpload ?? Buffer.alloc(0));
     }
     if (url.pathname.startsWith("/auth/v1/user")) {
       if (!u) return send(res, 401, { msg: "invalid jwt" });
-      return send(res, 200, { id: u.id, aud: "authenticated", role: "authenticated", email: u.email, app_metadata: {}, user_metadata: { nome: u.nome } });
+      return send(res, 200, {
+        id: u.id,
+        aud: "authenticated",
+        role: "authenticated",
+        email: u.email,
+        app_metadata: {},
+        user_metadata: { nome: u.nome },
+      });
     }
     if (url.pathname.startsWith("/auth/v1/")) return send(res, 200, {});
 
     // Modelo-base: o PDF do repositório (assets/), igual ao do bucket exclusive-templates/base.
-    if (url.pathname.includes("/exclusive-templates/") && url.pathname.endsWith("remax-padrao.pdf")) {
+    if (
+      url.pathname.includes("/exclusive-templates/") &&
+      url.pathname.endsWith("remax-padrao.pdf")
+    ) {
       res.writeHead(200, { "content-type": "application/pdf", "access-control-allow-origin": "*" });
       return res.end(readFileSync(TEMPLATE));
     }
@@ -194,7 +237,8 @@ http
       if (fn === "exclusive_history_view") return send(res, 200, []);
       if (fn === "exclusive_profile_registration") return send(res, 200, []);
       if (fn === "exclusive_address_conflicts") return send(res, 200, []);
-      if (fn === "exclusive_venda_da_captacao") return send(res, 200, { pode_virar: false, venda: null });
+      if (fn === "exclusive_venda_da_captacao")
+        return send(res, 200, { pode_virar: false, venda: null });
       if (fn === "exclusive_register_document") {
         // Mesma regra da migration nova (t_58effd65): proprietário 1..60; residência 0..60.
         const ok =
@@ -205,16 +249,27 @@ http
         if (json._kind === "gerado") {
           // Mesma trava do banco: só gestor/TL/ADM e só com a captação em 'enviada'.
           if (u?.id !== GESTOR || tables.exclusive_captures[0].status !== "enviada")
-            return send(res, 400, { message: "Apenas gestor, team leader ou ADM gera o contrato", code: "P0001" });
+            return send(res, 400, {
+              message: "Apenas gestor, team leader ou ADM gera o contrato",
+              code: "P0001",
+            });
           geradoCalls++;
         }
-        const docs = tables.exclusive_documents.filter((d) => !(d.kind === json._kind && d.owner_index === json._owner));
-        docs.push({ ...docRow(json._kind, json._owner, json._file_name), storage_path: json._path });
+        const docs = tables.exclusive_documents.filter(
+          (d) => !(d.kind === json._kind && d.owner_index === json._owner),
+        );
+        docs.push({
+          ...docRow(json._kind, json._owner, json._file_name),
+          storage_path: json._path,
+        });
         tables.exclusive_documents = docs;
         return send(res, 200, null);
       }
       if (fn === "exclusive_anexar_assinado_papel")
-        return send(res, 400, { message: "Gere o PDF para assinatura antes de anexar o contrato assinado", code: "P0001" });
+        return send(res, 400, {
+          message: "Gere o PDF para assinatura antes de anexar o contrato assinado",
+          code: "P0001",
+        });
       if (fn === "exclusive_transition") {
         if (json._action === "devolver" && String(json._detail || "").trim()) {
           tables.exclusive_captures[0].status = "devolvida";
@@ -238,11 +293,17 @@ http
           if (rows.length > 1) return send(res, 406, { code: "PGRST116", message: "many rows" });
           if (rows.length === 0) {
             // maybeSingle: o cliente trata 406 sem linhas como null.
-            return send(res, 406, { code: "PGRST116", message: "no rows", details: "The result contains 0 rows" });
+            return send(res, 406, {
+              code: "PGRST116",
+              message: "no rows",
+              details: "The result contains 0 rows",
+            });
           }
           return send(res, 200, rows[0]);
         }
-        return send(res, 200, rows, { "content-range": `0-${Math.max(rows.length - 1, 0)}/${rows.length}` });
+        return send(res, 200, rows, {
+          "content-range": `0-${Math.max(rows.length - 1, 0)}/${rows.length}`,
+        });
       }
       return send(res, 201, []);
     }
