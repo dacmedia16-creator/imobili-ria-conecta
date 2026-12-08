@@ -43,6 +43,7 @@ import {
 } from "@/components/vendas/AssinaturaManualVenda";
 import { TestemunhasAutomaticas } from "@/components/exclusividades/TestemunhasAutomaticas";
 import { ContratoSemCreci } from "@/components/exclusividades/ContratoSemCreci";
+import { TITULO_ESCOLHA_CLICKSIGN } from "@/lib/captacao-textos-proprio";
 
 const db = supabase as unknown as SupabaseClient;
 
@@ -236,6 +237,7 @@ export function ClicksignEnvio({
           <EscolhaAssinaturaVenda
             bloqueado={false}
             alvo="A captação"
+            tituloClicksign={TITULO_ESCOLHA_CLICKSIGN}
             contratoNome="PDF para assinatura: contrato + Plano de Marketing"
             ultimoPasso="aprove a captação"
             onClicksign={abrirEnvio}

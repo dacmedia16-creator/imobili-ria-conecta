@@ -242,6 +242,20 @@ import {
   Upload,
 } from "lucide-react";
 import { ListSkeleton } from "@/components/visual/base";
+import {
+  captacaoPropriaGestorTexto,
+  destinoEnvio,
+  mostraConferenciaGestor,
+  OPCAO_ASSINAR_SISTEMA,
+  OPCAO_JA_ASSINADO,
+  ROTULO_PASSO_MANUAL_ENVIO,
+  textoBotaoEnvio,
+  textoConfiraConflito,
+  textoPdfOficial,
+  textoPendenciaManual,
+  TEXTO_MANUAL_ENVIO,
+  tituloCartaoEnvio,
+} from "@/lib/captacao-textos-proprio";
 import { TransferirCaptacaoDialog } from "@/components/exclusividades/TransferirCaptacaoDialog";
 import {
   avisoContratoOutroCorretor,
@@ -290,7 +304,7 @@ const manualSteps = [
   { key: "contrato", label: "Contrato assinado" },
   { key: "dados", label: "Conferência dos dados" },
   { key: "dossie", label: "Plano de Marketing" },
-  { key: "revisao", label: "Envio ao gestor" },
+  { key: "revisao", label: ROTULO_PASSO_MANUAL_ENVIO },
 ] as const;
 type CaptureStep =
   | (typeof normalSteps)[number]["key"]
@@ -352,6 +366,12 @@ function ExclusiveDetail() {
   // Captação do próprio gestor/TL (Denis 22/10/2026): o envio já gera o PDF para assinatura.
   const proprioGestor =
     !!capture && captacaoDoProprioGestor(capture, user?.id, hasAny(["gestor", "team_leader"]));
+  // Só textos (t_489c7e76): captação própria do gestor/TL, incluindo o cadastro manual dele.
+  const propriaTexto = captacaoPropriaGestorTexto(
+    capture,
+    user?.id,
+    hasAny(["gestor", "team_leader"]),
+  );
   // Cadastro manual: contrato de exclusividade já assinado no papel (sem PDF gerado pelo sistema).
   const manual = !!capture?.manual;
   // Passo 5 "Documento assinado": captação normal com contrato assinado anexado (Clicksign ou
@@ -1882,9 +1902,7 @@ function ExclusiveDetail() {
                   </li>
                 ))}
               </ul>
-              <p className="mt-1 text-xs">
-                Confira com o gestor antes de seguir com esta captação.
-              </p>
+              <p className="mt-1 text-xs">{textoConfiraConflito(propriaTexto)}</p>
             </div>
           )}
           {capture.status === "devolvida" && devolucao && (
@@ -1977,9 +1995,9 @@ function ExclusiveDetail() {
               <p className="font-medium">Comece pelos documentos</p>
               <p>
                 Envie RG e CPF ou CNH de cada proprietário, a matrícula e o IPTU do imóvel: sem eles
-                não dá para enviar ao gestor. O comprovante de residência é opcional. A leitura é
-                local e apresenta sugestões para sua revisão. Também é possível preencher tudo
-                manualmente na próxima etapa.
+                não dá para {destinoEnvio(propriaTexto)}. O comprovante de residência é opcional. A
+                leitura é local e apresenta sugestões para sua revisão. Também é possível preencher
+                tudo manualmente na próxima etapa.
               </p>
               <p className="text-muted-foreground">
                 PDF, JPG, PNG ou WEBP de até 16 MB. Os anexos são privados.
@@ -2012,8 +2030,8 @@ function ExclusiveDetail() {
             <CardHeader>
               <CardTitle className="text-base">Documentos do imóvel</CardTitle>
               <p className="text-sm text-muted-foreground">
-                Matrícula e IPTU são obrigatórios para enviar ao gestor. O comprovante de residência
-                é opcional.
+                Matrícula e IPTU são obrigatórios para {destinoEnvio(propriaTexto)}. O comprovante
+                de residência é opcional.
               </p>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -2149,10 +2167,7 @@ function ExclusiveDetail() {
                 <CardTitle>Contrato já assinado</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
-                <p className="text-muted-foreground">
-                  Confira o que foi lido do contrato e complete o que faltar. Nada aqui é
-                  obrigatório; o que ficar vazio aparece como pendência para o gestor.
-                </p>
+                <p className="text-muted-foreground">{textoPendenciaManual(propriaTexto)}</p>
                 <div className="flex flex-wrap items-end gap-2">
                   <div className="space-y-1">
                     <Label htmlFor="manual-signed">Data de assinatura do contrato</Label>
@@ -2577,24 +2592,33 @@ function ExclusiveDetail() {
           {step === "revisao" && editable && (
             <Card>
               <CardHeader>
-                <CardTitle>
-                  {proprioGestor ? "Enviar e gerar PDF para assinatura" : "Enviar ao gestor"}
-                </CardTitle>
+                <CardTitle>{tituloCartaoEnvio({ proprioGestor, manual })}</CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
                 {missing.length ? (
                   <p className="text-sm text-amber-800">Pendências: {missing.join(" · ")}</p>
                 ) : proprioGestor ? (
-                  <p className="text-sm">
-                    Campos e documentos completos. Como a captação é sua e você é gestor/team
-                    leader, não precisa aprovar os próprios documentos: o envio já gera o PDF para
-                    assinatura. Depois é só mandar para assinatura pela Clicksign: quando todos
-                    assinarem, a captação é aprovada automaticamente.
-                  </p>
+                  <div className="space-y-2 text-sm" data-testid="escolha-propria-revisao">
+                    <p>
+                      Campos e documentos completos. A captação é sua: não passa por outro gestor.
+                      Escolha como o contrato vai ser assinado:
+                    </p>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <div className="rounded-md border border-primary bg-primary/5 p-3">
+                        <p className="font-medium">{OPCAO_ASSINAR_SISTEMA.titulo}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {OPCAO_ASSINAR_SISTEMA.texto}
+                        </p>
+                      </div>
+                      <div className="rounded-md border p-3">
+                        <p className="font-medium">{OPCAO_JA_ASSINADO.titulo}</p>
+                        <p className="text-xs text-muted-foreground">{OPCAO_JA_ASSINADO.texto}</p>
+                      </div>
+                    </div>
+                  </div>
                 ) : manual ? (
-                  <p className="text-sm">
-                    Contrato assinado anexado. O gestor confere e aprova; só depois a captação conta
-                    como assinada, entra no mapa e no alerta de vencimento.
+                  <p className="text-sm" data-testid="texto-envio-manual">
+                    {TEXTO_MANUAL_ENVIO}
                   </p>
                 ) : (
                   <p className="text-sm">
@@ -2615,8 +2639,8 @@ function ExclusiveDetail() {
                     <p>
                       Antes de enviar, confira como vai ficar o documento que o proprietário assina:
                       o contrato de exclusividade com os dados preenchidos e o Plano de Marketing no
-                      final. É só uma prévia: nada é salvo nem enviado. O PDF oficial é gerado pelo
-                      gestor depois do envio.
+                      final. É só uma prévia: nada é salvo nem enviado.{" "}
+                      {textoPdfOficial(propriaTexto)}
                     </p>
                     <Button
                       variant="outline"
@@ -2631,13 +2655,7 @@ function ExclusiveDetail() {
                   </div>
                 )}
                 <Button disabled={busy || missing.length > 0} onClick={() => action("enviar")}>
-                  {proprioGestor
-                    ? dirty
-                      ? "Salvar, enviar e gerar PDF para assinatura"
-                      : "Enviar e gerar PDF para assinatura"
-                    : dirty
-                      ? "Salvar e enviar ao gestor"
-                      : "Enviar ao gestor"}
+                  {textoBotaoEnvio({ proprioGestor, manual, dirty })}
                 </Button>
               </CardContent>
             </Card>
@@ -2704,7 +2722,10 @@ function ExclusiveDetail() {
           {/* PR3b: não há mais aprovação pelo gestor; assinou -> aprovada automaticamente. */}
           {step === approvalStep &&
             !manual &&
-            mostraCartaoGestor({ manager, status: capture.status, manual }) && (
+            mostraConferenciaGestor({
+              mostraCartao: mostraCartaoGestor({ manager, status: capture.status, manual }),
+              proprioGestor: propriaTexto,
+            }) && (
               <CartaoConferenciaGestor
                 status={capture.status}
                 busy={busy}
@@ -2941,8 +2962,7 @@ function ExclusiveDetail() {
           </DialogHeader>
           <p className="text-sm text-muted-foreground">
             Cópia só para conferência, marcada &ldquo;{PREVIA_MARCA}&rdquo;. Se algo estiver errado,
-            feche e corrija nos passos da captação. O PDF oficial é gerado pelo gestor depois do
-            envio.
+            feche e corrija nos passos da captação. {textoPdfOficial(propriaTexto)}
           </p>
           {previa && (
             <div className="max-h-[65vh] overflow-auto rounded-md border bg-muted/30">

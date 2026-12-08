@@ -78,7 +78,9 @@ describe("captação — envio do próprio gestor/TL", () => {
   });
   it("tela: botão diz o próximo passo e o envio gera o PDF logo depois", () => {
     const tela = ler("../routes/_authenticated/exclusividades.$id.tsx");
-    expect(tela).toContain('"Enviar e gerar PDF para assinatura"');
+    // Texto do botão saiu para captacao-textos-proprio (t_489c7e76).
+    expect(tela).toContain("textoBotaoEnvio({ proprioGestor, manual, dirty })");
+    expect(ler("./captacao-textos-proprio.ts")).toContain('"Enviar e gerar PDF para assinatura"');
     expect(tela).toMatch(
       /name === "enviar" && proprioGestor[\s\S]{0,80}gerarPdfAssinatura\(false\)/,
     );
