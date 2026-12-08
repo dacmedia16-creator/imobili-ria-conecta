@@ -34,7 +34,7 @@ case "$TUDO" in
     ruido ;;
   *"set passo"*)
     P="enviado,finalizado,recusado,prazo_perto,aprovada_auto"
-    echo "M22 true"
+    echo "M15 ${STUB_M15:-true}" # t_06f1f22a: STUB_M15=false simula cópia sem a #543
     echo "CK producao_22 $P"
     [ "${STUB_LINHA_VAZIA_MEIO:-}" != 1 ] || echo "" # rodada 6: linha vazia interna
     echo "CK b1_23 $P,aprovada_papel"; echo "CK b1_23_de_novo $P,aprovada_papel"
