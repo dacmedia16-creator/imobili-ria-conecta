@@ -95,11 +95,70 @@ function AvatarResp({ lead, nomeDe, fotoDe }: Pick<CartaoProps, "lead" | "nomeDe
   );
 }
 
+/** Para o evento no botão: não chega ao cartão (abrir o lead) nem aos sensores do arrasto (dnd-kit). */
+const parar = (e: { stopPropagation: () => void }) => e.stopPropagation();
+
+/**
+ * Rodapé do cartão (t_cdad291d, SPEC t_cdb7bcae fatia B): "✅ Feito" + "✏️ Editar" quando há próximo contato;
+ * sem próximo contato não há o que dar como feito, só "Definir próximo contato". Clique, toque, mouse e teclado
+ * nos botões param aqui: não abrem o lead e não pegam o cartão.
+ */
+function BotoesContato({
+  lead,
+  onFeito,
+  onEditar,
+}: {
+  lead: Lead;
+  onFeito: () => void;
+  onEditar: () => void;
+}) {
+  const botao = (rotulo: string, acao: () => void, principal = false) => (
+    <Button
+      type="button"
+      size="sm"
+      variant={principal ? "default" : "outline"}
+      className="min-h-9 flex-1 px-2"
+      onClick={(e) => {
+        e.stopPropagation();
+        acao();
+      }}
+    >
+      {rotulo}
+    </Button>
+  );
+  return (
+    <div
+      className="mt-2 flex gap-1.5"
+      data-testid="crm-card-contato"
+      onPointerDown={parar}
+      onMouseDown={parar}
+      onTouchStart={parar}
+      onKeyDown={parar}
+      onClick={parar}
+    >
+      {lead.proximo_contato_em ? (
+        <>
+          {botao("✅ Feito", onFeito, true)}
+          {botao("✏️ Editar", onEditar)}
+        </>
+      ) : (
+        botao("Definir próximo contato", onEditar)
+      )}
+    </div>
+  );
+}
+
 function Cartao({
   arrastavel,
   onOpen,
+  contato,
   ...p
-}: CartaoProps & { arrastavel: boolean; onOpen: () => void }) {
+}: CartaoProps & {
+  arrastavel: boolean;
+  onOpen: () => void;
+  /** Botões do próximo contato (só quando a página libera: mesmo podeMexer de hoje + lead aberto). */
+  contato?: { onFeito: () => void; onEditar: () => void };
+}) {
   // O cartão em si fica parado (meio apagado) enquanto o "cartão flutuante" (DragOverlay) segue o
   // ponteiro: assim ele não é cortado pela rolagem da coluna e o quadro pode rolar sozinho.
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
@@ -132,6 +191,7 @@ function Cartao({
       )}
     >
       <ConteudoCartao {...p} />
+      {contato && <BotoesContato lead={p.lead} {...contato} />}
     </div>
   );
 }
@@ -293,6 +353,9 @@ export function CrmQuadro({
   tarefas,
   fotoDe,
   vendas,
+  podeContato,
+  onFeito,
+  onEditar,
 }: {
   funil: Funil;
   leads: Lead[];
@@ -302,6 +365,10 @@ export function CrmQuadro({
   podeArrastar: (l: Lead) => boolean;
   onSoltar: (l: Lead, para: Etapa) => void;
   onOpen: (l: Lead) => void;
+  /** Mostra "✅ Feito"/"✏️ Editar" no cartão (t_cdad291d). Sem esta função, o cartão fica sem botões. */
+  podeContato?: (l: Lead) => boolean;
+  onFeito?: (l: Lead) => void;
+  onEditar?: (l: Lead) => void;
   /** Resumo de tarefas por lead (uma consulta para o quadro inteiro). */
   tarefas?: Map<string, ResumoTarefas>;
   fotoDe?: (id: string | null) => string | null | undefined;
@@ -399,6 +466,11 @@ export function CrmQuadro({
         vendas={vendas}
         arrastavel={podeArrastar(l)}
         onOpen={() => onOpen(l)}
+        contato={
+          onFeito && onEditar && podeContato?.(l)
+            ? { onFeito: () => onFeito(l), onEditar: () => onEditar(l) }
+            : undefined
+        }
       />
     ));
 
