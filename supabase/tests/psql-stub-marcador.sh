@@ -17,7 +17,25 @@ if [ -n "${STUB_PONTO:-}" ] && [[ "$TUDO" == *"$STUB_PONTO"* ]]; then
     stdout) echo "$STUB_MARCA"; exit 0 ;;
   esac
 fi
+# Rodada 5: resultados VÁLIDOS da suíte e da sequência (para os controles limpo/sujo). STUB_RUIDO_STDERR acrescenta uma
+# linha no stderr com rc=0 (ex.: NOTICE junto de resultado válido); STUB_RUIDO_STDOUT acrescenta uma linha no stdout
+# (ex.: CK de passo desconhecido). Os dois têm de derrubar o runner.
+ruido() {
+  [ -z "${STUB_RUIDO_STDOUT:-}" ] || echo "$STUB_RUIDO_STDOUT"
+  [ -z "${STUB_RUIDO_STDERR:-}" ] || echo "$STUB_RUIDO_STDERR" >&2
+}
 case "$TUDO" in
+  *suite.fase*)
+    for i in $(seq 1 20); do echo "FAIL ANTES (esperado FALHAR) caso $i []"; done
+    for i in $(seq 1 93); do echo "OK   caso $i []"; done
+    echo "RESULTADO 93/113"
+    ruido ;;
+  *"set passo"*)
+    P="enviado,finalizado,recusado,prazo_perto,aprovada_auto"
+    echo "M15 true"
+    echo "CK producao_15 $P"; echo "CK b1_16 $P,aprovada_papel"; echo "CK b1_16_de_novo $P,aprovada_papel"
+    echo "CK rb_16 $P"
+    ruido ;;
   *max.banco_descartavel*) echo sim ;;
   *"c.captor_id || ' '"*)
     for i in 1 2 3; do echo "0000000$i-0000-4000-8000-000000000000 1000000$i-0000-4000-8000-000000000000 2000000$i-0000-4000-8000-000000000000"; done ;;

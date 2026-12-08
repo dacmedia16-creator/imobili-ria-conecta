@@ -66,8 +66,13 @@ FP="SELECT md5(coalesce((SELECT string_agg(x, ',' ORDER BY x) FROM (
   UNION ALL SELECT 'idx:'||indexdef FROM pg_indexes WHERE schemaname='public' AND tablename='clicksign_whatsapp_fila'
   UNION ALL SELECT 'trg:'||pg_get_triggerdef(oid) FROM pg_trigger WHERE tgrelid='public.clicksign_envelopes'::regclass AND NOT tgisinternal
   ) s),''))"
+# Rodada 5: a suíte também passa pela fronteira única pq (stdout e stderr SEPARADOS e privados). Os avisos esperados do
+# DDL (NOTICE do DROP … IF EXISTS) são silenciados na sessão; qualquer stderr residual (NOTICE, WARNING, erro) => rc=1
+# com mensagem fixa, mesmo que o stdout traga um resultado válido.
+. "$DIR/lib-psql-privado.sh" suite
 OUT=$({
   echo "BEGIN;"
+  echo "SET LOCAL client_min_messages = warning;"
   echo "\\o /dev/null"
   cat "$DIR/captacao_assinado_papel_base.sql"
   echo "INSERT INTO _t (nome, ok, info) SELECT 'controle: ponto de partida = md5 de producao (08/12) das 2 funcoes', ($MD5_AGORA) = '$MD5_PROD', ($MD5_AGORA);"
@@ -100,8 +105,8 @@ OUT=$({
   echo "SELECT CASE WHEN ok THEN 'OK   ' ELSE 'FAIL ' END || nome || ' [' || coalesce(info, '') || ']' FROM _t ORDER BY n;"
   echo "SELECT 'RESULTADO ' || count(*) FILTER (WHERE ok) || '/' || count(*) FROM _t;"
   echo "ROLLBACK;"
-} | $PSQL 2>&1) || { echo "ERRO: psql falhou (detalhes suprimidos)"; exit 1; }
-# Qualquer WARNING/ERROR de SQL aborta; a falha injetada na fila é capturada pelo teste na subtransação e não vaza.
+} | pq suite) || { echo "ERRO: psql falhou ou escreveu no stderr (detalhes suprimidos)"; exit 1; }
+# Qualquer saída no stderr já abortou acima; a falha injetada na fila é capturada pelo teste na subtransação e não vaza.
 # Linhas de asserção podem conter valores do banco nos detalhes: não imprimir nem registrar. Só contagens.
 FALHAS_ANTES=$(printf '%s\n' "$OUT" | awk '/^FAIL ANTES \(esperado FALHAR\)/ {n++} END {print n+0}')
 OK_ANTES=$(printf '%s\n' "$OUT" | awk '/^OK   ANTES \(esperado FALHAR\)/ {n++} END {print n+0}')
@@ -111,8 +116,8 @@ RESULTADO=$(printf '%s\n' "$OUT" | awk '/^RESULTADO [0-9]+\/[0-9]+$/ {print $2}'
 [ "$(printf '%s\n' "$OUT" | awk '/^RESULTADO / {n++} END {print n+0}')" = 1 ] \
   && [ "$RESULTADO" = "$((TOTAL - FALHAS_ANTES - FALHAS_DEPOIS))/$TOTAL" ] \
   || { echo "ERRO: resultado SQL divergente (detalhes suprimidos)"; exit 1; }
-# NOTICE do DROP IF EXISTS é esperado; qualquer WARNING/ERROR ou linha não reconhecida falha fechada.
-INDEVIDAS=$(printf '%s\n' "$OUT" | awk 'NF && !/^(OK   |FAIL |RESULTADO [0-9]+\/[0-9]+$|NOTICE:)/ {n++} END {print n+0}')
+# Só linhas de asserção e o RESULTADO são aceitas no stdout (NOTICE não é mais tolerado em nenhum stream).
+INDEVIDAS=$(printf '%s\n' "$OUT" | awk 'NF && !/^(OK   |FAIL |RESULTADO [0-9]+\/[0-9]+$)/ {n++} END {print n+0}')
 [ "$INDEVIDAS" = 0 ] || { echo "ERRO: $INDEVIDAS linha(s) inesperada(s) (detalhes suprimidos)"; exit 1; }
 echo "RESULTADO $RESULTADO; falhas_antes=$FALHAS_ANTES; falhas_depois=$FALHAS_DEPOIS; total=$TOTAL"
 [ "$FALHAS_ANTES" = "$FALHAS_ANTES_ESPERADAS" ] && [ "$OK_ANTES" = 0 ] \

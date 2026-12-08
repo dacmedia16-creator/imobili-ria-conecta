@@ -38,6 +38,11 @@ OUT=$({
 } | pq ensaio) || falha "psql falhou no ensaio (saída suprimida)"
 EXTRA=$(printf '%s\n' "$OUT" | awk 'NF && !/^(CK [a-z0-9_]+ [a-z_,]+|M15 (true|false))$/ {n++} END {print n+0}')
 [ "$EXTRA" = 0 ] || falha "$EXTRA linha(s) fora do formato (texto suprimido)"
+# Rodada 5: exatamente 5 linhas, uma por chave (M15 + os 4 checkpoints), na ordem. Passo extra, faltando ou repetido
+# => falha antes de imprimir qualquer coisa.
+CHAVES=$(printf '%s\n' "$OUT" | awk 'NF {print $1 == "CK" ? $1 " " $2 : $1}' | paste -sd'|' -)
+[ "$CHAVES" = "M15|CK producao_15|CK b1_16|CK b1_16_de_novo|CK rb_16" ] \
+  || falha "esperava exatamente 5 linhas (M15 + 4 checkpoints); recebeu $(printf '%s\n' "$OUT" | awk 'NF {n++} END {print n+0}')"
 L() { printf '%s\n' "$OUT" | awk -v k="$1 " 'index($0, k) == 1 {n++; v = substr($0, length(k) + 1)} END {if (n == 1) print v; else print "DUPLICADA_OU_AUSENTE"}'; }
 PROD="enviado,finalizado,recusado,prazo_perto,aprovada_auto"
 [ "$(L M15)" = "true" ] || falha "cópia sem a migration 20270315120000 (#543) aplicada"
