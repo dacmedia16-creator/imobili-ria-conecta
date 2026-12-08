@@ -57,20 +57,17 @@ INSERT INTO public.team_members (team_id, membro_id, tipo, organization_id)
                   (SELECT id FROM bvt.u WHERE k='a2') a2) bvt_l;
 SET LOCAL session_replication_role = origin;
 
--- Vendas sintéticas (cópias de uma venda de cada org, sem participantes, textos de corretor vazios).
-CREATE TABLE bvt.v (k text PRIMARY KEY, sid uuid);
-CREATE FUNCTION bvt.venda(_k text, _org uuid, _st text, _cid uuid, _capt uuid, _vend uuid) RETURNS uuid
-LANGUAGE plpgsql AS $$ DECLARE sid uuid := gen_random_uuid(); m public.sales; BEGIN
-  SELECT * INTO m FROM public.sales WHERE organization_id = _org ORDER BY created_at LIMIT 1;
-  m.id := sid; m.status := _st::public.sale_status; m.corretor_id := _cid;
-  m.corretor_captador_id := _capt; m.corretor_vendedor_id := _vend;
-  m.lider_captador_id := NULL; m.lider_vendedor_id := NULL;
-  m.corretor_captador := NULL; m.corretor_vendedor := NULL;
-  m.imovel_id := 'BVT-' || _k; m.codigo_interno := NULL;
+-- Vendas sintéticas montadas do zero: só as colunas obrigatórias + corretores, código e valor. Nenhum campo
+-- é copiado de venda existente (sem endereço, cliente ou texto livre).
+CREATE TABLE bvt.v (k text PRIMARY KEY, sid uuid, valor numeric);
+CREATE FUNCTION bvt.venda(_k text, _org uuid, _st text, _cid uuid, _capt uuid, _vend uuid, _valor numeric)
+RETURNS uuid LANGUAGE plpgsql AS $$ DECLARE sid uuid := gen_random_uuid(); BEGIN
   SET LOCAL session_replication_role = replica;
-  INSERT INTO public.sales SELECT (m).*;
+  INSERT INTO public.sales (id, organization_id, status, corretor_id, corretor_captador_id, corretor_vendedor_id,
+                            imovel_id, valor_negociado)
+  VALUES (sid, _org, _st::public.sale_status, _cid, _capt, _vend, 'BVT-' || _k, _valor);
   SET LOCAL session_replication_role = origin;
-  INSERT INTO bvt.v VALUES (_k, sid);
+  INSERT INTO bvt.v VALUES (_k, sid, _valor);
   RETURN sid; END $$;
 CREATE FUNCTION bvt.extra(_k text, _papel text, _uid uuid) RETURNS void LANGUAGE plpgsql AS $$ BEGIN
   SET LOCAL session_replication_role = replica;
@@ -81,19 +78,20 @@ CREATE FUNCTION bvt.extra(_k text, _papel text, _uid uuid) RETURNS void LANGUAGE
 CREATE FUNCTION bvt.uid(_k text) RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT id FROM bvt.u WHERE k = _k $$;
 
 DO $$ DECLARE oa uuid := '00000000-0000-4000-8000-000000000001'; ob uuid := '2a000000-0000-4000-8000-0000000000b0'; BEGIN
-  PERFORM bvt.venda('V1',  oa, 'rascunho', bvt.uid('a1'), bvt.uid('a1'), NULL);              -- só a1
-  PERFORM bvt.venda('V2',  oa, 'rascunho', bvt.uid('a1'), bvt.uid('a1'), NULL);              -- a1 + extra vendedor a2
+  PERFORM bvt.venda('V1',  oa, 'rascunho', bvt.uid('a1'), bvt.uid('a1'), NULL, 100000);          -- só a1
+  PERFORM bvt.venda('V2',  oa, 'rascunho', bvt.uid('a1'), bvt.uid('a1'), NULL, 200000);          -- a1 + extra vendedor a2
   PERFORM bvt.extra('V2', 'corretor_vendedor', bvt.uid('a2'));
-  PERFORM bvt.venda('V2B', oa, 'rascunho', bvt.uid('a1'), bvt.uid('a2'), bvt.uid('a1'));     -- colega a2 captador
-  PERFORM bvt.venda('V3',  oa, 'rascunho', bvt.uid('a2'), NULL, NULL);                       -- só corretor_id a2
-  PERFORM bvt.venda('V4',  oa, 'rascunho', bvt.uid('a2'), bvt.uid('a2'), NULL);              -- de a2, a1 não vê
-  PERFORM bvt.venda('V6',  oa, 'rascunho', bvt.uid('a1'), bvt.uid('a3'), bvt.uid('a1'));     -- captador desligado
-  PERFORM bvt.venda('V7',  oa, 'rascunho', bvt.uid('a2'), bvt.uid('a1'), NULL);              -- corretor_id a2 NÃO conta
-  PERFORM bvt.venda('V8',  oa, 'rascunho', bvt.uid('a1'), NULL, NULL);                       -- só extra captador a2
+  PERFORM bvt.venda('V2B', oa, 'rascunho', bvt.uid('a1'), bvt.uid('a2'), bvt.uid('a1'), 300000); -- colega a2 captador
+  PERFORM bvt.venda('V3',  oa, 'rascunho', bvt.uid('a2'), NULL, NULL, 400000);                   -- só corretor_id a2
+  PERFORM bvt.venda('V4',  oa, 'rascunho', bvt.uid('a2'), bvt.uid('a2'), NULL, 500000);          -- de a2, a1 não vê
+  PERFORM bvt.venda('V6',  oa, 'rascunho', bvt.uid('a1'), bvt.uid('a3'), bvt.uid('a1'), 600000); -- captador desligado
+  PERFORM bvt.venda('V7',  oa, 'rascunho', bvt.uid('a2'), bvt.uid('a1'), NULL, 700000);          -- corretor_id a2 NÃO conta
+  PERFORM bvt.venda('V8',  oa, 'rascunho', bvt.uid('a1'), NULL, NULL, 800000);                   -- só extra captador a2
   PERFORM bvt.extra('V8', 'corretor_captador', bvt.uid('a2'));
-  PERFORM bvt.venda('V9',  oa, 'enviada_revisao', bvt.uid('a1'), bvt.uid('a1'), NULL);       -- etapa do gestor
-  PERFORM bvt.venda('V10', oa, 'enviada_juridico', bvt.uid('a2'), bvt.uid('a2'), NULL);      -- etapa do jurídico
-  PERFORM bvt.venda('V5',  ob, 'rascunho', bvt.uid('cb'), bvt.uid('cb'), NULL);              -- org B
+  PERFORM bvt.venda('V9',  oa, 'enviada_revisao', bvt.uid('a1'), bvt.uid('a1'), NULL, 900000);   -- etapa do gestor
+  PERFORM bvt.venda('V10', oa, 'enviada_juridico', bvt.uid('a2'), bvt.uid('a2'), NULL, 1000000); -- etapa do jurídico
+  PERFORM bvt.venda('V11', oa, 'ocorrencia_analise_financeiro', bvt.uid('a2'), bvt.uid('a2'), NULL, 1100000); -- etapa do financeiro
+  PERFORM bvt.venda('V5',  ob, 'rascunho', bvt.uid('cb'), bvt.uid('cb'), NULL, 50000);           -- org B
 END $$;
 
 -- Chama a RPC como o usuário (JWT simulado + papel authenticated).
@@ -166,6 +164,27 @@ CREATE FUNCTION bvt.uniao(a uuid[], b uuid[]) RETURNS uuid[] LANGUAGE sql IMMUTA
   SELECT coalesce(array_agg(DISTINCT x ORDER BY x), '{}') FROM unnest(a || b) x $$;
 CREATE FUNCTION bvt.inter(a uuid[], b uuid[]) RETURNS uuid[] LANGUAGE sql IMMUTABLE AS $$
   SELECT coalesce(array_agg(DISTINCT x ORDER BY x), '{}') FROM unnest(a) x WHERE x = ANY(b) $$;
+-- total_valor reconciliado com as linhas devolvidas (todas cabem em 1 página): soma sem canceladas/arquivadas.
+CREATE FUNCTION bvt.valor_ok(j jsonb) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
+  SELECT (j->>'total_valor')::numeric = coalesce(sum(coalesce((r->>'valor_negociado')::numeric, 0))
+           FILTER (WHERE r->>'status' NOT IN ('cancelada', 'arquivada')), 0)
+  FROM jsonb_array_elements(j->'rows') r $$;
+-- total_valor das vendas sintéticas pelos códigos (valor gravado na montagem, não lido da RPC).
+CREATE FUNCTION bvt.valor_de(_ks text[]) RETURNS numeric LANGUAGE sql STABLE AS $$
+  SELECT coalesce(sum(valor), 0) FROM bvt.v WHERE k = ANY(_ks) $$;
+-- Chama a RPC como anon (papel do PostgREST sem login) e devolve só o SQLSTATE.
+CREATE FUNCTION bvt.anon_rpc(_rpc text) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE st text := 'executou'; BEGIN
+  BEGIN
+    PERFORM set_config('request.jwt.claims', '', true);
+    PERFORM set_config('request.jwt.claim.sub', '', true);
+    EXECUTE 'SET LOCAL ROLE anon';
+    IF _rpc = 'fila' THEN PERFORM public.list_vendas_comerciais_paginadas_fila(0, 50, _q => 'Bravo');
+    ELSE PERFORM public.list_vendas_comerciais_paginadas(0, 50, _q => 'Bravo'); END IF;
+  EXCEPTION WHEN OTHERS THEN st := SQLSTATE; END;
+  EXECUTE 'RESET ROLE';
+  RETURN st;
+END $$;
 
 DO $$ DECLARE c record; n_dif int; n_tot int; n_ok int; BEGIN
   FOR c IN SELECT u.k, r.rpc FROM bvt.u u CROSS JOIN (VALUES ('lista'), ('fila')) r(rpc) WHERE u.chama ORDER BY 1, 2 LOOP
@@ -179,6 +198,7 @@ DO $$ DECLARE c record; n_dif int; n_tot int; n_ok int; BEGIN
                bvt.uniao(bvt.ids(bvt.r('antes', c.k, c.rpc, q.q)),
                          bvt.inter(bvt.ids(bvt.r('antes', c.k, c.rpc, NULL)), bvt.regra(c.k, q.q)))
              AND (bvt.r('depois', c.k, c.rpc, q.q)->>'total_count')::int = jsonb_array_length(bvt.r('depois', c.k, c.rpc, q.q)->'rows')
+             AND bvt.valor_ok(bvt.r('depois', c.k, c.rpc, q.q))
              AND (bvt.r('antes', c.k, c.rpc, NULL)->>'total_count')::int < 50), count(*)
       INTO n_ok, n_tot FROM bvt.q q WHERE q.tipo = 'nome';
     PERFORM bvt.check(format('oraculo_nome:%s:%s:ok=%s/%s', c.k, c.rpc, n_ok, n_tot), n_ok = n_tot AND n_tot = 7);
@@ -208,8 +228,16 @@ SELECT bvt.check('a_a1_caixa_e_parcial_iguais',
 SELECT bvt.check('f_a1_lista_fila_mesmo_total:' || (bvt.r('depois','a1','lista','Charlie')->>'total_count') || '=' || (bvt.r('depois','a1','fila','Charlie')->>'total_count'),
   (bvt.r('depois','a1','lista','Charlie')->>'total_count') = (bvt.r('depois','a1','fila','Charlie')->>'total_count')
   AND (bvt.r('depois','a1','fila','Charlie')->>'total_count')::int >= 1);
-SELECT bvt.check('d_adm_acha_10_da_org:' || cardinality(bvt.sint(bvt.r('depois','adm','lista','bvtk'))),
-  bvt.sint(bvt.r('depois','adm','lista','bvtk')) = ARRAY['V1','V10','V2','V2B','V3','V4','V6','V7','V8','V9']);
+SELECT bvt.check('d_adm_acha_11_da_org:' || cardinality(bvt.sint(bvt.r('depois','adm','lista','bvtk'))),
+  bvt.sint(bvt.r('depois','adm','lista','bvtk')) = ARRAY['V1','V10','V11','V2','V2B','V3','V4','V6','V7','V8','V9']);
+-- total_valor dos resultados por nome = soma dos valores sintéticos gravados na montagem.
+SELECT bvt.check('tv_a1_lista_nome_colega:' || (bvt.r('depois','a1','lista','Bravo')->>'total_valor'),
+  (bvt.r('depois','a1','lista','Bravo')->>'total_valor')::numeric = bvt.valor_de(ARRAY['V2','V2B','V8']));
+SELECT bvt.check('tv_adm_lista_nome_org:' || (bvt.r('depois','adm','lista','bvtk')->>'total_valor'),
+  (bvt.r('depois','adm','lista','bvtk')->>'total_valor')::numeric
+    = bvt.valor_de(ARRAY['V1','V10','V11','V2','V2B','V3','V4','V6','V7','V8','V9']));
+SELECT bvt.check('tv_fin_fila_nome:' || (bvt.r('depois','fin','fila','Bravo')->>'total_valor'),
+  (bvt.r('depois','fin','fila','Bravo')->>'total_valor')::numeric = bvt.valor_de(ARRAY['V11']));
 SELECT bvt.check(format('d_%s_acha_todas_que_via:%s/%s', k,
     cardinality(bvt.sint(bvt.r('depois',k,'lista','bvtk'))), cardinality(bvt.sint(bvt.r('antes',k,'lista',NULL)))),
   bvt.sint(bvt.r('depois',k,'lista','bvtk')) = bvt.sint(bvt.r('antes',k,'lista',NULL))
@@ -222,8 +250,25 @@ SELECT bvt.check('d_ges_fila_acha_V9_da_etapa:' || array_to_string(bvt.sint(bvt.
   bvt.sint(bvt.r('depois','ges','fila','Alfa')) = ARRAY['V9']);
 SELECT bvt.check('d_jur_fila_so_etapa_juridica:' || array_to_string(bvt.sint(bvt.r('depois','jur','fila','Bravo')), ','),
   bvt.sint(bvt.r('depois','jur','fila','Bravo')) = ARRAY['V10']);
+-- Financeiro na fila: positivo exato na etapa dele (V11) e negativo nas outras etapas (rascunho, gestor, jurídico).
+SELECT bvt.check('d_fin_fila_acha_V11_da_etapa:' || array_to_string(bvt.sint(bvt.r('depois','fin','fila','Bravo')), ','),
+  bvt.sint(bvt.r('depois','fin','fila','Bravo')) = ARRAY['V11']
+  AND bvt.sint(bvt.r('depois','fin','fila','bvtk')) = ARRAY['V11']);
 SELECT bvt.check('d_fin_fila_nada_fora_da_etapa:' || cardinality(bvt.sint(bvt.r('depois','fin','fila','bvtk'))),
-  cardinality(bvt.sint(bvt.r('depois','fin','fila','bvtk'))) = 0);
+  NOT (bvt.sint(bvt.r('depois','fin','fila','bvtk')) && ARRAY['V1','V2','V2B','V3','V4','V6','V7','V8','V9','V10'])
+  AND NOT (bvt.sint(bvt.r('depois','fin','fila','Alfa')) && ARRAY['V1','V2','V2B','V6','V7','V8','V9']));
+-- Jurídico na fila: não recebe a venda da etapa do financeiro.
+SELECT bvt.check('d_jur_fila_sem_etapa_financeiro',
+  NOT ('V11' = ANY(bvt.sint(bvt.r('depois','jur','fila','Bravo')))));
+-- Sem login (anon): as duas RPCs recusam com 42501 e não têm EXECUTE para anon nem PUBLIC.
+SELECT bvt.check('anon_recusado:' || r || ':' || bvt.anon_rpc(r), bvt.anon_rpc(r) = '42501')
+  FROM (VALUES ('lista'), ('fila')) t(r);
+SELECT bvt.check('anon_sem_execute:' || p.proname,
+  NOT has_function_privilege('anon', p.oid, 'EXECUTE')
+  AND has_function_privilege('authenticated', p.oid, 'EXECUTE')
+  AND NOT EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = 0))
+  FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+   AND p.proname IN ('list_vendas_comerciais_paginadas', 'list_vendas_comerciais_paginadas_fila');
 SELECT bvt.check('c_org_a_nome_de_outra_org_0',
   cardinality(bvt.sint(bvt.r('depois','adm','lista','Echo'))) = 0 AND cardinality(bvt.d1_como('adm','Echo')) = 0
   AND cardinality(bvt.sint(bvt.r('depois','a1','lista','Echo'))) = 0);
@@ -321,7 +366,9 @@ SELECT bvt.check('g_rollback_lista_volta_igual',
   bvt.ids(bvt.rpc_como('adm', 'lista', 'Bravo')) = bvt.ids(bvt.r('antes', 'adm', 'lista', 'Bravo'))
   AND bvt.ids(bvt.rpc_como('a1', 'fila', NULL)) = bvt.ids(bvt.r('antes', 'a1', 'fila', NULL)));
 
-SELECT 'FALHA: ' || label FROM bvt.results WHERE NOT ok ORDER BY n;
-SELECT 'ok: ' || label FROM bvt.results WHERE ok ORDER BY n;
-SELECT 'TOTAL=' || count(*) FILTER (WHERE ok) || '/' || count(*) FROM bvt.results;
+-- Relatório no protocolo do kit: "ok <nome>" / "FALHA <nome>" e "TOTAL=N ok=N falhas=0".
+SELECT 'FALHA ' || label FROM bvt.results WHERE NOT ok ORDER BY n;
+SELECT 'ok ' || label FROM bvt.results WHERE ok ORDER BY n;
+SELECT 'TOTAL=' || count(*) || ' ok=' || count(*) FILTER (WHERE ok) || ' falhas=' || count(*) FILTER (WHERE NOT ok)
+FROM bvt.results;
 \endif

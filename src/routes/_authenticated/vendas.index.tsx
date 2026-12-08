@@ -56,6 +56,7 @@ import {
   SlidersHorizontal,
   ChevronDown,
   FileText,
+  SearchX,
   X,
 } from "lucide-react";
 import { EmptyState, ListSkeleton, PageHeader } from "@/components/visual/base";
@@ -1021,7 +1022,10 @@ function SalesList() {
 
       <Card>
         <CardHeader className="flex flex-col gap-3">
-          <div className="flex items-center gap-2">
+          {/* Celular: a busca ocupa a linha inteira (o texto D4 cabe sem corte a 390 px) e os botões
+              "Sua vez"/"Filtros" descem para a linha de baixo. Computador: tudo numa linha só, com o
+              campo até 28rem para o texto D4 do computador (391 px a 14 px) caber inteiro. */}
+          <div className="flex flex-wrap items-center gap-2 md:flex-nowrap">
             <Input
               aria-label="Buscar por código, imóvel, endereço, bairro, cliente ou corretor"
               placeholder={
@@ -1031,7 +1035,8 @@ function SalesList() {
               }
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              className="flex-1 md:max-w-sm"
+              data-testid="vendas-busca"
+              className="basis-full md:max-w-md md:flex-1 md:basis-auto"
             />
             {podeTerFila && (
               <Button
@@ -1362,7 +1367,24 @@ function SalesList() {
               </Button>
             </div>
           )}
-          {!loading && !loadError && displayedSales.length === 0 && (
+          {!loading && !loadError && displayedSales.length === 0 && q.trim() !== "" && (
+            // Busca sem correspondência não é carteira vazia: orienta a limpar a busca, sem mandar
+            // registrar venda nem vincular equipe.
+            <div data-testid="vendas-busca-vazia">
+              <EmptyState
+                icon={SearchX}
+                action={
+                  <Button type="button" variant="outline" onClick={() => setQ("")}>
+                    Limpar busca
+                  </Button>
+                }
+              >
+                Nenhuma venda encontrada para “{q.trim()}”. Confira o que foi digitado ou limpe a
+                busca para ver todas as vendas.
+              </EmptyState>
+            </div>
+          )}
+          {!loading && !loadError && displayedSales.length === 0 && q.trim() === "" && (
             <EmptyState icon={FileText} action={registrarVendaButton}>
               {hasAny(["corretor"]) &&
                 !hasAny([
