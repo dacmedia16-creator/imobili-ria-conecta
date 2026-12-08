@@ -1,4 +1,4 @@
--- ROLLBACK da B1 (20270316120000_captacao_assinado_papel.sql, cartão t_2f8dfddf).
+-- ROLLBACK da B1 (20270323120000_captacao_assinado_papel.sql, cartão t_2f8dfddf).
 -- Rodar SÓ com autorização de Denis. Ordem: banco primeiro (este arquivo), depois reverter o site.
 -- 1) Tira o gatilho da reserva Clicksign, as 2 políticas novas do Storage, a porta e o aviso do papel.
 -- 2) Fila do WhatsApp: apaga SÓ as linhas que esta migration criou (evento 'aprovada_papel', sem envelope) e volta

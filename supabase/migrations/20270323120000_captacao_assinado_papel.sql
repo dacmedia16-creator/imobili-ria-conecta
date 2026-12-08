@@ -20,7 +20,7 @@
 -- Corpos de partida = pg_get_functiondef da PRODUÇÃO em 08/12/2026 (md5: exclusive_register_document 2b142e47…,
 -- exclusive_aprovar_auto 50b7daac…). Atributos de produção mantidos (dono, SECURITY DEFINER, search_path '');
 -- CREATE OR REPLACE preserva dono e ACL. Mudança só nos trechos marcados "B1".
--- Rollback: docs/sql/rollback/20270316120000_captacao_assinado_papel.rollback.sql
+-- Rollback: docs/sql/rollback/20270323120000_captacao_assinado_papel.rollback.sql
 BEGIN;
 
 -- 1) Regra única: quem e quando anexa o assinado em papel na captação normal --------------------------------------
