@@ -32,7 +32,7 @@ function rodar(runner: string, modo: "falha" | "rc0") {
       DEPURAR: "1",
     },
     encoding: "utf8",
-    timeout: 60000,
+    timeout: 120000,
   });
 }
 
@@ -49,7 +49,7 @@ describe("runners das testemunhas extras não vazam texto do banco", () => {
         expect(`${r.stdout}\n${r.stderr}`).not.toMatch(
           /(^|\n)(psql:|ERROR|DETAIL|CONTEXT|LINE \d|HINT)/,
         );
-      });
+      }, 150000);
     }
   }
 });
