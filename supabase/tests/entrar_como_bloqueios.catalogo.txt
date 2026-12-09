@@ -1,0 +1,26 @@
+# Catalogo de rotulos (kit v3) da suite entrar_como_bloqueios: 25 = 8 + 2 + 3 + 3 + 9
+auth.users com sessao ativa: e-mail (inclui email_change) bloqueado e nada muda
+auth.users sem sessao (controle): e-mail e email_change gravam
+auth.users com sessao ativa: telefone (inclui phone_change) bloqueado e nada muda
+auth.users sem sessao (controle): telefone grava
+auth.users com sessao ativa: senha bloqueada e nada muda
+auth.users sem sessao (controle): senha grava
+auth.users com sessao ativa: DELETE bloqueado e a conta continua
+auth.users sem sessao (controle): DELETE apaga
+auth.users com sessao ended: alteracao permitida
+auth.users com sessao expired: alteracao permitida
+profiles com sessao marcada: telefone bloqueado e nada muda
+profiles com sessao marcada: e-mail bloqueado e nada muda
+profiles com sessao marcada: outra coluna grava
+user_roles com sessao marcada: insert bloqueado e nada muda
+user_roles com sessao marcada: update bloqueado e nada muda
+user_roles com sessao marcada: delete bloqueado e nada muda
+auditoria: escrita com sessao vencida, encerrada ou sem direito -> sessao_como_expirada e nada gravado
+auditoria: escrita no prazo registrada com ator, alvo, tabela, operacao e registro
+auditoria: changed_columns so com nomes de colunas (insert e update)
+auditoria: nenhum valor gravado na auditoria
+cobertura: zero tabelas gravaveis por authenticated sem gatilho de auditoria
+hook: recusa renovar sessao encerrada ou vencida (403, sem claims)
+hook: renova sessao normal e no prazo; senha continua recusada
+auditoria: sessao da plataforma segue auditada
+RLS: quem entrou so enxerga e altera o que o alvo enxerga

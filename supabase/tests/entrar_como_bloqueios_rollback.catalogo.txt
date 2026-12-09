@@ -1,0 +1,5 @@
+# Catalogo de rotulos (kit v3) da prova de rollback da F2: 4
+rollback F2: fotografia do antes nao vazia
+rollback F2: estado depois = estado antes (funcoes, gatilhos, colunas, indices, grants, linhas)
+rollback F2: auditoria e hook voltam ao md5 de producao
+rollback F2: bloqueios, coluna e funcoes novas removidos
