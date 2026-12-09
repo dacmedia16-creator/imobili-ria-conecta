@@ -1,4 +1,4 @@
-# Catálogo da suíte supabase/tests/metas_quadro.sql (kit v3; migration 20270409120000, t_9c25788e).
+# Catálogo da suíte supabase/tests/metas_quadro.sql (kit v3; migration 20270328130000, t_9c25788e).
 # TOTAL = 54 = 9 papéis × 3 ações (ler, historico, ajustar) 27 + efeitos de leitura 3 + nada gravado 1 + regras 13
 #   + recálculo 4 (decisão de Denis 09/12, substitui R5) + revisão 1: 4 (ACL/RLS, ticket zero, sem meta oficial, parcial).
 #   + revisão 2: 2 (conta igual ao VGV manual, conta igual ao VGC manual).

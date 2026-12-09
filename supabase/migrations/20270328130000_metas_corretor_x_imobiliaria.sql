@@ -12,7 +12,7 @@
 --   O papel gravado (diretoria/gestor/tl) é decidido AQUI no servidor, nunca vem do cliente.
 -- Tabelas: RLS ligado, nenhum GRANT a anon/authenticated (só service_role). Acesso só pelas 3 funções.
 --
--- Rollback: supabase/rollback/20270409120000_metas_corretor_x_imobiliaria.sql (drop das 3 funções e 2 tabelas).
+-- Rollback: supabase/rollback/20270328130000_metas_corretor_x_imobiliaria.sql (drop das 3 funções e 2 tabelas).
 -- Testes:   supabase/tests/metas_quadro.sql (54) e metas_quadro_rollback.sql (ensaio), pelo kit runner-sql.sh v3;
 --           metas_quadro_concorrencia.py (4, duas conexões reais).
 BEGIN;

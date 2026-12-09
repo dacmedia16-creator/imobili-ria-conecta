@@ -1,7 +1,7 @@
--- Suíte SQL da migration 20270409120000 — Metas 2027 — Corretor × Imobiliária, F1 (t_9c25788e; spec t_5dadbee1 §11 F1).
+-- Suíte SQL da migration 20270328130000 — Metas 2027 — Corretor × Imobiliária, F1 (t_9c25788e; spec t_5dadbee1 §11 F1).
 -- Rode SEMPRE pelo kit (fabrica/kit-testes/runner-sql.sh v3), numa transação desfeita, em banco descartável:
 --   PSQL=... bash runner-sql.sh supabase/tests/metas_quadro.sql 54 supabase/tests/metas_quadro.catalogo.txt \
---     supabase/tests/metas_quadro_fixture.sql supabase/migrations/20270409120000_metas_corretor_x_imobiliaria.sql
+--     supabase/tests/metas_quadro_fixture.sql supabase/migrations/20270328130000_metas_corretor_x_imobiliaria.sql
 -- TOTAL = 54 = 9 papéis × 3 ações (ler, histórico, ajustar) 27 + efeitos de leitura 3 + nada gravado 1 + regras 13
 --   + recálculo 4 (decisão de Denis 09/12: editar transações/ticket recalcula VGV/VGC; substitui R5)
 --   + revisão 1: ACL/RLS 1 + ticket zero 1 + sem meta oficial 1 + plano parcial 1

@@ -133,7 +133,7 @@ describe("busca de Vendas pelo nome do corretor (migration 20270328120000)", () 
     expect(tela).not.toContain("pessoa envolvida");
   });
 
-  // t_9c25788e: "a maior do repositório" valia só até a próxima migration entrar (20270409120000 quebrava o T7).
+  // t_9c25788e: "a maior do repositório" valia só até a próxima migration entrar (20270328130000 quebrava o T7).
   // A ordem contra main/produção/PRs/reservas é conferida por fabrica.py conferir-migration; aqui fica a unicidade.
   it("T7. a versão 20270328120000 existe e é única no repositório", () => {
     const versoes = readdirSync(new URL("supabase/migrations/", raiz))

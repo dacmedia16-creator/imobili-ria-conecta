@@ -1,4 +1,4 @@
--- Ensaio do rollback da migration 20270409120000 (t_9c25788e), passo 1: fotografia ANTES da migration.
+-- Ensaio do rollback da migration 20270328130000 (t_9c25788e), passo 1: fotografia ANTES da migration.
 -- Roda como postgres, depois do fixture e antes da migration. Não imprime nada.
 -- Foto = md5 do conteúdo de TODAS as tabelas do schema public + md5 do catálogo (funções, tabelas, policies, ACL).
 CREATE FUNCTION pg_temp.rb_md5_dados() RETURNS text LANGUAGE plpgsql AS $$
