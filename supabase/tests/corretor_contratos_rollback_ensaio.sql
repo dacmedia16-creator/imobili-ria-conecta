@@ -1,4 +1,4 @@
--- Ensaio do rollback da 20270408120000 (t_61daf1dc) COM dados: grava 1 contrato fictício e 1 auditoria antes
+-- Ensaio do rollback da 20270328150000 (t_61daf1dc) COM dados: grava 1 contrato fictício e 1 auditoria antes
 -- do rollback e guarda contagens de controle. Roda pelo runner do kit, dentro da transação desfeita.
 -- Ordem no runner: migration -> ESTE -> rollback -> corretor_contratos_rollback_conferir.sql -> migration -> migration.
 SET LOCAL session_replication_role = replica;

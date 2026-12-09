@@ -1,4 +1,4 @@
--- Conferência do rollback da 20270408120000 (t_61daf1dc), logo depois dele, pelo runner do kit.
+-- Conferência do rollback da 20270328150000 (t_61daf1dc), logo depois dele, pelo runner do kit.
 -- Falha FECHADA: qualquer divergência levanta exceção (P0001) e o runner reprova com o SQLSTATE.
 --   1) sumiram exatamente as 3 funções e a tabela (com a linha que estava gravada);
 --   2) o resto ficou igual: organizações, perfis, vínculos e auditoria com as mesmas contagens;

@@ -1,4 +1,4 @@
--- Rollback da 20270408120000_corretor_contratos (t_61daf1dc).
+-- Rollback da 20270328150000_corretor_contratos (t_61daf1dc).
 -- Remove SÓ o que a migration criou: as 3 funções e a tabela public.corretor_contratos (os dados de contrato
 -- só existem por esta entrega). Não toca em nenhuma outra tabela/função. As linhas de auditoria em
 -- activity_logs ('corretor_contrato_salvo' / 'corretor_contrato_apagado') ficam: são histórico.

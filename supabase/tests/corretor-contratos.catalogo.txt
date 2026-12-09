@@ -1,4 +1,4 @@
-# Catálogo exato da suíte supabase/tests/corretor_contratos.sql (kit v3; migration 20270408120000, t_61daf1dc).
+# Catálogo exato da suíte supabase/tests/corretor_contratos.sql (kit v3; migration 20270328150000, t_61daf1dc).
 # TOTAL = 115 = 10 listar + 9 pendência + 7 filtros + 5 saída + 11 salvar + 2 apagar + 2 auditoria
 #   + 8 acesso direto + 8 valores + 10 renovação + 9 data inválida + 7 alvo elegível + 5 mesma pessoa em 2 orgs
 #   + 5 plataforma (D8) + 5 fuso + 12 imobiliária/equipes_opcoes (t_6d58d4aa). Um rótulo por linha, igual ao 2º argumento de pg_temp.ok.

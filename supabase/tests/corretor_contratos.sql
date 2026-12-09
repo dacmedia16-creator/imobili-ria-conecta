@@ -1,4 +1,4 @@
--- Suíte SQL do contrato do corretor (migration 20270408120000, F1 da spec t_c22fe848, cartão t_61daf1dc).
+-- Suíte SQL do contrato do corretor (migration 20270328150000, F1 da spec t_c22fe848, cartão t_61daf1dc).
 -- Rodar SEMPRE pelo kit (fabrica/kit-testes/runner-sql.sh v3), em banco descartável; nunca em produção:
 --   supabase/tests/run-corretor-contratos.sh
 -- Dados 100% fictícios criados aqui, dentro da transação desfeita. Saída: só rótulo, ok/FALHA e contagens.

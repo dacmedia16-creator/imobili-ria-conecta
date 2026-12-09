@@ -13,7 +13,7 @@
 --     super_admin pode (volta a "pendente"). Só um dos dois = recusado. Auditoria em activity_logs sem a data.
 -- Organização: sempre public.current_org_id() da sessão; o corpo da chamada nunca escolhe a organização.
 --
--- Rollback: supabase/rollback/20270408120000_corretor_contratos.sql (DROP das 3 funções e da tabela).
+-- Rollback: supabase/rollback/20270328150000_corretor_contratos.sql (DROP das 3 funções e da tabela).
 -- Sem BEGIN/COMMIT próprios: o teste a inclui numa transação desfeita. Idempotente.
 
 -- 1) Tabela ---------------------------------------------------------------------------------------------
