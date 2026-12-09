@@ -7,8 +7,16 @@ import {
 } from "./oportunidades-alerts.server";
 import type { OrgAdminClient } from "./org-scope";
 import {
+  DIFERENCA_TETO_MESMA_PROCURA,
+  JANELA_MESMA_PROCURA_DIAS,
   LIMITE_DIARIO_ALERTAS,
+  MARGEM_TETO,
+  PISO_FRACAO_TETO,
+  VALIDADE_DIAS,
+  captureMatches,
+  encaixeNivel,
   pairKey,
+  paresCaptacao,
   type CaptureCandidate,
   type OpportunityPost,
 } from "./oportunidades";
@@ -191,6 +199,82 @@ describe("notificar_whatsapp", () => {
         status: "dry_run",
       },
     ]);
+  });
+});
+
+// F1 (t_628585d9, SPEC t_041fa6ab §3.3 / D-A): o parcial "💡 sem faixa de valor" NUNCA gera alerta.
+// 4 testes: A1–A4.
+describe("parcial sem valor nunca alerta (F1)", () => {
+  const semTeto = (id: string, extra: Partial<OpportunityPost> = {}) =>
+    procura(id, { valor_max: null, texto: "Alguém com casa no Campolim?", ...extra });
+
+  it("A1: planAlerts com procura sem teto + captação do mesmo bairro → 0 alertas", () => {
+    // O mural mostra o 💡 para esse par...
+    expect(encaixeNivel(semTeto("p1"), cap("c1"))).toBe("sem_valor");
+    // ...mas o plano de alertas fica vazio.
+    expect(planAlerts([semTeto("p1")], [cap("c1")], new Set(), [], now)).toEqual([]);
+  });
+
+  it("A2: captureMatches não devolve o parcial (só paresCaptacao, do mural)", () => {
+    expect(captureMatches([semTeto("p1")], [cap("c1")], new Set(), now)).toEqual([]);
+    expect(paresCaptacao([semTeto("p1")], [cap("c1")], new Set(), now).map((x) => x.nivel)).toEqual(
+      ["sem_valor"],
+    );
+  });
+
+  it("A3: runOpportunityAlerts com 1 completo + 1 parcial → 1 registro, 0 do parcial", async () => {
+    const capRow = {
+      id: "c1",
+      captor_id: "u-bruno",
+      broker_name: null,
+      tipo_imovel: "Casa",
+      bairro: "Campolim",
+      municipio: "Sorocaba",
+      valor_imovel: "780.000",
+      quartos: null,
+    };
+    const tables = {
+      organization_modules: [{ organization_id: "org1" }],
+      organizations: [{ id: "org1" }],
+      opportunity_posts: [
+        procura("p-completo"),
+        semTeto("p-parcial", { corretor: "Eva Corretora" }),
+      ],
+      exclusive_captures: [capRow],
+      profiles: [{ id: "u-bruno", nome: "Bruno Captador", ativo: true }],
+      user_roles: [{ user_id: "u-bruno", notificar_whatsapp: true }],
+      opportunity_hidden_pairs: [],
+      opportunity_alerts: [],
+    };
+    const inserts: Record<string, unknown>[] = [];
+    const r = await runOpportunityAlerts(fakeAdmin(tables, inserts), {
+      send: null,
+      pilotPhone: null,
+      appUrl: "https://exemplo.local",
+      now,
+    });
+    expect(r).toEqual({ planned: 1, sent: 0, failed: 0, dryRun: 1 });
+    expect(inserts.map((i) => i.post_id)).toEqual(["p-completo"]);
+    expect(inserts.some((i) => i.post_id === "p-parcial")).toBe(false);
+  });
+
+  it("A4: limites inalterados (7 dias, 10%, 70%, 3/dia, 30 dias)", () => {
+    expect(VALIDADE_DIAS).toBe(7);
+    expect(MARGEM_TETO).toBe(0.1);
+    expect(PISO_FRACAO_TETO).toBe(0.7);
+    expect(LIMITE_DIARIO_ALERTAS).toBe(3);
+    expect(JANELA_MESMA_PROCURA_DIAS).toBe(30);
+    expect(DIFERENCA_TETO_MESMA_PROCURA).toBe(0.1);
+    // Muitos parciais não consomem a cota do dia: 3 completos continuam saindo.
+    const parciais = Array.from({ length: 5 }, (_, i) =>
+      semTeto(`s${i}`, { corretor: `Parcial${i} Teste` }),
+    );
+    const completos = Array.from({ length: 4 }, (_, i) =>
+      procura(`p${i}`, { corretor: `Completo${i} Teste` }),
+    );
+    const p = planAlerts([...parciais, ...completos], [cap("c1")], new Set(), [], now);
+    expect(p).toHaveLength(LIMITE_DIARIO_ALERTAS);
+    expect(p.every((x) => x.post.id.startsWith("p"))).toBe(true);
   });
 });
 
