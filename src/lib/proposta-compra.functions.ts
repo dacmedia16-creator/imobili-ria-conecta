@@ -1,3 +1,4 @@
+import { assertNotImpersonating } from "@/lib/impersonation-guard";
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -56,6 +57,7 @@ export const enviarProposta = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const { canalDoAmbiente, enviarCodigos } = await import("@/lib/proposta-compra-envio.server");
     const { APP_URL } = await import("@/lib/sale-notifications.functions");
     const user = context.supabase as unknown as SupabaseClient;

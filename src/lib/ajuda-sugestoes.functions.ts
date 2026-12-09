@@ -1,3 +1,4 @@
+import { assertNotImpersonating } from "@/lib/impersonation-guard";
 /**
  * "Ajuda e sugestões" — funções de servidor.
  *
@@ -175,6 +176,7 @@ export const criarChamado = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => CriarInput.parse(input))
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const user = context.supabase as SupabaseClient;
     const { userId } = context;
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -224,6 +226,7 @@ export const responderChamado = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => ResponderInput.parse(input))
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const user = context.supabase as SupabaseClient;
     const { data: status, error } = await rpc(user, "support_ticket_reply", {
       _ticket: data.ticketId,
@@ -247,6 +250,7 @@ export const linkDoPrint = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => z.object({ ticketId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const user = context.supabase as SupabaseClient;
     const { data: path, error } = await rpc(user, "support_ticket_print_path", {
       _ticket: data.ticketId,

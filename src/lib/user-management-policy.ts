@@ -108,6 +108,9 @@ export const REASONS = {
   impersonateProtected:
     'Não é possível "entrar como" um administrador principal ou o administrador da plataforma.',
   impersonatePlatformOnly: 'Somente o super-admin da plataforma pode "entrar como" outro usuário.',
+  // Não revela se a pessoa existe em outra equipe/imobiliária nem qual regra negou (SPEC §7).
+  impersonateLeaderDenied: 'Você só pode "entrar como" corretores da sua equipe.',
+  impersonatingBlocked: "Disponível só na sua conta. Volte para a sua conta para fazer isso.",
   leadEmailOnlyTeam:
     "Gestor e team leader só trocam o e-mail de corretores da própria equipe (mesma regra da senha).",
 } as const;
@@ -211,17 +214,46 @@ export function decideUserAction(
 }
 
 /**
- * "Entrar como" — QUEM pode: somente o super-admin da plataforma (decisão de Denis, 21/10/2026).
- * Nenhum papel de agência (inclusive "Administrador principal") entra como outro usuário.
+ * Chave do servidor ENTRAR_COMO_LIDERES (SPEC t_00bd5f3c, D10). Só o texto exato "on" liga; qualquer
+ * outro valor (inclusive ausente) = desligada = "entrar como" só da plataforma, exatamente como antes.
  */
-export function decideImpersonationActor(actor: Pick<Actor, "isPlatformAdmin">): Decision {
-  return actor.isPlatformAdmin === true ? allow : deny(REASONS.impersonatePlatformOnly);
+export function entrarComoLideresLigado(valor: string | undefined | null): boolean {
+  return valor === "on";
 }
 
-/** "Entrar como" usuário: nunca em administrador da plataforma nem em administrador principal. */
-export function decideImpersonationTarget(target: Target): Decision {
+/**
+ * "Entrar como" — QUEM pode:
+ * - super-admin da plataforma (decisão de Denis, 21/10/2026), sempre;
+ * - gestor/team leader SÓ com a chave ENTRAR_COMO_LIDERES ligada E quando a regra única do banco
+ *   `impersonation_pode_entrar(ator, alvo)` disser sim (D4: a decisão de líder NÃO é repetida em TS;
+ *   `liderPodeEntrar` é o resultado dessa função, lido pelo servidor com service_role).
+ * Nenhum outro papel de agência (inclusive "Administrador principal") entra como outro usuário.
+ */
+export function decideImpersonationActor(
+  actor: Pick<Actor, "isPlatformAdmin"> & { lideresLigado?: boolean; liderPodeEntrar?: boolean },
+): Decision {
+  if (actor.isPlatformAdmin === true) return allow;
+  if (actor.lideresLigado !== true) return deny(REASONS.impersonatePlatformOnly);
+  return actor.liderPodeEntrar === true ? allow : deny(REASONS.impersonateLeaderDenied);
+}
+
+/**
+ * "Entrar como" usuário — ALVO.
+ * - modo "plataforma" (padrão, como antes): nunca administrador da plataforma nem administrador principal.
+ * - modo "lider" (espelho da função do banco, D1/D2/Q1/Q6, só para a TELA esconder o botão): alvo
+ *   somente `corretor` (nenhum papel somado), não plataforma e da equipe do ator (is_lead_of). O servidor
+ *   NÃO usa este espelho para decidir: chama `impersonation_pode_entrar`.
+ */
+export function decideImpersonationTarget(
+  target: Target,
+  modo: "plataforma" | "lider" = "plataforma",
+): Decision {
   if (target.isPlatformAdmin) return deny(REASONS.impersonateProtected);
   if (target.roles.includes("super_admin")) return deny(REASONS.impersonateProtected);
+  if (modo === "lider") {
+    if (!isOnlyCorretor(target.roles)) return deny(REASONS.impersonateLeaderDenied);
+    if (target.ledByActor !== true) return deny(REASONS.impersonateLeaderDenied);
+  }
   return allow;
 }
 

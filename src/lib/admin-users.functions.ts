@@ -1,3 +1,4 @@
+import { assertNotImpersonating } from "@/lib/impersonation-guard";
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { z } from "zod";
@@ -146,6 +147,7 @@ export const createUser = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => schema.parse(input))
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const policy = await import("@/lib/user-management.server");
     const scope = await import("@/lib/org-scope");
@@ -179,6 +181,7 @@ export const resetUserPassword = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => resetPasswordSchema.parse(input))
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     // Login só com Google (t_93e80346): redefinir senha foi desativado também no servidor.
     if (LOGIN_SO_GOOGLE) throw new Error(SENHA_DESATIVADA);
     const { userId: callerId } = context;
@@ -226,6 +229,7 @@ export const updateUser = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => updateUserSchema.parse(input))
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const { userId: callerId } = context;
     if (data.userId === callerId) {
       throw new Error('Use a tela "Meu acesso" para editar seus próprios dados.');
@@ -332,6 +336,7 @@ export const setUserActive = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => setActiveSchema.parse(input))
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const { userId: callerId } = context;
     const { admin, orgId, actor, policy, inPlatformContext } = await callerContext(
       callerId,
@@ -364,6 +369,7 @@ export const setUserRole = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => setRoleSchema.parse(input))
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const { admin, orgId, actor, policy, inPlatformContext } = await callerContext(
       context.userId,
       context.supabase,
@@ -391,6 +397,7 @@ export const setUserRole = createServerFn({ method: "POST" })
 export const listAgencyRoles = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
+    await assertNotImpersonating(context);
     const { admin, orgId, actor } = await callerContext(context.userId, context.supabase, "read");
     if (
       !actor.roles.some((r) =>
@@ -412,6 +419,7 @@ export const listAgencyRoles = createServerFn({ method: "GET" })
 export const listLastSignIns = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
+    await assertNotImpersonating(context);
     const { userId } = context;
     const { admin, orgId, actor, scope } = await callerContext(userId, context.supabase, "read");
     if (

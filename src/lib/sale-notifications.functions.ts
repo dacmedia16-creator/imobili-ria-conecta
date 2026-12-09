@@ -1,3 +1,4 @@
+import { assertNotImpersonating } from "@/lib/impersonation-guard";
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { z } from "zod";
@@ -38,7 +39,9 @@ async function responsaveisELideresNaAgencia(
     sale,
     (extrasVenda ?? []) as { papel: string | null; user_id: string | null }[],
   );
-  const listas = await Promise.all(responsaveis.map((id) => leaderIdsForCorretor(admin, orgId, id)));
+  const listas = await Promise.all(
+    responsaveis.map((id) => leaderIdsForCorretor(admin, orgId, id)),
+  );
   return { responsaveis, liderIds: Array.from(new Set(listas.flat())) };
 }
 
@@ -204,6 +207,7 @@ export const notifySaleStatusChange = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => NotifyInput.parse(input))
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const { supabase, userId } = context;
     if (await avisosSuprimidosNoContexto(supabase)) return { notified: 0, sent: 0 };
 
@@ -222,8 +226,14 @@ export const notifySaleStatusChange = createServerFn({ method: "POST" })
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     // Multiempresa: service_role ignora RLS, então todo acesso abaixo é filtrado pela agência da
     // própria venda (lida no servidor). Destinatários de outra agência nunca entram.
-    const { saleOrg, leaderIdsForCorretor, profilesInOrg, roleUserIds, roleRowsInOrg, keepOrgMembers } =
-      await import("@/lib/sale-notifications.server");
+    const {
+      saleOrg,
+      leaderIdsForCorretor,
+      profilesInOrg,
+      roleUserIds,
+      roleRowsInOrg,
+      keepOrgMembers,
+    } = await import("@/lib/sale-notifications.server");
     const admin = supabaseAdmin as unknown as OrgAdminClient;
     const orgId = await saleOrg(admin, sale.id);
     if (!orgId) return { notified: 0, sent: 0 };
@@ -461,6 +471,7 @@ export const notifySaleComment = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => NotifyCommentInput.parse(input))
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const { supabase, userId } = context;
     if (await avisosSuprimidosNoContexto(supabase)) return { notified: 0 };
     const [{ data: comment }, { data: sale }] = await Promise.all([
@@ -481,9 +492,8 @@ export const notifySaleComment = createServerFn({ method: "POST" })
     if (!comment || !sale || comment.autor_id !== userId) return { notified: 0 };
 
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { saleOrg, leaderIdsForCorretor, roleUserIds, keepOrgMembers } = await import(
-      "@/lib/sale-notifications.server"
-    );
+    const { saleOrg, leaderIdsForCorretor, roleUserIds, keepOrgMembers } =
+      await import("@/lib/sale-notifications.server");
     const admin = supabaseAdmin as unknown as OrgAdminClient;
     const orgId = await saleOrg(admin, sale.id);
     if (!orgId) return { notified: 0 };

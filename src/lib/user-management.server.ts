@@ -58,6 +58,24 @@ export async function assertImpersonationTargetAllowed(
   if (!d.allowed) throw new OrgScopeError(d.reason);
 }
 
+/**
+ * Regra ÚNICA do "entrar como" de líder (SPEC t_00bd5f3c, D4): pergunta ao banco
+ * `impersonation_pode_entrar(_ator, _alvo)` (SECURITY DEFINER; só service_role executa). A mesma função
+ * é usada pelo gatilho do ator na tabela de sessões. Falha fechada: erro ou resposta que não seja
+ * exatamente `true` = não pode.
+ */
+export async function impersonationPodeEntrar(
+  admin: OrgAdminClient,
+  actorId: string,
+  targetUserId: string,
+): Promise<boolean> {
+  const { data, error } = await admin.rpc(
+    "impersonation_pode_entrar" as never,
+    { _ator: actorId, _alvo: targetUserId } as never,
+  );
+  return !error && data === true;
+}
+
 /** Ator com papéis lidos só da agência ativa dele. */
 export async function loadActor(
   admin: OrgAdminClient,

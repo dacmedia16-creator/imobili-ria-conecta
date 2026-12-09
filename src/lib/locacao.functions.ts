@@ -1,3 +1,4 @@
+import { assertNotImpersonating } from "@/lib/impersonation-guard";
 import { createServerFn } from "@tanstack/react-start";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
@@ -28,6 +29,7 @@ export const prepararEnvioDocumentoLocacao = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data: prep, error } = await user.rpc("locacao_documento_preparar", {
       _id: data.locacaoId,
@@ -53,6 +55,7 @@ export const prepararEnvioMinutaLocacao = createServerFn({ method: "POST" })
     z.object({ locacaoId: z.string().uuid(), ext: z.enum(["pdf", "doc", "docx"]) }).parse(input),
   )
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data: prep, error } = await user.rpc("locacao_minuta_preparar", {
       _id: data.locacaoId,
@@ -80,6 +83,7 @@ export const linkMinutaLocacao = createServerFn({ method: "POST" })
     z.object({ minutaId: z.string().uuid(), baixar: z.boolean().optional() }).parse(input),
   )
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data: m, error } = await user.rpc("locacao_minuta_ver", { _minuta: data.minutaId });
     if (error) throw new Error(error.message);
@@ -114,6 +118,7 @@ export const prepararEnvioAnexoLocacao = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data: prep, error } = await user.rpc("locacao_anexo_preparar", {
       _id: data.locacaoId,
@@ -136,6 +141,7 @@ export const linkAnexoLocacao = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => z.object({ anexoId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data: anexo, error } = await user.rpc("locacao_anexo_ver", { _anexo: data.anexoId });
     if (error) throw new Error(error.message);
@@ -154,6 +160,7 @@ export const linkDocumentoLocacao = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => z.object({ documentoId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data: doc, error } = await user.rpc("locacao_documento_ver", {
       _doc: data.documentoId,
@@ -179,6 +186,7 @@ export const baixarPacoteAdministradora = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => z.object({ locacaoId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data: prep, error } = await user.rpc("locacao_pacote_preparar", {
       _id: data.locacaoId,

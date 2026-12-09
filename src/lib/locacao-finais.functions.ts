@@ -1,3 +1,4 @@
+import { assertNotImpersonating } from "@/lib/impersonation-guard";
 import { createServerFn } from "@tanstack/react-start";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
@@ -25,6 +26,7 @@ export const prepararFinalLocacao = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => z.object({ locacaoId: z.string().uuid(), tipo }).parse(input))
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data: prep, error } = await user.rpc("locacao_final_preparar", {
       _id: data.locacaoId,
@@ -56,6 +58,7 @@ export const registrarFinalLocacao = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const user = context.supabase as unknown as SupabaseClient;
     // Rejeita caminhos de fora desta locação ANTES da leitura com service_role.
     if (!new RegExp(`^[0-9a-f-]{36}/${data.locacaoId}/finais/[0-9a-f-]{36}\\.pdf$`).test(data.path))
@@ -107,6 +110,7 @@ export const linkFinalLocacao = createServerFn({ method: "POST" })
     z.object({ documentoId: z.string().uuid(), baixar: z.boolean().optional() }).parse(input),
   )
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data: doc, error } = await user.rpc("locacao_final_ver", { _doc: data.documentoId });
     if (error) throw new Error(error.message);

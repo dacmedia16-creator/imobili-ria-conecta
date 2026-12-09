@@ -1,3 +1,4 @@
+import { assertNotImpersonating } from "@/lib/impersonation-guard";
 import { createServerFn } from "@tanstack/react-start";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
@@ -49,6 +50,7 @@ const claimSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 export const listOrgInvites = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
+    await assertNotImpersonating(context);
     const { admin: a, server } = await admin();
     return server.listInvites(a, context.userId);
   });
@@ -57,6 +59,7 @@ export const createOrgInvite = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => z.object({ email: inviteEmailSchema }).parse(input))
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const { admin: a, server } = await admin();
     return server.createInvite(
       a,
@@ -70,6 +73,7 @@ export const resendOrgInvite = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => inviteIdSchema.parse(input))
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const { admin: a, server } = await admin();
     return server.resendInvite(
       a,
@@ -83,6 +87,7 @@ export const cancelOrgInvite = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => inviteIdSchema.parse(input))
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const { admin: a, server } = await admin();
     await server.cancelInvite(a, context.userId, data.inviteId);
     return { ok: true };

@@ -1,3 +1,4 @@
+import { assertNotImpersonating } from "@/lib/impersonation-guard";
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -36,13 +37,16 @@ async function assertCanManageTeams(
       (r: string) => r === "gestor" || r === "team_leader" || r === "admin" || r === "super_admin",
     )
   ) {
-    throw new Error("Só gestor, team leader, administrador ou administrador principal podem gerenciar equipes.");
+    throw new Error(
+      "Só gestor, team leader, administrador ou administrador principal podem gerenciar equipes.",
+    );
   }
 }
 
 export const listCorretoresDisponiveis = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
+    await assertNotImpersonating(context);
     const { supabase, userId } = context;
     const { admin, orgId, inPlatformContext } = await adminInCallerOrg(supabase, userId);
     await assertCanManageTeams(supabase, userId, inPlatformContext);
@@ -53,6 +57,7 @@ export const listCorretoresDisponiveis = createServerFn({ method: "GET" })
 export const listGestores = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
+    await assertNotImpersonating(context);
     const { supabase, userId } = context;
     const { admin, orgId, inPlatformContext } = await adminInCallerOrg(supabase, userId);
     await assertCanManageTeams(supabase, userId, inPlatformContext);

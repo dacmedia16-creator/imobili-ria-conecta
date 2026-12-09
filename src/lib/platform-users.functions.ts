@@ -1,3 +1,4 @@
+import { assertNotImpersonating } from "@/lib/impersonation-guard";
 import { createServerFn } from "@tanstack/react-start";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -32,6 +33,7 @@ type PolicyAdmin = Parameters<
 export const listPlatformUsersFn = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
+    await assertNotImpersonating(context);
     const { admin, callerId, server } = await clients(context);
     return server.listPlatformUsers(admin, callerId);
   });
@@ -40,6 +42,7 @@ export const platformResetPasswordFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((i: unknown) => userResetPasswordSchema.parse(i))
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     // Login só com Google (t_93e80346): troca de senha pela plataforma desativada no servidor.
     if (LOGIN_SO_GOOGLE) throw new Error(SENHA_DESATIVADA);
     const { admin, callerId, server, policy } = await clients(context);
@@ -67,6 +70,7 @@ export const platformSetActiveFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((i: unknown) => userSetActiveSchema.parse(i))
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const { admin, callerId, server, policy } = await clients(context);
     const actor = await server.platformActorFor(admin, callerId, data.userId);
     await policy.assertUserActionAllowed(
@@ -95,6 +99,7 @@ export const platformSetRoleFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((i: unknown) => userSetRoleSchema.parse(i))
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const { admin, callerId, server, policy } = await clients(context);
     const actor = await server.platformActorFor(admin, callerId, data.userId);
     await policy.setAgencyUserRole(
@@ -117,6 +122,7 @@ export const platformUpdateUserFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((i: unknown) => userUpdateSchema.parse(i))
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const { admin, callerId, server, policy } = await clients(context);
     const actor = await server.platformActorFor(admin, callerId, data.userId);
     await policy.assertUserActionAllowed(

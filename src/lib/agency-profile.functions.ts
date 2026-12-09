@@ -1,3 +1,4 @@
+import { assertNotImpersonating } from "@/lib/impersonation-guard";
 import { createServerFn } from "@tanstack/react-start";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
@@ -16,6 +17,7 @@ export const uploadAgencyLogo = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
     const user = context.supabase as SupabaseClient;
     const { data: allowed, error: authError } = await user.rpc("agency_can_edit");
     if (authError || allowed !== true) throw new Error("Sem permissão para editar a marca.");
