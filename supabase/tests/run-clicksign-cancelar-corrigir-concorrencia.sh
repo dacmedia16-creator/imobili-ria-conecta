@@ -89,7 +89,7 @@ preparar_rollback() {
   [ -f "$RB" ] && [ -r "$RB" ] && [ -s "$RB" ] || return 1
   local corpo
   corpo="$(grep -v -E '^(BEGIN|COMMIT);[[:space:]]*$' "$RB")" || return 1
-  printf '%s' "$corpo" | grep -q '[^[:space:]]' || return 1
+  [[ "$corpo" =~ [^[:space:]] ]] || return 1
   { echo "BEGIN;"; printf '%s\n' "$corpo"; echo "COMMIT;"; } > "$RB_SQL" || return 1
   [ -s "$RB_SQL" ]
 }
