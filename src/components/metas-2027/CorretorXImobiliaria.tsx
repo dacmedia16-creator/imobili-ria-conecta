@@ -1,10 +1,29 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { RefreshCw, Scale, Users } from "lucide-react";
+import { History, Pencil, RefreshCw, Scale, Users } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { ANO_PLANO } from "@/lib/meu-plano-2027/telas";
+import type { PlanosRpc } from "@/lib/metas-2027/painel-gestor";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { EmptyState, ListSkeleton, Pill, type Tom } from "@/components/visual/base";
 import {
   COLUNAS,
@@ -15,6 +34,7 @@ import {
   normalizarAjustesRpc,
   textoUltimoAjuste,
   validarPlanosRpc,
+  type AjusteRpc,
   type Coluna,
   type GrupoQuadro,
   type LinhaCorretor,
@@ -22,10 +42,21 @@ import {
   type StatusLinha,
   type Totais,
 } from "./CorretorXImobiliariaCalc";
+import {
+  ajustarMeta,
+  lerHistorico,
+  lerNumeroBr,
+  paraCampo,
+  textoItemHistorico,
+  type ErroGravar,
+  type ItemHistorico,
+} from "./CorretorXImobiliariaAjuste";
 
-// Metas 2027 — Corretor × Imobiliária, fatia F2 (cartão t_7818adca; SPEC t_5dadbee1). SÓ LEITURA: edição e histórico
-// são a F3. Lê o original (metas_equipe_planos) e o valor da imobiliária (metas_quadro_ajustes_ler, F1) e junta aqui.
-// O banco decide o escopo: diretoria vê todas as equipes; gestor/TL só a dele; os demais recebem 42501.
+// Metas 2027 — Corretor × Imobiliária. F2 (cartão t_7818adca): leitura. F3 (cartão t_eb423a31): edição + histórico.
+// Lê o original (metas_equipe_planos) e o valor da imobiliária (metas_quadro_ajustes_ler, F1) e junta aqui.
+// O banco decide o escopo: diretoria vê (e ajusta) todas as equipes; gestor/TL só a dele; os demais recebem 42501.
+// Gravar = metas_quadro_ajustar (F1). VGV/VGC são recalculados pelo SERVIDOR (decisão de Denis 09/12); a tela não
+// refaz conta nenhuma e não compara VGV com transações × ticket (sem aviso; SPEC, seção final).
 const db = supabase as unknown as SupabaseClient;
 
 const STATUS: Record<
@@ -52,15 +83,64 @@ const STATUS: Record<
   },
 };
 
+type Dados = { planos: PlanosRpc; ajustes: Map<string, AjusteRpc> };
 type Estado =
-  { fase: "carregando" } | { fase: "erro"; texto: string } | { fase: "ok"; quadro: Quadro };
+  { fase: "carregando" } | { fase: "erro"; texto: string } | { fase: "ok"; dados: Dados };
+
+/** Edição (F3): oferecida em toda linha que o banco devolveu a quem vê; o banco confere o escopo a cada gravação. */
+type Edicao = { salvar: (uid: string, k: Coluna, valor: number | null) => Promise<void> };
+const EdicaoCtx = createContext<Edicao | null>(null);
 
 export function CorretorXImobiliaria() {
   const [estado, setEstado] = useState<Estado>({ fase: "carregando" });
+  const estadoRef = useRef(estado);
+  estadoRef.current = estado;
+  const [avisoReler, setAvisoReler] = useState(false);
   const seq = useRef(0);
+  // Só a releitura de ajustes mais recente vale (uma gravação nova descarta a que estava em voo).
+  const seqAj = useRef(0);
+
+  const reler = useCallback(async () => {
+    const minha = ++seqAj.current;
+    try {
+      const { data, error } = await db.rpc("metas_quadro_ajustes_ler", { _ano: ANO_PLANO });
+      if (error) throw error;
+      const ajustes = normalizarAjustesRpc(data);
+      if (minha !== seqAj.current) return;
+      setAvisoReler(false);
+      setEstado((s) => (s.fase === "ok" ? { fase: "ok", dados: { ...s.dados, ajustes } } : s));
+    } catch {
+      // R11: a releitura falhou. A tela fica com o que o banco devolveu ao gravar; avisa e oferece de novo.
+      if (minha === seqAj.current) setAvisoReler(true);
+    }
+  }, []);
+
+  const salvar = useCallback(
+    async (uid: string, k: Coluna, valor: number | null) => {
+      seqAj.current++; // invalida releitura anterior a esta gravação
+      const atual = estadoRef.current;
+      const conhecido = atual.fase === "ok" ? atual.dados.ajustes.get(uid) : undefined;
+      // lança ErroGravar: o campo mantém o valor digitado. A autoria só vira "Você" se ESTA chamada gravou.
+      const linha = await ajustarMeta(db, uid, k, valor, conhecido);
+      if (linha) {
+        setEstado((s) => {
+          if (s.fase !== "ok") return s;
+          const ajustes = new Map(s.dados.ajustes);
+          ajustes.set(uid, linha as AjusteRpc);
+          return { fase: "ok", dados: { ...s.dados, ajustes } };
+        });
+      }
+      // Relê do banco: nome de quem ajustou e o VGV/VGC recalculado pelo servidor.
+      await reler();
+    },
+    [reler],
+  );
+  const edicao = useMemo<Edicao>(() => ({ salvar }), [salvar]);
 
   const carregar = useCallback(async () => {
     const minha = ++seq.current;
+    seqAj.current++;
+    setAvisoReler(false);
     setEstado({ fase: "carregando" });
     try {
       const [pl, aj] = await Promise.all([
@@ -70,8 +150,12 @@ export function CorretorXImobiliaria() {
       const e = pl.error ?? aj.error;
       if (e) throw e;
       // Contratos conferidos aqui (o normalizador legado do painel antigo aceita null/{} como lista vazia).
-      const quadro = montarQuadro(validarPlanosRpc(pl.data), normalizarAjustesRpc(aj.data));
-      if (minha === seq.current) setEstado({ fase: "ok", quadro });
+      const dados: Dados = {
+        planos: validarPlanosRpc(pl.data),
+        ajustes: normalizarAjustesRpc(aj.data),
+      };
+      montarQuadro(dados.planos, dados.ajustes); // monta uma vez antes de mostrar
+      if (minha === seq.current) setEstado({ fase: "ok", dados });
     } catch (e) {
       if (minha !== seq.current) return;
       // R11: falha ao ler NUNCA vira zero; mostra o erro e "Tentar de novo".
@@ -101,6 +185,12 @@ export function CorretorXImobiliaria() {
           <b>Original</b> = o que o corretor gravou no Meu Plano. <b>Imobiliária</b> = o que a
           imobiliária acredita que ele vai bater; vazio = igual ao original.
         </p>
+        {estado.fase === "ok" ? (
+          <p className="text-xs text-muted-foreground" data-testid="cxi-ajuda-editar">
+            Toque no valor da imobiliária para ajustar. Ao mudar transações ou ticket, o sistema
+            recalcula VGV e VGC pela regra do Meu Plano.
+          </p>
+        ) : null}
       </CardHeader>
       <CardContent className="space-y-4 px-3 sm:px-6">
         {estado.fase === "carregando" ? (
@@ -117,11 +207,30 @@ export function CorretorXImobiliaria() {
             </Button>
           </div>
         ) : (
-          <Conteudo quadro={estado.quadro} />
+          <EdicaoCtx.Provider value={edicao}>
+            {avisoReler ? (
+              <div
+                role="alert"
+                data-testid="cxi-aviso-reler"
+                className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-400 bg-amber-50/60 p-3 text-sm dark:bg-amber-950/20"
+              >
+                <span>Salvo, mas não consegui atualizar a lista agora.</span>
+                <Button className="min-h-11" variant="outline" onClick={() => void reler()}>
+                  <RefreshCw className="mr-2 h-4 w-4" aria-hidden /> Tentar de novo
+                </Button>
+              </div>
+            ) : null}
+            <ConteudoDados dados={estado.dados} />
+          </EdicaoCtx.Provider>
         )}
       </CardContent>
     </Card>
   );
+}
+
+function ConteudoDados({ dados }: { dados: Dados }) {
+  const quadro = useMemo(() => montarQuadro(dados.planos, dados.ajustes), [dados]);
+  return <Conteudo quadro={quadro} />;
 }
 
 const TODAS = "__todas__";
@@ -255,9 +364,12 @@ function CartaoCorretor({ l }: { l: LinhaCorretor }) {
           </Pill>
         ) : null}
       </div>
-      <p className="mt-1 text-xs text-muted-foreground" data-testid="cxi-ultimo-ajuste">
-        {textoUltimoAjuste(l.ultimoAjuste)}
-      </p>
+      <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+        <p className="min-w-0 text-xs text-muted-foreground" data-testid="cxi-ultimo-ajuste">
+          {textoUltimoAjuste(l.ultimoAjuste)}
+        </p>
+        <BotaoHistorico uid={l.userId} nome={l.nome} />
+      </div>
       <dl className="mt-2 divide-y">
         {COLUNAS.map(({ k, rotulo }) => {
           const dif = diferenca(k, l.original[k], l.imobiliaria[k]);
@@ -274,17 +386,19 @@ function CartaoCorretor({ l }: { l: LinhaCorretor }) {
                 </span>
               </dd>
               <dd className="col-span-2 flex flex-wrap items-baseline justify-end gap-x-2 text-right">
-                <span
-                  data-testid="imob"
-                  data-ajustado={l.ajustado[k] ? "sim" : "nao"}
-                  className={
-                    l.ajustado[k]
-                      ? "text-base font-bold text-blue-700 dark:text-blue-300"
-                      : "text-base text-muted-foreground"
-                  }
-                >
-                  {l.ajustado[k] ? "● " : ""}Imobiliária {formatar(k, l.imobiliaria[k])}
-                </span>
+                <CampoImob l={l} k={k} rotulo={rotulo}>
+                  <span
+                    data-testid="imob"
+                    data-ajustado={l.ajustado[k] ? "sim" : "nao"}
+                    className={
+                      l.ajustado[k]
+                        ? "text-base font-bold text-blue-700 dark:text-blue-300"
+                        : "text-base text-muted-foreground"
+                    }
+                  >
+                    {l.ajustado[k] ? "● " : ""}Imobiliária {formatar(k, l.imobiliaria[k])}
+                  </span>
+                </CampoImob>
                 {l.ajustado[k] ? null : l.imobiliaria[k] != null ? (
                   <span className="text-xs text-muted-foreground" data-testid="sem-ajuste">
                     (sem ajuste)
@@ -330,33 +444,28 @@ function BlocoTotal({ titulo, t, testid }: { titulo: string; t: Totais; testid: 
 }
 
 /** Uma célula "original → imobiliária" da tabela do computador (mesmos números e textos do cartão). */
-function Celula({
-  k,
-  orig,
-  imob,
-  ajustado,
-}: {
-  k: Coluna;
-  orig: number | null;
-  imob: number | null;
-  ajustado: boolean;
-}) {
+function Celula({ l, k, rotulo }: { l: LinhaCorretor; k: Coluna; rotulo: string }) {
+  const orig = l.original[k];
+  const imob = l.imobiliaria[k];
+  const ajustado = l.ajustado[k];
   const dif = diferenca(k, orig, imob);
   return (
     <td className="px-2 py-2 text-right align-top" data-testid={`t-${k}`}>
       <div className="text-xs text-muted-foreground" data-testid="t-orig">
         orig. {formatar(k, orig)}
       </div>
-      <div
-        data-testid="t-imob"
-        data-ajustado={ajustado ? "sim" : "nao"}
-        className={
-          ajustado ? "font-bold text-blue-700 dark:text-blue-300" : "text-muted-foreground"
-        }
-      >
-        {ajustado ? "● " : ""}
-        {formatar(k, imob)}
-      </div>
+      <CampoImob l={l} k={k} rotulo={rotulo}>
+        <span
+          data-testid="t-imob"
+          data-ajustado={ajustado ? "sim" : "nao"}
+          className={
+            ajustado ? "font-bold text-blue-700 dark:text-blue-300" : "text-muted-foreground"
+          }
+        >
+          {ajustado ? "● " : ""}
+          {formatar(k, imob)}
+        </span>
+      </CampoImob>
       {/* R4: célula que herda o original diz "sem ajuste" (igual ao cartão do celular). */}
       {ajustado ? null : imob != null ? (
         <div className="text-xs text-muted-foreground" data-testid="t-sem-ajuste">
@@ -440,20 +549,14 @@ function TabelaGrupo({
                     </div>
                   ) : null}
                 </th>
-                {COLUNAS.map(({ k }) => (
-                  <Celula
-                    key={k}
-                    k={k}
-                    orig={l.original[k]}
-                    imob={l.imobiliaria[k]}
-                    ajustado={l.ajustado[k]}
-                  />
+                {COLUNAS.map(({ k, rotulo }) => (
+                  <Celula key={k} l={l} k={k} rotulo={rotulo} />
                 ))}
-                <td
-                  className="px-2 py-2 align-top text-xs text-muted-foreground"
-                  data-testid="t-ultimo-ajuste"
-                >
-                  {textoUltimoAjuste(l.ultimoAjuste)}
+                <td className="px-2 py-2 align-top text-xs text-muted-foreground">
+                  <div data-testid="t-ultimo-ajuste">{textoUltimoAjuste(l.ultimoAjuste)}</div>
+                  <div className="mt-1">
+                    <BotaoHistorico uid={l.userId} nome={l.nome} />
+                  </div>
                 </td>
               </tr>
             );
@@ -477,5 +580,239 @@ function TabelaGrupo({
         </tfoot>
       </table>
     </div>
+  );
+}
+
+// --- F3: edição (cartão t_eb423a31) -----------------------------------------------------------------------------
+
+/**
+ * Valor da imobiliária tocável: tocar → digitar (teclado numérico) → OK. Vazio ou "Voltar ao original" = apagar o
+ * ajuste (_valor null, R4). Erro ao salvar mantém o que foi digitado e avisa (R11). Fora do Provider = só leitura.
+ */
+function CampoImob({
+  l,
+  k,
+  rotulo,
+  children,
+}: {
+  l: LinhaCorretor;
+  k: Coluna;
+  rotulo: string;
+  children: ReactNode;
+}) {
+  const edicao = useContext(EdicaoCtx);
+  const [aberto, setAberto] = useState(false);
+  const [texto, setTexto] = useState("");
+  const [salvando, setSalvando] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const campo = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (aberto) campo.current?.focus();
+  }, [aberto]);
+
+  if (!edicao) return <>{children}</>;
+  const atual = l.ajustado[k] ? l.imobiliaria[k] : null;
+
+  const abrir = () => {
+    setTexto(paraCampo(atual));
+    setErro(null);
+    setAberto(true);
+  };
+  const gravar = async (valor: number | null) => {
+    if (valor === atual) {
+      setAberto(false); // nada mudou: não chama o banco
+      return;
+    }
+    setSalvando(true);
+    setErro(null);
+    try {
+      await edicao.salvar(l.userId, k, valor);
+      setAberto(false);
+    } catch (e) {
+      setErro((e as Partial<ErroGravar>)?.texto ?? "Não consegui salvar agora.");
+    } finally {
+      setSalvando(false);
+    }
+  };
+  const ok = (ev: FormEvent) => {
+    ev.preventDefault();
+    const r = lerNumeroBr(k, texto);
+    if (!r.ok) {
+      setErro(r.motivo);
+      return;
+    }
+    void gravar(r.valor);
+  };
+
+  if (!aberto) {
+    return (
+      <button
+        type="button"
+        onClick={abrir}
+        data-testid={`editar-${k}`}
+        aria-label={`Ajustar ${rotulo} de ${l.nome}`}
+        className="inline-flex min-h-11 items-center justify-end gap-1.5 rounded-md px-1 text-right hover:bg-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {children}
+        <Pencil className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+      </button>
+    );
+  }
+  const idCampo = `cxi-${l.userId}-${k}`;
+  return (
+    <form
+      onSubmit={ok}
+      className="w-full min-w-[11rem] space-y-2 text-left"
+      data-testid={`form-${k}`}
+      aria-busy={salvando ? "true" : undefined}
+    >
+      <label htmlFor={idCampo} className="block text-xs text-muted-foreground">
+        {rotulo} · Imobiliária (vazio = original {formatar(k, l.original[k])})
+      </label>
+      <Input
+        id={idCampo}
+        ref={campo}
+        data-testid={`campo-${k}`}
+        inputMode={k === "captacoes" || k === "transacoes" ? "numeric" : "decimal"}
+        autoComplete="off"
+        enterKeyHint="done"
+        value={texto}
+        placeholder={paraCampo(l.original[k]) || "—"}
+        onChange={(e) => {
+          setTexto(e.target.value);
+          setErro(null);
+        }}
+        disabled={salvando}
+        className="h-11 text-base"
+        aria-invalid={erro ? "true" : undefined}
+        aria-describedby={erro ? `${idCampo}-erro` : undefined}
+      />
+      {erro ? (
+        <p
+          id={`${idCampo}-erro`}
+          role="alert"
+          className="text-xs text-destructive"
+          data-testid={`erro-${k}`}
+        >
+          {erro}
+        </p>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" className="min-h-11 flex-1" disabled={salvando} data-testid="ok">
+          {salvando ? "Salvando…" : "OK"}
+        </Button>
+        {atual != null ? (
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-11"
+            disabled={salvando}
+            onClick={() => void gravar(null)}
+            data-testid="voltar-original"
+          >
+            Voltar ao original
+          </Button>
+        ) : null}
+        <Button
+          type="button"
+          variant="ghost"
+          className="min-h-11"
+          disabled={salvando}
+          onClick={() => setAberto(false)}
+          data-testid="cancelar"
+        >
+          Cancelar
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+// --- F3: histórico (quem, quando, antes → depois) ---------------------------------------------------------------
+
+type EstadoHist =
+  { fase: "carregando" } | { fase: "erro"; texto: string } | { fase: "ok"; itens: ItemHistorico[] };
+
+function BotaoHistorico({ uid, nome }: { uid: string; nome: string }) {
+  const [aberto, setAberto] = useState(false);
+  const [estado, setEstado] = useState<EstadoHist>({ fase: "carregando" });
+  const seqH = useRef(0);
+  const carregar = useCallback(async () => {
+    const minha = ++seqH.current;
+    setEstado({ fase: "carregando" });
+    try {
+      const itens = await lerHistorico(db, uid);
+      if (minha === seqH.current) setEstado({ fase: "ok", itens });
+    } catch (e) {
+      if (minha !== seqH.current) return;
+      const code = (e as { code?: string } | null)?.code;
+      setEstado({
+        fase: "erro",
+        texto:
+          code === "42501"
+            ? "Você não pode ver o histórico deste corretor."
+            : "Não consegui carregar o histórico agora.",
+      });
+    }
+  }, [uid]);
+  useEffect(() => {
+    if (aberto) void carregar();
+  }, [aberto, carregar]);
+
+  return (
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="min-h-11"
+        onClick={() => setAberto(true)}
+        data-testid="historico"
+        aria-label={`Histórico de ${nome}`}
+      >
+        <History className="mr-1.5 h-4 w-4" aria-hidden /> Histórico
+      </Button>
+      <Dialog open={aberto} onOpenChange={setAberto}>
+        <DialogContent data-testid="cxi-historico" className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Histórico · {nome}</DialogTitle>
+            <DialogDescription>
+              {NOME_ABA}: quem ajustou, quando e o valor antes → depois.
+            </DialogDescription>
+          </DialogHeader>
+          {estado.fase === "carregando" ? (
+            <ListSkeleton rows={3} label="Carregando histórico" />
+          ) : estado.fase === "erro" ? (
+            <div role="alert" data-testid="cxi-historico-erro" className="space-y-3 text-sm">
+              <p className="text-destructive">{estado.texto}</p>
+              <Button className="min-h-11" variant="outline" onClick={() => void carregar()}>
+                <RefreshCw className="mr-2 h-4 w-4" aria-hidden /> Tentar de novo
+              </Button>
+            </div>
+          ) : estado.itens.length === 0 ? (
+            <p className="text-sm text-muted-foreground" data-testid="cxi-historico-vazio">
+              Nenhum ajuste ainda. Vale o original do Meu Plano.
+            </p>
+          ) : (
+            <ol className="divide-y text-sm" data-testid="cxi-historico-lista">
+              {estado.itens.map((i, n) => {
+                const t = textoItemHistorico(i);
+                return (
+                  <li key={n} className="py-2" data-testid="cxi-historico-item">
+                    <div className="font-medium" data-testid="h-mudanca">
+                      {t.mudanca}
+                    </div>
+                    <div className="text-xs text-muted-foreground" data-testid="h-quem">
+                      {t.quem} · {t.quando}
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

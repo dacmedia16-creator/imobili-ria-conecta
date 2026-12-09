@@ -149,8 +149,10 @@ try {
     const el = document.documentElement;
     const caixa = document.querySelector('[data-testid="cxi"]');
     const principal = document.getElementById('conteudo-principal');
+    // F3: a tabela do computador (display:none no celular) também tem botões; só conta alvo que está na tela.
+    const naTela = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
     const alvos = [...document.querySelectorAll('[data-testid="aba-visao-geral"], [data-testid="aba-cxi"]'),
-                   ...caixa.querySelectorAll('a, button, [role="tab"], input, select')];
+                   ...caixa.querySelectorAll('a, button, [role="tab"], input, select')].filter(naTela);
     const toques = alvos.map(e => {
       e.scrollIntoView({ block: 'center' });
       const r = e.getBoundingClientRect();
