@@ -16,6 +16,9 @@ type Linha = {
   equipes: string[]; // ids das equipes (o servidor devolve os nomes)
   data_contrato: string | null;
   prazo_meses: number | null;
+  // Contrato v2 (F1 publicada, 20270328160000): percentual e prazo final; ausente = vazio.
+  percentual?: number | null;
+  prazo_final?: string | null;
 };
 type Equipe = { id: string; nome: string; lider_nome: string | null };
 type Org = { nome: string; equipes: Equipe[]; pessoas: Linha[] };
@@ -81,6 +84,14 @@ function servidor(body: Record<string, unknown>) {
       imobiliaria: o.nome,
       equipes_opcoes: o.equipes,
       total_pendentes: o.pessoas.filter((p) => !p.data_contrato).length,
+      pendencias: {
+        sem_percentual: o.pessoas.filter((p) => !p.percentual).length,
+        sem_prazo_final: o.pessoas.filter(
+          (p) => (p.percentual === 60 || p.percentual === 70) && !p.prazo_final,
+        ).length,
+        sem_data_inicio: o.pessoas.filter((p) => !p.data_contrato).length,
+      },
+      avisos: { aviso_60: 0, aviso_30: 0, vencido: 0 },
       corretores: filtradas.map((p) => ({
         user_id: p.user_id,
         nome: p.nome,
@@ -91,6 +102,12 @@ function servidor(body: Record<string, unknown>) {
           !p.data_contrato || p.data_contrato > hoje ? null : mesesEntre(p.data_contrato, hoje),
         proxima_renovacao: proxima(p.data_contrato, p.prazo_meses, hoje),
         pendente: !p.data_contrato,
+        percentual: p.percentual ?? null,
+        prazo_final: p.prazo_final ?? null,
+        aviso_prazo: null,
+        sem_percentual: !p.percentual,
+        sem_prazo_final: (p.percentual === 60 || p.percentual === 70) && !p.prazo_final,
+        sem_data_inicio: !p.data_contrato,
       })),
     },
   };
@@ -743,7 +760,7 @@ describe("F4/F5 relatório real: matriz de acesso, filtros, datas e impressão",
     await expect(options.beforeLoad(ctx(true))).rejects.toMatchObject({ to: "/dashboard" });
     expect(rpcCalls()).toHaveLength(0);
   });
-  it("IMPRIMIR com linhas chama window.print uma vez; seis colunas na folha", async () => {
+  it("IMPRIMIR com linhas chama window.print uma vez; oito colunas na folha", async () => {
     executados++;
     const print = vi.spyOn(window, "print").mockImplementation(() => {});
     await abrir(staffA);
@@ -752,11 +769,14 @@ describe("F4/F5 relatório real: matriz de acesso, filtros, datas e impressão",
       "Nome",
       "Equipe",
       "Data do contrato",
+      "Percentual",
+      "Prazo final",
       "Prazo",
       "Tempo de casa",
       "Próxima renovação",
     ])
       expect(within(folha()).getAllByText(r).length).toBeGreaterThan(0);
+    expect(folha().querySelectorAll("thead th")).toHaveLength(8);
     fireEvent.click(screen.getByRole("button", { name: /IMPRIMIR/i }));
     expect(print).toHaveBeenCalledTimes(1);
     expect(folha().textContent).toContain("01/03/2026");

@@ -7,8 +7,18 @@ import { ROLE_LABEL, useAuth } from "@/lib/auth";
 import { editarData } from "@/lib/data-mascara";
 import { anyOf, requireRoles } from "@/lib/route-access";
 import { Button } from "@/components/ui/button";
+import {
+  EditarPercentual,
+  PERCENTUAIS,
+  temPrazoFinal,
+  type AlvoPercentual,
+  type Percentual,
+} from "@/components/contratos-corretores/EditarPercentual";
 
 const podeVer = anyOf("staff", "admin", "super_admin");
+// Edita percentual/prazo final quem tem a permissão de criar usuário (decisão 3 de Denis; F1: admin/super_admin).
+// Staff só lê. O banco confere de novo (contrato_corretor_percentual_salvar → 42501).
+const podeEditar = anyOf("admin", "super_admin");
 const db = supabase as unknown as SupabaseClient;
 type Contrato = {
   user_id: string;
@@ -19,7 +29,12 @@ type Contrato = {
   tempo_de_casa_meses: number | null;
   proxima_renovacao: string | null;
   pendente: boolean;
+  percentual: Percentual | null;
+  prazo_final: string | null;
+  sem_percentual: boolean;
+  sem_prazo_final: boolean;
 };
+type Pendencias = { sem_percentual: number; sem_prazo_final: number; sem_data_inicio: number };
 type EquipeOpcao = { id: string; nome: string; lider_nome: string | null };
 type Resposta = {
   hoje: string;
@@ -27,7 +42,26 @@ type Resposta = {
   equipes_opcoes: EquipeOpcao[];
   corretores: Contrato[];
   total_pendentes: number;
+  pendencias: Pendencias;
 };
+const dataOuNulo = (v: unknown) =>
+  v === null || (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v));
+const contagem = (v: unknown) => typeof v === "number" && Number.isInteger(v) && v >= 0;
+/** Cada campo do contrato v2 que a tela usa precisa vir no formato da F1; senão a leitura é erro. */
+function linhaValida(c: Contrato): boolean {
+  return (
+    !!c &&
+    typeof c.user_id === "string" &&
+    typeof c.nome === "string" &&
+    (c.percentual === null || (PERCENTUAIS as readonly number[]).includes(c.percentual)) &&
+    dataOuNulo(c.prazo_final) &&
+    (c.prazo_final === null || temPrazoFinal(c.percentual)) &&
+    typeof c.sem_percentual === "boolean" &&
+    typeof c.sem_prazo_final === "boolean" &&
+    c.sem_percentual === (c.percentual === null) &&
+    c.sem_prazo_final === (temPrazoFinal(c.percentual) && c.prazo_final === null)
+  );
+}
 /** Resposta só vale com todos os campos que a tela e a folha usam; senão é erro (nunca lista vazia). */
 function respostaValida(data: unknown): data is Resposta {
   const r = data as Resposta | null;
@@ -38,6 +72,11 @@ function respostaValida(data: unknown): data is Resposta {
     typeof r.imobiliaria === "string" &&
     !!r.imobiliaria.trim() &&
     Array.isArray(r.corretores) &&
+    r.corretores.every(linhaValida) &&
+    !!r.pendencias &&
+    contagem(r.pendencias.sem_percentual) &&
+    contagem(r.pendencias.sem_prazo_final) &&
+    contagem(r.pendencias.sem_data_inicio) &&
     Array.isArray(r.equipes_opcoes) &&
     r.equipes_opcoes.every((e) => !!e && typeof e.id === "string" && typeof e.nome === "string")
   );
@@ -163,6 +202,11 @@ function ContratosCorretores() {
   const [ate, setAte] = useState("");
   const [equipe, setEquipe] = useState("");
   const [pendentes, setPendentes] = useState(false);
+  // Listas para completar aos poucos (R8): filtram a lista já lida; as contagens vêm do banco (org inteira).
+  const [semPercentual, setSemPercentual] = useState(false);
+  const [semPrazo, setSemPrazo] = useState(false);
+  const [editando, setEditando] = useState<AlvoPercentual | null>(null);
+  const [salvoNome, setSalvoNome] = useState<string | null>(null);
   const [renovacoes, setRenovacoes] = useState(false);
   const [tentativa, setTentativa] = useState(0);
   const [resultado, setResultado] = useState<Resposta | null>(null);
@@ -176,6 +220,7 @@ function ContratosCorretores() {
   const [opcoes, setOpcoes] = useState<EquipeOpcao[]>([]);
   const [lidoPara, setLidoPara] = useState<string | null>(null);
   const permitido = !!session && !authLoading && podeVer(roles);
+  const editor = permitido && podeEditar(roles);
   const deIso = isoDoCampo(de),
     ateIso = isoDoCampo(ate);
   const dataIncompleta = (!!de && de.length < 10) || (!!ate && ate.length < 10);
@@ -275,12 +320,14 @@ function ContratosCorretores() {
       (resultado?.corretores ?? []).filter(
         (c) =>
           (!pendentes || c.pendente) &&
+          (!semPercentual || c.sem_percentual) &&
+          (!semPrazo || c.sem_prazo_final) &&
           (!renovacoes ||
             (!!c.proxima_renovacao &&
               c.proxima_renovacao >= inicioRenovacoes &&
               c.proxima_renovacao <= fimRenovacoes)),
       ),
-    [resultado, pendentes, renovacoes, inicioRenovacoes, fimRenovacoes],
+    [resultado, pendentes, semPercentual, semPrazo, renovacoes, inicioRenovacoes, fimRenovacoes],
   );
   const pronto =
     permitido && !carregando && !erro && filtroDatasPronto && !!resultado && lidoPara === dia;
@@ -308,8 +355,22 @@ function ContratosCorretores() {
     setAte("");
     setEquipe("");
     setPendentes(false);
+    setSemPercentual(false);
+    setSemPrazo(false);
     setRenovacoes(false);
     setAvisoImpressao(false);
+  };
+  const abrirEdicao = (c: Contrato) => {
+    if (!editor) return;
+    setSalvoNome(null);
+    // Cópia fixada no toque: a lista pode ser relida enquanto o diálogo está aberto.
+    setEditando({
+      user_id: c.user_id,
+      nome: c.nome,
+      data_contrato: c.data_contrato,
+      percentual: c.percentual,
+      prazo_final: c.prazo_final,
+    });
   };
   const nomeEmissor = user?.user_metadata?.full_name || "Usuário da imobiliária";
   const papelEmissor = PAPEL_EMISSOR.find(([r]) => roles.includes(r as never))?.[1] ?? "";
@@ -328,6 +389,8 @@ function ContratosCorretores() {
     entrada ? `Entrada: ${entrada}` : "",
     `Equipe: ${rotuloEquipe}`,
     pendentes ? "Só pendentes" : "",
+    semPercentual ? "Sem percentual" : "",
+    semPrazo ? "60/70 sem prazo final" : "",
     `Emitido em ${pt(resultado?.hoje ?? dia)} por ${nomeEmissor}${papelEmissor ? ` (${papelEmissor})` : ""}`,
   ].filter(Boolean);
   return (
@@ -366,6 +429,24 @@ function ContratosCorretores() {
             Só pendentes
           </button>
         </div>
+        <div className="flex flex-wrap gap-2" data-testid="filtros-completar">
+          <button
+            type="button"
+            aria-pressed={semPercentual}
+            onClick={() => setSemPercentual((v) => !v)}
+            className={`min-h-11 rounded-full border px-4 text-sm font-medium ${semPercentual ? "bg-blue-700 text-white" : "bg-white"}`}
+          >
+            Sem percentual{resultado ? ` (${resultado.pendencias.sem_percentual})` : ""}
+          </button>
+          <button
+            type="button"
+            aria-pressed={semPrazo}
+            onClick={() => setSemPrazo((v) => !v)}
+            className={`min-h-11 rounded-full border px-4 text-sm font-medium ${semPrazo ? "bg-blue-700 text-white" : "bg-white"}`}
+          >
+            60/70 sem prazo{resultado ? ` (${resultado.pendencias.sem_prazo_final})` : ""}
+          </button>
+        </div>
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="text-sm font-medium">
             Equipe
@@ -390,6 +471,15 @@ function ContratosCorretores() {
         {dataInvalida && (
           <p role="alert" className="text-red-700">
             Confira as datas: use dd/mm/aaaa e deixe “de” antes de “até”.
+          </p>
+        )}
+        {salvoNome && (
+          <p
+            role="status"
+            data-testid="salvo"
+            className="rounded-lg border border-green-300 bg-green-50 p-3"
+          >
+            Contrato de {salvoNome} salvo.
           </p>
         )}
         {avisoNovoDia && (
@@ -453,6 +543,11 @@ function ContratosCorretores() {
                       <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-1 text-xs font-bold text-amber-900">
                         Contrato pendente
                       </span>
+                    )}{" "}
+                    {c.sem_percentual && (
+                      <span className="rounded-full border border-red-300 bg-red-50 px-2 py-1 text-xs font-bold text-red-800">
+                        Sem percentual
+                      </span>
                     )}
                     <div className="text-sm text-slate-600">{c.equipes.join(", ") || "—"}</div>
                     <div className="mt-2 space-y-1">
@@ -463,15 +558,39 @@ function ContratosCorretores() {
                         </div>
                       ))}
                     </div>
+                    {editor && (
+                      <Button
+                        type="button"
+                        variant={c.sem_percentual || c.sem_prazo_final ? "default" : "outline"}
+                        className="mt-3 min-h-12 w-full"
+                        data-testid={`editar-${c.user_id}`}
+                        onClick={() => abrirEdicao(c)}
+                      >
+                        {c.sem_percentual || c.sem_prazo_final ? "Completar" : "Editar percentual"}
+                      </Button>
+                    )}
                   </article>
                 ))}
               </div>
               <div className="hidden overflow-x-auto md:block" data-contratos-table>
-                <Tabela linhas={linhas} />
+                <Tabela linhas={linhas} aoEditar={editor ? abrirEdicao : undefined} />
               </div>
             </>
           )}
         </>
+      )}
+      {editando && (
+        <EditarPercentual
+          key={editando.user_id}
+          alvo={editando}
+          db={db}
+          aoFechar={() => setEditando(null)}
+          aoSalvar={(nome) => {
+            setEditando(null);
+            setSalvoNome(nome);
+            setTentativa((n) => n + 1); // relê lista e contagens do banco
+          }}
+        />
       )}
       <div data-contratos-print-sheet data-testid="folha-impressao" aria-hidden="true">
         {pronto && linhas.length > 0 && (
@@ -501,12 +620,21 @@ function ContratosCorretores() {
 function campos(c: Contrato): [string, string][] {
   return [
     ["Data do contrato", pt(c.data_contrato)],
+    ["Percentual", c.percentual ? `${c.percentual}%` : "Sem percentual"],
+    [
+      "Prazo final",
+      temPrazoFinal(c.percentual)
+        ? c.prazo_final
+          ? pt(c.prazo_final)
+          : "Falta o prazo"
+        : "Sem prazo",
+    ],
     ["Prazo", c.prazo_meses ? `${c.prazo_meses} meses` : "—"],
     ["Tempo de casa", tempoDeCasa(c)],
     ["Próxima renovação", pt(c.proxima_renovacao)],
   ];
 }
-function Tabela({ linhas }: { linhas: Contrato[] }) {
+function Tabela({ linhas, aoEditar }: { linhas: Contrato[]; aoEditar?: (c: Contrato) => void }) {
   return (
     <table className="w-full border-collapse text-sm">
       <thead>
@@ -515,6 +643,8 @@ function Tabela({ linhas }: { linhas: Contrato[] }) {
             "Nome",
             "Equipe",
             "Data do contrato",
+            "Percentual",
+            "Prazo final",
             "Prazo",
             "Tempo de casa",
             "Próxima renovação",
@@ -523,6 +653,11 @@ function Tabela({ linhas }: { linhas: Contrato[] }) {
               {t}
             </th>
           ))}
+          {aoEditar && (
+            <th scope="col" className="border bg-slate-100 p-2 text-left">
+              <span className="sr-only">Ação</span>
+            </th>
+          )}
         </tr>
       </thead>
       <tbody>
@@ -538,6 +673,18 @@ function Tabela({ linhas }: { linhas: Contrato[] }) {
                 {v}
               </td>
             ))}
+            {aoEditar && (
+              <td className="border p-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="min-h-11"
+                  onClick={() => aoEditar(c)}
+                >
+                  {c.sem_percentual || c.sem_prazo_final ? "Completar" : "Editar"}
+                </Button>
+              </td>
+            )}
           </tr>
         ))}
       </tbody>
