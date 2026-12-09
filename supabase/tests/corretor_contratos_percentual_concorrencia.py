@@ -9,22 +9,33 @@ não trava nada):
   2) A (admin) grava a DATA de início (contrato_corretor_salvar) e segura; B grava 60% com prazo final ANTES dessa data
      -> B espera e, depois do COMMIT de A, é recusado pela regra da RPC (22023), não pela constraint (23514): prova que
      as duas RPCs usam a mesma trava por imobiliária/pessoa e leem o estado já gravado.
-Pré-condições checadas (falha fechada): contêiner sem rede, banco sem nenhum profile e sem corretor_contratos.
-O script aplica v1 + fixture fictícia + v2 COMMITADOS, roda os casos e, no fim, SEMPRE desfaz: rollback v2, rollback v1
-e apaga a fixture e os eventos dela. Saída só no protocolo do kit (ok/FALHA <rótulo> e TOTAL=); nunca imprime linha.
-Uso: PSQL_DOCKER=<container> python3 supabase/tests/corretor_contratos_percentual_concorrencia.py
-TOTAL esperado = 8.
+ALVO (revisão 3, decisão MAX Principal): o script NÃO aceita banco de fora. Ele mesmo cria um contêiner descartável
+(imagem CONC_IMAGEM, padrão f1r2-pg:base) com `--network none`, sem volume, sem porta e com um marcador aleatório desta
+execução (rótulo ccp.conc.token). Antes de QUALQUER SQL confere no `docker inspect` do id que ele criou: marcador igual,
+rede "none", nenhum mount (nem volume anônimo da imagem), nenhuma porta publicada/exposta. Depois, só leitura: banco sem
+nenhum profile e sem corretor_contratos. Qualquer falha = alvo recusado: nenhum DDL, DML ou limpeza é enviado;
+desfazer() só roda se o setup DESTA execução começou. No fim o contêiner criado (e só ele, pelo id) é removido.
+PSQL_DOCKER (uso antigo, alvo externo) é recusado sem chamar o docker.
+Saída só no protocolo do kit (ok/FALHA <rótulo> e TOTAL=); nunca imprime linha.
+Uso: python3 supabase/tests/corretor_contratos_percentual_concorrencia.py
+TOTAL esperado = 8. Regressão da guarda (docker falso): src/lib/corretor-contratos-concorrencia-guarda.test.ts.
 """
+import json
 import os
+import secrets
 import subprocess as sp
 import sys
 import time
 from pathlib import Path
 
-CONT = os.environ.get("PSQL_DOCKER", "")
-if not CONT:
-    print("FALHA configuracao: defina PSQL_DOCKER")
+if os.environ.get("PSQL_DOCKER"):
+    print("FALHA alvo_recusado: PSQL_DOCKER nao e aceito; o ensaio cria o proprio banco descartavel")
     sys.exit(2)
+IMAGEM = os.environ.get("CONC_IMAGEM", "f1r2-pg:base")
+TOKEN = secrets.token_hex(12)
+NOME = "ccp-conc-" + TOKEN[:12]
+ROTULO = "ccp.conc.token"
+CONT = ""  # id do contêiner criado por ESTA execução (preenchido só depois da guarda)
 ROOT = Path(__file__).resolve().parents[2]
 MIG = ROOT / "supabase" / "migrations"
 RB = ROOT / "supabase" / "rollback"
@@ -33,8 +44,85 @@ V2 = MIG / os.environ.get("V2_ARQUIVO", "20270415120000_corretor_contratos_perce
 if os.environ.get("V2_CAMINHO"):  # controle negativo: mutante da v2
     V2 = Path(os.environ["V2_CAMINHO"])
 FIX = ROOT / "supabase" / "tests" / "corretor_contratos_pct_rollback_ensaio.sql"
-DB = ["docker", "exec", "-i", CONT, "psql", "-XqAt", "-U", "supabase_admin", "-d", "postgres",
-      "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=sqlstate"]
+
+
+def db():
+    if not CONT:  # nunca há psql antes de a guarda aprovar o contêiner desta execução
+        raise RuntimeError("alvo nao aprovado")
+    return ["docker", "exec", "-i", CONT, "psql", "-XqAt", "-U", "supabase_admin", "-d", "postgres",
+            "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=sqlstate"]
+
+
+class AlvoRecusado(Exception):
+    pass
+
+
+def docker(*args, timeout=120):
+    return sp.run(["docker", *args], text=True, capture_output=True, timeout=timeout)
+
+
+def criar():
+    """Cria o contêiner descartável DESTA execução: sem rede, sem volume, sem porta, com marcador aleatório."""
+    r = docker("run", "-d", "--name", NOME, "--network", "none", "--label", f"{ROTULO}={TOKEN}", IMAGEM)
+    cid = r.stdout.strip()
+    if r.returncode != 0 or not cid:
+        raise AlvoRecusado("criar")
+    return cid
+
+
+def guarda(cid):
+    """Só leitura. Recusa se o contêiner não for comprovadamente o desta execução e isolado."""
+    r = docker("inspect", "--type", "container", cid, timeout=30)
+    if r.returncode != 0:
+        raise AlvoRecusado("inspect")
+    try:
+        info = json.loads(r.stdout)
+        assert isinstance(info, list) and len(info) == 1
+        c = info[0]
+        hc = c.get("HostConfig") or {}
+        ns = c.get("NetworkSettings") or {}
+        cfg = c.get("Config") or {}
+        checks = [
+            c.get("Id", "").startswith(cid) or cid.startswith(c.get("Id", "")[:12]),
+            c.get("Name") == "/" + NOME,
+            (cfg.get("Labels") or {}).get(ROTULO) == TOKEN,
+            hc.get("NetworkMode") == "none",
+            set((ns.get("Networks") or {}).keys()) <= {"none"},
+            not (c.get("Mounts") or []),
+            not (hc.get("Binds") or []),
+            not (hc.get("Mounts") or []),
+            not (hc.get("VolumesFrom") or []),
+            not (hc.get("Tmpfs") or {}),
+            not (cfg.get("Volumes") or {}),
+            not (hc.get("PortBindings") or {}),
+            not hc.get("PublishAllPorts"),
+            not any(v for v in (ns.get("Ports") or {}).values()),
+            not hc.get("Privileged"),
+        ]
+    except (ValueError, AssertionError, AttributeError, TypeError):
+        raise AlvoRecusado("inspect_formato")
+    if not all(checks):
+        raise AlvoRecusado("isolamento")
+
+
+def banco_vazio(cid):
+    """Só leitura (SELECT), depois de a guarda aprovar o contêiner."""
+    global CONT
+    CONT = cid
+    pre = ""
+    for _ in range(90):
+        r = sp.run(db(), input="SELECT (SELECT count(*) FROM public.profiles) || '|' ||"
+                   " (to_regclass('public.corretor_contratos') IS NULL)::text;", text=True,
+                   capture_output=True, timeout=30)
+        if r.returncode == 0:
+            pre = r.stdout.strip()
+            break
+        time.sleep(1)
+    if pre != "0|true":
+        CONT = ""
+        raise AlvoRecusado("banco_nao_vazio")
+
+
 ORG = "c0000000-0000-4000-8000-0000000000c0"
 ADM = "c0000000-0000-4000-8000-000000000001"   # admin (fictício)
 SUP = "c0000000-0000-4000-8000-000000000002"   # super_admin (fictício)
@@ -50,7 +138,7 @@ def ok(cond, rotulo):
 
 
 def run(sql):
-    r = sp.run(DB, input=sql, text=True, capture_output=True, timeout=60)
+    r = sp.run(db(), input=sql, text=True, capture_output=True, timeout=60)
     if r.returncode != 0:
         raise RuntimeError("psql falhou (rc=%d)" % r.returncode)
     return r.stdout.strip()
@@ -65,7 +153,7 @@ def sessao(app, ator, chamada):
 
 
 def abrir():
-    return sp.Popen(DB, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE, text=True)
+    return sp.Popen(db(), stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE, text=True)
 
 
 def escrever(p, texto, fechar=False):
@@ -123,10 +211,6 @@ def duas_conexoes(ator_a, chamada_a, ator_b, chamada_b):
 
 
 def preparar():
-    pre = run("SELECT (SELECT count(*) FROM public.profiles) || '|' ||"
-              " (to_regclass('public.corretor_contratos') IS NULL)::text;")
-    if pre != "0|true":
-        raise RuntimeError("banco nao e descartavel vazio")
     sql = ("BEGIN; SET LOCAL client_min_messages=warning;\n" + V1.read_text() + FIX.read_text() + V2.read_text() +
            f"""
     SET LOCAL session_replication_role = replica;
@@ -194,20 +278,42 @@ def principal():
        "concorrencia_data_x_pct_b_recusado_22023_sem_efeito")
 
 
+def remover_proprio(cid):
+    """Remove SÓ o contêiner criado e comprovado por esta execução (pelo id; marcador conferido antes)."""
+    r = docker("inspect", "--type", "container", "--format", "{{index .Config.Labels \"%s\"}}" % ROTULO, cid,
+               timeout=30)
+    if r.returncode == 0 and r.stdout.strip() == TOKEN:
+        docker("rm", "-f", "-v", cid, timeout=60)
+
+
 limpo = False
+cid = ""
+setup_iniciado = False
 try:
-    preparar()
     try:
-        principal()
-    finally:
-        limpo = desfazer()
-except Exception as e:  # noqa: BLE001 — saída sem dado, só o tipo do erro
-    print("FALHA execucao: %s" % type(e).__name__)
-    try:
-        desfazer()
-    except Exception:  # noqa: BLE001
-        pass
-    sys.exit(1)
+        cid = criar()
+        guarda(cid)          # recusa = AlvoRecusado; nenhum psql foi chamado
+        banco_vazio(cid)     # só SELECT; recusa = AlvoRecusado, CONT volta a vazio
+        setup_iniciado = True
+        preparar()
+        try:
+            principal()
+        finally:
+            limpo = desfazer()
+    except AlvoRecusado as e:
+        print("FALHA alvo_recusado: %s" % e.args[0])
+        sys.exit(1)
+    except Exception as e:  # noqa: BLE001 — saída sem dado, só o tipo do erro
+        print("FALHA execucao: %s" % type(e).__name__)
+        if setup_iniciado and not limpo:
+            try:
+                desfazer()
+            except Exception:  # noqa: BLE001
+                pass
+        sys.exit(1)
+finally:
+    if cid:
+        remover_proprio(cid)
 ok(limpo, "concorrencia_banco_volta_ao_estado_inicial")
 
 for c, rot in resultados:
