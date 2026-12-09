@@ -136,6 +136,9 @@ vi.mock("@/lib/auth", () => ({
 vi.mock("@tanstack/react-router", () => ({
   createFileRoute: () => (options: Record<string, unknown>) => ({ options }),
   redirect: (opts: unknown) => opts,
+  // F4 (t_c4f53925): atalho para a prévia da planilha (só super_admin).
+  Link: ({ to, children, ...resto }: { to: string; children?: ReactNode }) =>
+    createElement("a", { href: to, ...resto }, children),
 }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 import { Route } from "./contratos-corretores";
@@ -364,6 +367,12 @@ describe("F4/F5 relatório real: matriz de acesso, filtros, datas e impressão",
         expect(folha().textContent).toContain(
           c.s!.org === B ? "Imobiliária Fictícia B" : "Imobiliária Fictícia A",
         );
+        // Atalho da prévia da planilha (F4): só o Administrador principal vê.
+        const atalho = screen.queryByRole("link", { name: /Prévia da planilha/ });
+        const principal = (c.s!.papeis[c.s!.org!] ?? []).includes("super_admin");
+        if (principal)
+          expect(atalho?.getAttribute("href")).toBe("/contratos-corretores/previa-planilha");
+        else expect(atalho).toBeNull();
       } else {
         await expect(options.beforeLoad(ctx())).rejects.toMatchObject({
           to: c.destino ?? "/dashboard",

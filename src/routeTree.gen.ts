@@ -74,6 +74,7 @@ import { Route as AuthenticatedAdminRegrasPapeisRouteImport } from './routes/_au
 import { Route as AuthenticatedAdminUnidadesCaptacaoRouteImport } from './routes/_authenticated/admin.unidades-captacao'
 import { Route as AuthenticatedAdminUsuariosRouteImport } from './routes/_authenticated/admin.usuarios'
 import { Route as AuthenticatedAjudaWikiRouteImport } from './routes/_authenticated/ajuda_.wiki'
+import { Route as AuthenticatedContratosCorretoresPreviaPlanilhaRouteImport } from './routes/_authenticated/contratos-corretores_.previa-planilha'
 import { Route as AuthenticatedExclusividadesIndexRouteImport } from './routes/_authenticated/exclusividades.index'
 import { Route as AuthenticatedExclusividadesIdRouteImport } from './routes/_authenticated/exclusividades.$id'
 import { Route as AuthenticatedExclusividadesPainelRouteImport } from './routes/_authenticated/exclusividades.painel'
@@ -457,6 +458,12 @@ const AuthenticatedAjudaWikiRoute = AuthenticatedAjudaWikiRouteImport.update({
   path: '/ajuda/wiki',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedContratosCorretoresPreviaPlanilhaRoute =
+  AuthenticatedContratosCorretoresPreviaPlanilhaRouteImport.update({
+    id: '/contratos-corretores_/previa-planilha',
+    path: '/contratos-corretores/previa-planilha',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedExclusividadesIndexRoute =
   AuthenticatedExclusividadesIndexRouteImport.update({
     id: '/exclusividades/',
@@ -665,6 +672,7 @@ export interface FileRoutesByFullPath {
   '/admin/unidades-captacao': typeof AuthenticatedAdminUnidadesCaptacaoRoute
   '/admin/usuarios': typeof AuthenticatedAdminUsuariosRoute
   '/ajuda/wiki': typeof AuthenticatedAjudaWikiRoute
+  '/contratos-corretores/previa-planilha': typeof AuthenticatedContratosCorretoresPreviaPlanilhaRoute
   '/exclusividades/$id': typeof AuthenticatedExclusividadesIdRoute
   '/exclusividades/painel': typeof AuthenticatedExclusividadesPainelRoute
   '/locacoes/$id': typeof AuthenticatedLocacoesIdRoute
@@ -756,6 +764,7 @@ export interface FileRoutesByTo {
   '/admin/unidades-captacao': typeof AuthenticatedAdminUnidadesCaptacaoRoute
   '/admin/usuarios': typeof AuthenticatedAdminUsuariosRoute
   '/ajuda/wiki': typeof AuthenticatedAjudaWikiRoute
+  '/contratos-corretores/previa-planilha': typeof AuthenticatedContratosCorretoresPreviaPlanilhaRoute
   '/exclusividades/$id': typeof AuthenticatedExclusividadesIdRoute
   '/exclusividades/painel': typeof AuthenticatedExclusividadesPainelRoute
   '/locacoes/$id': typeof AuthenticatedLocacoesIdRoute
@@ -849,6 +858,7 @@ export interface FileRoutesById {
   '/_authenticated/admin/unidades-captacao': typeof AuthenticatedAdminUnidadesCaptacaoRoute
   '/_authenticated/admin/usuarios': typeof AuthenticatedAdminUsuariosRoute
   '/_authenticated/ajuda_/wiki': typeof AuthenticatedAjudaWikiRoute
+  '/_authenticated/contratos-corretores_/previa-planilha': typeof AuthenticatedContratosCorretoresPreviaPlanilhaRoute
   '/_authenticated/exclusividades/$id': typeof AuthenticatedExclusividadesIdRoute
   '/_authenticated/exclusividades/painel': typeof AuthenticatedExclusividadesPainelRoute
   '/_authenticated/locacoes/$id': typeof AuthenticatedLocacoesIdRoute
@@ -942,6 +952,7 @@ export interface FileRouteTypes {
     | '/admin/unidades-captacao'
     | '/admin/usuarios'
     | '/ajuda/wiki'
+    | '/contratos-corretores/previa-planilha'
     | '/exclusividades/$id'
     | '/exclusividades/painel'
     | '/locacoes/$id'
@@ -1033,6 +1044,7 @@ export interface FileRouteTypes {
     | '/admin/unidades-captacao'
     | '/admin/usuarios'
     | '/ajuda/wiki'
+    | '/contratos-corretores/previa-planilha'
     | '/exclusividades/$id'
     | '/exclusividades/painel'
     | '/locacoes/$id'
@@ -1125,6 +1137,7 @@ export interface FileRouteTypes {
     | '/_authenticated/admin/unidades-captacao'
     | '/_authenticated/admin/usuarios'
     | '/_authenticated/ajuda_/wiki'
+    | '/_authenticated/contratos-corretores_/previa-planilha'
     | '/_authenticated/exclusividades/$id'
     | '/_authenticated/exclusividades/painel'
     | '/_authenticated/locacoes/$id'
@@ -1639,6 +1652,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAjudaWikiRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/contratos-corretores_/previa-planilha': {
+      id: '/_authenticated/contratos-corretores_/previa-planilha'
+      path: '/contratos-corretores/previa-planilha'
+      fullPath: '/contratos-corretores/previa-planilha'
+      preLoaderRoute: typeof AuthenticatedContratosCorretoresPreviaPlanilhaRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/exclusividades/': {
       id: '/_authenticated/exclusividades/'
       path: '/exclusividades'
@@ -1864,6 +1884,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedAdminUnidadesCaptacaoRoute: typeof AuthenticatedAdminUnidadesCaptacaoRoute
   AuthenticatedAdminUsuariosRoute: typeof AuthenticatedAdminUsuariosRoute
   AuthenticatedAjudaWikiRoute: typeof AuthenticatedAjudaWikiRoute
+  AuthenticatedContratosCorretoresPreviaPlanilhaRoute: typeof AuthenticatedContratosCorretoresPreviaPlanilhaRoute
   AuthenticatedExclusividadesIdRoute: typeof AuthenticatedExclusividadesIdRoute
   AuthenticatedExclusividadesPainelRoute: typeof AuthenticatedExclusividadesPainelRoute
   AuthenticatedLocacoesIdRoute: typeof AuthenticatedLocacoesIdRoute
@@ -1935,6 +1956,8 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
     AuthenticatedAdminUnidadesCaptacaoRoute,
   AuthenticatedAdminUsuariosRoute: AuthenticatedAdminUsuariosRoute,
   AuthenticatedAjudaWikiRoute: AuthenticatedAjudaWikiRoute,
+  AuthenticatedContratosCorretoresPreviaPlanilhaRoute:
+    AuthenticatedContratosCorretoresPreviaPlanilhaRoute,
   AuthenticatedExclusividadesIdRoute: AuthenticatedExclusividadesIdRoute,
   AuthenticatedExclusividadesPainelRoute:
     AuthenticatedExclusividadesPainelRoute,

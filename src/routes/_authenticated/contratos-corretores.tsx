@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { Printer } from "lucide-react";
@@ -347,6 +347,15 @@ function ContratosCorretores() {
       }
     `}</style>
       <h1 className="text-xl font-semibold">Contratos dos corretores</h1>
+      {roles.includes("super_admin") && (
+        <Link
+          to="/contratos-corretores/previa-planilha"
+          className="inline-flex min-h-11 items-center text-sm font-medium text-blue-700 underline"
+          data-contratos-controls
+        >
+          Prévia da planilha de corretores (não grava nada)
+        </Link>
+      )}
       <div className="space-y-3 rounded-xl border bg-white p-3 sm:p-5" data-contratos-controls>
         <div className="flex flex-wrap gap-2">
           <button
