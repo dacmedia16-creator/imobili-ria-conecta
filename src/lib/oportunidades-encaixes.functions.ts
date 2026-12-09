@@ -1,4 +1,3 @@
-import { assertNotImpersonating } from "@/lib/impersonation-guard";
 import { createServerFn } from "@tanstack/react-start";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -33,7 +32,6 @@ const num = (v: number | string | null) => (v == null ? null : Number(v));
 export const encaixesDoMural = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }): Promise<EncaixesVisiveis> => {
-    await assertNotImpersonating(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data: v, error: vErr } = await user.rpc("opportunity_viewer");
     if (vErr) throw new Error("Não foi possível conferir o acesso ao mural.");

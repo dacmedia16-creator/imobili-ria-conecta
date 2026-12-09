@@ -1,4 +1,3 @@
-import { assertNotImpersonating } from "@/lib/impersonation-guard";
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -65,7 +64,6 @@ export const emitirLinkPreLocacao = createServerFn({ method: "POST" })
     z.object({ locacaoId: z.string().uuid(), parte: z.enum(["locatario", "fiador"]) }).parse(input),
   )
   .handler(async ({ data, context }) => {
-    await assertNotImpersonating(context);
     const { data: r, error } = await (context.supabase as unknown as SupabaseClient).rpc(
       "locacao_pre_links_emitir",
       { _id: data.locacaoId, _parte: data.parte },

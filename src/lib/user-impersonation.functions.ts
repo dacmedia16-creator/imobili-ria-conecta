@@ -36,33 +36,39 @@ type ImpersonationDatabase = Omit<Database, "public"> & {
 
 type ImpersonationClient = SupabaseClient<ImpersonationDatabase>;
 
-/** A chave só liga com "on"; a plataforma mantém o fluxo anterior quando desligada. */
-async function actorMode(admin: OrgAdminClient, userId: string, targetId: string) {
+/**
+ * Vencimento no servidor (F1, D5): roda no início de TODA chamada do "entrar como". Só toca linhas com
+ * validade (líder); as da plataforma (sem `expires_at`) ficam como antes. Erro = recusa (falha fechada).
+ */
+async function expirar(admin: OrgAdminClient) {
+  const { error } = await admin.rpc("impersonation_expirar" as never);
+  if (error) throw new Error("Não foi possível verificar a sessão. Tente de novo.");
+}
+
+/** Caminho da plataforma: com a chave DESLIGADA, nada muda (nem a chamada de vencimento). */
+async function expirarSeLigado(admin: OrgAdminClient) {
+  const { entrarComoLideresLigado } = await import("@/lib/user-management-policy");
+  if (entrarComoLideresLigado(process.env.ENTRAR_COMO_LIDERES)) await expirar(admin);
+}
+
+/**
+ * "Entrar como" da PLATAFORMA — caminho anterior intacto (decisão de Denis, 21/10/2026 — cartão
+ * t_44d957b1). Papel de agência, inclusive "Administrador principal" (super_admin), é recusado aqui; o
+ * líder (gestor/TL) usa `iniciarEntradaLider`. Erro de leitura = recusa (falha fechada).
+ */
+async function requirePlatformSuperAdmin(admin: OrgAdminClient, userId: string) {
   const { data, error } = await admin
     .from("platform_admins")
     .select("user_id")
     .eq("user_id", userId)
     .maybeSingle();
-  const { decideImpersonationActor, entrarComoLideresLigado } =
-    await import("@/lib/user-management-policy");
-  const isPlatformAdmin = !error && Boolean(data);
-  const lideresLigado = entrarComoLideresLigado(process.env.ENTRAR_COMO_LIDERES);
-  // Erro na consulta de plataforma NÃO pode transformar a plataforma em líder.
-  if (error) throw new Error("Não foi possível entrar agora. Tente de novo.");
-  const { impersonationPodeEntrar } = await import("@/lib/user-management.server");
-  const liderPodeEntrar =
-    !isPlatformAdmin && lideresLigado
-      ? await impersonationPodeEntrar(admin, userId, targetId)
-      : false;
-  const d = decideImpersonationActor({ isPlatformAdmin, lideresLigado, liderPodeEntrar });
+  const { decideImpersonationActor } = await import("@/lib/user-management-policy");
+  const d = decideImpersonationActor({ isPlatformAdmin: !error && Boolean(data) });
   if (!d.allowed) throw new Error(d.reason);
-  return isPlatformAdmin ? ("plataforma" as const) : ("lider" as const);
 }
 
-async function expirar(admin: OrgAdminClient) {
-  const { error } = await admin.rpc("impersonation_expirar" as never);
-  if (error) throw new Error("Não foi possível verificar a sessão. Tente de novo.");
-}
+/** Linha de líder (F1: tem validade). Só os fluxos de líder (bind/prova de retorno) tocam nela. */
+const linhaDeLider = (row: { expires_at: string | null }) => row.expires_at !== null;
 
 export const startOperationalImpersonation = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -71,20 +77,15 @@ export const startOperationalImpersonation = createServerFn({ method: "POST" })
     const { supabase, userId: actorUserId } = context;
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const admin = supabaseAdmin as ImpersonationClient;
-    const service = supabaseAdmin as unknown as OrgAdminClient;
-    await expirar(service);
-    const { assertNotImpersonating } = await import("@/lib/impersonation-guard");
-    await assertNotImpersonating(context);
+    await expirarSeLigado(supabaseAdmin as unknown as OrgAdminClient);
+    await requirePlatformSuperAdmin(supabaseAdmin as unknown as OrgAdminClient, actorUserId);
     if (data.targetUserId === actorUserId) throw new Error("Escolha outro usuário.");
-    const mode = await actorMode(service, actorUserId, data.targetUserId);
 
-    // Plataforma usa SOMENTE contexto validado no banco; líder usa a org ativa do próprio ator
-    // resolvida no servidor (nunca org enviada pelo navegador). A RPC já valida mesma org/equipe.
-    const { currentContextOrg, resolveActiveOrg } = await import("@/lib/org-scope");
-    const orgId =
-      mode === "plataforma"
-        ? await currentContextOrg(supabase)
-        : await resolveActiveOrg(service, actorUserId, supabase);
+    // A plataforma não é membro de imobiliária: a agência vem SÓ do contexto ativo (Painel da
+    // Plataforma → entrar na imobiliária), validado no banco por platform_current_org (sessão de
+    // login + validade). Sem contexto, recusa — nunca usa agência escolhida pelo navegador.
+    const { currentContextOrg } = await import("@/lib/org-scope");
+    const orgId = await currentContextOrg(supabase);
     if (!orgId) {
       throw new Error(
         'Entre na imobiliária pelo Painel da Plataforma antes de usar "Entrar como".',
@@ -98,23 +99,16 @@ export const startOperationalImpersonation = createServerFn({ method: "POST" })
       .eq("organization_id", orgId)
       .eq("id", data.targetUserId)
       .maybeSingle();
-    if (profileError || !profile)
-      throw new Error(
-        mode === "lider"
-          ? "Não foi possível entrar agora. Tente de novo."
-          : "Usuário não encontrado.",
-      );
-    if (profile.ativo === false)
-      throw new Error(
-        mode === "lider"
-          ? "Não foi possível entrar agora. Tente de novo."
-          : "Não é possível entrar como um usuário inativo.",
-      );
-    // Para líder, a RPC é a fonte única; este espelho de política só vale à plataforma.
-    if (mode === "plataforma") {
-      const { assertImpersonationTargetAllowed } = await import("@/lib/user-management.server");
-      await assertImpersonationTargetAllowed(service, orgId, data.targetUserId);
-    }
+    if (profileError || !profile) throw new Error("Usuário não encontrado.");
+    if (profile.ativo === false) throw new Error("Não é possível entrar como um usuário inativo.");
+    // Contas mais poderosas nunca são alvo de "entrar como" (revisão de segurança 12/10/2026):
+    // administrador da plataforma (acesso a todas as imobiliárias) e super admin da agência.
+    const { assertImpersonationTargetAllowed } = await import("@/lib/user-management.server");
+    await assertImpersonationTargetAllowed(
+      supabaseAdmin as unknown as OrgAdminClient,
+      orgId,
+      data.targetUserId,
+    );
 
     const { data: targetAuth, error: targetError } = await admin.auth.admin.getUserById(
       data.targetUserId,
@@ -127,39 +121,20 @@ export const startOperationalImpersonation = createServerFn({ method: "POST" })
       email: targetAuth.user.email,
     });
     if (linkError || !generated?.properties?.hashed_token) {
-      throw new Error(
-        mode === "lider"
-          ? "Não foi possível entrar agora. Tente de novo."
-          : (linkError?.message ?? "Não foi possível criar a sessão operacional."),
-      );
+      throw new Error(linkError?.message ?? "Não foi possível criar a sessão operacional.");
     }
 
-    const requestedAt = new Date();
-    const { data: audit, error: auditError } = await service
+    const { data: audit, error: auditError } = await (supabaseAdmin as unknown as OrgAdminClient)
       .from("operational_impersonation_sessions")
       .insert({
         organization_id: orgId,
         actor_user_id: actorUserId,
         target_user_id: data.targetUserId,
         status: "pending",
-        // Com a chave desligada, a plataforma conserva a sessão sem prazo (como hoje/F1).
-        ...(mode === "lider"
-          ? {
-              requested_at: requestedAt.toISOString(),
-              expires_at: new Date(requestedAt.getTime() + 30 * 60 * 1000).toISOString(),
-            }
-          : {}),
       })
       .select("id")
       .single();
-    if (auditError || !audit) {
-      if (auditError?.code === "23505") throw new Error("Já existe uma entrada ativa.");
-      throw new Error(
-        mode === "lider"
-          ? "Não foi possível entrar agora. Tente de novo."
-          : (auditError?.message ?? "Falha ao iniciar auditoria."),
-      );
-    }
+    if (auditError || !audit) throw new Error(auditError?.message ?? "Falha ao iniciar auditoria.");
 
     return {
       auditId: audit.id as string,
@@ -168,6 +143,7 @@ export const startOperationalImpersonation = createServerFn({ method: "POST" })
     };
   });
 
+/** Só para o fluxo da PLATAFORMA. Linha de líder é vinculada pelo servidor (bind F2b), nunca aqui. */
 export const finalizeOperationalImpersonation = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => auditSchema.parse(input))
@@ -178,22 +154,21 @@ export const finalizeOperationalImpersonation = createServerFn({ method: "POST" 
 
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const admin = supabaseAdmin as ImpersonationClient;
-    await expirar(supabaseAdmin as unknown as OrgAdminClient);
-    const { data: row, error: rowError } = await admin
+    await expirarSeLigado(supabaseAdmin as unknown as OrgAdminClient);
+    const { data: row } = await admin
       .from("operational_impersonation_sessions")
       .select("id, target_user_id, status, expires_at")
       .eq("id", data.auditId)
       .maybeSingle();
     if (
-      rowError ||
       !row ||
       row.target_user_id !== targetUserId ||
       row.status !== "pending" ||
-      (row.expires_at !== null && new Date(row.expires_at).getTime() <= Date.now())
+      linhaDeLider(row)
     ) {
       throw new Error("Solicitação de acesso operacional inválida ou expirada.");
     }
-    const { data: updated, error } = await admin
+    const { error } = await admin
       .from("operational_impersonation_sessions")
       .update({
         status: "active",
@@ -201,13 +176,9 @@ export const finalizeOperationalImpersonation = createServerFn({ method: "POST" 
         started_at: new Date().toISOString(),
       })
       .eq("id", data.auditId)
-      .eq("target_user_id", targetUserId)
       .eq("status", "pending")
-      .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
-      .select("id")
-      .maybeSingle();
-    if (error || !updated)
-      throw new Error("Solicitação de acesso operacional inválida ou expirada.");
+      .is("expires_at", null);
+    if (error) throw new Error(error.message);
     return { ok: true };
   });
 
@@ -220,23 +191,22 @@ export const endOperationalImpersonation = createServerFn({ method: "POST" })
     if (!authSessionId) throw new Error("Sessão autenticada sem identificador de auditoria.");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const admin = supabaseAdmin as ImpersonationClient;
-    await expirar(supabaseAdmin as unknown as OrgAdminClient);
-    const { data: ended, error } = await admin
+    await expirarSeLigado(supabaseAdmin as unknown as OrgAdminClient);
+    const { error } = await admin
       .from("operational_impersonation_sessions")
       .update({ status: "ended", ended_at: new Date().toISOString() })
       .eq("id", data.auditId)
       .eq("target_user_id", targetUserId)
       .eq("auth_session_id", authSessionId)
-      .eq("status", "active")
-      .select("id")
-      .maybeSingle();
-    if (error || !ended) throw new Error("Sessão operacional inválida ou expirada.");
+      .eq("status", "active");
+    if (error) throw new Error(error.message);
     return { ok: true };
   });
 
 /**
- * Generates a one-time magic-link handoff back to the actor. Actor tokens never
- * cross this server boundary and are not persisted in browser storage.
+ * Volta da PLATAFORMA (caminho anterior, inclusive as janelas de 10 min). Linha de líder NUNCA volta por
+ * aqui: a volta do líder é só pela prova one-shot (`voltarDaEntradaLider`); um pending de líder sem sid
+ * não comprova que a sessão de quem chama pertence à entrada.
  */
 export const restoreOperationalImpersonation = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -248,7 +218,7 @@ export const restoreOperationalImpersonation = createServerFn({ method: "POST" }
 
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const admin = supabaseAdmin as ImpersonationClient;
-    await expirar(supabaseAdmin as unknown as OrgAdminClient);
+    await expirarSeLigado(supabaseAdmin as unknown as OrgAdminClient);
     const { data: row, error: rowError } = await admin
       .from("operational_impersonation_sessions")
       .select(
@@ -257,18 +227,19 @@ export const restoreOperationalImpersonation = createServerFn({ method: "POST" }
       .eq("id", data.auditId)
       .maybeSingle();
     if (rowError || !row) throw new Error("Sessão operacional não encontrada.");
+    if (linhaDeLider(row)) throw new Error("Sessão operacional inválida ou expirada.");
 
-    // O JWT antigo ainda pode ser apresentado depois que o banco remove auth.sessions.
-    // Não exigir senha nem prazo para voltar; exigir sempre a identidade e o session_id
-    // originalmente vinculado (exceto pending, que ainda não tem sid gravado).
-    const sameTarget = row.target_user_id === targetUserId;
-    const sameSession = row.auth_session_id === authSessionId;
-    const pending =
-      (row.status === "pending" || row.status === "expired") && row.auth_session_id === null;
-    const resumable =
-      sameTarget &&
-      (pending || (sameSession && ["active", "expired", "ended"].includes(row.status)));
-    if (!resumable) {
+    const currentTargetSession =
+      row.target_user_id === targetUserId &&
+      ((row.status === "pending" &&
+        Date.now() - new Date(row.requested_at).getTime() <= 10 * 60 * 1000) ||
+        (row.status === "active" && row.auth_session_id === authSessionId));
+    const recentEndedRetry =
+      row.target_user_id === targetUserId &&
+      row.status === "ended" &&
+      row.ended_at !== null &&
+      Date.now() - new Date(row.ended_at).getTime() <= 10 * 60 * 1000;
+    if (!currentTargetSession && !recentEndedRetry) {
       throw new Error("Sessão operacional inválida ou expirada.");
     }
 
@@ -286,16 +257,317 @@ export const restoreOperationalImpersonation = createServerFn({ method: "POST" }
       throw new Error(linkError?.message ?? "Não foi possível restaurar a sessão administrativa.");
     }
 
-    if (row.status === "pending" || row.status === "active") {
+    if (row.status !== "ended") {
       const { data: ended, error: endError } = await admin
         .from("operational_impersonation_sessions")
         .update({ status: "ended", ended_at: new Date().toISOString() })
         .eq("id", data.auditId)
         .eq("target_user_id", targetUserId)
         .in("status", ["pending", "active"])
+        .is("expires_at", null)
         .select("id")
         .maybeSingle();
       if (endError || !ended) throw new Error(endError?.message ?? "Falha ao encerrar auditoria.");
     }
     return { tokenHash: generated.properties.hashed_token as string };
   });
+
+// ───────────────────────── Líder (gestor/TL) — SPEC t_00bd5f3c + adendo #3344 ─────────────────────────
+// Só com ENTRAR_COMO_LIDERES=on. Regra ÚNICA = impersonation_pode_entrar no banco (D4); org = a validada
+// pelo banco (user_org do ator), nunca a do navegador. Reserva ANTES do link; o servidor consome o OTP num
+// cliente isolado e só entrega tokens depois do bind (F2b). Nenhum aviso/e-mail (D8). Mensagens fixas.
+
+export const MSG_LIDER = {
+  negado: 'Você só pode "entrar como" corretores da sua equipe.',
+  desligado: 'Somente o super-admin da plataforma pode "entrar como" outro usuário.',
+  emSessao: "Disponível só na sua conta. Volte para a sua conta para fazer isso.",
+  siMesmo: "Escolha outro usuário.",
+  unidade: 'Para usar "Entrar como", volte para a sua unidade de origem.',
+  ocupado: "Essa pessoa já está sendo acessada agora. Tente de novo em alguns minutos.",
+  falha: "Não foi possível entrar agora. Tente de novo.",
+  voltar: "Não foi possível voltar automaticamente. Entre de novo com a sua conta Google.",
+} as const;
+
+/** Cookie da prova de retorno: `__Host-` (Secure, Path=/, sem Domain), HttpOnly, SameSite=Strict. */
+export const COOKIE_RETORNO = "__Host-entrar-como-retorno";
+const JANELA_RETORNO_S = 24 * 60 * 60;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function b64urlDecode(s: string): Uint8Array | null {
+  if (!/^[A-Za-z0-9_-]+$/.test(s)) return null;
+  const b64 = s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4);
+  try {
+    return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  } catch {
+    return null;
+  }
+}
+
+function b64urlEncode(bytes: Uint8Array): string {
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+const hex = (bytes: Uint8Array) =>
+  Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+
+/** Prova = sha256(segredo). Vai ao banco como bytea; o segredo nunca sai do cookie/servidor. */
+async function provaDe(segredo: Uint8Array): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", segredo));
+  return `\\x${hex(digest)}`;
+}
+
+/** `session_id` e `sub` do access token recém-emitido pelo GoTrue ao PRÓPRIO servidor. */
+function sessaoDoToken(accessToken: string): { sid: string; sub: string } | null {
+  const parte = accessToken.split(".")[1];
+  const bytes = parte ? b64urlDecode(parte) : null;
+  if (!bytes) return null;
+  try {
+    const p = JSON.parse(new TextDecoder().decode(bytes)) as {
+      session_id?: unknown;
+      sub?: unknown;
+    };
+    if (typeof p.session_id !== "string" || !UUID_RE.test(p.session_id)) return null;
+    if (typeof p.sub !== "string") return null;
+    return { sid: p.session_id, sub: p.sub };
+  } catch {
+    return null;
+  }
+}
+
+/** Mesmo transporte do middleware: chave nova (sb_*) vai só em `apikey`, nunca como Bearer. */
+function fetchComChave(chave: string): typeof fetch {
+  return (input, init) => {
+    const headers = new Headers(init?.headers);
+    if (
+      /^sb_(publishable|secret)_/.test(chave) &&
+      headers.get("Authorization") === `Bearer ${chave}`
+    )
+      headers.delete("Authorization");
+    headers.set("apikey", chave);
+    return fetch(input, { ...init, headers });
+  };
+}
+
+/** Chamada de RPC F2b com resposta {ok, motivo}; erro de transporte = recusa com motivo fixo. */
+async function rpcJson(
+  admin: OrgAdminClient,
+  fn: string,
+  args: Record<string, unknown>,
+): Promise<{ ok: boolean; motivo: string; [k: string]: unknown }> {
+  const { data, error } = await admin.rpc(fn as never, args as never);
+  if (error || !data || typeof data !== "object") return { ok: false, motivo: "erro" };
+  const r = data as { ok?: unknown; motivo?: unknown };
+  return {
+    ...(data as Record<string, unknown>),
+    ok: r.ok === true,
+    motivo: typeof r.motivo === "string" ? r.motivo : "erro",
+  };
+}
+
+export const iniciarEntradaLider = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((input: unknown) => startSchema.parse(input))
+  .handler(async ({ data, context }) => {
+    const { supabase, userId: actorUserId } = context;
+    const { entrarComoLideresLigado } = await import("@/lib/user-management-policy");
+    // Chave desligada: nenhum acesso ao banco/Auth; a plataforma segue pelo caminho anterior.
+    if (!entrarComoLideresLigado(process.env.ENTRAR_COMO_LIDERES))
+      throw new Error(MSG_LIDER.desligado);
+
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const service = supabaseAdmin as unknown as OrgAdminClient;
+    await expirar(service);
+    const { assertNotImpersonating } = await import("@/lib/impersonation-guard");
+    // Quem já está "como outro" (qualquer sessão marcada, de líder ou plataforma) não inicia outra.
+    await assertNotImpersonating(context);
+    if (data.targetUserId === actorUserId) throw new Error(MSG_LIDER.siMesmo);
+
+    // Fonte única (D4): plataforma, papel, equipe, alvo corretor puro, ativo, mesma org — tudo no banco.
+    const { impersonationPodeEntrar } = await import("@/lib/user-management.server");
+    const pode = await impersonationPodeEntrar(service, actorUserId, data.targetUserId);
+    const { decideImpersonationActor } = await import("@/lib/user-management-policy");
+    const d = decideImpersonationActor({
+      isPlatformAdmin: false,
+      lideresLigado: true,
+      liderPodeEntrar: pode,
+    });
+    if (!d.allowed) throw new Error(MSG_LIDER.negado);
+
+    // Org ÚNICA: a que o banco validou (user_org do ator, a mesma da reserva e do bind). Em multiunidade,
+    // se a unidade ativa da sessão (JWT) for outra, recusa — nunca audita na 2ª unidade só pelo JWT.
+    const { data: orgValidada, error: orgError } = await service.rpc(
+      "user_org" as never,
+      { _user: actorUserId } as never,
+    );
+    if (orgError || typeof orgValidada !== "string") throw new Error(MSG_LIDER.falha);
+    const { resolveActiveOrg } = await import("@/lib/org-scope");
+    const orgAtiva = await resolveActiveOrg(service, actorUserId, supabase).catch(() => null);
+    if (orgAtiva !== orgValidada) throw new Error(MSG_LIDER.unidade);
+
+    const { data: profile, error: profileError } = await service
+      .from("profiles")
+      .select("id, nome")
+      .eq("organization_id", orgValidada)
+      .eq("id", data.targetUserId)
+      .maybeSingle();
+    if (profileError || !profile) throw new Error(MSG_LIDER.negado);
+
+    // 1) Reserva ANTES de qualquer efeito no Auth (o banco arbitra D9 e revalida a política).
+    const reserva = await rpcJson(service, "impersonation_reservar", {
+      _ator: actorUserId,
+      _alvo: data.targetUserId,
+    });
+    if (!reserva.ok || typeof reserva.sessao_id !== "string") {
+      if (reserva.motivo === "alvo_ocupado") throw new Error(MSG_LIDER.ocupado);
+      if (reserva.motivo === "em_cadeia") throw new Error(MSG_LIDER.emSessao);
+      if (reserva.motivo === "sem_permissao" || reserva.motivo === "so_lider")
+        throw new Error(MSG_LIDER.negado);
+      throw new Error(MSG_LIDER.falha);
+    }
+    const sessaoId = reserva.sessao_id;
+    const cancelar = async () => {
+      // Só a PRÓPRIA reserva; erro aqui não muda a resposta (o cron vence a reserva em 30 min).
+      await rpcJson(service, "impersonation_cancelar_reserva", {
+        _sessao: sessaoId,
+        _ator: actorUserId,
+      });
+    };
+
+    const admin = supabaseAdmin as ImpersonationClient;
+    // 2) Link de uso único do alvo (Admin API: não envia e-mail).
+    const { data: targetAuth, error: targetError } = await admin.auth.admin.getUserById(
+      data.targetUserId,
+    );
+    const email = targetError ? null : targetAuth?.user?.email;
+    const link = email
+      ? await admin.auth.admin.generateLink({ type: "magiclink", email })
+      : { data: null, error: true };
+    const tokenHash = link.error ? null : link.data?.properties?.hashed_token;
+    if (!tokenHash) {
+      await cancelar();
+      throw new Error(MSG_LIDER.falha);
+    }
+
+    // 3) Consumo do OTP NO SERVIDOR, em cliente isolado por requisição (sem persistir/renovar).
+    const { createClient } = await import("@supabase/supabase-js");
+    const chave = process.env.SUPABASE_PUBLISHABLE_KEY as string;
+    const isolado = createClient(process.env.SUPABASE_URL as string, chave, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      global: { fetch: fetchComChave(chave) },
+    });
+    const { data: verificado, error: otpError } = await isolado.auth.verifyOtp({
+      token_hash: tokenHash,
+      type: "magiclink",
+    });
+    const sessao = otpError ? null : verificado?.session;
+    if (!sessao?.access_token || !sessao.refresh_token) {
+      await cancelar();
+      throw new Error(MSG_LIDER.falha);
+    }
+    const revogar = async () => {
+      // Revoga SÓ a sessão recém-criada (scope local = este sid), com o próprio token dela.
+      await admin.auth.admin.signOut(sessao.access_token, "local").catch(() => undefined);
+    };
+    const doToken = sessaoDoToken(sessao.access_token);
+    if (!doToken || doToken.sub !== data.targetUserId) {
+      await revogar();
+      await cancelar();
+      throw new Error(MSG_LIDER.falha);
+    }
+
+    // 4) Bind atômico no banco (F2b): sid+alvo em auth.sessions, líder/org/prazo revalidados.
+    const segredo = crypto.getRandomValues(new Uint8Array(32));
+    const vinculo = await rpcJson(service, "impersonation_vincular", {
+      _sessao: sessaoId,
+      _sid: doToken.sid,
+      _alvo: data.targetUserId,
+      _prova: await provaDe(segredo),
+    });
+    if (!vinculo.ok) {
+      await revogar();
+      await cancelar();
+      if (vinculo.motivo === "alvo_ocupado") throw new Error(MSG_LIDER.ocupado);
+      if (vinculo.motivo === "sem_permissao" || vinculo.motivo === "org_divergente")
+        throw new Error(MSG_LIDER.negado);
+      throw new Error(MSG_LIDER.falha);
+    }
+
+    // 5) Só agora: prova de retorno no cookie (só o servidor lê) e tokens do alvo para a tela.
+    const { setCookie } = await import("@tanstack/react-start/server");
+    setCookie(COOKIE_RETORNO, `${sessaoId}.${b64urlEncode(segredo)}`, {
+      httpOnly: true,
+      secure: true,
+      sameSite: "strict",
+      path: "/",
+      maxAge: JANELA_RETORNO_S,
+    });
+    return {
+      auditId: sessaoId,
+      session: {
+        access_token: sessao.access_token,
+        refresh_token: sessao.refresh_token,
+      },
+      target: { id: profile.id as string, name: (profile.nome as string | null) ?? null },
+    };
+  });
+
+/** Origin igual ao do próprio servidor; Sec-Fetch-Site, se vier, tem de ser same-origin. */
+function mesmaOrigem(request: Request | undefined): boolean {
+  if (!request?.headers) return false;
+  const origin = request.headers.get("origin");
+  const site = request.headers.get("sec-fetch-site");
+  if (!origin || (site && site !== "same-origin")) return false;
+  try {
+    return new URL(request.url).origin === origin;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Volta do líder para a própria conta, SEM senha e SEM depender do JWT do alvo (funciona com
+ * auth.sessions já apagada, inclusive depois de vencer). Exige a prova one-shot do cookie `__Host-`
+ * (nunca só o auditId), Origin do próprio site e consome a prova no banco (sem replay). Não reavalia
+ * acesso ao alvo: emite acesso só ao próprio ator. Sem prova válida: login Google normal.
+ */
+export const voltarDaEntradaLider = createServerFn({ method: "POST" }).handler(async () => {
+  const { getRequest, getCookie, setCookie } = await import("@tanstack/react-start/server");
+  const limpar = () =>
+    setCookie(COOKIE_RETORNO, "", {
+      httpOnly: true,
+      secure: true,
+      sameSite: "strict",
+      path: "/",
+      maxAge: 0,
+    });
+  if (!mesmaOrigem(getRequest())) throw new Error(MSG_LIDER.voltar);
+  const bruto = getCookie(COOKIE_RETORNO) ?? "";
+  const [sessaoId, segredoB64, ...resto] = bruto.split(".");
+  const segredo = segredoB64 ? b64urlDecode(segredoB64) : null;
+  if (resto.length || !sessaoId || !UUID_RE.test(sessaoId) || segredo?.length !== 32) {
+    limpar();
+    throw new Error(MSG_LIDER.voltar);
+  }
+
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const service = supabaseAdmin as unknown as OrgAdminClient;
+  await expirar(service);
+  const r = await rpcJson(service, "impersonation_retorno_consumir", {
+    _sessao: sessaoId,
+    _prova: await provaDe(segredo),
+  });
+  limpar(); // one-shot: consumida ou recusada, o cookie não serve mais.
+  if (!r.ok || typeof r.ator !== "string") throw new Error(MSG_LIDER.voltar);
+
+  const admin = supabaseAdmin as ImpersonationClient;
+  const { data: actorAuth, error: actorError } = await admin.auth.admin.getUserById(r.ator);
+  const email = actorError ? null : actorAuth?.user?.email;
+  const link = email
+    ? await admin.auth.admin.generateLink({ type: "magiclink", email })
+    : { data: null, error: true };
+  const tokenHash = link.error ? null : link.data?.properties?.hashed_token;
+  if (!tokenHash) throw new Error(MSG_LIDER.voltar);
+  return { tokenHash };
+});

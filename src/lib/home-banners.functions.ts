@@ -1,4 +1,3 @@
-import { assertNotImpersonating } from "@/lib/impersonation-guard";
 // Banner do Início (t_75786f5c). As imagens ficam no bucket PRIVADO "home-banners", sem política para o navegador.
 // 1) o banco decide quem pode (RPC com o login de quem chamou) e devolve só caminhos da imobiliária dele;
 // 2) só então o servidor (service_role) gera a URL assinada de envio/leitura ou apaga o arquivo trocado.
@@ -46,7 +45,6 @@ async function apagar(path: unknown): Promise<void> {
 export const bannersDoInicio = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }): Promise<BannerAtivo[]> => {
-    await assertNotImpersonating(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data, error } = await rpc(user, "home_banners_ativos");
     if (error) erroDoBanco(error, "Não foi possível carregar os banners.");
@@ -66,7 +64,6 @@ export const bannersDoInicio = createServerFn({ method: "POST" })
 export const bannersCadastro = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }): Promise<BannerCadastro[]> => {
-    await assertNotImpersonating(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data, error } = await rpc(user, "home_banners_lista");
     if (error) erroDoBanco(error, "Não foi possível carregar os banners.");
@@ -79,7 +76,6 @@ export const prepararEnvioBanner = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => z.object({ ext: z.enum(["jpg", "png", "webp"]) }).parse(input))
   .handler(async ({ data, context }) => {
-    await assertNotImpersonating(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data: prep, error } = await rpc(user, "home_banner_preparar_envio", { _ext: data.ext });
     if (error) erroDoBanco(error, "Não foi possível preparar o envio.");
@@ -111,7 +107,6 @@ export const salvarBanner = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => SalvarInput.parse(input))
   .handler(async ({ data, context }) => {
-    await assertNotImpersonating(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data: r, error } = await rpc(user, "home_banner_salvar", {
       _id: data.id,
@@ -136,7 +131,6 @@ export const ativarBanner = createServerFn({ method: "POST" })
     z.object({ id: z.string().uuid(), ativo: z.boolean() }).parse(input),
   )
   .handler(async ({ data, context }) => {
-    await assertNotImpersonating(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { error } = await rpc(user, "home_banner_ativar", { _id: data.id, _ativo: data.ativo });
     if (error) erroDoBanco(error, "Não foi possível alterar o banner.");
@@ -147,7 +141,6 @@ export const excluirBanner = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => z.object({ id: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
-    await assertNotImpersonating(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data: r, error } = await rpc(user, "home_banner_excluir", { _id: data.id });
     if (error) erroDoBanco(error, "Não foi possível excluir o banner.");

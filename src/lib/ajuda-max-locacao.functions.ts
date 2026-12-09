@@ -1,4 +1,3 @@
-import { assertNotImpersonating } from "@/lib/impersonation-guard";
 // Ajuda MAX na Locação — fatia 1/2 (t_b037935e). Função de servidor própria: não usa o pipeline da Nicole nem a
 // leitura de documentos. A IA recebe só o manual, a pergunta mascarada e as últimas mensagens do balão.
 import { createServerFn } from "@tanstack/react-start";
@@ -80,7 +79,6 @@ export const perguntarAjudaMaxLocacao = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => Input.parse(input))
   .handler(async ({ data, context }) => {
-    await assertNotImpersonating(context);
     const db = context.supabase as unknown as SupabaseClient;
     const userId = context.userId as string;
     const apiKey = process.env.GEMINI_API_KEY;

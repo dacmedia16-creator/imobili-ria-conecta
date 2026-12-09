@@ -1,4 +1,3 @@
-import { assertNotImpersonating } from "@/lib/impersonation-guard";
 import { createServerFn } from "@tanstack/react-start";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
@@ -91,7 +90,6 @@ export const lerDocumentoLocacao = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => z.object({ documentoId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }): Promise<ResultadoLeitura> => {
-    await assertNotImpersonating(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data: prep, error } = await user.rpc("locacao_leitura_preparar", {
       _doc: data.documentoId,

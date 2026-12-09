@@ -1,4 +1,3 @@
-import { assertNotImpersonating } from "@/lib/impersonation-guard";
 // Ajuda MAX na Locação — fatia 2/2 (t_365484dc). Registro de ideia / erro / dúvida sem resposta (vira chamado
 // support_tickets com origem 'locacao') e link do print. Toda permissão é decidida pelo banco com o JWT de quem chama
 // (RPCs ajuda_max_locacao_*); a service_role só entra depois, para o bucket privado support-attachments.
@@ -50,7 +49,6 @@ export const registrarEnvioLocacao = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => RegistrarInput.parse(input))
   .handler(async ({ data, context }) => {
-    await assertNotImpersonating(context);
     const user = context.supabase as unknown as SupabaseClient;
     const userId = context.userId as string;
 
@@ -98,7 +96,6 @@ export const linkDoPrintLocacao = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => z.object({ ticketId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
-    await assertNotImpersonating(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data: path, error } = await rpc(user, "ajuda_max_locacao_sugestao_print", {
       _ticket: data.ticketId,
