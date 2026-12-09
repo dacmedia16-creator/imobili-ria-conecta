@@ -1,4 +1,4 @@
--- Rollback da migration 20270407120000 (Metas 2027 — Corretor × Imobiliária, F1, t_9c25788e).
+-- Rollback da migration 20270409120000 (Metas 2027 — Corretor × Imobiliária, F1, t_9c25788e).
 -- Remove SÓ o que a migration criou: 3 funções e 2 tabelas (com os ajustes e o histórico gravados nelas).
 -- Nenhuma tabela/função existente é tocada. Ensaiado com 3 ajustes e 6 linhas de histórico
 -- (supabase/tests/metas_quadro_rollback.sql: md5 das tabelas existentes e das funções igual antes/depois).

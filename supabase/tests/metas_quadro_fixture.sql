@@ -1,4 +1,4 @@
--- Montagem fictícia das suítes metas_quadro*.sql (migration 20270407120000, t_9c25788e). Só banco descartável.
+-- Montagem fictícia das suítes metas_quadro*.sql (migration 20270409120000, t_9c25788e). Só banco descartável.
 -- Roda ANTES da migration na lista do runner (kit v3). Nenhuma pessoa real; IDs fixos e legíveis.
 --
 -- Imobiliária A:

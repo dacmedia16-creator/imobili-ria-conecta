@@ -1,10 +1,10 @@
--- Ensaio do rollback da migration 20270407120000 (Metas 2027 — Corretor × Imobiliária, F1, t_9c25788e).
+-- Ensaio do rollback da migration 20270409120000 (Metas 2027 — Corretor × Imobiliária, F1, t_9c25788e).
 -- Pelo kit (runner-sql.sh v3), numa transação desfeita, em banco descartável:
 --   PSQL=... bash runner-sql.sh supabase/tests/metas_quadro_rollback.sql 6 supabase/tests/metas_quadro_rollback.catalogo.txt \
 --     supabase/tests/metas_quadro_fixture.sql supabase/tests/metas_quadro_rollback_antes.sql \
---     supabase/migrations/20270407120000_metas_corretor_x_imobiliaria.sql supabase/tests/metas_quadro_rollback_popula.sql \
---     supabase/rollback/20270407120000_metas_corretor_x_imobiliaria.sql supabase/tests/metas_quadro_rollback_depois.sql \
---     supabase/migrations/20270407120000_metas_corretor_x_imobiliaria.sql
+--     supabase/migrations/20270409120000_metas_corretor_x_imobiliaria.sql supabase/tests/metas_quadro_rollback_popula.sql \
+--     supabase/rollback/20270409120000_metas_corretor_x_imobiliaria.sql supabase/tests/metas_quadro_rollback_depois.sql \
+--     supabase/migrations/20270409120000_metas_corretor_x_imobiliaria.sql
 -- TOTAL = 6: população 1 + rollback remove tabelas 1 + remove funções 1 + md5 dados 1 + md5 catálogo 1 + reaplica 1.
 CREATE TEMP TABLE r(ok bool, msg text);
 CREATE FUNCTION pg_temp.ok(_ok bool, _msg text) RETURNS void LANGUAGE sql AS
