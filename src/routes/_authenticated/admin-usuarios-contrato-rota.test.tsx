@@ -3,7 +3,7 @@
  * Tela Usuários REAL (rota admin.usuarios) com os dois diálogos — devolução 1 do t_fc156fd5.
  * Só a rede é falsa: o cliente Supabase do navegador e as server functions viram dublês que
  * registram o PAYLOAD enviado, para provar o que a tela manda (e o que ela NÃO manda).
- * R1–R12 = 12 células. Dados 100% sintéticos.
+ * R1–R13 = 13 células. Dados 100% sintéticos.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -22,6 +22,9 @@ const h = vi.hoisted(() => {
     /** Leitura de perfis (lista): "pendente" segura até liberarPerfis(). */
     perfisModo: "ok" as "ok" | "pendente" | "erro",
     perfisChamadas: 0,
+    /** Leitura dos papéis pelo servidor: "erro" derruba também a consulta alternativa. */
+    papeisModo: "ok" as "ok" | "erro",
+    papeisChamadas: 0,
     liberarPerfis: [] as (() => void)[],
     listarChamadas: 0,
     updatePayloads: [] as Record<string, unknown>[],
@@ -44,7 +47,7 @@ vi.mock("@tanstack/react-start", () => ({
 }));
 function consulta(tabela: string) {
   if (tabela === "profiles") h.perfisChamadas++;
-  const modo = tabela === "profiles" ? h.perfisModo : "ok";
+  const modo = tabela === "profiles" ? h.perfisModo : tabela === "user_roles" ? h.papeisModo : "ok";
   const rows =
     tabela === "profiles"
       ? h.perfis
@@ -88,7 +91,11 @@ vi.mock("@/lib/admin-users.functions", () => ({
     if (h.listarModo === "erro") throw new Error("falha sintética");
     return h.contratos;
   },
-  listAgencyRoles: async () => h.papeis,
+  listAgencyRoles: async () => {
+    h.papeisChamadas++;
+    if (h.papeisModo === "erro") throw new Error("falha sintética");
+    return h.papeis;
+  },
   listLastSignIns: async () => ({}),
   createUser: async ({ data }: { data: Record<string, unknown> }) => {
     h.createPayloads.push(data);
@@ -172,6 +179,8 @@ beforeEach(() => {
   h.perfisModo = "ok";
   h.perfisChamadas = 0;
   h.liberarPerfis = [];
+  h.papeisModo = "ok";
+  h.papeisChamadas = 0;
   h.updatePayloads = [];
   h.createPayloads = [];
   h.updateResposta = { ok: true, contratoNaoSalvo: false };
@@ -199,7 +208,7 @@ async function criarComContratoNaoSalvo() {
   return screen.findByTestId("contrato-nao-salvo");
 }
 
-describe("tela Usuários real — contrato (12 células)", () => {
+describe("tela Usuários real — contrato (13 células)", () => {
   cell("R1 admin edita só o telefone: payload sem chave de contrato", async () => {
     montar(["admin"]);
     const dlg = await abrirEdicao();
@@ -416,5 +425,36 @@ describe("tela Usuários real — contrato (12 células)", () => {
       expect(h.createPayloads).toHaveLength(1);
     },
   );
-  it("total de células", () => expect(executadas).toBe(12));
+  cell(
+    "R13 perfil volta mas papéis indisponíveis: aviso fica com 'Tentar de novo'; retry abre a pessoa certa",
+    async () => {
+      montar(["admin"]);
+      await screen.findByText("Corretor Ficticio");
+      // Perfis voltam (a pessoa aparece), mas a leitura dos papéis e a alternativa falham.
+      h.papeisModo = "erro";
+      const aviso = await criarComContratoNaoSalvo();
+      expect(await screen.findByText("Nova Pessoa")).toBeTruthy();
+      const antes = h.papeisChamadas;
+      fireEvent.click(within(aviso).getByRole("button", { name: "Completar agora" }));
+      await waitFor(() => expect(h.papeisChamadas).toBeGreaterThan(antes));
+      const retry = await within(aviso).findByRole("button", { name: "Tentar de novo" });
+      expect((retry as HTMLButtonElement).disabled).toBe(false);
+      expect(within(aviso).getByText(/Não deu para abrir a edição/)).toBeTruthy();
+      expect(screen.getByTestId("contrato-nao-salvo")).toBe(aviso);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      // Leitura restabelecida: abre a pessoa criada, sem novo cadastro.
+      h.papeisModo = "ok";
+      fireEvent.click(retry);
+      const edicao = await screen.findByRole("dialog");
+      expect((within(edicao).getByLabelText("Nome completo") as HTMLInputElement).value).toBe(
+        "Nova Pessoa",
+      );
+      expect((within(edicao).getByLabelText("E-mail") as HTMLInputElement).value).toBe(
+        "nova@exemplo.invalid",
+      );
+      expect(screen.queryByTestId("contrato-nao-salvo")).toBeNull();
+      expect(h.createPayloads).toHaveLength(1);
+    },
+  );
+  it("total de células", () => expect(executadas).toBe(13));
 });

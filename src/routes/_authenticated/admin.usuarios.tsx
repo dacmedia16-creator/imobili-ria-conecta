@@ -332,7 +332,10 @@ function AdminUsers() {
     void carregarContratos();
   }, [carregarContratos]);
 
-  /** Devolve os ids carregados quando a recarga deu certo por completo (null = falhou). */
+  /**
+   * Devolve os ids que vieram com perfil E papéis (pré-requisitos para abrir a edição) quando a
+   * recarga deu certo; null = falhou. Perfil sem papel não conta (devolução 3 do t_fc156fd5).
+   */
   const load = useCallback(async (): Promise<Set<string> | null> => {
     const { data: profs, error: profsError } = await supabase
       .from("profiles")
@@ -426,7 +429,8 @@ function AdminUsers() {
       (tmap[x.membro_id] ??= []).push(...lideres);
     });
     setTeamLeads(tmap);
-    return registrationOk ? new Set((profs ?? []).map((p) => p.id)) : null;
+    if (!registrationOk) return null;
+    return new Set((profs ?? []).map((p) => p.id).filter((id) => (map[id] ?? []).length > 0));
   }, [listLastSignInsFn, listAgencyRolesFn]);
   const recarregarTudo = useCallback(() => {
     void load();
