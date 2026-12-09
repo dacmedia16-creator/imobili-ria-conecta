@@ -192,6 +192,8 @@ function AdminUsers() {
   const [contratosStatus, setContratosStatus] = useState<"carregando" | "ok" | "erro">(
     "carregando",
   );
+  /** F3 (t_1252835a): "Só contrato pendente" na lista. Vale só enquanto houver pendente. */
+  const [soPendentes, setSoPendentes] = useState(false);
   const [cargaUsuarios, setCargaUsuarios] = useState<"carregando" | "ok" | "erro">("carregando");
   const [registrationLoaded, setRegistrationLoaded] = useState(false);
   const [rolesByUser, setRolesByUser] = useState<Record<string, AppRole[]>>({});
@@ -233,6 +235,8 @@ function AdminUsers() {
     emailLocked?: boolean;
     participa_sessenta?: boolean;
     contratoEditavel?: boolean;
+    /** Aberto pelo "Completar" (F3): cursor já na data do contrato. */
+    focarContrato?: boolean;
   } | null>(null);
   /** Criado agora, contrato não salvo: abre a edição dessa pessoa quando a lista recarregar. */
   const [completarId, setCompletarId] = useState<string | null>(null);
@@ -657,6 +661,18 @@ function AdminUsers() {
     return (a.nome || a.email || "").localeCompare(b.nome || b.email || "");
   });
 
+  // Aviso de contrato pendente (F3, t_1252835a). Só diretoria (admin/super_admin) lê o contrato;
+  // gestor/TL nem chamam a leitura (podeLerContratos). A leitura da F2 já traz só corretor, gestor
+  // e team leader ativos da imobiliária atual; sem leitura OK não há faixa, filtro nem selo.
+  // Durante a recarga (depois de salvar) vale a última leitura boa: a faixa não pisca nem solta o
+  // filtro. Leitura com erro zera tudo (o aviso de erro com "Tentar de novo" aparece acima).
+  const leituraContratosBoa = podeLerContratos && contratosStatus !== "erro";
+  const contratoPendente = (id: string) => leituraContratosBoa && contratos[id]?.pendente === true;
+  const totalPendentes = leituraContratosBoa
+    ? Object.values<ContratoUsuarioLinha>(contratos).filter((c) => c.pendente).length
+    : 0;
+  // Chegou a zero: a faixa e o filtro somem sozinhos e a lista volta a mostrar todos.
+  const filtrandoPendentes = soPendentes && totalPendentes > 0;
   const filteredUsers = filterAdminUsers(sortedUsers, {
     search,
     role: roleFilter,
@@ -664,7 +680,7 @@ function AdminUsers() {
     rolesByUser,
     team: teamFilter,
     teamIdsByUser,
-  });
+  }).filter((u) => !filtrandoPendentes || contratoPendente(u.id));
   const activeUsers = filteredUsers.filter((u) => u.ativo !== false);
   const inactiveUsers = filteredUsers.filter((u) => u.ativo === false);
   const {
@@ -707,6 +723,7 @@ function AdminUsers() {
     const isEditingRoles = editingRoles[u.id] === true;
     const ultimoAcesso = lastSignIn[u.id];
     const displayName = u.nome || u.email || u.id;
+    const pendente = contratoPendente(u.id);
     return (
       <div
         key={u.id}
@@ -737,6 +754,14 @@ function AdminUsers() {
                     Inativo
                   </span>
                 )}
+                {pendente && (
+                  <span
+                    data-testid="selo-contrato-pendente"
+                    className="ml-2 inline-block rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+                  >
+                    Contrato pendente
+                  </span>
+                )}
               </div>
               <div className="text-xs text-muted-foreground">{u.email}</div>
               <div className="mt-1 text-xs text-muted-foreground">
@@ -753,6 +778,15 @@ function AdminUsers() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {pendente && canEditData && (
+              <Button
+                className="min-h-11"
+                aria-label={`Completar contrato de ${displayName}`}
+                onClick={() => setEditingUserFor({ ...alvoEdicao(u), focarContrato: true })}
+              >
+                Completar
+              </Button>
+            )}
             {canEditData && (
               <Button size="sm" variant="ghost" onClick={() => setEditingUserFor(alvoEdicao(u))}>
                 <Pencil className="mr-1.5 h-4 w-4" />
@@ -978,6 +1012,49 @@ function AdminUsers() {
         <ErrorState onRetry={() => void carregarContratos()}>
           Não foi possível carregar os contratos. Os outros dados podem ser editados.
         </ErrorState>
+      )}
+      {totalPendentes > 0 && (
+        <section
+          aria-label="Contratos pendentes"
+          data-testid="faixa-contrato-pendente"
+          className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100"
+        >
+          <p>
+            ⚠{" "}
+            <b data-testid="faixa-contrato-total">
+              {totalPendentes === 1
+                ? "1 corretor sem data de contrato"
+                : `${totalPendentes} corretores sem data de contrato`}
+            </b>{" "}
+            — complete para a renovação sair certa.
+          </p>
+          <div role="group" aria-label="Filtro de contrato" className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant={filtrandoPendentes ? "outline" : "default"}
+              aria-pressed={!filtrandoPendentes}
+              className="min-h-11 flex-1 sm:flex-none"
+              onClick={() => {
+                setSoPendentes(false);
+                setPage(1);
+              }}
+            >
+              Todos
+            </Button>
+            <Button
+              type="button"
+              variant={filtrandoPendentes ? "default" : "outline"}
+              aria-pressed={filtrandoPendentes}
+              className="min-h-11 flex-1 sm:flex-none"
+              onClick={() => {
+                setSoPendentes(true);
+                setPage(1);
+              }}
+            >
+              Ver só os pendentes
+            </Button>
+          </div>
+        </section>
       )}
       <Card className="rounded-xl shadow-sm">
         <CardHeader className="gap-3">
@@ -1388,6 +1465,7 @@ function EditUserDialog({
     remax_id: string | null;
     emailLocked?: boolean;
     participa_sessenta?: boolean;
+    focarContrato?: boolean;
   };
   onDone: () => void;
   updateFn: (args: {
@@ -1513,7 +1591,18 @@ function EditUserDialog({
   };
 
   return (
-    <DialogContent className="max-h-[90dvh] w-[calc(100vw-1rem)] overflow-y-auto p-4 sm:max-w-md sm:p-6">
+    <DialogContent
+      className="max-h-[90dvh] w-[calc(100vw-1rem)] overflow-y-auto p-4 sm:max-w-md sm:p-6"
+      onOpenAutoFocus={(e) => {
+        // "Completar" da lista (F3): abre já com o cursor na data do contrato (maquete, tela 2).
+        if (!target.focarContrato) return;
+        const campo = document.getElementById("eu-contrato-data");
+        if (!campo) return;
+        e.preventDefault();
+        campo.focus();
+        campo.scrollIntoView?.({ block: "center" });
+      }}
+    >
       <DialogHeader>
         <DialogTitle>Editar dados do usuário</DialogTitle>
       </DialogHeader>
