@@ -272,7 +272,8 @@ describe.skipIf(!ENABLED)("multiempresa — convite E2E: nova agência + 1º adm
 
   it("3a. admin da agência nova cadastra corretor, 2º corretor e gestor na própria agência", () =>
     scenario("3a. admin cadastra corretor/gestor na própria agência", async () => {
-      const base = { telefone: "15999990000" };
+      // F2 (t_fc156fd5): admin cadastra corretor/gestor sempre com data e prazo do contrato.
+      const base = { telefone: "15999990000", dataContrato: "2026-03-15", prazoMeses: 12 };
       const cor = await createAgencyUser(scoped(), ids.c_admin, {
         ...base,
         nome: "Corretor Teste",
