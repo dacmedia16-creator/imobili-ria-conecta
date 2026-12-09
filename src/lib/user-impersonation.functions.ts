@@ -342,8 +342,12 @@ function sessaoDoToken(accessToken: string): { sid: string; sub: string } | null
   }
 }
 
-/** Mesmo transporte do middleware: chave nova (sb_*) vai só em `apikey`, nunca como Bearer. */
-function fetchComChave(chave: string): typeof fetch {
+/**
+ * Mesmo transporte do middleware: chave nova (sb_*) vai só em `apikey`, nunca como Bearer. Com `marca`, o
+ * User-Agent vira `entrar-como/<marca>`: o GoTrue grava esse texto em auth.sessions.user_agent na MESMA
+ * transação em que cria a sessão, e o reconciliador do banco (20270414120000) acha e revoga a sessão por ele.
+ */
+function fetchComChave(chave: string, marca?: string): typeof fetch {
   return (input, init) => {
     const headers = new Headers(init?.headers);
     if (
@@ -352,6 +356,7 @@ function fetchComChave(chave: string): typeof fetch {
     )
       headers.delete("Authorization");
     headers.set("apikey", chave);
+    if (marca) headers.set("user-agent", `entrar-como/${marca}`);
     return fetch(input, { ...init, headers });
   };
 }
@@ -438,6 +443,17 @@ export const iniciarEntradaLider = createServerFn({ method: "POST" })
     // Estado da tentativa, para a compensação ÚNICA (qualquer falha/exceção depois da reserva passa por ela).
     const t: Tentativa = { sessaoId, actorUserId, accessToken: null, sid: null, segredo: null };
     try {
+      // 1b) Intenção DURÁVEL de revogar, gravada ANTES de existir sessão Auth (20270414120000). A marca vai
+      //     no User-Agent do verifyOtp; o GoTrue a grava em auth.sessions junto com a sessão, e o
+      //     reconciliador do banco revoga por ela mesmo que nada mais seja gravado depois. Sem intenção
+      //     confirmada, não há verifyOtp.
+      const intencao = await rpcJson(service, "impersonation_revogar_registrar", {
+        _sessao: sessaoId,
+        _ator: actorUserId,
+      });
+      const marca = intencao.ok && typeof intencao.marca === "string" ? intencao.marca : null;
+      if (!marca || !UUID_RE.test(marca)) throw new FalhaEntrada(MSG_LIDER.falha);
+
       // 2) Link de uso único do alvo (Admin API: não envia e-mail).
       const { data: targetAuth, error: targetError } = await admin.auth.admin.getUserById(
         data.targetUserId,
@@ -454,7 +470,7 @@ export const iniciarEntradaLider = createServerFn({ method: "POST" })
       const chave = process.env.SUPABASE_PUBLISHABLE_KEY as string;
       const isolado = createClient(process.env.SUPABASE_URL as string, chave, {
         auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-        global: { fetch: fetchComChave(chave) },
+        global: { fetch: fetchComChave(chave, marca) },
       });
       const { data: verificado, error: otpError } = await isolado.auth.verifyOtp({
         token_hash: tokenHash,
@@ -527,18 +543,17 @@ const TERMINAIS = new Set(["failed", "ended", "expired"]);
  *  b) fecha a PRÓPRIA reserva: `pending` sem sid → `failed`; se o bind já tinha sido gravado (confirmação
  *     perdida), consome a própria prova → `ended` e apaga auth.sessions(sid, alvo);
  *  c) relê a linha e confere que ficou em estado terminal.
- * Revogação Auth NÃO confirmada (logout indisponível) e bind não persistido: o `sid` da sessão criada pelo
- * próprio verifyOtp é ESTACIONADO na própria reserva `pending` (UPDATE condicional e conferido: só a linha
- * desta tentativa, ainda pending e sem sid). A partir daí a recuperação é durável e no banco, sem depender
- * do GoTrue nem deste processo: o gatilho da F2 já recusa escrita com esse sid (pending não é vigente), as
- * guardas recusam, e `impersonation_expirar()` (cron 1 min + toda chamada) apaga `auth.sessions(sid, alvo)`
- * quando a reserva vence (≤ 30 min). Nesse modo a reserva não é cancelada: o alvo fica ocupado até vencer.
- * Se algum passo não puder ser confirmado, registra só um código fixo (sem ids, tokens ou dados pessoais).
+ * Revogação DURÁVEL (20270414120000): antes de existir sessão Auth, a intenção de revogar já está gravada
+ * e a sessão nasce no GoTrue com a marca no user_agent. Por isso a reserva pode ser fechada mesmo quando o
+ * logout falha: o reconciliador do banco (chamada imediata aqui + cron de 1 min, com retentativa) apaga a
+ * sessão marcada e só conclui a intenção depois de RELER auth.sessions sem ela. Não há "estacionar" nem
+ * dependência de gravação posterior. Se a revogação não for confirmada agora, fica só um código fixo no log
+ * (sem ids, tokens ou dados pessoais) e o cron continua tentando.
  * Devolve o resultado para quem precisar provar o estado final (testes).
  */
 export type ResultadoCompensacao = {
   revogada: boolean | null;
-  estacionada: boolean;
+  reconciliada: boolean;
   linha: string | null;
 };
 async function compensar(
@@ -556,35 +571,13 @@ async function compensar(
       revogada = !r.error;
     }
   }
-  let estacionada = false;
-  if (revogada === false && t.sid) {
-    // Logout indisponível: grava o sid na PRÓPRIA reserva ainda pending e sem sid (se o bind tivesse
-    // persistido, a linha já estaria active com o sid e o UPDATE não casa). O vencimento apaga a sessão Auth.
-    const { data: parada } = await service
-      .from("operational_impersonation_sessions")
-      .update({ auth_session_id: t.sid })
-      .eq("id", t.sessaoId)
-      .eq("actor_user_id", t.actorUserId)
-      .eq("status", "pending")
-      .is("auth_session_id", null)
-      .select("id, auth_session_id")
-      .maybeSingle()
-      .then(
-        (r) => r,
-        () => ({ data: null }),
-      );
-    estacionada = (parada as { auth_session_id?: string } | null)?.auth_session_id === t.sid;
-  }
-  // Com sessão Auth viva e não estacionada, NÃO cancelar: a linha terminal perderia o único caminho de
-  // limpeza durável. Só cancela quando a sessão foi revogada, não existe, ou o bind já está gravado.
-  const cancel =
-    estacionada || (revogada === false && t.sid)
-      ? { ok: false, motivo: "estacionada" }
-      : await rpcJson(service, "impersonation_cancelar_reserva", {
-          _sessao: t.sessaoId,
-          _ator: t.actorUserId,
-        }).catch(() => ({ ok: false, motivo: "erro" }));
-  if (!estacionada && !cancel.ok && cancel.motivo !== "ja_encerrada" && t.segredo) {
+  // Fecha a PRÓPRIA reserva (pending sem sid → failed). Seguro mesmo com a sessão Auth viva: a intenção
+  // durável continua aberta até o reconciliador confirmar a revogação no Auth.
+  const cancel = await rpcJson(service, "impersonation_cancelar_reserva", {
+    _sessao: t.sessaoId,
+    _ator: t.actorUserId,
+  }).catch(() => ({ ok: false, motivo: "erro" }));
+  if (!cancel.ok && cancel.motivo !== "ja_encerrada" && t.segredo) {
     // Bind gravado e confirmação perdida: a linha está 'active' com o sid; fecha pela própria prova.
     await rpcJson(service, "impersonation_retorno_consumir", {
       _sessao: t.sessaoId,
@@ -602,11 +595,15 @@ async function compensar(
     );
   const linha = (row as { status?: string } | null)?.status ?? null;
   const fechada = !!linha && TERMINAIS.has(linha);
-  // Estacionada = recuperação durável confirmada (pending com o sid; o vencimento revoga no banco).
-  const confirmada = estacionada ? linha === "pending" || fechada : revogada !== false && fechada;
-  if (!confirmada) console.error("[entrar-como] compensacao_nao_confirmada");
-  else if (estacionada) console.error("[entrar-como] compensacao_estacionada");
-  return { revogada, estacionada, linha };
+  // Reconciliação imediata desta entrada (a mesma do cron): revoga a sessão marcada e confirma no Auth.
+  // Com o logout já confirmado ela só registra a conclusão; sem ele, é quem revoga.
+  const rec: Record<string, unknown> = await rpcJson(service, "impersonation_revogar_reconciliar", {
+    _sessao: t.sessaoId,
+  }).catch(() => ({ ok: false, motivo: "erro" }));
+  const reconciliada = rec.ok === true && rec.abertas === 0;
+  if (!fechada || !(revogada !== false || reconciliada))
+    console.error("[entrar-como] compensacao_pendente_reconciliador");
+  return { revogada, reconciliada, linha };
 }
 
 /** Origin igual ao do próprio servidor; Sec-Fetch-Site, se vier, tem de ser same-origin. */

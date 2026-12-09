@@ -104,11 +104,28 @@ function sql(q: string): string {
 }
 
 const realFetch = globalThis.fetch;
-vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+/** Revisão 4: falhas injetadas no transporte (nada simulado no GoTrue/PostgREST: a chamada não é enviada). */
+const falhar = new Set<string>();
+/** Revisão 4: respostas reais do /verify capturadas (tokens só em memória, nunca impressos). */
+const verificados: { access_token: string; refresh_token: string }[] = [];
+vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input instanceof Request ? input.url : input);
   if (!url.startsWith(BASE)) throw new Error("rota fora do ensaio");
   exigirTrava();
   const path = url.slice(BASE.length);
+  if ([...falhar].some((p) => path.startsWith(p)))
+    return new Response(JSON.stringify({ code: "XX000", message: "falha injetada" }), {
+      status: 500,
+      headers: { "content-type": "application/json" },
+    });
+  if (path.startsWith("/auth/v1/verify")) {
+    const r = await realFetchDestino(input, init, path);
+    if (r.ok) verificados.push((await r.clone().json()) as (typeof verificados)[number]);
+    return r;
+  }
+  return realFetchDestino(input, init, path);
+});
+function realFetchDestino(input: RequestInfo | URL, init: RequestInit | undefined, path: string) {
   const destino = path.startsWith("/auth/v1/")
     ? `${ENV.gotrue}${path.slice("/auth/v1".length)}`
     : path.startsWith("/rest/v1/")
@@ -118,7 +135,7 @@ vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
   return input instanceof Request
     ? realFetch(new Request(destino, input), init)
     : realFetch(destino, { ...init, redirect: "error" });
-});
+}
 
 let req: Request | undefined;
 const cookies = new Map<string, string>();
@@ -363,5 +380,66 @@ describe.skipIf(!LIGADO)("F3 — integração GoTrue/PostgREST reais (fora do TO
       sql(`SELECT status FROM public.operational_impersonation_sessions WHERE id = '${r.auditId}'`),
     ).toBe("ended");
     expect(sql(`SELECT count(*) FROM auth.sessions WHERE id = '${sidNormal}'`)).toBe("1");
+  });
+
+  it("revisão 4: bind recusado E logout indisponível → nada entregue; reconciliador revoga no GoTrue REAL (refresh e /user recusados); login independente vivo", async () => {
+    const ator = await sessaoReal("ges");
+    const normal = await sessaoReal("cor_g");
+    req = pedido({ authorization: `Bearer ${ator.access_token}` });
+    verificados.length = 0;
+    // Bind recusado: a sessão Auth do alvo é criada pelo verifyOtp do servidor, mas o vínculo não persiste.
+    // Logout indisponível: as 2 tentativas falham no transporte (nada chega ao GoTrue).
+    falhar.add("/rest/v1/rpc/impersonation_vincular");
+    falhar.add("/auth/v1/logout");
+    let erro: unknown = null;
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await (route.iniciarEntradaLider as Fn)({ data: { targetUserId: u("cor_g") } });
+    } catch (e) {
+      erro = e;
+    } finally {
+      falhar.clear();
+      log.mockRestore();
+    }
+    expect((erro as Error).message).toBe(route.MSG_LIDER.falha);
+    expect(cookies.size).toBe(0);
+    expect(verificados).toHaveLength(1);
+    const criada = verificados[0];
+    const sid = sidDe(criada.access_token);
+    const linha = sql(
+      `SELECT s.status || '|' || coalesce(s.auth_session_id::text, '-') FROM public.operational_impersonation_sessions s JOIN public.operational_impersonation_revogacao v ON v.sessao_id = s.id WHERE v.target_user_id = '${u("cor_g")}' ORDER BY v.registrado_em DESC LIMIT 1`,
+    );
+    expect(linha).toBe("failed|-");
+    // A sessão nasceu com a marca da intenção prévia (GoTrue gravou o User-Agent do verifyOtp)...
+    expect(
+      sql(
+        `SELECT count(*) FROM public.operational_impersonation_revogacao v WHERE v.target_user_id = '${u("cor_g")}' AND v.concluido_em IS NOT NULL AND v.tentativas >= 1`,
+      ),
+    ).not.toBe("0");
+    // ...e a reconciliação imediata (reserva já 'failed') a apagou de auth.sessions, sem gravar o sid na linha.
+    expect(sql(`SELECT count(*) FROM auth.sessions WHERE id = '${sid}'`)).toBe("0");
+    // Rodada do cron (mesma função agendada): nada mais a fazer, idempotente.
+    const rc = JSON.parse(sql("SELECT public.impersonation_revogar_reconciliar()")) as {
+      ok: boolean;
+      abertas: number;
+    };
+    expect(rc).toMatchObject({ ok: true, abertas: 0 });
+    // Estado EFETIVO no GoTrue real: refresh e /user da sessão criada são recusados.
+    const { createClient } = await import("@supabase/supabase-js");
+    const pub = createClient(BASE, process.env.SUPABASE_PUBLISHABLE_KEY!, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { data: ref } = await pub.auth.refreshSession({ refresh_token: criada.refresh_token });
+    expect(ref.session).toBeNull();
+    const { data: quem } = await pub.auth.getUser(criada.access_token);
+    expect(quem.user).toBeNull();
+    // Login independente do corretor segue válido no GoTrue.
+    const { data: vivo } = await pub.auth.getUser(normal.access_token);
+    expect(vivo.user?.id).toBe(u("cor_g"));
+    expect(
+      sql(
+        `SELECT count(*) FROM public.operational_impersonation_revogacao WHERE target_user_id = '${u("cor_g")}' AND concluido_em IS NULL`,
+      ),
+    ).toBe("0");
   });
 });

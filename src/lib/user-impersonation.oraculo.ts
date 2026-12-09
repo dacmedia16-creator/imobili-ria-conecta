@@ -78,6 +78,13 @@ export function criarOraculo() {
       { prova: string; sid: string; ator: string; alvo: string; ini: number; consumido: boolean }
     >(),
     authSessions: new Map<string, string>(), // sid -> user
+    /** user_agent gravado pelo GoTrue em auth.sessions (sid -> user_agent). */
+    userAgents: new Map<string, string>(),
+    /** Intenções duráveis de revogação (20270414120000): sessao_id -> estado. */
+    revogacao: new Map<
+      string,
+      { alvo: string; marca: string; tentativas: number; concluido: boolean }
+    >(),
     tokens: new Map<string, { sid: string; user: string }>(), // access_token -> sessão
     emitidos: [] as { access: string; refresh: string; sid: string; user: string }[],
     falhas: {} as Partial<
@@ -88,7 +95,8 @@ export function criarOraculo() {
         | "vincular_resposta_perdida"
         | "logout"
         | "cancelar"
-        | "estacionar"
+        | "registrar_intencao"
+        | "reconciliar"
         | "storage_remove",
         boolean
       >
@@ -154,9 +162,10 @@ export function criarOraculo() {
     st.tokens.get((auth ?? "").replace(/^Bearer /, ""))?.user ?? null;
   const b64url = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
   /** Cria sessão Auth + access token (JWT HS256 sintético) do usuário. */
-  const emitir = (uid: string) => {
+  const emitir = (uid: string, userAgent = "navegador") => {
     const sid = novoId();
     st.authSessions.set(sid, uid);
+    st.userAgents.set(sid, userAgent);
     const access = `${b64url({ alg: "HS256", typ: "JWT" })}.${b64url({
       sub: uid,
       session_id: sid,
@@ -260,6 +269,54 @@ export function criarOraculo() {
       });
       return { ok: true, motivo: "ok" };
     },
+    // 20270414120000: intenção durável ANTES da sessão Auth; marca aleatória gerada pelo "banco".
+    impersonation_revogar_registrar: (b) => {
+      const l = st.linhas.find((x) => x.id === b._sessao);
+      if (!l) return { ok: false, motivo: "sessao_inexistente" };
+      if (l.actor_user_id !== b._ator) return { ok: false, motivo: "nao_e_sua" };
+      if (l.status !== "pending" || l.auth_session_id || !l.expires_at)
+        return { ok: false, motivo: "status_invalido" };
+      if (st.revogacao.has(l.id)) return { ok: false, motivo: "ja_registrada" };
+      const marca = id(5000 + ++seq);
+      st.revogacao.set(l.id, { alvo: l.target_user_id, marca, tentativas: 0, concluido: false });
+      return { ok: true, motivo: "ok", marca };
+    },
+    // Reconciliador: apaga sessões do alvo com a marca (exceto a vinculada a linha ativa no prazo),
+    // RELÊ auth.sessions e só conclui com linha terminal e nada marcado vivo. Pending < 2 min: espera.
+    impersonation_revogar_reconciliar: (b) => {
+      let revogadas = 0;
+      let abertas = 0;
+      for (const [sid, v] of st.revogacao) {
+        if (v.concluido || (b._sessao && b._sessao !== sid)) continue;
+        const l = st.linhas.find((x) => x.id === sid)!;
+        if (l.status === "pending" && Date.parse(l.requested_at) > Date.now() - 2 * 60_000) {
+          abertas++;
+          continue;
+        }
+        const ua = `entrar-como/${v.marca}`;
+        const terminal = ["failed", "ended", "expired"].includes(l.status);
+        const protegida =
+          l.status === "active" && Date.parse(l.expires_at!) > Date.now()
+            ? l.auth_session_id
+            : null;
+        for (const [s, u] of [...st.authSessions])
+          if (
+            u === v.alvo &&
+            s !== protegida &&
+            (st.userAgents.get(s) === ua || (terminal && s === l.auth_session_id))
+          ) {
+            st.authSessions.delete(s);
+            revogadas++;
+          }
+        const resta = [...st.authSessions].some(
+          ([s, u]) => u === v.alvo && (st.userAgents.get(s) === ua || s === l.auth_session_id),
+        );
+        v.tentativas++;
+        if (terminal && !resta) v.concluido = true;
+        else abertas++;
+      }
+      return { ok: abertas === 0, revogadas, abertas };
+    },
     impersonation_cancelar_reserva: (b) => {
       const l = st.linhas.find((x) => x.id === b._sessao);
       if (!l) return { ok: false, motivo: "sessao_inexistente" };
@@ -312,6 +369,10 @@ export function criarOraculo() {
         rpc[fn](body ?? {}, auth); // o banco gravou; a confirmação se perdeu no caminho
         return json({ code: "XX000", message: "falha sintética interna" }, 500);
       }
+      if (fn === "impersonation_revogar_registrar" && st.falhas.registrar_intencao)
+        return json({ code: "XX000", message: "falha sintética interna" }, 500);
+      if (fn === "impersonation_revogar_reconciliar" && st.falhas.reconciliar)
+        return json({ code: "XX000", message: "falha sintética interna" }, 500);
       if (fn === "impersonation_pode_entrar" && st.falhas.pode_entrar)
         return json({ code: "XX000", message: "falha sintética interna" }, 500);
       const f = rpc[fn];
@@ -338,8 +399,6 @@ export function criarOraculo() {
         return json(objeto ? l : [l], 201);
       }
       if (method === "PATCH") {
-        if (st.falhas.estacionar && body && "auth_session_id" in body)
-          return json({ code: "XX000", message: "falha sintética interna" }, 500);
         const r = filtra(st.linhas, q);
         r.forEach((l) => Object.assign(l, body));
         return objeto
@@ -399,7 +458,8 @@ export function criarOraculo() {
       const uid = String(body.token_hash).split("-").slice(1, 6).join("-");
       if (st.usados.has(String(body.token_hash))) return json({ code: 403, msg: "x" }, 403);
       st.usados.add(String(body.token_hash));
-      const { access, refresh, sid } = emitir(uid);
+      // GoTrue grava o User-Agent do pedido em auth.sessions.user_agent, na criação da sessão.
+      const { access, refresh, sid } = emitir(uid, h.get("user-agent") ?? "");
       st.emitidos.push({ access, refresh, sid, user: uid });
       return json({
         access_token: access,

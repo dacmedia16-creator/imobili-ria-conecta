@@ -230,8 +230,9 @@ describe("F3 revisão 3 — regressões (fora do TOTAL=33)", () => {
     });
   }
 
-  // Item 2: bind NÃO persistiu e o logout falhou nas 2 tentativas.
-  it("R5 logout indisponível e bind recusado: sid estacionado na própria reserva; ao vencer, a sessão Auth NOVA é apagada e o login normal do corretor fica", async () => {
+  // Item 2 (revisão 4, #3417): bind NÃO persistiu e o logout falhou nas 2 tentativas. Sem "estacionar":
+  // a intenção durável (gravada antes da sessão Auth) e o reconciliador revogam; ver revisao4.test.ts.
+  it("R5 logout indisponível e bind recusado: reserva failed e a sessão Auth NOVA revogada pelo reconciliador (intenção prévia); login normal do corretor fica", async () => {
     const normal = o.emitir(U.C1);
     login(U.G1);
     o.st.revogarEntreEtapas = `${U.G1}>${U.C1}`;
@@ -239,46 +240,46 @@ describe("F3 revisão 3 — regressões (fora do TOTAL=33)", () => {
     const erro = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const e = (await lider({ data: { targetUserId: U.C1 } }).catch((x: Error) => x)) as Error;
     expect(e.message).toBe(M.negado);
-    expect(erro.mock.calls).toEqual([["[entrar-como] compensacao_estacionada"]]);
+    // Reserva já 'failed': a reconciliação imediata revoga e confirma no Auth; nada pendente no log.
+    expect(erro).not.toHaveBeenCalled();
     erro.mockRestore();
     expect(setCookies).toEqual([]);
     const nova = o.st.emitidos.filter((x) => x.user === U.C1).at(-1)!;
     const l = o.st.linhas.at(-1)!;
-    // Oráculo Auth, não só a linha: a sessão nova ainda existe e está presa à reserva pelo sid.
-    expect(o.st.authSessions.get(nova.sid)).toBe(U.C1);
-    expect(l).toMatchObject({ status: "pending", auth_session_id: nova.sid });
-    // Enquanto isso o token não age: guarda recusa (pending não é vigente).
+    expect(l).toMatchObject({ status: "failed", auth_session_id: null });
+    expect(o.st.authSessions.has(nova.sid)).toBe(false);
+    expect(o.st.revogacao.get(l.id)).toMatchObject({ concluido: true });
+    // O token da sessão revogada não age: o middleware real recusa (GoTrue: session_not_found).
     const v = venda(U.C1);
     comToken(nova.access);
     o.st.falhas = {};
-    await expect(excluir({ data: { saleId: v.id } })).rejects.toThrow(MSG_SESSAO_ENCERRADA);
+    await expect(excluir({ data: { saleId: v.id } })).rejects.toThrow();
     expect(o.st.arquivos.has(v.caminho) && o.st.vendas.has(v.id)).toBe(true);
-    // Vencimento (cron/expirar em toda chamada) apaga a sessão Auth NOVA; a independente segue.
-    l.expires_at = new Date(Date.now() - 1).toISOString();
-    login(U.G1);
-    await lider({ data: { targetUserId: U.CI } }).catch(() => undefined);
-    expect(l.status).toBe("expired");
-    expect(o.st.authSessions.has(nova.sid)).toBe(false);
+    // Login independente do corretor preservado; rodar o cron de novo não muda nada.
+    const rc = await o.fetchFalso(`${BASE}/rest/v1/rpc/impersonation_revogar_reconciliar`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    expect(await rc.json()).toMatchObject({ ok: true, revogadas: 0, abertas: 0 });
     expect(o.st.authSessions.get(normal.sid)).toBe(U.C1);
   });
 
-  it("R5b logout E estacionamento indisponíveis: nada entregue, reserva NÃO é cancelada (não perde a limpeza), código fixo no log", async () => {
+  it("R5b logout E reconciliação imediata indisponíveis: nada entregue, intenção segue aberta para o cron, código fixo no log", async () => {
     login(U.G1);
     o.st.revogarEntreEtapas = `${U.G1}>${U.C1}`;
     o.st.falhas.logout = true;
-    o.st.falhas.estacionar = true;
+    o.st.falhas.reconciliar = true;
     const erro = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const e = (await lider({ data: { targetUserId: U.C1 } }).catch((x: Error) => x)) as Error;
     expect(e.message).toBe(M.negado);
-    expect(erro.mock.calls).toEqual([["[entrar-como] compensacao_nao_confirmada"]]);
+    expect(erro.mock.calls).toEqual([["[entrar-como] compensacao_pendente_reconciliador"]]);
     erro.mockRestore();
     expect(setCookies).toEqual([]);
-    expect(o.st.calls.some((c) => c.path === "/rest/v1/rpc/impersonation_cancelar_reserva")).toBe(
-      false,
-    );
+    const l = o.st.linhas.at(-1)!;
+    expect(o.st.revogacao.get(l.id)).toMatchObject({ concluido: false });
   });
 
-  it("R5c controle: logout funciona → sessão nova revogada, reserva failed, nada estacionado", async () => {
+  it("R5c controle: logout funciona → sessão nova revogada, reserva failed, sem pendência no reconciliador", async () => {
     login(U.G1);
     o.st.revogarEntreEtapas = `${U.G1}>${U.C1}`;
     const erro = vi.spyOn(console, "error").mockImplementation(() => undefined);

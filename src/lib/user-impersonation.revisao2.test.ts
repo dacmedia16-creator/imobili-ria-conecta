@@ -252,19 +252,19 @@ describe("F3 revisão 2 — regressões (fora do TOTAL=33)", () => {
     });
   }
 
-  it("R2b revogação, estacionamento do sid e cancelamento indisponíveis: resposta fixa, nada entregue, só código fixo no log; vencimento fecha a reserva", async () => {
-    // Revisão 3: com o logout falhando, o caminho normal é estacionar o sid (R5 do revisao3.test.ts).
-    // Aqui TUDO falha, inclusive o estacionamento — o pior caso continua sem entrega e com log fixo.
+  it("R2b revogação, cancelamento e reconciliação imediata indisponíveis: resposta fixa, nada entregue, só código fixo no log; vencimento fecha a reserva", async () => {
+    // Revisão 4: a revogação durável (intenção prévia + reconciliador) está em revisao4.test.ts. Aqui TUDO
+    // falha no momento — o pior caso continua sem entrega e com log fixo.
     login(U.G1);
     o.st.revogarEntreEtapas = `${U.G1}>${U.C1}`;
     o.st.falhas.logout = true;
-    o.st.falhas.estacionar = true;
+    o.st.falhas.reconciliar = true;
     o.st.falhas.cancelar = true;
     const erro = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const e = (await lider({ data: { targetUserId: U.C1 } }).catch((x: Error) => x)) as Error;
     expect(e.message).toBe(M.negado);
     expect(SEM_DADO.test(e.message)).toBe(false);
-    expect(erro.mock.calls).toEqual([["[entrar-como] compensacao_nao_confirmada"]]);
+    expect(erro.mock.calls).toEqual([["[entrar-como] compensacao_pendente_reconciliador"]]);
     erro.mockRestore();
     expect(o.st.calls.filter((c) => c.path === "/auth/v1/logout")).toHaveLength(2);
     expect(setCookies).toEqual([]);
