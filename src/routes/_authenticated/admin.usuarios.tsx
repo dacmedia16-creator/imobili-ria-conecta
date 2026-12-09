@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { anyOf, requireRoles } from "@/lib/route-access";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth, ROLE_LABEL, type AppRole } from "@/lib/auth";
@@ -320,14 +320,20 @@ function AdminUsers() {
 
   // Contratos à parte da lista (t_fc156fd5 devolução 1): leitura lenta ou com erro não atrasa a
   // lista nem a edição dos outros dados; só os campos de contrato ficam fechados, com "Tentar de novo".
+  // Só a leitura mais recente vale (F3 devolução 1): uma resposta antiga que chega atrasada não
+  // devolve à faixa uma pendência que já mudou.
+  const leituraContratosSeq = useRef(0);
   const carregarContratos = useCallback(async () => {
     if (!podeLerContratos) return;
+    const seq = ++leituraContratosSeq.current;
     setContratosStatus("carregando");
     try {
       const linhas = await listUserContractsFn();
+      if (seq !== leituraContratosSeq.current) return;
       setContratos(Object.fromEntries(linhas.map((c) => [c.user_id, c])));
       setContratosStatus("ok");
     } catch {
+      if (seq !== leituraContratosSeq.current) return;
       setContratos({});
       setContratosStatus("erro");
     }
@@ -575,6 +581,38 @@ function AdminUsers() {
     if (!ids || !ids.has(id)) setCompletarStatus("erro");
   };
 
+  // "Completar" da faixa de pendentes (F3 devolução 1): só abre a edição quando os papéis da
+  // pessoa estão carregados e incluem um papel de contrato — senão a edição abriria SEM o bloco
+  // de contrato. Sem papéis: relê a lista ("Abrindo…"); se falhar, "Tentar de novo" no cartão.
+  const temPapelContrato = (id: string) =>
+    (rolesByUser[id] ?? []).some((r) => CONTRACT_ROLES.includes(r));
+  const [completarPendente, setCompletarPendente] = useState<{
+    id: string;
+    status: "abrindo" | "erro";
+  } | null>(null);
+  useEffect(() => {
+    if (completarPendente?.status !== "abrindo") return;
+    const alvo = users.find((u) => u.id === completarPendente.id);
+    const papeis = rolesByUser[completarPendente.id] ?? [];
+    if (!alvo || !registrationLoaded || papeis.length === 0) return;
+    setCompletarPendente(null);
+    // Deixou de ter papel de contrato: deixou de ser pendente; o selo some na mesma recarga.
+    if (!temPapelContrato(alvo.id)) return;
+    setEditingUserFor({ ...alvoEdicao(alvo), focarContrato: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [completarPendente, users, rolesByUser, registrationLoaded]);
+  const abrirCompletar = async (u: AdminUser) => {
+    if (registrationLoaded && temPapelContrato(u.id)) {
+      setCompletarPendente(null);
+      setEditingUserFor({ ...alvoEdicao(u), focarContrato: true });
+      return;
+    }
+    setCompletarPendente({ id: u.id, status: "abrindo" });
+    const ids = await load();
+    if (!ids || !ids.has(u.id))
+      setCompletarPendente((c) => (c?.id === u.id ? { id: u.id, status: "erro" } : c));
+  };
+
   if (!canManage)
     return (
       <p className="text-sm text-muted-foreground">
@@ -591,7 +629,8 @@ function AdminUsers() {
     } catch (error: unknown) {
       toast.error(errorMessage(error, "Não foi possível alterar o papel."));
     }
-    load();
+    // Papel muda quem conta como pendente (F3): relê lista e contratos juntos.
+    recarregarTudo();
   };
 
   // Desativar sempre abre o diálogo de confirmação (na plataforma ele também pede o motivo);
@@ -607,7 +646,7 @@ function AdminUsers() {
     try {
       await setUserActiveFn({ data: { userId, ativo: true, motivo } });
       toast.success("Usuário ativado");
-      load();
+      recarregarTudo();
     } catch (error: unknown) {
       toast.error(errorMessage(error, "Não foi possível alterar o status do usuário."));
     }
@@ -626,7 +665,7 @@ function AdminUsers() {
       });
       toast.success("Usuário desativado");
       setConfirmDeactivate(null);
-      load();
+      recarregarTudo();
     } catch (error: unknown) {
       toast.error(errorMessage(error, "Não foi possível alterar o status do usuário."));
     } finally {
@@ -666,10 +705,22 @@ function AdminUsers() {
   // e team leader ativos da imobiliária atual; sem leitura OK não há faixa, filtro nem selo.
   // Durante a recarga (depois de salvar) vale a última leitura boa: a faixa não pisca nem solta o
   // filtro. Leitura com erro zera tudo (o aviso de erro com "Tentar de novo" aparece acima).
+  // Ativar/desativar/mudar papel relê o contrato (recarregarTudo); enquanto essa leitura não volta,
+  // a lista já recarregada tira da conta quem ficou inativo ou perdeu o papel de contrato (R6) —
+  // faixa, filtro, selo e Completar mudam juntos. Papéis ainda não lidos não tiram ninguém.
   const leituraContratosBoa = podeLerContratos && contratosStatus !== "erro";
-  const contratoPendente = (id: string) => leituraContratosBoa && contratos[id]?.pendente === true;
+  const ativoPorId = new Map(users.map((u) => [u.id, u.ativo !== false]));
+  const aindaElegivel = (id: string) => {
+    if (ativoPorId.get(id) === false) return false;
+    const papeis = rolesByUser[id];
+    return !papeis || papeis.length === 0 || temPapelContrato(id);
+  };
+  const contratoPendente = (id: string) =>
+    leituraContratosBoa && contratos[id]?.pendente === true && aindaElegivel(id);
   const totalPendentes = leituraContratosBoa
-    ? Object.values<ContratoUsuarioLinha>(contratos).filter((c) => c.pendente).length
+    ? Object.values<ContratoUsuarioLinha>(contratos).filter(
+        (c) => c.pendente && aindaElegivel(c.user_id),
+      ).length
     : 0;
   // Chegou a zero: a faixa e o filtro somem sozinhos e a lista volta a mostrar todos.
   const filtrandoPendentes = soPendentes && totalPendentes > 0;
@@ -724,6 +775,10 @@ function AdminUsers() {
     const ultimoAcesso = lastSignIn[u.id];
     const displayName = u.nome || u.email || u.id;
     const pendente = contratoPendente(u.id);
+    const abrindoCompletar =
+      completarPendente?.id === u.id && completarPendente.status === "abrindo";
+    const completarFalhou =
+      pendente && completarPendente?.id === u.id && completarPendente.status === "erro";
     return (
       <div
         key={u.id}
@@ -782,9 +837,10 @@ function AdminUsers() {
               <Button
                 className="min-h-11"
                 aria-label={`Completar contrato de ${displayName}`}
-                onClick={() => setEditingUserFor({ ...alvoEdicao(u), focarContrato: true })}
+                disabled={abrindoCompletar}
+                onClick={() => void abrirCompletar(u)}
               >
-                Completar
+                {abrindoCompletar ? "Abrindo…" : "Completar"}
               </Button>
             )}
             {canEditData && (
@@ -840,6 +896,23 @@ function AdminUsers() {
             )}
           </div>
         </div>
+        {completarFalhou && (
+          <div
+            role="alert"
+            data-testid="completar-falhou"
+            className="mb-2 space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"
+          >
+            <p>Não foi possível abrir o contrato agora. Confira a internet e tente de novo.</p>
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-11 w-full sm:w-auto"
+              onClick={() => void abrirCompletar(u)}
+            >
+              Tentar de novo
+            </Button>
+          </div>
+        )}
         {unavailable.length > 0 && (
           <div className="mb-2 text-xs text-muted-foreground" data-testid="acoes-indisponiveis">
             Ações indisponíveis: {unavailable.join(" ")}
@@ -1509,6 +1582,17 @@ function EditUserDialog({
       ? erroContrato(contratoData, contratoPrazo, !podeLimparContrato)
       : null;
   const [contratoFalhou, setContratoFalhou] = useState(false);
+  // "Completar" (F3 devolução 1): se o contrato ainda estava carregando ao abrir, o cursor vai para
+  // a data assim que o campo aparecer — uma vez só, sem novo toque.
+  const focouContrato = useRef(false);
+  useEffect(() => {
+    if (!target.focarContrato || !contratoPronto || focouContrato.current) return;
+    const campo = document.getElementById("eu-contrato-data");
+    if (!campo) return;
+    focouContrato.current = true;
+    campo.focus();
+    campo.scrollIntoView?.({ block: "center" });
+  }, [target.focarContrato, contratoPronto]);
   const [loading, setLoading] = useState(false);
   // Data de nascimento (t_dff88e75): lida e gravada por RPC de UMA pessoa; o banco confere org e
   // papel. Se a leitura for recusada (sem permissão), o campo nem aparece.
