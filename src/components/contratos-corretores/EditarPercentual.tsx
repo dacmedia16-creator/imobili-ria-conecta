@@ -17,9 +17,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-export const PERCENTUAIS = [40, 45, 60, 70] as const;
-export type Percentual = (typeof PERCENTUAIS)[number];
-export const temPrazoFinal = (p: number | null | undefined) => p === 60 || p === 70;
+import { PERCENTUAIS, temPrazoFinal, type Percentual } from "@/lib/contrato-percentual";
 
 /** O que o diálogo precisa da pessoa (cópia fixada ao abrir: a lista pode ser relida por trás). */
 export type AlvoPercentual = {

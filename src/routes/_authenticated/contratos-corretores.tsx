@@ -9,11 +9,9 @@ import { anyOf, requireRoles } from "@/lib/route-access";
 import { Button } from "@/components/ui/button";
 import {
   EditarPercentual,
-  PERCENTUAIS,
-  temPrazoFinal,
   type AlvoPercentual,
-  type Percentual,
 } from "@/components/contratos-corretores/EditarPercentual";
+import { PERCENTUAIS, temPrazoFinal, type Percentual } from "@/lib/contrato-percentual";
 
 const podeVer = anyOf("staff", "admin", "super_admin");
 // Edita percentual/prazo final quem tem a permissão de criar usuário (decisão 3 de Denis; F1: admin/super_admin).
