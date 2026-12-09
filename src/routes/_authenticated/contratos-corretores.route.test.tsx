@@ -132,24 +132,45 @@ const TOTAL_ESPERADO = matriz.length * 2 + 11 + 3 + 1; // 10 rotas + 10 menus + 
 let executados = 0;
 describe("F4/F5 relatório real: matriz de acesso e impressão", () => {
   for (const c of matriz) {
-    it(`rota ${c.ve ? "vê" : "não vê"}: ${c.papel}`, async () => {
+    it(`rota ${c.ve ? "vê" : "não vê dados de A"}: ${c.papel}`, async () => {
       executados++;
       if (c.ve) {
         await abrir(c.roles);
         expect(await screen.findAllByText("Pessoa Fictícia")).not.toHaveLength(0);
         expect(rpcCalls()).toHaveLength(1);
         expect(rpcCalls()[0].body).not.toHaveProperty("_org");
+      } else if (c.papel === "admin de outra imobiliária") {
+        // Admin B tem acesso ao próprio relatório B, nunca às linhas da imobiliária A.
+        state.response = {
+          hoje: "2026-12-09",
+          total_pendentes: 0,
+          corretores: [
+            {
+              ...linha,
+              user_id: "b0000000-0000-4000-8000-000000000001",
+              nome: "Pessoa somente da B",
+            },
+          ],
+        };
+        await abrir(c.roles);
+        expect(await screen.findAllByText("Pessoa somente da B")).not.toHaveLength(0);
+        expect(screen.queryByText("Pessoa Fictícia")).toBeNull();
+        expect(rpcCalls()).toHaveLength(1);
+        expect(rpcCalls()[0].body).not.toHaveProperty("_org");
       } else {
         await expect(
-          options.beforeLoad(ctx(c.roles, c.org !== null, c.org === orgB)),
+          options.beforeLoad(ctx(c.org === orgB ? [] : c.roles, c.org !== null)),
         ).rejects.toMatchObject({ to: c.org === null ? "/auth" : "/dashboard" });
         expect(rpcCalls()).toHaveLength(0);
         expect(screen.queryByText("Pessoa Fictícia")).toBeNull();
       }
     });
-    it(`menu ${c.ve ? "vê" : "não vê"}: ${c.papel}`, () => {
+    it(`menu por papel na imobiliária atual: ${c.papel}`, () => {
       executados++;
-      expect(menu(c.org === orgB ? [] : c.roles)).toBe(c.ve);
+      // Admin B vê o próprio relatório B; não há item que exponha a imobiliária A.
+      const noContexto =
+        c.papel === "admin de outra imobiliária" ? c.roles : c.org === orgB ? [] : c.roles;
+      expect(menu(noContexto)).toBe(c.ve || c.papel === "admin de outra imobiliária");
     });
   }
   it("plataforma só vê menu no contexto de imobiliária", () => {
