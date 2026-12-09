@@ -314,7 +314,7 @@ const hex = (bytes: Uint8Array) =>
 
 /** Prova = sha256(segredo). Vai ao banco como bytea; o segredo nunca sai do cookie/servidor. */
 async function provaDe(segredo: Uint8Array): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", segredo));
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(segredo)));
   return `\\x${hex(digest)}`;
 }
 
