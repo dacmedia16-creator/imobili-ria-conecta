@@ -11,28 +11,59 @@ CREATE FUNCTION pg_temp.ok(_ok bool, _msg text) RETURNS void LANGUAGE sql AS
 SELECT pg_temp.modo('valendo');
 
 -- ============ Matriz §6 (8): enviar_data_errada na captação M1 do captador CA ============
--- Negativos primeiro (erro 'Ação não permitida' E nada muda: status, signed_on, updated_at, G6, histórico, registro).
+-- Negativos primeiro, CADA UM com a sua prova: foto tirada imediatamente antes da chamada, erro esperado daquela
+-- chamada e foto comparada imediatamente depois dela (status, signed_on, updated_at, G6, histórico, registro).
 SELECT pg_temp.manual('M1'); SELECT pg_temp.grava('M1');
-CREATE TEMP TABLE _m1 AS SELECT pg_temp.foto('M1') AS f;
 CREATE TEMP TABLE matriz (k text, papel text);
 INSERT INTO matriz VALUES ('CX', 'outro corretor'), ('GA', 'gestor'), ('AA', 'admin'), ('PM', 'super_admin'),
   ('LA', 'locacao'), ('CB', 'outra org');
-SELECT pg_temp.acao('m:' || k, pg_temp.faz(k, pg_temp.sql_errada('M1'))) FROM matriz;
-SELECT pg_temp.acao('m:anon', pg_temp.anon_st(pg_temp.sql_errada('M1')));
--- A leitura é exposta por exclusive_auto_tela; a tabela interna é REVOKE. Sem login não executa RPC.
-SELECT pg_temp.acao('v:' || k, pg_temp.ler(k, 'M1')) FROM matriz;
-SELECT pg_temp.acao('v:CA', pg_temp.ler('CA', 'M1'));
-SELECT pg_temp.acao('v:anon', pg_temp.anon_st(format('SELECT public.exclusive_auto_tela(%L)',pg_temp.cap('M1'))));
 CREATE TEMP TABLE _mat_result (k text PRIMARY KEY, bom boolean);
-INSERT INTO _mat_result SELECT k, pg_temp.e('m:' || k) = 'Ação não permitida'
-  AND pg_temp.foto('M1') = (SELECT f FROM _m1) FROM matriz;
-INSERT INTO _mat_result VALUES ('anon', pg_temp.e('m:anon') = '42501' AND pg_temp.foto('M1') = (SELECT f FROM _m1)
+CREATE FUNCTION pg_temp.envio_negado(_k text, _nome text, _esperado text) RETURNS boolean LANGUAGE plpgsql AS $c$
+DECLARE _antes text := pg_temp.foto(_nome); _erro text;
+BEGIN
+  IF _k = 'anon' THEN _erro := pg_temp.anon_st(pg_temp.sql_errada(_nome));
+  ELSE _erro := pg_temp.faz(_k, pg_temp.sql_errada(_nome)); END IF;
+  PERFORM pg_temp.acao('m:' || _k, _erro);
+  RETURN _erro = _esperado AND pg_temp.foto(_nome) = _antes AND NOT (pg_temp.lt(_nome)).data_contestada;
+END $c$;
+-- Uma chamada por vez, em ordem fixa (ORDER BY), cada uma gravando o próprio resultado antes da seguinte.
+DO $d$ DECLARE _k text; BEGIN
+  FOR _k IN SELECT k FROM matriz ORDER BY k LOOP
+    INSERT INTO _mat_result VALUES (_k, pg_temp.envio_negado(_k, 'M1', 'Ação não permitida'));
+  END LOOP;
+END $d$;
+INSERT INTO _mat_result VALUES ('anon', pg_temp.envio_negado('anon', 'M1', '42501')
   AND NOT has_function_privilege('anon', 'public.exclusive_auto_enviar_gestor(uuid,boolean,uuid,timestamptz,boolean)', 'execute'));
 SELECT pg_temp.acao('m:CA', pg_temp.faz('CA', format(
   'INSERT INTO _vis (k,v) SELECT %L, public.exclusive_auto_enviar_gestor(%L, true, %L, %L)',
   'ret:CA', pg_temp.cap('M1'), pg_temp.doc_id('M1'), (pg_temp.lt('M1')).lido_em)));
 INSERT INTO _mat_result VALUES ('CA', pg_temp.e('m:CA') IS NULL AND pg_temp.st('M1') = 'enviada|' || pg_temp.h(40)
+  AND (pg_temp.lt('M1')).data_contestada
   AND (SELECT v->>'status' = 'enviada' AND v->>'destino' = 'selo' FROM _vis WHERE k = 'ret:CA'));
+-- Leitura por papel DEPOIS da contestação comprovada (linha acima) e ANTES da correção da data.
+-- A leitura é exposta por exclusive_auto_tela; a tabela interna é REVOKE. Quem vê recebe a data lida da
+-- fixture (registro h-10), a versão da leitura e G6 nos motivos; quem não vê recebe erro e nada é gravado.
+CREATE TEMP TABLE _m1c AS SELECT pg_temp.foto('M1') AS f, (pg_temp.lt('M1')).lido_em AS lido,
+  (pg_temp.lt('M1')).data_contestada AS contestada;
+SELECT pg_temp.acao('v:' || k, pg_temp.ler(k, 'M1')) FROM matriz ORDER BY k;
+SELECT pg_temp.acao('v:CA', pg_temp.ler('CA', 'M1'));
+SELECT pg_temp.acao('v:anon', pg_temp.anon_st(format('SELECT public.exclusive_auto_tela(%L)',pg_temp.cap('M1'))));
+CREATE FUNCTION pg_temp.ve_contestada(_k text) RETURNS boolean LANGUAGE sql AS $c$
+  SELECT (SELECT contestada FROM _m1c) AND pg_temp.e('v:' || _k) IS NULL
+    AND (SELECT (v->>'leitura_em')::timestamptz = (SELECT lido FROM _m1c)
+            AND (v->'avaliacao'->>'data_base')::date = pg_temp.h(10)
+            AND (v->'avaliacao'->>'data_registro')::date = pg_temp.h(10)
+            AND (v->'avaliacao'->'motivos_gestor') ? 'G6'
+            AND NOT (v->'avaliacao' ? 'arquivo_sha256')
+           FROM _vis WHERE k = _k) $c$;
+CREATE FUNCTION pg_temp.nao_ve(_k text, _esperado text) RETURNS boolean LANGUAGE sql AS $c$
+  SELECT pg_temp.e('v:' || _k) = _esperado AND NOT EXISTS (SELECT 1 FROM _vis WHERE k = _k)
+    AND pg_temp.foto('M1') = (SELECT f FROM _m1c) $c$;
+-- Veredito da leitura gravado AGORA (estado contestado, antes de qualquer correção de data).
+CREATE TEMP TABLE _ver (k text PRIMARY KEY, bom boolean);
+INSERT INTO _ver SELECT k, CASE WHEN k IN ('GA','AA','PM') THEN pg_temp.ve_contestada(k)
+  ELSE pg_temp.nao_ve(k, 'Captação não disponível') END FROM matriz;
+INSERT INTO _ver VALUES ('CA', pg_temp.ve_contestada('CA')), ('anon', pg_temp.nao_ve('anon', '42501'));
 -- Correção da data DEPOIS do envio: positivos de gestão, negativos com erro + foto intacta.
 CREATE TEMP TABLE _cor (k text PRIMARY KEY, bom boolean);
 INSERT INTO _cor VALUES
@@ -44,17 +75,12 @@ INSERT INTO _cor VALUES
  ('GA', pg_temp.corrigir_prova('GA','M1',pg_temp.h(20),true)),
  ('AA', pg_temp.corrigir_prova('AA','M1',pg_temp.h(21),true)),
  ('PM', pg_temp.corrigir_prova('PM','M1',pg_temp.h(22),true));
-SELECT pg_temp.ok((SELECT bom FROM _mat_result WHERE k = 'CA')
-  AND pg_temp.e('v:CA') IS NULL AND (SELECT v->>'leitura_em' IS NOT NULL AND v->'avaliacao' IS NOT NULL FROM _vis WHERE k='CA')
+SELECT pg_temp.ok((SELECT bom FROM _mat_result WHERE k = 'CA') AND (SELECT bom FROM _ver WHERE k = 'CA')
   AND (SELECT bom FROM _cor WHERE k = 'CA'), 'enviar_data_errada: captador');
-SELECT pg_temp.ok((SELECT bom FROM _mat_result WHERE k = 'anon') AND pg_temp.e('v:anon') = '42501'
+SELECT pg_temp.ok((SELECT bom FROM _mat_result WHERE k = 'anon') AND (SELECT bom FROM _ver WHERE k = 'anon')
   AND NOT has_function_privilege('anon', 'public.exclusive_auto_tela(uuid)', 'execute')
   AND (SELECT bom FROM _cor WHERE k = 'anon'), 'enviar_data_errada: anon');
-SELECT pg_temp.ok((SELECT bom FROM _mat_result WHERE k = m.k)
-  AND CASE WHEN m.k IN ('GA','AA','PM') THEN pg_temp.e('v:' || m.k) IS NULL
-      AND (SELECT v->>'leitura_em' IS NOT NULL AND v->'avaliacao' IS NOT NULL FROM _vis WHERE k = m.k)
-    ELSE pg_temp.e('v:' || m.k) = 'Captação não disponível'
-      AND NOT EXISTS (SELECT 1 FROM _vis WHERE k = m.k) END
+SELECT pg_temp.ok((SELECT bom FROM _mat_result WHERE k = m.k) AND (SELECT bom FROM _ver WHERE k = m.k)
   AND (SELECT bom FROM _cor WHERE k = m.k), 'enviar_data_errada: ' || m.papel)
  FROM matriz m ORDER BY m.k;
 
