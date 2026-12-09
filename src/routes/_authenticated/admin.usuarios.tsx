@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { anyOf, requireRoles } from "@/lib/route-access";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth, ROLE_LABEL, type AppRole } from "@/lib/auth";
@@ -121,6 +121,9 @@ type AdminUser = Pick<
   "id" | "nome" | "email" | "telefone" | "cpf" | "creci" | "remax_id" | "ativo" | "avatar_url"
 >;
 
+/** Marca de recarga da lista que ficou velha (outra mais nova já começou). */
+const LISTA_OBSOLETA = Symbol("lista-obsoleta");
+
 export const Route = createFileRoute("/_authenticated/admin/usuarios")({
   head: () => ({ meta: [{ title: "Usuários" }] }),
   beforeLoad: ({ context }) =>
@@ -192,6 +195,8 @@ function AdminUsers() {
   const [contratosStatus, setContratosStatus] = useState<"carregando" | "ok" | "erro">(
     "carregando",
   );
+  /** F3 (t_1252835a): "Só contrato pendente" na lista. Vale só enquanto houver pendente. */
+  const [soPendentes, setSoPendentes] = useState(false);
   const [cargaUsuarios, setCargaUsuarios] = useState<"carregando" | "ok" | "erro">("carregando");
   const [registrationLoaded, setRegistrationLoaded] = useState(false);
   const [rolesByUser, setRolesByUser] = useState<Record<string, AppRole[]>>({});
@@ -233,6 +238,8 @@ function AdminUsers() {
     emailLocked?: boolean;
     participa_sessenta?: boolean;
     contratoEditavel?: boolean;
+    /** Aberto pelo "Completar" (F3): cursor já na data do contrato. */
+    focarContrato?: boolean;
   } | null>(null);
   /** Criado agora, contrato não salvo: abre a edição dessa pessoa quando a lista recarregar. */
   const [completarId, setCompletarId] = useState<string | null>(null);
@@ -316,14 +323,20 @@ function AdminUsers() {
 
   // Contratos à parte da lista (t_fc156fd5 devolução 1): leitura lenta ou com erro não atrasa a
   // lista nem a edição dos outros dados; só os campos de contrato ficam fechados, com "Tentar de novo".
+  // Só a leitura mais recente vale (F3 devolução 1): uma resposta antiga que chega atrasada não
+  // devolve à faixa uma pendência que já mudou.
+  const leituraContratosSeq = useRef(0);
   const carregarContratos = useCallback(async () => {
     if (!podeLerContratos) return;
+    const seq = ++leituraContratosSeq.current;
     setContratosStatus("carregando");
     try {
       const linhas = await listUserContractsFn();
+      if (seq !== leituraContratosSeq.current) return;
       setContratos(Object.fromEntries(linhas.map((c) => [c.user_id, c])));
       setContratosStatus("ok");
     } catch {
+      if (seq !== leituraContratosSeq.current) return;
       setContratos({});
       setContratosStatus("erro");
     }
@@ -335,103 +348,129 @@ function AdminUsers() {
   /**
    * Devolve os ids que vieram com perfil E papéis (pré-requisitos para abrir a edição) quando a
    * recarga deu certo; null = falhou. Perfil sem papel não conta (devolução 3 do t_fc156fd5).
+   * Só a recarga mais recente vale (F3 devolução 2): uma lista antiga que chega por último não
+   * sobrescreve perfis/papéis atuais nem derruba uma pendência válida. Quem espera uma recarga
+   * que ficou velha recebe o resultado da mais recente.
    */
-  const load = useCallback(async (): Promise<Set<string> | null> => {
-    const { data: profs, error: profsError } = await supabase
-      .from("profiles")
-      .select("id, nome, email, telefone, ativo, avatar_url, remax_id");
-    // Erro de carga NUNCA vira "Nenhum usuário cadastrado" (item 1 t_8730be75); mantém a lista
-    // que já estava na tela e mostra "Tentar de novo".
-    if (profsError) {
-      console.error("usuarios:", profsError);
-      setCargaUsuarios("erro");
-      return null;
-    }
-    // Papéis de toda a agência pelo servidor: a RLS só deixa admin ler papéis de terceiros, e a tela
-    // de gestor/team leader precisa saber quem é corretor para oferecer as ações certas.
-    let r: { user_id: string; role: string }[] | null = null;
-    try {
-      r = await listAgencyRolesFn();
-    } catch {
-      r = (await supabase.from("user_roles").select("user_id, role")).data;
-    }
-    const { data: teams } = await supabase
-      .from("teams")
-      .select("id, nome, lider_id, parent_team_id");
-    const { data: t } = await supabase.from("team_members").select("membro_id, team_id");
-    const { data: cl } = await supabase.from("team_co_leaders").select("team_id, user_id");
-    // RLS de organization_members: admin/gestor/team leader leem os membros da própria imobiliária.
-    const { data: oms } = await supabase
-      .from("organization_members")
-      .select("user_id, participa_sessenta");
-    setParticipaSessenta(
-      Object.fromEntries((oms ?? []).map((m) => [m.user_id, m.participa_sessenta === true])),
-    );
-    let registrations: Awaited<ReturnType<typeof profileRegistrations>> = [];
-    let registrationOk = true;
-    try {
-      registrations = await profileRegistrations();
-      setRegistrationLoaded(true);
-    } catch {
-      registrationOk = false;
-      setRegistrationLoaded(false);
-      setEditingUserFor(null);
-    }
-    const registrationMap = new Map(registrations.map((row) => [row.user_id, row]));
-    setUsers(
-      (profs ?? []).map((p) => ({
-        ...p,
-        cpf: registrationMap.get(p.id)?.cpf ?? null,
-        creci: registrationMap.get(p.id)?.creci ?? null,
-      })),
-    );
-    setCargaUsuarios("ok");
-    setTeamsRaw(teams ?? []);
-    setTeamMembersRaw(t ?? []);
-    setCoLeadersRaw(cl ?? []);
-    listLastSignInsFn()
-      .then(setLastSignIn)
-      .catch(() => {});
-    const map: Record<string, AppRole[]> = {};
-    (r ?? []).forEach((x) => {
-      if ((ROLES as string[]).includes(x.role)) {
-        (map[x.user_id] ??= []).push(x.role as AppRole);
+  const leituraListaSeq = useRef(0);
+  const leituraListaAtual = useRef<Promise<Set<string> | null | typeof LISTA_OBSOLETA> | null>(
+    null,
+  );
+  const carregarLista = useCallback(
+    async (seq: number): Promise<Set<string> | null | typeof LISTA_OBSOLETA> => {
+      const obsoleta = () => seq !== leituraListaSeq.current;
+      const { data: profs, error: profsError } = await supabase
+        .from("profiles")
+        .select("id, nome, email, telefone, ativo, avatar_url, remax_id");
+      if (obsoleta()) return LISTA_OBSOLETA;
+      // Erro de carga NUNCA vira "Nenhum usuário cadastrado" (item 1 t_8730be75); mantém a lista
+      // que já estava na tela e mostra "Tentar de novo".
+      if (profsError) {
+        console.error("usuarios:", profsError);
+        setCargaUsuarios("erro");
+        return null;
       }
-    });
-    setRolesByUser(map);
+      // Papéis de toda a agência pelo servidor: a RLS só deixa admin ler papéis de terceiros, e a tela
+      // de gestor/team leader precisa saber quem é corretor para oferecer as ações certas.
+      let r: { user_id: string; role: string }[] | null = null;
+      try {
+        r = await listAgencyRolesFn();
+      } catch {
+        r = (await supabase.from("user_roles").select("user_id, role")).data;
+      }
+      const { data: teams } = await supabase
+        .from("teams")
+        .select("id, nome, lider_id, parent_team_id");
+      const { data: t } = await supabase.from("team_members").select("membro_id, team_id");
+      const { data: cl } = await supabase.from("team_co_leaders").select("team_id, user_id");
+      // RLS de organization_members: admin/gestor/team leader leem os membros da própria imobiliária.
+      const { data: oms } = await supabase
+        .from("organization_members")
+        .select("user_id, participa_sessenta");
+      if (obsoleta()) return LISTA_OBSOLETA;
+      setParticipaSessenta(
+        Object.fromEntries((oms ?? []).map((m) => [m.user_id, m.participa_sessenta === true])),
+      );
+      let registrations: Awaited<ReturnType<typeof profileRegistrations>> = [];
+      let registrationOk = true;
+      try {
+        registrations = await profileRegistrations();
+      } catch {
+        registrationOk = false;
+      }
+      if (obsoleta()) return LISTA_OBSOLETA;
+      setRegistrationLoaded(registrationOk);
+      if (!registrationOk) setEditingUserFor(null);
+      const registrationMap = new Map(registrations.map((row) => [row.user_id, row]));
+      setUsers(
+        (profs ?? []).map((p) => ({
+          ...p,
+          cpf: registrationMap.get(p.id)?.cpf ?? null,
+          creci: registrationMap.get(p.id)?.creci ?? null,
+        })),
+      );
+      setCargaUsuarios("ok");
+      setTeamsRaw(teams ?? []);
+      setTeamMembersRaw(t ?? []);
+      setCoLeadersRaw(cl ?? []);
+      listLastSignInsFn()
+        .then((v) => {
+          if (!obsoleta()) setLastSignIn(v);
+        })
+        .catch(() => {});
+      const map: Record<string, AppRole[]> = {};
+      (r ?? []).forEach((x) => {
+        if ((ROLES as string[]).includes(x.role)) {
+          (map[x.user_id] ??= []).push(x.role as AppRole);
+        }
+      });
+      setRolesByUser(map);
 
-    // Líderes de cada membro = líder (+ líder auxiliar) da equipe/sub-equipe + líder (+ auxiliar)
-    // da equipe-mãe (1 nível), igual à hierarquia usada em is_lead_of() — só pra filtrar quem o
-    // gestor/team_leader pode ver aqui.
-    const teamById: Record<
-      string,
-      Pick<TeamRow, "id" | "nome" | "lider_id" | "parent_team_id">
-    > = {};
-    (teams ?? []).forEach((tm) => {
-      teamById[tm.id] = tm;
-    });
-    const coLeadersByTeam: Record<string, string[]> = {};
-    (cl ?? []).forEach((x) => {
-      (coLeadersByTeam[x.team_id] ??= []).push(x.user_id);
-    });
-    const tmap: Record<string, string[]> = {};
-    (t ?? []).forEach((x) => {
-      const team = teamById[x.team_id];
-      if (!team) return;
-      // Equipe sem líder (t_182cb2f2): lider_id null fica de fora.
-      const lideres = [
-        ...(team.lider_id ? [team.lider_id] : []),
-        ...(coLeadersByTeam[team.id] ?? []),
-      ];
-      const parent = team.parent_team_id ? teamById[team.parent_team_id] : null;
-      if (parent?.lider_id) lideres.push(parent.lider_id);
-      if (parent) lideres.push(...(coLeadersByTeam[parent.id] ?? []));
-      (tmap[x.membro_id] ??= []).push(...lideres);
-    });
-    setTeamLeads(tmap);
-    if (!registrationOk) return null;
-    return new Set((profs ?? []).map((p) => p.id).filter((id) => (map[id] ?? []).length > 0));
-  }, [listLastSignInsFn, listAgencyRolesFn]);
+      // Líderes de cada membro = líder (+ líder auxiliar) da equipe/sub-equipe + líder (+ auxiliar)
+      // da equipe-mãe (1 nível), igual à hierarquia usada em is_lead_of() — só pra filtrar quem o
+      // gestor/team_leader pode ver aqui.
+      const teamById: Record<
+        string,
+        Pick<TeamRow, "id" | "nome" | "lider_id" | "parent_team_id">
+      > = {};
+      (teams ?? []).forEach((tm) => {
+        teamById[tm.id] = tm;
+      });
+      const coLeadersByTeam: Record<string, string[]> = {};
+      (cl ?? []).forEach((x) => {
+        (coLeadersByTeam[x.team_id] ??= []).push(x.user_id);
+      });
+      const tmap: Record<string, string[]> = {};
+      (t ?? []).forEach((x) => {
+        const team = teamById[x.team_id];
+        if (!team) return;
+        // Equipe sem líder (t_182cb2f2): lider_id null fica de fora.
+        const lideres = [
+          ...(team.lider_id ? [team.lider_id] : []),
+          ...(coLeadersByTeam[team.id] ?? []),
+        ];
+        const parent = team.parent_team_id ? teamById[team.parent_team_id] : null;
+        if (parent?.lider_id) lideres.push(parent.lider_id);
+        if (parent) lideres.push(...(coLeadersByTeam[parent.id] ?? []));
+        (tmap[x.membro_id] ??= []).push(...lideres);
+      });
+      setTeamLeads(tmap);
+      if (!registrationOk) return null;
+      return new Set((profs ?? []).map((p) => p.id).filter((id) => (map[id] ?? []).length > 0));
+    },
+    [listLastSignInsFn, listAgencyRolesFn],
+  );
+  const load = useCallback(async (): Promise<Set<string> | null> => {
+    const seq = ++leituraListaSeq.current;
+    const minha = carregarLista(seq);
+    leituraListaAtual.current = minha;
+    let resultado = await minha;
+    // Ficou velha: espera a recarga mais recente (que pode, por sua vez, ser trocada por outra).
+    while (resultado === LISTA_OBSOLETA && leituraListaAtual.current) {
+      resultado = await leituraListaAtual.current;
+    }
+    return resultado === LISTA_OBSOLETA ? null : resultado;
+  }, [carregarLista]);
   const recarregarTudo = useCallback(() => {
     void load();
     void carregarContratos();
@@ -571,6 +610,38 @@ function AdminUsers() {
     if (!ids || !ids.has(id)) setCompletarStatus("erro");
   };
 
+  // "Completar" da faixa de pendentes (F3 devolução 1): só abre a edição quando os papéis da
+  // pessoa estão carregados e incluem um papel de contrato — senão a edição abriria SEM o bloco
+  // de contrato. Sem papéis: relê a lista ("Abrindo…"); se falhar, "Tentar de novo" no cartão.
+  const temPapelContrato = (id: string) =>
+    (rolesByUser[id] ?? []).some((r) => CONTRACT_ROLES.includes(r));
+  const [completarPendente, setCompletarPendente] = useState<{
+    id: string;
+    status: "abrindo" | "erro";
+  } | null>(null);
+  useEffect(() => {
+    if (completarPendente?.status !== "abrindo") return;
+    const alvo = users.find((u) => u.id === completarPendente.id);
+    const papeis = rolesByUser[completarPendente.id] ?? [];
+    if (!alvo || !registrationLoaded || papeis.length === 0) return;
+    setCompletarPendente(null);
+    // Deixou de ter papel de contrato: deixou de ser pendente; o selo some na mesma recarga.
+    if (!temPapelContrato(alvo.id)) return;
+    setEditingUserFor({ ...alvoEdicao(alvo), focarContrato: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [completarPendente, users, rolesByUser, registrationLoaded]);
+  const abrirCompletar = async (u: AdminUser) => {
+    if (registrationLoaded && temPapelContrato(u.id)) {
+      setCompletarPendente(null);
+      setEditingUserFor({ ...alvoEdicao(u), focarContrato: true });
+      return;
+    }
+    setCompletarPendente({ id: u.id, status: "abrindo" });
+    const ids = await load();
+    if (!ids || !ids.has(u.id))
+      setCompletarPendente((c) => (c?.id === u.id ? { id: u.id, status: "erro" } : c));
+  };
+
   if (!canManage)
     return (
       <p className="text-sm text-muted-foreground">
@@ -587,7 +658,8 @@ function AdminUsers() {
     } catch (error: unknown) {
       toast.error(errorMessage(error, "Não foi possível alterar o papel."));
     }
-    load();
+    // Papel muda quem conta como pendente (F3): relê lista e contratos juntos.
+    recarregarTudo();
   };
 
   // Desativar sempre abre o diálogo de confirmação (na plataforma ele também pede o motivo);
@@ -603,7 +675,7 @@ function AdminUsers() {
     try {
       await setUserActiveFn({ data: { userId, ativo: true, motivo } });
       toast.success("Usuário ativado");
-      load();
+      recarregarTudo();
     } catch (error: unknown) {
       toast.error(errorMessage(error, "Não foi possível alterar o status do usuário."));
     }
@@ -622,7 +694,7 @@ function AdminUsers() {
       });
       toast.success("Usuário desativado");
       setConfirmDeactivate(null);
-      load();
+      recarregarTudo();
     } catch (error: unknown) {
       toast.error(errorMessage(error, "Não foi possível alterar o status do usuário."));
     } finally {
@@ -657,6 +729,30 @@ function AdminUsers() {
     return (a.nome || a.email || "").localeCompare(b.nome || b.email || "");
   });
 
+  // Aviso de contrato pendente (F3, t_1252835a). Só diretoria (admin/super_admin) lê o contrato;
+  // gestor/TL nem chamam a leitura (podeLerContratos). A leitura da F2 já traz só corretor, gestor
+  // e team leader ativos da imobiliária atual; sem leitura OK não há faixa, filtro nem selo.
+  // Durante a recarga (depois de salvar) vale a última leitura boa: a faixa não pisca nem solta o
+  // filtro. Leitura com erro zera tudo (o aviso de erro com "Tentar de novo" aparece acima).
+  // Ativar/desativar/mudar papel relê o contrato (recarregarTudo); enquanto essa leitura não volta,
+  // a lista já recarregada tira da conta quem ficou inativo ou perdeu o papel de contrato (R6) —
+  // faixa, filtro, selo e Completar mudam juntos. Papéis ainda não lidos não tiram ninguém.
+  const leituraContratosBoa = podeLerContratos && contratosStatus !== "erro";
+  const ativoPorId = new Map(users.map((u) => [u.id, u.ativo !== false]));
+  const aindaElegivel = (id: string) => {
+    if (ativoPorId.get(id) === false) return false;
+    const papeis = rolesByUser[id];
+    return !papeis || papeis.length === 0 || temPapelContrato(id);
+  };
+  const contratoPendente = (id: string) =>
+    leituraContratosBoa && contratos[id]?.pendente === true && aindaElegivel(id);
+  const totalPendentes = leituraContratosBoa
+    ? Object.values<ContratoUsuarioLinha>(contratos).filter(
+        (c) => c.pendente && aindaElegivel(c.user_id),
+      ).length
+    : 0;
+  // Chegou a zero: a faixa e o filtro somem sozinhos e a lista volta a mostrar todos.
+  const filtrandoPendentes = soPendentes && totalPendentes > 0;
   const filteredUsers = filterAdminUsers(sortedUsers, {
     search,
     role: roleFilter,
@@ -664,7 +760,7 @@ function AdminUsers() {
     rolesByUser,
     team: teamFilter,
     teamIdsByUser,
-  });
+  }).filter((u) => !filtrandoPendentes || contratoPendente(u.id));
   const activeUsers = filteredUsers.filter((u) => u.ativo !== false);
   const inactiveUsers = filteredUsers.filter((u) => u.ativo === false);
   const {
@@ -707,6 +803,11 @@ function AdminUsers() {
     const isEditingRoles = editingRoles[u.id] === true;
     const ultimoAcesso = lastSignIn[u.id];
     const displayName = u.nome || u.email || u.id;
+    const pendente = contratoPendente(u.id);
+    const abrindoCompletar =
+      completarPendente?.id === u.id && completarPendente.status === "abrindo";
+    const completarFalhou =
+      pendente && completarPendente?.id === u.id && completarPendente.status === "erro";
     return (
       <div
         key={u.id}
@@ -737,6 +838,14 @@ function AdminUsers() {
                     Inativo
                   </span>
                 )}
+                {pendente && (
+                  <span
+                    data-testid="selo-contrato-pendente"
+                    className="ml-2 inline-block rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+                  >
+                    Contrato pendente
+                  </span>
+                )}
               </div>
               <div className="text-xs text-muted-foreground">{u.email}</div>
               <div className="mt-1 text-xs text-muted-foreground">
@@ -753,6 +862,16 @@ function AdminUsers() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {pendente && canEditData && (
+              <Button
+                className="min-h-11"
+                aria-label={`Completar contrato de ${displayName}`}
+                disabled={abrindoCompletar}
+                onClick={() => void abrirCompletar(u)}
+              >
+                {abrindoCompletar ? "Abrindo…" : "Completar"}
+              </Button>
+            )}
             {canEditData && (
               <Button size="sm" variant="ghost" onClick={() => setEditingUserFor(alvoEdicao(u))}>
                 <Pencil className="mr-1.5 h-4 w-4" />
@@ -806,6 +925,23 @@ function AdminUsers() {
             )}
           </div>
         </div>
+        {completarFalhou && (
+          <div
+            role="alert"
+            data-testid="completar-falhou"
+            className="mb-2 space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"
+          >
+            <p>Não foi possível abrir o contrato agora. Confira a internet e tente de novo.</p>
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-11 w-full sm:w-auto"
+              onClick={() => void abrirCompletar(u)}
+            >
+              Tentar de novo
+            </Button>
+          </div>
+        )}
         {unavailable.length > 0 && (
           <div className="mb-2 text-xs text-muted-foreground" data-testid="acoes-indisponiveis">
             Ações indisponíveis: {unavailable.join(" ")}
@@ -978,6 +1114,49 @@ function AdminUsers() {
         <ErrorState onRetry={() => void carregarContratos()}>
           Não foi possível carregar os contratos. Os outros dados podem ser editados.
         </ErrorState>
+      )}
+      {totalPendentes > 0 && (
+        <section
+          aria-label="Contratos pendentes"
+          data-testid="faixa-contrato-pendente"
+          className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100"
+        >
+          <p>
+            ⚠{" "}
+            <b data-testid="faixa-contrato-total">
+              {totalPendentes === 1
+                ? "1 corretor sem data de contrato"
+                : `${totalPendentes} corretores sem data de contrato`}
+            </b>{" "}
+            — complete para a renovação sair certa.
+          </p>
+          <div role="group" aria-label="Filtro de contrato" className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant={filtrandoPendentes ? "outline" : "default"}
+              aria-pressed={!filtrandoPendentes}
+              className="min-h-11 flex-1 sm:flex-none"
+              onClick={() => {
+                setSoPendentes(false);
+                setPage(1);
+              }}
+            >
+              Todos
+            </Button>
+            <Button
+              type="button"
+              variant={filtrandoPendentes ? "default" : "outline"}
+              aria-pressed={filtrandoPendentes}
+              className="min-h-11 flex-1 sm:flex-none"
+              onClick={() => {
+                setSoPendentes(true);
+                setPage(1);
+              }}
+            >
+              Ver só os pendentes
+            </Button>
+          </div>
+        </section>
       )}
       <Card className="rounded-xl shadow-sm">
         <CardHeader className="gap-3">
@@ -1388,6 +1567,7 @@ function EditUserDialog({
     remax_id: string | null;
     emailLocked?: boolean;
     participa_sessenta?: boolean;
+    focarContrato?: boolean;
   };
   onDone: () => void;
   updateFn: (args: {
@@ -1431,6 +1611,17 @@ function EditUserDialog({
       ? erroContrato(contratoData, contratoPrazo, !podeLimparContrato)
       : null;
   const [contratoFalhou, setContratoFalhou] = useState(false);
+  // "Completar" (F3 devolução 1): se o contrato ainda estava carregando ao abrir, o cursor vai para
+  // a data assim que o campo aparecer — uma vez só, sem novo toque.
+  const focouContrato = useRef(false);
+  useEffect(() => {
+    if (!target.focarContrato || !contratoPronto || focouContrato.current) return;
+    const campo = document.getElementById("eu-contrato-data");
+    if (!campo) return;
+    focouContrato.current = true;
+    campo.focus();
+    campo.scrollIntoView?.({ block: "center" });
+  }, [target.focarContrato, contratoPronto]);
   const [loading, setLoading] = useState(false);
   // Data de nascimento (t_dff88e75): lida e gravada por RPC de UMA pessoa; o banco confere org e
   // papel. Se a leitura for recusada (sem permissão), o campo nem aparece.
@@ -1513,7 +1704,18 @@ function EditUserDialog({
   };
 
   return (
-    <DialogContent className="max-h-[90dvh] w-[calc(100vw-1rem)] overflow-y-auto p-4 sm:max-w-md sm:p-6">
+    <DialogContent
+      className="max-h-[90dvh] w-[calc(100vw-1rem)] overflow-y-auto p-4 sm:max-w-md sm:p-6"
+      onOpenAutoFocus={(e) => {
+        // "Completar" da lista (F3): abre já com o cursor na data do contrato (maquete, tela 2).
+        if (!target.focarContrato) return;
+        const campo = document.getElementById("eu-contrato-data");
+        if (!campo) return;
+        e.preventDefault();
+        campo.focus();
+        campo.scrollIntoView?.({ block: "center" });
+      }}
+    >
       <DialogHeader>
         <DialogTitle>Editar dados do usuário</DialogTitle>
       </DialogHeader>
