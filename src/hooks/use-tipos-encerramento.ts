@@ -3,7 +3,12 @@ import { supabase } from "@/integrations/supabase/client";
 import { buscarTiposEncerramento, type TipoEncerramento } from "@/lib/venda-distrato";
 
 type Vendas = { id: string; status: string | null | undefined }[] | null | undefined;
-type Leitura = { chave: string; mapa: Record<string, TipoEncerramento>; erro: boolean; carregando: boolean };
+type Leitura = {
+  chave: string;
+  mapa: Record<string, TipoEncerramento>;
+  erro: boolean;
+  carregando: boolean;
+};
 
 /** Consulta somente as vendas canceladas. O helper mantém a regra existente; aqui observamos
  * o erro da RPC antes de ele ser convertido em mapa vazio (uma resposta null da RLS NÃO é erro). */
@@ -17,7 +22,12 @@ export function useTiposEncerramentoEstado(vendas: Vendas) {
         .join(","),
     [vendas],
   );
-  const [leitura, setLeitura] = useState<Leitura>({ chave: "", mapa: {}, erro: false, carregando: false });
+  const [leitura, setLeitura] = useState<Leitura>({
+    chave: "",
+    mapa: {},
+    erro: false,
+    carregando: false,
+  });
   const [tentativa, setTentativa] = useState(0);
   const repetindo = useRef(false);
 
@@ -30,9 +40,11 @@ export function useTiposEncerramentoEstado(vendas: Vendas) {
     let cancelado = false;
     let falhou = false;
     // Na retentativa, o aviso e os rótulos comprovados ficam até a resposta assentar.
-    setLeitura((anterior) => anterior.chave === chave && anterior.erro
-      ? { ...anterior, carregando: true }
-      : { chave, mapa: {}, erro: false, carregando: true });
+    setLeitura((anterior) =>
+      anterior.chave === chave && anterior.erro
+        ? { ...anterior, carregando: true }
+        : { chave, mapa: {}, erro: false, carregando: true },
+    );
     buscarTiposEncerramento(
       async (fn, args) => {
         try {
@@ -52,10 +64,13 @@ export function useTiposEncerramentoEstado(vendas: Vendas) {
         repetindo.current = false;
       }
     });
-    return () => { cancelado = true; };
+    return () => {
+      cancelado = true;
+    };
   }, [chave, tentativa]);
 
-  const atual = leitura.chave === chave ? leitura : { chave, mapa: {}, erro: false, carregando: false };
+  const atual =
+    leitura.chave === chave ? leitura : { chave, mapa: {}, erro: false, carregando: false };
   return {
     tipos: atual.mapa,
     erro: atual.erro,

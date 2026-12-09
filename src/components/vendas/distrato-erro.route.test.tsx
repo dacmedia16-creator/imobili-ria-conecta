@@ -45,7 +45,8 @@ type Chamada = {
   uid: string | null;
 };
 const ID = "50000000-0000-4000-8000-000000000001";
-const FRASE = "Não consegui conferir quais cancelamentos são distratos. As vendas canceladas aparecem como Cancelada por enquanto.";
+const FRASE =
+  "Não consegui conferir quais cancelamentos são distratos. As vendas canceladas aparecem como Cancelada por enquanto.";
 const TECNICO = "erro-tecnico-ficticio";
 type RespostaTipo = "erro" | "distrato" | "cancelamento" | "vazio";
 const estado = {
@@ -116,18 +117,29 @@ const fetchFalso = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
     });
   }
   if (caminho.startsWith("/rest/v1/rpc/venda_tipo_encerramento")) {
-    const segundoFalhou = corpo?._sale === "50000000-0000-4000-8000-000000000002" && estado.tipo === "distrato";
-    const resposta = !pessoa || pessoa.org !== ORG_A || estado.tipo === "vazio"
-      ? json(null)
-      : estado.tipo === "erro" || segundoFalhou
-        ? json({ code: "XX000", message: TECNICO }, 500)
-        : json(estado.tipo);
-    return estado.segurar ? new Promise<Response>((resolve) => { estado.pendente = resolve; }) : resposta;
+    const segundoFalhou =
+      corpo?._sale === "50000000-0000-4000-8000-000000000002" && estado.tipo === "distrato";
+    const resposta =
+      !pessoa || pessoa.org !== ORG_A || estado.tipo === "vazio"
+        ? json(null)
+        : estado.tipo === "erro" || segundoFalhou
+          ? json({ code: "XX000", message: TECNICO }, 500)
+          : json(estado.tipo);
+    return estado.segurar
+      ? new Promise<Response>((resolve) => {
+          estado.pendente = resolve;
+        })
+      : resposta;
   }
   if (caminho.startsWith("/rest/v1/rpc/list_vendas_comerciais_paginadas")) {
     // A outra imobiliária consulta com seu JWT, mas a venda A não é visível na lista.
     const rows = pessoa?.org === ORG_A && estado.linhas !== "nenhuma" ? [vendaFicticia(uid!)] : [];
-    if (estado.linhas === "duas" && rows.length) rows.push({ ...vendaFicticia(uid!), id: "50000000-0000-4000-8000-000000000002", codigo_interno: "C-FICT-2" });
+    if (estado.linhas === "duas" && rows.length)
+      rows.push({
+        ...vendaFicticia(uid!),
+        id: "50000000-0000-4000-8000-000000000002",
+        codigo_interno: "C-FICT-2",
+      });
     return json({ rows, total_count: rows.length, total_valor: rows.length ? 500000 : 0 });
   }
   if (caminho.startsWith("/rest/v1/rpc/")) return json([]);
@@ -289,19 +301,32 @@ async function medirAviso390(seletor = '[data-testid="distrato-erro"]') {
 }
 
 const esperar = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
-const listaCalls = () => estado.chamadas.filter((c) => c.url.startsWith("/rest/v1/rpc/list_vendas_comerciais_paginadas") && c.corpo?._page_size !== 1);
-const tipoCalls = () => estado.chamadas.filter((c) => c.url.includes("/rpc/venda_tipo_encerramento"));
+const listaCalls = () =>
+  estado.chamadas.filter(
+    (c) =>
+      c.url.startsWith("/rest/v1/rpc/list_vendas_comerciais_paginadas") &&
+      c.corpo?._page_size !== 1,
+  );
+const tipoCalls = () =>
+  estado.chamadas.filter((c) => c.url.includes("/rpc/venda_tipo_encerramento"));
 async function abrir(pessoa: Pessoa | null = P.captador) {
   entrarComo(pessoa);
   const { Route: layout } = await import("@/routes/_authenticated/route");
   try {
-    await (layout as unknown as { options: { beforeLoad: (a: { location: { pathname: string } }) => Promise<void> } }).options.beforeLoad({ location: { pathname: "/vendas" } });
+    await (
+      layout as unknown as {
+        options: { beforeLoad: (a: { location: { pathname: string } }) => Promise<void> };
+      }
+    ).options.beforeLoad({ location: { pathname: "/vendas" } });
   } catch (e) {
     const destino = (e as { redirecionaPara?: string }).redirecionaPara;
     if (!destino) throw e;
     return destino;
   }
-  const [{ Route }, { AuthProvider }] = await Promise.all([import("@/routes/_authenticated/vendas.index"), import("@/lib/auth")]);
+  const [{ Route }, { AuthProvider }] = await Promise.all([
+    import("@/routes/_authenticated/vendas.index"),
+    import("@/lib/auth"),
+  ]);
   const Tela = (Route as unknown as { options: { component: ComponentType } }).options.component;
   render(createElement(AuthProvider, null, createElement(Tela)));
   await waitFor(() => expect(listaCalls().some((c) => c.uid === pessoa?.id)).toBe(true));
@@ -314,11 +339,23 @@ async function liberar(tipo: RespostaTipo) {
   expect(resolver).toBeTruthy();
   estado.segurar = false;
   estado.pendente = null;
-  await act(async () => { resolver!(tipo === "erro" ? json({ code: "XX000", message: TECNICO }, 500) : json(tipo === "vazio" ? null : tipo)); });
+  await act(async () => {
+    resolver!(
+      tipo === "erro"
+        ? json({ code: "XX000", message: TECNICO }, 500)
+        : json(tipo === "vazio" ? null : tipo),
+    );
+  });
 }
 let total = 0;
 beforeEach(() => {
-  Object.assign(estado, { chamadas: [], tipo: "erro", linhas: "canceladas", pendente: null, segurar: false });
+  Object.assign(estado, {
+    chamadas: [],
+    tipo: "erro",
+    linhas: "canceladas",
+    pendente: null,
+    segurar: false,
+  });
   window.history.replaceState(null, "", "/vendas");
   window.sessionStorage.clear();
 });
@@ -348,11 +385,19 @@ describe("D1–D8 na rota real, sessão real e rede sintética", { timeout: 180_
     await waitFor(() => expect(estado.pendente).toBeTruthy());
     expect(screen.getByTestId("distrato-erro").textContent).toContain(FRASE);
     expect(screen.getByText("Conferindo cancelamentos…")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Tentar de novo" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "Tentar de novo" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
+    expect(tipoCalls()).toHaveLength(2); // evita retentativa simultânea
     expect(screen.getAllByText("Cancelada").length).toBeGreaterThan(0);
     expect(listaCalls()).toHaveLength(cargaInicial);
     await liberar("erro");
-    await waitFor(() => expect((screen.getByRole("button", { name: "Tentar de novo" }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "Tentar de novo" }) as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
     expect(screen.getByTestId("distrato-erro")).toBeTruthy();
     estado.segurar = true;
     fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
@@ -365,7 +410,9 @@ describe("D1–D8 na rota real, sessão real e rede sintética", { timeout: 180_
   });
   it("D3: consulta ok não avisa em cada papel que vê; token próprio em lista e tipo", async () => {
     total++;
-    for (const [nome, pessoa] of Object.entries(P).filter(([k]) => !["soLocacao", "outraOrg"].includes(k))) {
+    for (const [nome, pessoa] of Object.entries(P).filter(
+      ([k]) => !["soLocacao", "outraOrg"].includes(k),
+    )) {
       estado.chamadas = [];
       estado.tipo = "distrato";
       expect(await abrir(pessoa), nome).toBeNull();
@@ -389,17 +436,31 @@ describe("D1–D8 na rota real, sessão real e rede sintética", { timeout: 180_
     const { useTiposEncerramento } = await import("@/hooks/use-tipos-encerramento");
     estado.tipo = "distrato";
     const segundo = "50000000-0000-4000-8000-000000000002";
-    const { result } = renderHook(() => useTiposEncerramento([{ id: ID, status: "cancelada" }, { id: segundo, status: "cancelada" }]));
+    const { result } = renderHook(() =>
+      useTiposEncerramento([
+        { id: ID, status: "cancelada" },
+        { id: segundo, status: "cancelada" },
+      ]),
+    );
     await waitFor(() => expect(result.current[ID]).toBe("distrato"));
     expect(result.current[segundo]).toBeUndefined();
-    expect(tipoCalls().slice(-2).map((c) => c.corpo?._sale).sort()).toEqual([ID, segundo].sort());
+    expect(
+      tipoCalls()
+        .slice(-2)
+        .map((c) => c.corpo?._sale)
+        .sort(),
+    ).toEqual([ID, segundo].sort());
     cleanup();
     estado.chamadas = [];
     estado.linhas = "duas";
     await abrir();
     await screen.findByTestId("distrato-erro");
-    expect(screen.getAllByText("C-FICT-1")[0].closest("[class*=cursor-pointer]")?.textContent).toContain("Distrato");
-    expect(screen.getAllByText("C-FICT-2")[0].closest("[class*=cursor-pointer]")?.textContent).toContain("Cancelada");
+    expect(
+      screen.getAllByText("C-FICT-1")[0].closest("[class*=cursor-pointer]")?.textContent,
+    ).toContain("Distrato");
+    expect(
+      screen.getAllByText("C-FICT-2")[0].closest("[class*=cursor-pointer]")?.textContent,
+    ).toContain("Cancelada");
   });
   it("D5: detalhe real mostra frase ao lado do chip", async () => {
     total++;
@@ -407,9 +468,24 @@ describe("D1–D8 na rota real, sessão real e rede sintética", { timeout: 180_
     const { AuthProvider } = await import("@/lib/auth");
     entrarComo(P.captador);
     const venda = { ...vendaFicticia(P.captador.id), status: "cancelada" };
-    render(createElement(AuthProvider, null, createElement(LancamentoDetail, { saleId: ID, sale: venda as never, parties: {}, payment: null, commissionExtras: [], onChange: vi.fn() })));
+    render(
+      createElement(
+        AuthProvider,
+        null,
+        createElement(LancamentoDetail, {
+          saleId: ID,
+          sale: venda as never,
+          parties: {},
+          payment: null,
+          commissionExtras: [],
+          onChange: vi.fn(),
+        }),
+      ),
+    );
     await screen.findByText(FRASE);
-    expect(screen.getByText("Cancelada").parentElement?.querySelector('[role="alert"]')?.textContent).toBe(FRASE);
+    expect(
+      screen.getByText("Cancelada").parentElement?.querySelector('[role="alert"]')?.textContent,
+    ).toBe(FRASE);
     const m = await medirAviso390('[role="alert"]');
     expect(m.scrollWidth).toBeLessThanOrEqual(m.clientWidth);
   });
@@ -424,7 +500,18 @@ describe("D1–D8 na rota real, sessão real e rede sintética", { timeout: 180_
     const inicio = readFileSync("src/routes/_authenticated/dashboard.tsx", "utf8");
     expect(inicio).toContain("<ListaVendas");
     expect(inicio).not.toContain("mostrarAvisoDistrato");
-    render(createElement(ListaVendas, { vendas: [{ ...vendaFicticia(P.captador.id), status: "cancelada" }], profileName: {}, liderIdByCorretor: {}, mostrarLider: false, ehMinhaVez: () => false, desdeEtapa: () => dataNoMes, assinadaNoHistorico: () => false, onAbrir: vi.fn() }));
+    render(
+      createElement(ListaVendas, {
+        vendas: [{ ...vendaFicticia(P.captador.id), status: "cancelada" }],
+        profileName: {},
+        liderIdByCorretor: {},
+        mostrarLider: false,
+        ehMinhaVez: () => false,
+        desdeEtapa: () => dataNoMes,
+        assinadaNoHistorico: () => false,
+        onAbrir: vi.fn(),
+      }),
+    );
     await waitFor(() => expect(tipoCalls().length).toBeGreaterThan(0));
     expect(screen.queryByTestId("distrato-erro")).toBeNull();
   });
@@ -437,13 +524,15 @@ describe("D1–D8 na rota real, sessão real e rede sintética", { timeout: 180_
     await liberar("vazio");
     expect(tipoCalls()).toHaveLength(1);
     expect(screen.queryByTestId("distrato-erro")).toBeNull();
-    cleanup(); estado.chamadas = [];
+    cleanup();
+    estado.chamadas = [];
     expect(await abrir(P.outraOrg)).toBeNull();
     expect(listaCalls()[0].uid).toBe(P.outraOrg.id);
     expect(tipoCalls()).toHaveLength(0);
     expect(screen.queryByText("C-FICT-1")).toBeNull();
     expect(screen.queryByTestId("distrato-erro")).toBeNull();
-    cleanup(); estado.chamadas = [];
+    cleanup();
+    estado.chamadas = [];
     expect(await abrir(P.soLocacao)).toBe("/dashboard");
     expect(listaCalls()).toHaveLength(0);
     expect(await abrir(null)).toBe("/auth");
