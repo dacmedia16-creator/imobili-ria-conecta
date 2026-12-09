@@ -30,5 +30,14 @@ SELECT 'grant:' || grantee || ':' || table_name || ':' || privilege_type, 'x'
 UNION ALL
 SELECT 'linhas:status:' || status, count(*)::text FROM public.operational_impersonation_sessions GROUP BY status
 UNION ALL
-SELECT 'linhas:auth.sessions', count(*)::text FROM auth.sessions;
-\echo [estado antes fotografado]
+SELECT 'linhas:auth.sessions', count(*)::text FROM auth.sessions
+UNION ALL
+SELECT 'linhas:md5:sessoes', md5(coalesce(string_agg(id::text || '|' || status || '|' || coalesce(ended_at::text, '-')
+         || '|' || coalesce(started_at::text, '-') || '|' || coalesce(auth_session_id::text, '-'), ',' ORDER BY id), ''))
+  FROM public.operational_impersonation_sessions
+UNION ALL
+SELECT 'linhas:md5:acoes', md5(coalesce(string_agg(id::text || '|' || impersonation_session_id::text, ',' ORDER BY id), ''))
+  FROM public.operational_impersonation_actions
+UNION ALL
+SELECT 'linhas:md5:auth.sessions', md5(coalesce(string_agg(id::text, ',' ORDER BY id), '')) FROM auth.sessions;
+-- (sem \echo: o runner do kit v2 recusa linha fora do protocolo)

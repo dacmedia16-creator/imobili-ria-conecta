@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Runner da F1 "Entrar como" para líderes (cartão t_0d1e3876, migration 20270329120000). SÓ HOMOLOGAÇÃO.
-# Usa o runner do kit da fábrica SEM mudança de lógica (supabase/tests/kit-runner-sql.sh = cópia de
-# fabrica/kit-testes/runner-sql.sh). Duas rodadas, cada uma numa transação desfeita (ROLLBACK):
-#   1) suíte entrar_como_politica.sql, TOTAL=52, com migration -> rollback -> migration (reaplicar funciona);
-#   2) prova do rollback, TOTAL=4: fotografa -> migration -> rollback -> compara (estado volta igual).
+# Usa o runner do kit da fábrica v2 SEM mudança de lógica (supabase/tests/kit-runner-sql.sh = cópia de
+# fabrica/kit-testes/runner-sql.sh). Três rodadas, cada uma numa transação desfeita (ROLLBACK):
+#   1) suíte entrar_como_politica.sql, TOTAL=52: montagem -> legado -> migration -> rollback -> migration;
+#   2) rollback sem fixtures, TOTAL=4: fotografa -> migration -> rollback -> compara;
+#   3) rollback COM legado (sessão de 40 min + Auth, alvo duplicado, pending, ended), TOTAL=4.
+# Concorrência (duas transações): run-entrar-como-concorrencia.sh, só em container descartável.
 # O 1º arquivo de cada rodada é a guarda: aborta (ECP01) antes de qualquer DDL se o banco não for a
 # homologação (system_identifier fixo). Conexão: ~/.config/max/adm-max-homolog-pg (nunca imprime senha).
 set -euo pipefail
@@ -30,9 +32,13 @@ MIG="$RAIZ/supabase/migrations/20270329120000_entrar_como_politica.sql"
 RB="$RAIZ/supabase/rollback/20270329120000_entrar_como_politica.sql"
 GUARDA="$DIR/entrar_como_politica_guarda.sql"
 
-echo "== 1/2 suíte entrar_como_politica (52) =="
-bash "$DIR/kit-runner-sql.sh" "$DIR/entrar_como_politica.sql" 52 "$GUARDA" "$MIG" "$RB" "$MIG"
-echo "== 2/2 rollback: estado volta igual (4) =="
-bash "$DIR/kit-runner-sql.sh" "$DIR/entrar_como_politica_rollback.sql" 4 \
-  "$GUARDA" "$DIR/entrar_como_politica_estado_antes.sql" "$MIG" "$RB"
-echo "RESULTADO GERAL: OK (52/52 + 4/4)"
+MONT="$DIR/entrar_como_politica_montagem.sql"
+LEG="$DIR/entrar_como_politica_legado.sql"
+ANTES="$DIR/entrar_como_politica_estado_antes.sql"
+echo "== 1/3 suíte entrar_como_politica (52) =="
+bash "$DIR/kit-runner-sql.sh" "$DIR/entrar_como_politica.sql" 52 "$GUARDA" "$MONT" "$LEG" "$MIG" "$RB" "$MIG"
+echo "== 2/3 rollback sem fixtures: estado volta igual (4) =="
+bash "$DIR/kit-runner-sql.sh" "$DIR/entrar_como_politica_rollback.sql" 4 "$GUARDA" "$ANTES" "$MIG" "$RB"
+echo "== 3/3 rollback com legado: estado volta igual (4) =="
+bash "$DIR/kit-runner-sql.sh" "$DIR/entrar_como_politica_rollback.sql" 4 "$GUARDA" "$MONT" "$LEG" "$ANTES" "$MIG" "$RB"
+echo "RESULTADO GERAL: OK (52/52 + 4/4 + 4/4)"

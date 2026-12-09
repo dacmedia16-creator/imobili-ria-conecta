@@ -1,9 +1,13 @@
 -- Suíte da 20270329120000_entrar_como_politica (cartão t_0d1e3876, F1 da SPEC t_00bd5f3c §9).
--- Rodar SEMPRE pelo runner do kit (transação desfeita, só homologação):
---   bash supabase/tests/run-entrar-como-politica.sh
+-- Rodar SEMPRE pelo runner (transação desfeita): bash supabase/tests/run-entrar-como-politica.sh
+-- Ordem no runner: guarda -> montagem -> legado (sessões antigas da plataforma) -> migration -> rollback ->
+-- migration -> ESTA suíte.
 -- TOTAL = 52 = 31 pode_entrar (22 + 7 + 2) + 4 gatilho do ator + 2 validade + 3 expirar + 1 sem cadeia
 --            + 1 uma sessão por alvo + 8 RPC de auditoria + 2 grants.
--- Fixtures fictícias (ecp-*@example.test) nas agências de homologação A e B. Saída: só nome, ok/FALHA.
+-- Rodada 2 (revisão 1): o legado da plataforma fica intacto (sem validade, nunca 'expired'); a cadeia é
+-- recusada também na ativação pending -> active; a auditoria devolve as ações (tabela/operação/registro).
+-- Concorrência com duas transações: run-entrar-como-concorrencia.sh (banco descartável).
+-- Saída: só nome, ok/FALHA.
 
 CREATE TEMP TABLE r(ok bool, msg text);
 GRANT ALL ON r TO authenticated, anon, service_role;
@@ -22,70 +26,7 @@ CREATE FUNCTION pg_temp.as_user(_uid uuid) RETURNS void LANGUAGE sql AS $$
 CREATE FUNCTION pg_temp.as_servidor() RETURNS void LANGUAGE sql AS $$
   SELECT set_config('request.jwt.claims', '', true), set_config('request.jwt.claim.sub', '', true),
          set_config('mt.ctx', '', true), set_config('role', 'service_role', true) $$;
-CREATE FUNCTION pg_temp.u(_k text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT md5('ecp-' || _k)::uuid $$;
-CREATE FUNCTION pg_temp.t(_k text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT md5('ecp-team-' || _k)::uuid $$;
-GRANT EXECUTE ON FUNCTION pg_temp.ok(bool, text), pg_temp.err(text), pg_temp.n(text), pg_temp.u(text)
-  TO authenticated, anon, service_role;
-
--- ===================== MONTAGEM (fictícia) =====================
-DO $$
-DECLARE
-  a uuid := '00000000-0000-4000-8000-000000000001';
-  b uuid := '2a000000-0000-4000-8000-0000000000b0';
-  k text;
-BEGIN
-  FOREACH k IN ARRAY ARRAY['ges','tl','tl2','cor_g','in_g','tl_g','adm_g','sa_g','plat_g','mix_g','sub_g',
-    'cor_t','in_t','ges_t','adm_t','sa_t','plat_t','mix_t','aux_t','cor_o','adm_a','sa_a','fin_a','jur_a',
-    'plat_p','ges_b','cor_b','adm_b'] LOOP
-    INSERT INTO auth.users (id, instance_id, aud, role, email, raw_app_meta_data, raw_user_meta_data,
-                            email_confirmed_at, created_at, updated_at)
-    VALUES (pg_temp.u(k), '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
-            'ecp-' || k || '@example.test',
-            jsonb_build_object('organization_id', CASE WHEN k IN ('ges_b','cor_b','adm_b') THEN b ELSE a END),
-            jsonb_build_object('nome', 'Teste ' || k), now(), now(), now());
-  END LOOP;
-  -- handle_new_user já deu 'corretor' a todos; troca os papéis de quem não é só corretor.
-  DELETE FROM public.user_roles WHERE user_id IN (SELECT pg_temp.u(x) FROM unnest(ARRAY['ges','tl','tl2',
-    'tl_g','adm_g','sa_g','ges_t','adm_t','sa_t','adm_a','sa_a','fin_a','jur_a','ges_b','adm_b']) x);
-  INSERT INTO public.user_roles (organization_id, user_id, role) VALUES
-    (a, pg_temp.u('ges'), 'gestor'), (a, pg_temp.u('tl'), 'team_leader'), (a, pg_temp.u('tl2'), 'team_leader'),
-    (a, pg_temp.u('tl_g'), 'team_leader'), (a, pg_temp.u('adm_g'), 'admin'), (a, pg_temp.u('sa_g'), 'super_admin'),
-    (a, pg_temp.u('mix_g'), 'financeiro'),
-    (a, pg_temp.u('ges_t'), 'gestor'), (a, pg_temp.u('adm_t'), 'admin'), (a, pg_temp.u('sa_t'), 'super_admin'),
-    (a, pg_temp.u('mix_t'), 'juridico'),
-    (a, pg_temp.u('adm_a'), 'admin'), (a, pg_temp.u('adm_a'), 'gestor'),          -- Q2: admin + gestor
-    (a, pg_temp.u('sa_a'), 'super_admin'), (a, pg_temp.u('sa_a'), 'team_leader'),  -- Q2: super_admin + TL
-    (a, pg_temp.u('fin_a'), 'financeiro'), (a, pg_temp.u('jur_a'), 'juridico'),
-    (b, pg_temp.u('ges_b'), 'gestor'), (b, pg_temp.u('adm_b'), 'admin');
-  INSERT INTO public.platform_admins (user_id) VALUES (pg_temp.u('plat_g')), (pg_temp.u('plat_t')), (pg_temp.u('plat_p'));
-
-  INSERT INTO public.teams (id, organization_id, lider_id, nome) VALUES
-    (pg_temp.t('g'), a, pg_temp.u('ges'), 'ECP gestor'),
-    (pg_temp.t('t'), a, pg_temp.u('tl'), 'ECP tl'),
-    (pg_temp.t('aux'), a, pg_temp.u('tl2'), 'ECP auxiliar'),
-    (pg_temp.t('o'), a, pg_temp.u('tl2'), 'ECP outra'),
-    (pg_temp.t('b'), b, pg_temp.u('ges_b'), 'ECP B');
-  INSERT INTO public.teams (id, organization_id, lider_id, nome, parent_team_id) VALUES
-    (pg_temp.t('gsub'), a, pg_temp.u('tl2'), 'ECP filha', pg_temp.t('g'));
-  INSERT INTO public.team_co_leaders (organization_id, team_id, user_id) VALUES
-    (a, pg_temp.t('aux'), pg_temp.u('tl')),     -- TL é líder auxiliar da equipe 'aux'
-    (a, pg_temp.t('g'), pg_temp.u('adm_a')),    -- admin+gestor é auxiliar da equipe do gestor (Q2)
-    (a, pg_temp.t('g'), pg_temp.u('sa_a'));     -- super_admin+TL idem
-  INSERT INTO public.team_members (organization_id, team_id, membro_id)
-  SELECT a, pg_temp.t('g'), pg_temp.u(x) FROM unnest(ARRAY['cor_g','in_g','tl_g','adm_g','sa_g','plat_g','mix_g']) x;
-  INSERT INTO public.team_members (organization_id, team_id, membro_id)
-  SELECT a, pg_temp.t('t'), pg_temp.u(x) FROM unnest(ARRAY['cor_t','in_t','ges_t','adm_t','sa_t','plat_t','mix_t']) x;
-  INSERT INTO public.team_members (organization_id, team_id, membro_id) VALUES
-    (a, pg_temp.t('gsub'), pg_temp.u('sub_g')), (a, pg_temp.t('aux'), pg_temp.u('aux_t')),
-    (a, pg_temp.t('o'), pg_temp.u('cor_o')), (b, pg_temp.t('b'), pg_temp.u('cor_b'));
-
-  -- Inativos (o gatilho de profiles exige um admin: usa o admin da agência, só nesta transação).
-  PERFORM set_config('request.jwt.claims', json_build_object('sub', pg_temp.u('adm_g'), 'role', 'authenticated')::text, true);
-  PERFORM set_config('mt.ctx', '', true);
-  UPDATE public.profiles SET ativo = false WHERE id IN (pg_temp.u('in_g'), pg_temp.u('in_t'));
-  PERFORM set_config('request.jwt.claims', '', true);
-  PERFORM set_config('mt.ctx', '', true);
-END $$;
+GRANT EXECUTE ON FUNCTION pg_temp.ok(bool, text), pg_temp.err(text), pg_temp.n(text) TO authenticated, anon, service_role;
 
 -- ===================== 31 pode_entrar =====================
 CREATE TEMP TABLE m_pode(caso text, ator text, alvo text, espera bool);
@@ -134,6 +75,7 @@ DO $$ DECLARE l record; v bool; BEGIN
   END LOOP;
 END $$;
 
+
 -- ===================== 4 gatilho do ator (servidor grava a sessão) =====================
 CREATE FUNCTION pg_temp.sessao(_ator text, _alvo text, _extra text DEFAULT '') RETURNS text LANGUAGE plpgsql AS $$
 DECLARE e text;
@@ -150,6 +92,17 @@ BEGIN
 END $$;
 CREATE FUNCTION pg_temp.qtd(_alvo text) RETURNS bigint LANGUAGE sql AS $$
   SELECT count(*) FROM public.operational_impersonation_sessions WHERE target_user_id = pg_temp.u(_alvo) $$;
+-- Fotografia do legado (sessões antigas da plataforma) logo após a migration.
+CREATE TEMP TABLE legado_antes AS
+SELECT id, status, expires_at, ended_at FROM public.operational_impersonation_sessions
+ WHERE id IN (SELECT md5('ecp-sess-' || k)::uuid FROM unnest(ARRAY['lg1','lg2','lg3','lg4','lg5']) k);
+CREATE FUNCTION pg_temp.legado_intacto() RETURNS boolean LANGUAGE sql AS $$
+  SELECT (SELECT count(*) FROM legado_antes) = 5
+     AND (SELECT count(*) FROM legado_antes WHERE expires_at IS NULL) = 5
+     AND NOT EXISTS (SELECT 1 FROM legado_antes l JOIN public.operational_impersonation_sessions s ON s.id = l.id
+                      WHERE s.status IS DISTINCT FROM l.status OR s.expires_at IS NOT NULL
+                         OR s.ended_at IS DISTINCT FROM l.ended_at)
+     AND (SELECT count(*) FROM auth.sessions WHERE id IN (md5('ecp-lg1')::uuid, md5('ecp-lg2')::uuid, md5('ecp-lg3')::uuid)) = 3 $$;
 
 SELECT pg_temp.ok(pg_temp.sessao('ges', 'cor_g') IS NULL AND pg_temp.qtd('cor_g') = 1, 'gatilho: gestor grava sessao no corretor da equipe');
 SELECT pg_temp.ok(pg_temp.sessao('tl', 'cor_t') IS NULL AND pg_temp.qtd('cor_t') = 1, 'gatilho: TL grava sessao no corretor da equipe');
@@ -161,25 +114,25 @@ SELECT pg_temp.ok(pg_temp.sessao('cor_o', 'cor_g') = '42501'
 -- ===================== 2 validade =====================
 SELECT pg_temp.ok((SELECT expires_at = requested_at + interval '30 minutes' FROM public.operational_impersonation_sessions
   WHERE target_user_id = pg_temp.u('cor_g')), 'validade: expires_at padrao = pedido + 30 min');
-SELECT pg_temp.ok(pg_temp.sessao('plat_p', 'mix_g', 'expires_at=now() + interval ''31 minutes''') = '23514'
-  AND pg_temp.qtd('mix_g') = 0, 'validade: mais de 30 min 23514 e nada gravado');
+SELECT pg_temp.ok(pg_temp.sessao('tl2', 'sub_g', 'expires_at=now() + interval ''31 minutes''') = '23514'
+  AND pg_temp.qtd('sub_g') = 0, 'validade: mais de 30 min 23514 e nada gravado');
 
 -- ===================== 3 expirar =====================
--- Sessão vencida (pedida há 40 min) do gestor no corretor da equipe-filha, ativa e com sessão do Auth.
--- Sessão no prazo do TL (cor_t) ativa e com sessão do Auth.
+-- Sessão de líder vencida (pedida há 40 min) do TL2 no corretor da equipe-filha, ativa e com sessão do Auth.
+-- Sessão no prazo do TL (cor_t) ativada (pending -> active) com sessão do Auth. Legado da plataforma presente.
 DO $$ BEGIN
   INSERT INTO auth.sessions (id, user_id, created_at, updated_at) VALUES
     (md5('ecp-auth-venc')::uuid, pg_temp.u('sub_g'), now(), now()),
     (md5('ecp-auth-prazo')::uuid, pg_temp.u('cor_t'), now(), now());
-END $$;
-DO $$ BEGIN
-  IF pg_temp.sessao('ges', 'sub_g', 'requested_at=now() - interval ''40 minutes''') IS NOT NULL THEN
-    RAISE EXCEPTION 'montagem: sessao vencida nao gravada';   -- erro de montagem derruba a suíte
-  END IF;
-  UPDATE public.operational_impersonation_sessions SET status = 'active', started_at = now(), auth_session_id = md5('ecp-auth-venc')::uuid
-   WHERE target_user_id = pg_temp.u('sub_g');
+  PERFORM pg_temp.as_servidor();
+  INSERT INTO public.operational_impersonation_sessions
+    (organization_id, actor_user_id, target_user_id, status, requested_at, started_at, auth_session_id)
+  SELECT p.organization_id, pg_temp.u('tl2'), p.id, 'active', now() - interval '40 minutes', now() - interval '39 minutes',
+         md5('ecp-auth-venc')::uuid
+    FROM public.profiles p WHERE p.id = pg_temp.u('sub_g');
   UPDATE public.operational_impersonation_sessions SET status = 'active', started_at = now(), auth_session_id = md5('ecp-auth-prazo')::uuid
    WHERE target_user_id = pg_temp.u('cor_t');
+  RESET ROLE;
 END $$;
 
 CREATE TEMP TABLE exp1 AS SELECT public.impersonation_expirar() AS n;
@@ -189,24 +142,76 @@ SELECT pg_temp.ok((SELECT n FROM exp1) = 1
   'expirar: vencida vira expired e a sessao do Auth do alvo some');
 SELECT pg_temp.ok((SELECT status FROM public.operational_impersonation_sessions WHERE target_user_id = pg_temp.u('cor_t')) = 'active'
   AND (SELECT status FROM public.operational_impersonation_sessions WHERE target_user_id = pg_temp.u('cor_g')) = 'pending'
-  AND EXISTS (SELECT 1 FROM auth.sessions WHERE id = md5('ecp-auth-prazo')::uuid),
-  'expirar: dentro do prazo nao toca');
-SELECT pg_temp.ok(public.impersonation_expirar() = 0
-  AND (SELECT count(*) FROM public.operational_impersonation_sessions WHERE status = 'expired' AND target_user_id IN (SELECT pg_temp.u(x) FROM unnest(ARRAY['sub_g','cor_t','cor_g']) x)) = 1
-  AND EXISTS (SELECT 1 FROM auth.sessions WHERE id = md5('ecp-auth-prazo')::uuid),
-  'expirar: repetir e inofensivo');
+  AND EXISTS (SELECT 1 FROM auth.sessions WHERE id = md5('ecp-auth-prazo')::uuid)
+  AND pg_temp.legado_intacto(),
+  'expirar: dentro do prazo e legado da plataforma (sem validade, alvo duplicado) nao tocam');
+-- Repetir não muda nada; e o "Voltar para minha conta" de hoje (restore: pending/active -> ended, servidor)
+-- continua encerrando a sessão legada da plataforma de 40 min.
+CREATE FUNCTION pg_temp.restore_legado() RETURNS bigint LANGUAGE plpgsql AS $$
+DECLARE c bigint;
+BEGIN
+  PERFORM pg_temp.as_servidor();
+  WITH u AS (UPDATE public.operational_impersonation_sessions SET status = 'ended', ended_at = now()
+              WHERE id = md5('ecp-sess-lg1')::uuid AND target_user_id = pg_temp.u('fin_a')
+                AND status IN ('pending', 'active') RETURNING 1)
+  SELECT count(*) INTO c FROM u;
+  RESET ROLE;
+  RETURN c;
+END $$;
+CREATE TEMP TABLE exp2 AS SELECT public.impersonation_expirar() AS n;
+CREATE TEMP TABLE exp2b AS SELECT pg_temp.legado_intacto() AS li,
+  (SELECT count(*) FROM public.operational_impersonation_sessions WHERE status = 'expired') AS nexp,
+  EXISTS (SELECT 1 FROM auth.sessions WHERE id = md5('ecp-auth-prazo')::uuid) AS prazo_vivo;
+CREATE TEMP TABLE exp2c AS SELECT pg_temp.restore_legado() AS restaurou;
+SELECT pg_temp.ok((SELECT n FROM exp2) = 0
+  AND (SELECT li AND nexp = 1 AND prazo_vivo FROM exp2b)
+  AND (SELECT restaurou FROM exp2c) = 1,
+  'expirar: repetir e inofensivo e o restore legado da plataforma segue encerrando');
 
 -- ===================== 1 sem cadeia + 1 uma sessão por alvo =====================
+-- (a) INSERT: TL já está como cor_t -> não inicia outra. (b) ATIVAÇÃO pending -> active: uma pending do TL
+-- que entrou por uma corrida (simulada aqui desligando o gatilho só para gravá-la; a corrida real com duas
+-- transações está em run-entrar-como-concorrencia.sh) é recusada ao ativar e continua pending.
+DO $$ BEGIN
+  ALTER TABLE public.operational_impersonation_sessions DISABLE TRIGGER trg_02_impersonation_validade;
+  INSERT INTO public.operational_impersonation_sessions (id, organization_id, actor_user_id, target_user_id, status, expires_at)
+  SELECT md5('ecp-sess-corrida')::uuid, p.organization_id, pg_temp.u('tl'), p.id, 'pending', now() + interval '30 minutes'
+    FROM public.profiles p WHERE p.id = pg_temp.u('aux_t');
+  ALTER TABLE public.operational_impersonation_sessions ENABLE TRIGGER trg_02_impersonation_validade;
+END $$;
+CREATE FUNCTION pg_temp.ativar(_id uuid) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE e text;
+BEGIN
+  PERFORM pg_temp.as_servidor();
+  e := pg_temp.err(format('UPDATE public.operational_impersonation_sessions SET status = %L, started_at = now() WHERE id = %L', 'active', _id));
+  RESET ROLE;
+  RETURN e;
+END $$;
+CREATE TEMP TABLE cadeia AS
+SELECT pg_temp.ativar(md5('ecp-sess-corrida')::uuid) AS e_ativar,
+       (SELECT status FROM public.operational_impersonation_sessions WHERE id = md5('ecp-sess-corrida')::uuid) AS st_depois;
+DELETE FROM public.operational_impersonation_sessions WHERE id = md5('ecp-sess-corrida')::uuid;
 SELECT pg_temp.ok((SELECT public.impersonation_pode_entrar(pg_temp.u('tl'), pg_temp.u('aux_t')))
-  AND pg_temp.sessao('tl', 'aux_t') = '42501' AND pg_temp.qtd('aux_t') = 0,
-  'sem cadeia: TL ja como outro nao inicia outra (42501, nada gravado)');
+  AND pg_temp.sessao('tl', 'aux_t') = '42501' AND pg_temp.qtd('aux_t') = 0
+  AND (SELECT e_ativar FROM cadeia) = '42501' AND (SELECT st_depois FROM cadeia) = 'pending',
+  'sem cadeia: TL ja como outro nao inicia nem ativa outra (42501, nada muda)');
 SELECT pg_temp.ok(pg_temp.sessao('ges', 'cor_g') = '23505' AND pg_temp.qtd('cor_g') = 1,
   'uma sessao por alvo: segunda no mesmo alvo 23505');
 
 -- ===================== 8 RPC de auditoria =====================
+-- Sessão de líder na org B e ações auditadas nas duas orgs (só tabela/operação/registro; sem valores).
 DO $$ BEGIN
   IF pg_temp.sessao('ges_b', 'cor_b') IS NOT NULL THEN
     RAISE EXCEPTION 'montagem: sessao da org B nao gravada';
+  END IF;
+  INSERT INTO public.operational_impersonation_actions (impersonation_session_id, actor_user_id, target_user_id, table_name, operation, record_id)
+  SELECT s.id, s.actor_user_id, s.target_user_id, x.t, x.o, x.r
+    FROM public.operational_impersonation_sessions s
+    JOIN (VALUES ('cor_t', 'clientes', 'INSERT', 'ecp-reg-a1'), ('cor_t', 'metas', 'UPDATE', 'ecp-reg-a2'),
+                 ('cor_b', 'sales', 'UPDATE', 'ecp-reg-b1')) AS x(alvo, t, o, r)
+      ON s.target_user_id = pg_temp.u(x.alvo) AND s.status IN ('pending', 'active');
+  IF (SELECT count(*) FROM public.operational_impersonation_actions WHERE record_id LIKE 'ecp-reg-%') <> 3 THEN
+    RAISE EXCEPTION 'montagem: acoes auditadas incompletas';
   END IF;
 END $$;
 CREATE TEMP TABLE aud(org text, n bigint);
@@ -215,13 +220,15 @@ INSERT INTO aud SELECT 'B', count(*) FROM public.operational_impersonation_sessi
 INSERT INTO aud SELECT 'todas', count(*) FROM public.operational_impersonation_sessions;
 GRANT SELECT ON aud TO authenticated, anon;
 
-CREATE FUNCTION pg_temp.aud_le(_who text, _filtro text) RETURNS bigint LANGUAGE plpgsql AS $$
-DECLARE c bigint;
+-- Lê a RPC como _who (com contexto de usuário) e devolve só números/booleanos.
+CREATE TEMP TABLE leu(who text, org uuid, sessao uuid, alvo uuid, acao jsonb);
+GRANT ALL ON leu TO authenticated, service_role;
+CREATE FUNCTION pg_temp.aud_le(_who text) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
   PERFORM pg_temp.as_user(pg_temp.u(_who));
-  c := pg_temp.n('SELECT 1 FROM public.impersonation_auditoria_ler() x WHERE ' || _filtro);
+  INSERT INTO leu SELECT _who, x.organization_id, x.sessao_id, x.target_user_id, j
+    FROM public.impersonation_auditoria_ler() x LEFT JOIN LATERAL jsonb_array_elements(x.acoes) j ON true;
   RESET ROLE;
-  RETURN c;
 END $$;
 CREATE FUNCTION pg_temp.aud_err(_who text) RETURNS text LANGUAGE plpgsql AS $$
 DECLARE e text;
@@ -236,24 +243,42 @@ BEGIN
   RESET ROLE;
   RETURN e;
 END $$;
--- org A em texto para o filtro
-\set fa '''00000000-0000-4000-8000-000000000001'''
-\set fb '''2a000000-0000-4000-8000-0000000000b0'''
+-- Sessões que a pessoa viu, por org; ações vistas por registro.
+CREATE FUNCTION pg_temp.ses(_who text, _org text) RETURNS bigint LANGUAGE sql AS $$
+  SELECT count(DISTINCT sessao) FROM leu WHERE who = _who AND (_org IS NULL OR org = _org::uuid) $$;
+CREATE FUNCTION pg_temp.fora(_who text, _org text) RETURNS bigint LANGUAGE sql AS $$
+  SELECT count(DISTINCT sessao) FROM leu WHERE who = _who AND org <> _org::uuid $$;
+CREATE FUNCTION pg_temp.viu(_who text, _reg text, _tab text, _op text) RETURNS boolean LANGUAGE sql AS $$
+  SELECT count(*) = 1 FROM leu WHERE who = _who AND acao ->> 'registro' = _reg AND acao ->> 'tabela' = _tab
+     AND acao ->> 'operacao' = _op AND (acao ->> 'em') IS NOT NULL
+     AND (SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(acao) k) = ARRAY['em', 'operacao', 'registro', 'tabela'] $$;
+CREATE FUNCTION pg_temp.nviu(_who text, _reg text) RETURNS boolean LANGUAGE sql AS $$
+  SELECT NOT EXISTS (SELECT 1 FROM leu WHERE who = _who AND acao ->> 'registro' = _reg) $$;
+SELECT pg_temp.aud_le(x) FROM unnest(ARRAY['adm_a', 'sa_a', 'plat_p', 'adm_b', 'adm_m']) x;
+\set fa '00000000-0000-4000-8000-000000000001'
+\set fb '2a000000-0000-4000-8000-0000000000b0'
 
 SELECT pg_temp.ok((SELECT n FROM aud WHERE org = 'A') > 0
-  AND pg_temp.aud_le('adm_a', 'x.organization_id = ' || :'fa') = (SELECT n FROM aud WHERE org = 'A')
-  AND pg_temp.aud_le('adm_a', 'x.organization_id <> ' || :'fa') = 0, 'auditoria: admin le so a propria org');
-SELECT pg_temp.ok(pg_temp.aud_le('sa_a', 'x.organization_id = ' || :'fa') = (SELECT n FROM aud WHERE org = 'A')
-  AND pg_temp.aud_le('sa_a', 'x.organization_id <> ' || :'fa') = 0, 'auditoria: super_admin le so a propria org');
+  AND pg_temp.ses('adm_a', :'fa') = (SELECT n FROM aud WHERE org = 'A') AND pg_temp.fora('adm_a', :'fa') = 0
+  AND pg_temp.viu('adm_a', 'ecp-reg-a1', 'clientes', 'INSERT') AND pg_temp.viu('adm_a', 'ecp-reg-a2', 'metas', 'UPDATE')
+  AND pg_temp.nviu('adm_a', 'ecp-reg-b1'),
+  'auditoria: admin le sessoes e acoes so da propria org');
+SELECT pg_temp.ok(pg_temp.ses('sa_a', :'fa') = (SELECT n FROM aud WHERE org = 'A') AND pg_temp.fora('sa_a', :'fa') = 0
+  AND pg_temp.viu('sa_a', 'ecp-reg-a1', 'clientes', 'INSERT') AND pg_temp.nviu('sa_a', 'ecp-reg-b1'),
+  'auditoria: super_admin le sessoes e acoes so da propria org');
 SELECT pg_temp.ok((SELECT n FROM aud WHERE org = 'B') > 0
-  AND pg_temp.aud_le('plat_p', 'true') = (SELECT n FROM aud WHERE org = 'todas'), 'auditoria: plataforma le todas');
+  AND pg_temp.ses('plat_p', NULL) = (SELECT n FROM aud WHERE org = 'todas')
+  AND pg_temp.viu('plat_p', 'ecp-reg-a1', 'clientes', 'INSERT') AND pg_temp.viu('plat_p', 'ecp-reg-b1', 'sales', 'UPDATE'),
+  'auditoria: plataforma le sessoes e acoes de todas');
 SELECT pg_temp.ok(pg_temp.aud_err('ges') = '42501', 'auditoria: gestor 42501');
 SELECT pg_temp.ok(pg_temp.aud_err('tl') = '42501', 'auditoria: TL 42501');
-SELECT pg_temp.ok(pg_temp.aud_err('cor_g') = '42501', 'auditoria: corretor (alvo) 42501');
+SELECT pg_temp.ok(pg_temp.aud_err('cor_t') = '42501', 'auditoria: corretor (alvo) 42501');
 SELECT pg_temp.ok(pg_temp.aud_err(NULL) = '42501', 'auditoria: sem login 42501');
-SELECT pg_temp.ok(pg_temp.aud_le('adm_b', 'x.organization_id = ' || :'fa') = 0
-  AND pg_temp.aud_le('adm_b', 'x.organization_id = ' || :'fb') = (SELECT n FROM aud WHERE org = 'B'),
-  'auditoria: admin de outra org nao ve a org A');
+SELECT pg_temp.ok(pg_temp.ses('adm_b', :'fa') = 0 AND pg_temp.ses('adm_b', :'fb') = (SELECT n FROM aud WHERE org = 'B')
+  AND pg_temp.viu('adm_b', 'ecp-reg-b1', 'sales', 'UPDATE') AND pg_temp.nviu('adm_b', 'ecp-reg-a1')
+  AND pg_temp.ses('adm_m', :'fa') = 0 AND pg_temp.ses('adm_m', :'fb') = (SELECT n FROM aud WHERE org = 'B')
+  AND pg_temp.nviu('adm_m', 'ecp-reg-a1') AND pg_temp.nviu('adm_m', 'ecp-reg-a2'),
+  'auditoria: admin de outra org e admin multiunidade na unidade B nao veem a org A');
 
 -- ===================== 2 grants =====================
 SELECT pg_temp.ok(NOT has_table_privilege('authenticated', 'public.operational_impersonation_sessions', 'SELECT')
