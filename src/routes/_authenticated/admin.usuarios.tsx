@@ -29,7 +29,7 @@ import {
   startOperationalImpersonation,
   voltarDaEntradaLider,
 } from "@/lib/user-impersonation.functions";
-import { entrarComoLiderNaTela, entrarComoPlataformaNaTela } from "@/lib/entrar-como-tela";
+import { dispararEntrarComo } from "@/lib/entrar-como-tela";
 import { agingInfo } from "@/lib/status";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -240,45 +240,30 @@ function AdminUsers() {
   const irPara = (url: string) => {
     window.location.href = url;
   };
+  const navegar = useNavigate();
+  const irSemRecarregar = (url: string) => void navegar({ to: url });
 
   // "Entrar como" (F3c): plataforma segue o fluxo anterior (start → verifyOtp → finalize); líder
   // (gestor/TL, chave ENTRAR_COMO_LIDERES no servidor) recebe a sessão só depois do vínculo no banco e
-  // usa setSession — sem verifyOtp nem finalize no navegador. O botão do líder entra na F4.
-  const enterAsUser = async (target: AdminUser) => {
-    if (!user || target.id === user.id || target.ativo === false) return;
-    if (isPlatformInOrg) {
-      const confirmed = window.confirm(
-        `Entrar como ${target.nome || target.email}?\n\nVocê terá exatamente as permissões desse usuário. Criações, edições e exclusões afetarão dados reais e serão auditadas.`,
-      );
-      if (!confirmed) return;
-      setEnteringAs(target.id);
-      const r = await entrarComoPlataformaNaTela(target, {
+  // usa setSession só em memória da aba — sem verifyOtp nem finalize no navegador. Falha do líder: só a
+  // mensagem fixa e a espera sempre termina. O botão do líder entra na F4.
+  const enterAsUser = (target: AdminUser) =>
+    dispararEntrarComo(target, {
+      userId: user?.id ?? null,
+      isPlatformInOrg,
+      confirmar: (texto) => window.confirm(texto),
+      setEnteringAs,
+      erro: (mensagem) => toast.error(mensagem),
+      plataforma: {
         supabase,
         start: startImpersonationFn,
         finalize: finalizeImpersonationFn,
         restore: restoreImpersonationFn,
         irPara,
-      });
-      if (!r.ok) {
-        toast.error(r.mensagem);
-        setEnteringAs(null);
-      }
-      return;
-    }
-    const confirmed = window.confirm(
-      `Você vai usar o sistema como ${target.nome || "esta pessoa"} por até 30 minutos. O que você fizer fica registrado.`,
-    );
-    if (!confirmed) return;
-    setEnteringAs(target.id);
-    const r = await entrarComoLiderNaTela(
-      { id: target.id, nome: target.nome },
-      { supabase, iniciar: iniciarLiderFn, voltar: voltarLiderFn, irPara },
-    );
-    if (!r.ok) {
-      toast.error(r.mensagem);
-      setEnteringAs(null);
-    }
-  };
+      },
+      // Líder: navegação SEM recarregar a página (a sessão do corretor vive só na memória da aba).
+      lider: { supabase, iniciar: iniciarLiderFn, voltar: voltarLiderFn, irPara: irSemRecarregar },
+    });
 
   const load = useCallback(async () => {
     const { data: profs, error: profsError } = await supabase

@@ -6,6 +6,10 @@
 // com estado da F3 (user-impersonation.oraculo.ts) faz o papel de PostgREST + GoTrue. O attacher do app
 // (Bearer da sessão do navegador em toda server function) é reproduzido no transporte do TanStack.
 // IDs, nomes e e-mails sintéticos; nada pessoal é impresso.
+// Devolução 1 (#3457): casos 1/3/6 pelo DISPARO da página (dispararEntrarComo = enterAsUser); caso 4 confere
+// TODAS as chaves do navegador (inclusive `sb-*` do SDK real) e o canal entre abas; caso 8 remonta a aba após
+// interrupção no meio da troca e prova o fechamento pela credencial HttpOnly sem metadados. Simulados além da
+// rede: só as travas Web Locks (o jsdom não tem) e a "recarga" (vi.resetModules + travas da aba soltas).
 // TOTAL = 10 = 1 setSession sem verifyOtp/finalize + 1 sem bind sem setSession + 1 falha → mensagem fixa
 //            + 1 localStorage só metadados + 1 plataforma chave OFF idêntica + 1 líder chave OFF
 //            + 1 prazo na virada UTC/SP + 1 volta após apagar auth.sessions + 1 login normal não atribuído
@@ -115,6 +119,7 @@ vi.mock("@tanstack/react-start", () => ({
 vi.mock("@tanstack/react-start/server", () => ({
   getRequest: () => req,
   getCookie: (n: string) => cookies.get(n),
+  getCookies: () => Object.fromEntries(cookies),
   setCookie: (name: string, value: string, opts: Record<string, unknown>) => {
     setCookies.push({ name, value, opts });
     if (opts.maxAge === 0) cookies.delete(name);
@@ -129,9 +134,26 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }));
 
-const { supabase: navegador } = await import("@/integrations/supabase/client");
-const route = await import("@/lib/user-impersonation.functions");
-const tela = await import("@/lib/entrar-como-tela");
+// Web Locks do navegador (o jsdom não tem). Cada trava pertence a uma ABA; recarregar/fechar a aba solta as
+// travas dela, como no navegador. Só o estado de travas é simulado; nada da lógica do app.
+let abaAtual = 1;
+const travas = new Map<string, number>();
+const locksDoNavegador = {
+  request: (nome: string, cb: () => Promise<void>) => {
+    const aba = abaAtual;
+    travas.set(nome, aba);
+    return Promise.resolve(cb()).finally(() => {
+      if (travas.get(nome) === aba) travas.delete(nome);
+    });
+  },
+  query: async () => ({ held: [...travas.keys()].map((name) => ({ name })), pending: [] }),
+};
+Object.defineProperty(window.navigator, "locks", { value: locksDoNavegador, configurable: true });
+
+let { supabase: navegador } = await import("@/integrations/supabase/client");
+let route = await import("@/lib/user-impersonation.functions");
+let tela = await import("@/lib/entrar-como-tela");
+let memoria = await import("@/lib/sessao-lider-memoria");
 const { IMPERSONATION_STORAGE_KEY, writeOperationalImpersonation } =
   await import("@/lib/user-impersonation");
 const { errorMessage } = await import("@/lib/errors");
@@ -198,6 +220,99 @@ const tocarServidor = () =>
     () => undefined,
   );
 
+/**
+ * O DISPARO da página: `enterAsUser` de admin.usuarios.tsx é `dispararEntrarComo(...)` (caso 5 clica na
+ * página real). Aqui com isPlatformInOrg=false (líder; o botão por linha é da F4). Registra o estado
+ * "Entrando…" (setEnteringAs) e os avisos de erro exatamente como a página os recebe.
+ */
+async function disparar(alvo: string, irPara = vi.fn()) {
+  const estados: (string | null)[] = [];
+  const erros: string[] = [];
+  await tela.dispararEntrarComo(
+    { id: alvo, nome: null, email: null, ativo: true },
+    {
+      userId: await usuarioNoNavegador(),
+      isPlatformInOrg: false,
+      confirmar: () => true,
+      setEnteringAs: (x) => estados.push(x),
+      erro: (m) => erros.push(m),
+      plataforma: null as never,
+      lider: depsLider(irPara),
+    },
+  );
+  return { estados, erros, irPara };
+}
+
+/** TODO o armazenamento do navegador: localStorage e sessionStorage, todas as chaves (inclusive `sb-*`). */
+function armazenamentoTodo(): string {
+  const out: string[] = [];
+  for (const s of [window.localStorage, window.sessionStorage])
+    for (let i = 0; i < s.length; i++) {
+      const k = s.key(i)!;
+      out.push(`${k}=${s.getItem(k)}`);
+    }
+  return out.join("\n");
+}
+/** Tokens do ALVO emitidos pelo servidor nesta execução (o que nunca pode ir ao armazenamento). */
+const tokensDoAlvo = (alvo: string) =>
+  o.st.emitidos.filter((e) => e.user === alvo).flatMap((e) => [e.access, e.refresh]);
+
+/** O que o APP vê: avisos do SDK aos assinantes (auth.tsx usa onAuthStateChange). */
+function ouvirApp() {
+  const vistos: { evento: string; uid: string | null; comMetadados: boolean }[] = [];
+  const { data } = navegador.auth.onAuthStateChange((evento, s) => {
+    vistos.push({ evento, uid: s?.user.id ?? null, comMetadados: metadados() !== null });
+  });
+  return { vistos, parar: () => data.subscription.unsubscribe() };
+}
+
+/** Outra aba: o canal entre abas do supabase-js (BroadcastChannel com a chave de armazenamento). */
+function ouvirOutrasAbas() {
+  const chave = (navegador.auth as unknown as { storageKey: string }).storageKey;
+  const msgs: string[] = [];
+  const bc = new BroadcastChannel(chave);
+  bc.onmessage = (e: MessageEvent) => msgs.push(JSON.stringify(e.data));
+  return { msgs, fechar: () => bc.close() };
+}
+
+/**
+ * Abre uma aba NOVA no mesmo navegador (recarga = `fecharAtual`): módulos e memória JS recomeçam do zero;
+ * localStorage, sessionStorage da aba (só na recarga), cookies e o "banco" continuam. Travas da aba fechada
+ * somem, como no Web Locks.
+ */
+async function abrirAba(fecharAtual: boolean) {
+  if (fecharAtual) {
+    for (const [n, a] of travas) if (a === abaAtual) travas.delete(n);
+  } else window.sessionStorage.clear(); // aba diferente: sessionStorage próprio
+  abaAtual++;
+  vi.resetModules();
+  ({ supabase: navegador } = await import("@/integrations/supabase/client"));
+  route = await import("@/lib/user-impersonation.functions");
+  tela = await import("@/lib/entrar-como-tela");
+  memoria = await import("@/lib/sessao-lider-memoria");
+}
+/** Recuperação da inicialização do app (auth.tsx) com a server function REAL. */
+async function recuperar() {
+  const avisos: string[] = [];
+  const r = await tela.recuperarEntradaLiderInterrompida({
+    encerrar: route.encerrarEntradasInterrompidas as unknown as Fn,
+    avisar: (m) => avisos.push(m),
+  });
+  return { r, avisos };
+}
+/** Faz a aba "morrer" logo depois do setSession da entrada (antes dos metadados): nada mais roda nela. */
+function morrerDepoisDoSetSession() {
+  let instalou = false;
+  const auth = navegador.auth;
+  const original = auth.setSession.bind(auth);
+  vi.spyOn(auth, "setSession").mockImplementation(async (s) => {
+    await original(s);
+    instalou = true;
+    return new Promise(() => undefined); // a página recarregou/fechou aqui
+  });
+  return () => instalou;
+}
+
 let executados = 0;
 const caso = (fn: () => Promise<void>) => async () => {
   await fn();
@@ -215,12 +330,15 @@ beforeEach(() => {
   aoLerSessaoNoServidor = null;
   falharUmaVez.clear();
   window.localStorage.clear();
+  window.sessionStorage.clear();
+  travas.clear();
   process.env.ENTRAR_COMO_LIDERES = "on";
 });
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.useRealTimers();
+  memoria.desligarSessaoEmMemoria(); // cada caso começa com o armazenamento de sempre
 });
 
 describe("F3c — tela do líder (rota real + supabase-js do navegador), TOTAL=10", () => {
@@ -229,9 +347,16 @@ describe("F3c — tela do líder (rota real + supabase-js do navegador), TOTAL=1
     caso(async () => {
       await loginNavegador(U.G1);
       const { setS, verify } = espiar();
-      const irPara = vi.fn();
-      const r = await tela.entrarComoLiderNaTela({ id: U.C1, nome: null }, depsLider(irPara));
-      expect(r).toEqual({ ok: true });
+      const app = ouvirApp();
+      // Pelo DISPARO da página (enterAsUser = dispararEntrarComo).
+      const { estados, erros, irPara } = await disparar(U.C1);
+      app.parar();
+      expect(erros).toEqual([]);
+      expect(estados).toEqual([U.C1]); // "Entrando…" até a navegação
+      // O app só vê a identidade do corretor DEPOIS dos metadados gravados (nunca alvo sem indicação).
+      expect(app.vistos.filter((v) => v.uid === U.C1)).toEqual([
+        { evento: "SIGNED_IN", uid: U.C1, comMetadados: true },
+      ]);
       expect(setS).toHaveBeenCalledTimes(1);
       expect(verify).not.toHaveBeenCalled();
       expect(entregasSemVinculo).toBe(0);
@@ -299,52 +424,105 @@ describe("F3c — tela do líder (rota real + supabase-js do navegador), TOTAL=1
   it(
     "3. falha do servidor: mensagem fixa, nada no localStorage, nenhum detalhe técnico",
     caso(async () => {
+      // Tudo pelo DISPARO da página: texto exato, espera encerrada ("Entrando…" → null), armazenamento
+      // inteiro sem token do alvo, navegador no líder.
+      const conferir = async (
+        d: { estados: (string | null)[]; erros: string[]; irPara: ReturnType<typeof vi.fn> },
+        alvo: string,
+        lider: string,
+      ) => {
+        expect(d.erros).toEqual([MSG_FALHA]);
+        expect(d.estados).toEqual([alvo, null]);
+        expect(d.irPara).not.toHaveBeenCalled();
+        expect(metadados()).toBeNull();
+        const tudo = armazenamentoTodo();
+        for (const t of tokensDoAlvo(alvo)) expect(tudo).not.toContain(t);
+        expect(await usuarioNoNavegador()).toBe(lider);
+        expect(memoria.sessaoEmMemoriaLigada()).toBe(false);
+      };
+      // (a) falha real do servidor (Auth recusa o link): nada criado no navegador.
       await loginNavegador(U.TL2);
       const { setS } = espiar();
       o.st.falhas.verify = true;
-      const r = await tela.entrarComoLiderNaTela({ id: U.C3, nome: null }, depsLider());
-      expect(r).toEqual({ ok: false, mensagem: MSG_FALHA });
-      expect(JSON.stringify(r)).not.toContain("sintético");
+      await conferir(await disparar(U.C3), U.C3, U.TL2);
       expect(setS).not.toHaveBeenCalled();
-      expect(metadados()).toBeNull();
-      expect(Object.keys(window.localStorage).filter((k) => !k.startsWith("sb-"))).toEqual([]);
       expect(setCookies).toEqual([]);
-      expect(await usuarioNoNavegador()).toBe(U.TL2);
       expect(o.st.linhas.find((x) => x.actor_user_id === U.TL2)!.status).toBe("failed");
       o.st.falhas.verify = false;
 
-      // (b) o servidor falha com texto técnico (middleware real: validação do login indisponível):
-      //     a tela mostra só a mensagem fixa.
+      // (b) o servidor recusa com uma mensagem própria (alvo já ocupado): a tela mostra só a frase fixa.
       await loginNavegador(U.G1);
-      falharUmaVez.add("servidor:/auth/v1/user");
-      const r2 = await tela.entrarComoLiderNaTela({ id: U.C1, nome: null }, depsLider());
-      expect(r2).toEqual({ ok: false, mensagem: MSG_FALHA });
+      const agora = new Date().toISOString();
+      o.st.linhas.push({
+        id: "c0000000-0000-4000-8000-0000000000b1",
+        organization_id: ORG_A,
+        actor_user_id: U.ADM, // outro ator (fixture só deste passo)
+        target_user_id: U.C1,
+        auth_session_id: null,
+        status: "active",
+        requested_at: agora,
+        started_at: agora,
+        ended_at: null,
+        expires_at: new Date(Date.now() + 30 * 60_000).toISOString(),
+        legado: false,
+      });
+      const ocupado = await tela.entrarComoLiderNaTela({ id: U.C1, nome: null }, depsLider());
+      expect(ocupado).toEqual({ ok: false, mensagem: MSG_FALHA }); // e não MSG_LIDER.ocupado
+      await conferir(await disparar(U.C1), U.C1, U.G1);
       expect(o.st.linhas.filter((x) => x.actor_user_id === U.G1)).toEqual([]);
-      expect(metadados()).toBeNull();
 
-      // (c) entrada vinculada, mas o setSession do navegador falha e o fechamento pela credencial também:
-      //     nenhum metadado fica, o navegador continua na conta do líder.
+      // (c) exceção LOCAL depois da troca no Auth: a gravação dos metadados lança (armazenamento cheio).
+      //     A sessão do alvo, só em memória, é descartada; a entrada é fechada pela credencial de retorno.
       await loginNavegador(U.TL1);
-      falharUmaVez.add("navegador:/auth/v1/user");
-      falharUmaVez.add("servidor:/rest/v1/rpc/impersonation_retorno_consumir");
-      const r3 = await tela.entrarComoLiderNaTela({ id: U.C2, nome: null }, depsLider());
-      expect(r3).toEqual({ ok: false, mensagem: MSG_FALHA });
-      expect(falharUmaVez.size).toBe(0);
-      expect(metadados()).toBeNull();
-      expect(Object.keys(window.localStorage).filter((k) => !k.startsWith("sb-"))).toEqual([]);
-      expect(await usuarioNoNavegador()).toBe(U.TL1);
+      const setItem = Storage.prototype.setItem;
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k, v) {
+        if (k === IMPERSONATION_STORAGE_KEY) throw new DOMException("cheio", "QuotaExceededError");
+        return setItem.call(this, k, v);
+      });
+      await conferir(await disparar(U.C2), U.C2, U.TL1);
+      const l = o.st.linhas.find((x) => x.actor_user_id === U.TL1 && x.target_user_id === U.C2)!;
+      expect(l.status).toBe("ended");
+      expect(o.st.authSessions.has(l.auth_session_id!)).toBe(false);
+      expect(cookies.has(route.cookieRetorno(l.id))).toBe(false);
+      expect(window.sessionStorage.getItem(tela.MARCA_TROCA)).toBeNull();
+      vi.mocked(Storage.prototype.setItem).mockRestore();
+
+      // (d) exceção LOCAL antes de qualquer rede (leitura da sessão lança): espera encerrada, frase fixa.
+      // 1ª leitura = a do próprio auxiliar (userId da página); a 2ª, já dentro da tela, lança.
+      const getSession = navegador.auth.getSession.bind(navegador.auth);
+      vi.spyOn(navegador.auth, "getSession")
+        .mockImplementationOnce(getSession)
+        .mockRejectedValueOnce(new Error("detalhe local"));
+      const antes = o.st.linhas.length;
+      await conferir(await disparar(U.C2), U.C2, U.TL1);
+      expect(o.st.linhas.length).toBe(antes);
     }),
   );
 
   it(
     "4. localStorage só com metadados: sem token, sem e-mail e sem o segredo de retorno (cookie __Host- HttpOnly)",
     caso(async () => {
-      await loginNavegador(U.G1);
+      const lider = await loginNavegador(U.G1);
+      const sbAntes = Object.keys(window.localStorage).filter((k) => k.startsWith("sb-"));
+      expect(sbAntes.length).toBeGreaterThan(0); // o SDK real guarda a sessão do líder no localStorage
+      const outraAba = ouvirOutrasAbas();
       const r = await tela.entrarComoLiderNaTela(
         { id: U.C2, nome: "Pessoa sintética 2" },
         depsLider(),
       );
       expect(r.ok).toBe(true);
+      expect(await usuarioNoNavegador()).toBe(U.C2); // a aba está como o corretor...
+      // ...mas NENHUMA chave do navegador (localStorage e sessionStorage, inclusive `sb-*` do SDK) tem token
+      // do corretor; a chave do SDK segue com a sessão do PRÓPRIO líder.
+      const tudo = armazenamentoTodo();
+      const doAlvo = tokensDoAlvo(U.C2);
+      expect(doAlvo.length).toBe(2);
+      for (const t of doAlvo) expect(tudo).not.toContain(t);
+      expect(window.localStorage.getItem(sbAntes[0])).toContain(lider.refresh);
+      // Outras abas não recebem a sessão do corretor pelo canal do SDK.
+      await new Promise((res) => setTimeout(res, 20));
+      outraAba.fechar();
+      for (const t of doAlvo) expect(outraAba.msgs.join("\n")).not.toContain(t);
       const bruto = metadados()!;
       const m = JSON.parse(bruto) as Record<string, string>;
       const l = o.st.linhas.find((x) => x.actor_user_id === U.G1)!;
@@ -388,11 +566,9 @@ describe("F3c — tela do líder (rota real + supabase-js do navegador), TOTAL=1
         emailDe(U.G1),
       ])
         expect(bruto).not.toContain(proibido);
-      // Fora o armazenamento de sessão do próprio supabase-js (igual a um login normal), nenhuma outra
-      // chave do navegador guarda token, segredo ou e-mail.
-      for (const k of Object.keys(window.localStorage).filter((x) => !x.startsWith("sb-")))
-        for (const proibido of [emitida.refresh, segredo, emailDe(U.C2)])
-          expect(window.localStorage.getItem(k)).not.toContain(proibido);
+      // Nenhuma chave do navegador, SEM exceção, guarda token do corretor, segredo ou e-mail dele.
+      for (const proibido of [emitida.access, emitida.refresh, segredo, ck.value, emailDe(U.C2)])
+        expect(armazenamentoTodo()).not.toContain(proibido);
     }),
   );
 
@@ -518,8 +694,10 @@ describe("F3c — tela do líder (rota real + supabase-js do navegador), TOTAL=1
       process.env.ENTRAR_COMO_LIDERES = "off";
       await loginNavegador(U.TL1);
       const { setS, verify } = espiar();
-      const r = await tela.entrarComoLiderNaTela({ id: U.C1, nome: null }, depsLider());
-      expect(r).toEqual({ ok: false, mensagem: route.MSG_LIDER.desligado });
+      // Pelo disparo da página: a frase fixa do cartão (não o texto do servidor) e a espera encerrada.
+      const d = await disparar(U.C1);
+      expect(d.erros).toEqual([MSG_FALHA]);
+      expect(d.estados).toEqual([U.C1, null]);
       expect(setS).not.toHaveBeenCalled();
       expect(verify).not.toHaveBeenCalled();
       // No servidor, só a validação do login pelo middleware real; nenhum banco, link ou Auth admin.
@@ -618,6 +796,70 @@ describe("F3c — tela do líder (rota real + supabase-js do navegador), TOTAL=1
         depsLider(),
       );
       expect(v2).toEqual({ ok: false, mensagem: route.MSG_LIDER.voltar });
+
+      // (b) INTERRUPÇÃO no meio da troca (recarga logo depois do setSession, antes dos metadados):
+      //     a aba remontada encontra a entrada certa pela credencial HttpOnly, SEM auditId da tela.
+      await loginNavegador(U.G1);
+      const instalou = morrerDepoisDoSetSession();
+      void tela.entrarComoLiderNaTela({ id: U.C2, nome: null }, depsLider());
+      await vi.waitFor(() => expect(instalou()).toBe(true));
+      const l2 = o.st.linhas.find((x) => x.actor_user_id === U.G1)!;
+      expect(l2.status).toBe("active");
+      expect(metadados()).toBeNull();
+      expect(await usuarioNoNavegador()).toBe(U.C2); // a aba que "morreu" estava como o corretor
+      for (const t of tokensDoAlvo(U.C2)) expect(armazenamentoTodo()).not.toContain(t);
+      await abrirAba(true); // recarga: memória e travas desta aba somem
+      expect(await usuarioNoNavegador()).toBe(U.G1); // volta sem senha: a sessão do líder estava intacta
+      trilha = [];
+      expect(await recuperar()).toEqual({ r: "troca", avisos: [MSG_FALHA] });
+      expect(l2.status).toBe("ended");
+      expect(o.st.authSessions.has(l2.auth_session_id!)).toBe(false);
+      expect(cookies.has(route.cookieRetorno(l2.id))).toBe(false);
+      expect(window.sessionStorage.getItem(tela.MARCA_TROCA)).toBeNull();
+      expect(trilha.filter((p) => p.path === "/auth/v1/verify")).toEqual([]); // sem link/verifyOtp
+      expect(
+        trilha.filter(
+          (p) => p.path === "/rest/v1/operational_impersonation_sessions" && p.method !== "GET",
+        ),
+      ).toEqual([]); // sem finalize
+      trilha = [];
+      expect((await recuperar()).r).toBe("nada"); // próxima carga: nada a fazer, nenhuma rede
+      expect(trilha).toEqual([]);
+
+      // (c) mesma interrupção SEM credencial (cookie ausente): termina de modo seguro — navegador no
+      //     líder, nenhum token do alvo guardado, aviso fixo; a entrada fica para o banco vencer.
+      await loginNavegador(U.TL1);
+      const instalou2 = morrerDepoisDoSetSession();
+      void tela.entrarComoLiderNaTela({ id: U.C1, nome: null }, depsLider());
+      await vi.waitFor(() => expect(instalou2()).toBe(true));
+      const l3 = o.st.linhas.find((x) => x.actor_user_id === U.TL1)!;
+      cookies.delete(route.cookieRetorno(l3.id));
+      await abrirAba(true);
+      expect(await recuperar()).toEqual({ r: "troca", avisos: [MSG_FALHA] });
+      expect(await usuarioNoNavegador()).toBe(U.TL1);
+      for (const t of tokensDoAlvo(U.C1)) expect(armazenamentoTodo()).not.toContain(t);
+      expect(metadados()).toBeNull();
+      expect(l3.status).toBe("active"); // o banco vence (≤ 30 min); nada no navegador a segura
+
+      // (d) entrada VIVA em outra aba não é encerrada; quando aquela aba fecha, a reabertura fecha a
+      //     entrada pela credencial e limpa os metadados.
+      await loginNavegador(U.TL2);
+      expect((await tela.entrarComoLiderNaTela({ id: U.C3, nome: null }, depsLider())).ok).toBe(
+        true,
+      );
+      const l4 = o.st.linhas.find((x) => x.actor_user_id === U.TL2 && x.status === "active")!;
+      const abaDaEntrada = abaAtual;
+      await abrirAba(false); // nova aba ao lado (a da entrada continua aberta)
+      trilha = [];
+      expect((await recuperar()).r).toBe("nada");
+      expect(trilha).toEqual([]);
+      expect(l4.status).toBe("active");
+      for (const [n, a] of travas) if (a === abaDaEntrada) travas.delete(n); // a aba da entrada fechou
+      expect((await recuperar()).r).toBe("entrada");
+      expect(l4.status).toBe("ended");
+      expect(o.st.authSessions.has(l4.auth_session_id!)).toBe(false);
+      expect(metadados()).toBeNull();
+      expect(await usuarioNoNavegador()).toBe(U.TL2);
     }),
   );
 

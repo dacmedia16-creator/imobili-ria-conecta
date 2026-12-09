@@ -9,7 +9,12 @@ import {
   writeOperationalImpersonation,
   type OperationalImpersonation,
 } from "@/lib/user-impersonation";
-import { restoreOperationalImpersonation } from "@/lib/user-impersonation.functions";
+import {
+  encerrarEntradasInterrompidas,
+  restoreOperationalImpersonation,
+} from "@/lib/user-impersonation.functions";
+import { recuperarEntradaLiderInterrompida } from "@/lib/entrar-como-tela";
+import { toast } from "sonner";
 import { effectiveRoles, fetchPlatformState, type PlatformContext } from "@/lib/platform-context";
 import { clearRouteAccessCache } from "@/lib/route-access";
 import { limparAcessosDaSessao } from "@/lib/tour-primeiro-acesso";
@@ -68,6 +73,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [platformContext, setPlatformContext] = useState<PlatformContext | null>(null);
   const [platformReady, setPlatformReady] = useState(false);
   const restoreImpersonationFn = useServerFn(restoreOperationalImpersonation);
+  const encerrarInterrompidasFn = useServerFn(encerrarEntradasInterrompidas);
 
   // Papéis reais (user_roles) + estado da plataforma. No contexto de uma imobiliária, os papéis
   // são os VIRTUAIS de administrador que o banco concede ao ator (nada é gravado em user_roles).
@@ -108,6 +114,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loadRoles(data.session?.user.id).finally(() => setLoading(false));
     });
     return () => sub.subscription.unsubscribe();
+  }, []);
+
+  // F3c: entrada de líder interrompida (recarga/aba fechada/falha no meio da troca). A sessão do corretor só
+  // existia na memória da aba, então aqui o navegador já é o líder; o servidor fecha a entrada pela credencial
+  // de retorno (cookie HttpOnly). Sem marca da aba nem metadados de líder, não faz nada (nenhuma rede).
+  useEffect(() => {
+    void recuperarEntradaLiderInterrompida({
+      encerrar: encerrarInterrompidasFn,
+      avisar: (m) => toast.error(m),
+    });
+    // Uma vez por carga de página (como o efeito de sessão acima).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {

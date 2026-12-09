@@ -578,6 +578,11 @@ describe("F3 — rota real, TOTAL=33", () => {
           ["voltarDaEntradaLider"],
           "sem JWT por desenho: prova one-shot do cookie __Host- + Origin; devolve só o ator",
         ),
+        ...lista(
+          "user-impersonation.functions.ts",
+          ["encerrarEntradasInterrompidas"],
+          "F3c: sem JWT por desenho (aba recarregada já é o líder); só consome provas one-shot dos cookies __Host- da própria origem + Origin; não emite link nem token",
+        ),
         ...lista("leads-form.functions.ts", ["lerFormularioLead", "enviarFormularioLead"], PUBLICO),
         ...lista("link-acompanhamento.functions.ts", ["lerAcompanhamento"], PUBLICO),
         ...lista(

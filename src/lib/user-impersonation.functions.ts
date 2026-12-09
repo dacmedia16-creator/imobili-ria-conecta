@@ -674,3 +674,52 @@ export const voltarDaEntradaLider = createServerFn({ method: "POST" })
     if (!tokenHash) throw new Error(MSG_LIDER.voltar);
     return { tokenHash };
   });
+
+/**
+ * F3c (devolução 1): fecha, pela credencial de retorno, as entradas de líder deste navegador que foram
+ * INTERROMPIDAS (recarga/aba fechada/falha local durante a troca), sem precisar dos metadados da tela. Lê só
+ * os cookies `__Host-` desta origem; pula os auditIds em `manter` (entradas vivas em outra aba). Cada prova é
+ * consumida no banco (one-shot) e o cookie é apagado. Não emite link nem token: o navegador já está na conta
+ * do líder (a sessão do corretor ficava só na memória da aba). Origin do próprio site, como a volta.
+ */
+const encerrarSchema = z.object({ manter: z.array(z.string().uuid()).max(20) });
+export const encerrarEntradasInterrompidas = createServerFn({ method: "POST" })
+  .validator((input: unknown) => encerrarSchema.parse(input))
+  .handler(async ({ data }) => {
+    const { getRequest, getCookies, setCookie } = await import("@tanstack/react-start/server");
+    if (!mesmaOrigem(getRequest())) throw new Error(MSG_LIDER.voltar);
+    const manter = new Set(data.manter);
+    const todos = Object.entries(getCookies() ?? {}).filter(([n]) =>
+      n.startsWith(COOKIE_RETORNO_PREFIXO),
+    );
+    let encerradas = 0;
+    let service: OrgAdminClient | null = null;
+    for (const [nome, bruto] of todos.slice(0, 20)) {
+      const auditId = nome.slice(COOKIE_RETORNO_PREFIXO.length);
+      if (manter.has(auditId)) continue;
+      const [sessaoId, segredoB64, ...resto] = String(bruto ?? "").split(".");
+      const segredo = segredoB64 ? b64urlDecode(segredoB64) : null;
+      if (
+        !UUID_RE.test(auditId) ||
+        resto.length ||
+        sessaoId !== auditId ||
+        segredo?.length !== 32
+      ) {
+        setCookie(nome, "", { ...COOKIE_OPTS, maxAge: 0 });
+        continue;
+      }
+      if (!service) {
+        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+        service = supabaseAdmin as unknown as OrgAdminClient;
+      }
+      const r = await rpcJson(service, "impersonation_retorno_consumir", {
+        _sessao: sessaoId,
+        _prova: await provaDe(segredo),
+      });
+      // Transporte falhou: mantém o cookie para a próxima carga tentar de novo.
+      if (!r.ok && r.motivo === "erro") continue;
+      setCookie(nome, "", { ...COOKIE_OPTS, maxAge: 0 });
+      if (r.ok) encerradas++;
+    }
+    return { encerradas };
+  });
