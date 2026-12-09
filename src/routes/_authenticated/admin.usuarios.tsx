@@ -238,6 +238,8 @@ function AdminUsers() {
   const [completarId, setCompletarId] = useState<string | null>(null);
   /** Aviso fixo na tela (maquete §1): login criado, contrato não salvo. */
   const [contratoNaoSalvoId, setContratoNaoSalvoId] = useState<string | null>(null);
+  /** "Completar agora" (devolução 2): o aviso só some quando a edição certa abre de fato. */
+  const [completarStatus, setCompletarStatus] = useState<null | "aguardando" | "erro">(null);
   /** "Participa do 60 Dias MAX" por usuário (organization_members.participa_sessenta). */
   const [participaSessenta, setParticipaSessenta] = useState<Record<string, boolean>>({});
   const createUserFn = useServerFn(createUser);
@@ -330,7 +332,8 @@ function AdminUsers() {
     void carregarContratos();
   }, [carregarContratos]);
 
-  const load = useCallback(async () => {
+  /** Devolve os ids carregados quando a recarga deu certo por completo (null = falhou). */
+  const load = useCallback(async (): Promise<Set<string> | null> => {
     const { data: profs, error: profsError } = await supabase
       .from("profiles")
       .select("id, nome, email, telefone, ativo, avatar_url, remax_id");
@@ -339,7 +342,7 @@ function AdminUsers() {
     if (profsError) {
       console.error("usuarios:", profsError);
       setCargaUsuarios("erro");
-      return;
+      return null;
     }
     // Papéis de toda a agência pelo servidor: a RLS só deixa admin ler papéis de terceiros, e a tela
     // de gestor/team leader precisa saber quem é corretor para oferecer as ações certas.
@@ -362,10 +365,12 @@ function AdminUsers() {
       Object.fromEntries((oms ?? []).map((m) => [m.user_id, m.participa_sessenta === true])),
     );
     let registrations: Awaited<ReturnType<typeof profileRegistrations>> = [];
+    let registrationOk = true;
     try {
       registrations = await profileRegistrations();
       setRegistrationLoaded(true);
     } catch {
+      registrationOk = false;
       setRegistrationLoaded(false);
       setEditingUserFor(null);
     }
@@ -421,6 +426,7 @@ function AdminUsers() {
       (tmap[x.membro_id] ??= []).push(...lideres);
     });
     setTeamLeads(tmap);
+    return registrationOk ? new Set((profs ?? []).map((p) => p.id)) : null;
   }, [listLastSignInsFn, listAgencyRolesFn]);
   const recarregarTudo = useCallback(() => {
     void load();
@@ -541,10 +547,25 @@ function AdminUsers() {
   const alvoCompletar = completarId ? users.find((u) => u.id === completarId) : undefined;
   useEffect(() => {
     if (!alvoCompletar || !registrationLoaded || !rolesByUser[alvoCompletar.id]) return;
+    if (!decide(alvoCompletar, "edit_user").allowed) {
+      setCompletarStatus("erro");
+      return;
+    }
     setCompletarId(null);
-    if (decide(alvoCompletar, "edit_user").allowed) setEditingUserFor(alvoEdicao(alvoCompletar));
+    setCompletarStatus(null);
+    setContratoNaoSalvoId(null);
+    setEditingUserFor(alvoEdicao(alvoCompletar));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alvoCompletar, registrationLoaded, rolesByUser]);
+  /** Recarrega a lista e abre a edição da pessoa criada; se falhar, o aviso fica com "Tentar de novo". */
+  const completarAgora = async (id: string) => {
+    setCompletarId(id);
+    // Pessoa já na lista carregada: o efeito acima abre a edição sem nova leitura.
+    if (registrationLoaded && rolesByUser[id] && users.some((u) => u.id === id)) return;
+    setCompletarStatus("aguardando");
+    const ids = await load();
+    if (!ids || !ids.has(id)) setCompletarStatus("erro");
+  };
 
   if (!canManage)
     return (
@@ -902,6 +923,16 @@ function AdminUsers() {
             <span>
               ✓ Usuário criado, <b>mas o contrato não foi salvo</b>. Complete agora ou depois pela
               lista.
+              {completarStatus === "aguardando" && (
+                <span role="status" className="mt-1 block">
+                  Abrindo a edição…
+                </span>
+              )}
+              {completarStatus === "erro" && (
+                <span className="mt-1 block font-medium">
+                  Não deu para abrir a edição: a lista não carregou. Toque em Tentar de novo.
+                </span>
+              )}
             </span>
           ) : (
             <span>
@@ -914,19 +945,25 @@ function AdminUsers() {
               <Button
                 type="button"
                 className="min-h-11 flex-1"
-                onClick={() => {
-                  setCompletarId(contratoNaoSalvoId);
-                  setContratoNaoSalvoId(null);
-                }}
+                disabled={completarStatus === "aguardando"}
+                onClick={() => void completarAgora(contratoNaoSalvoId)}
               >
-                Completar agora
+                {completarStatus === "aguardando"
+                  ? "Abrindo…"
+                  : completarStatus === "erro"
+                    ? "Tentar de novo"
+                    : "Completar agora"}
               </Button>
             )}
             <Button
               type="button"
               variant="outline"
               className="min-h-11 flex-1"
-              onClick={() => setContratoNaoSalvoId(null)}
+              onClick={() => {
+                setContratoNaoSalvoId(null);
+                setCompletarId(null);
+                setCompletarStatus(null);
+              }}
             >
               Fechar
             </Button>

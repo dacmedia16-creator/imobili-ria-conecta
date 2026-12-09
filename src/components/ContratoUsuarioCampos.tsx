@@ -164,11 +164,11 @@ export function ContratoUsuarioCampos({
         </p>
         {calendario && (
           <div
-            className="mt-2 rounded-lg border p-1 sm:p-2"
+            className="mt-2 rounded-lg border p-0 sm:p-2"
             role="group"
             aria-label="Calendário do contrato"
           >
-            <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="mb-2 flex items-center justify-between gap-2 p-1 sm:p-0">
               <Button
                 type="button"
                 variant="outline"
@@ -195,12 +195,15 @@ export function ContratoUsuarioCampos({
                 ›
               </Button>
             </div>
-            <div className="grid grid-cols-7 text-center text-xs text-muted-foreground">
+            <div className="grid grid-cols-[repeat(7,minmax(2.75rem,1fr))] text-center text-xs text-muted-foreground">
               {["D", "S", "T", "Q", "Q", "S", "S"].map((dia, i) => (
                 <span key={i}>{dia}</span>
               ))}
             </div>
-            <div className="grid grid-cols-7 gap-0.5">
+            <div
+              data-testid="calendario-dias"
+              className="grid grid-cols-[repeat(7,minmax(2.75rem,1fr))] sm:gap-0.5"
+            >
               {Array.from({ length: inicioSemana }, (_, i) => (
                 <span key={`v${i}`} />
               ))}
@@ -212,7 +215,7 @@ export function ContratoUsuarioCampos({
                     type="button"
                     aria-label={dataContratoPt(iso)}
                     aria-pressed={selecionada === iso}
-                    className="h-11 w-full min-w-0 rounded-md text-sm hover:bg-muted aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+                    className="h-11 min-h-11 w-full min-w-11 rounded-md text-sm hover:bg-muted aria-pressed:bg-primary aria-pressed:text-primary-foreground"
                     onClick={() => {
                       onData(dataContratoPt(iso));
                       setCalendario(false);

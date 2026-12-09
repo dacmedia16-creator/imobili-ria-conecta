@@ -3,7 +3,7 @@
  * Tela Usuários REAL (rota admin.usuarios) com os dois diálogos — devolução 1 do t_fc156fd5.
  * Só a rede é falsa: o cliente Supabase do navegador e as server functions viram dublês que
  * registram o PAYLOAD enviado, para provar o que a tela manda (e o que ela NÃO manda).
- * R1–R9 = 9 células. Dados 100% sintéticos.
+ * R1–R12 = 12 células. Dados 100% sintéticos.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -19,6 +19,10 @@ const h = vi.hoisted(() => {
     papeis: [] as { user_id: string; role: string }[],
     contratos: [] as Record<string, unknown>[],
     listarModo: "ok" as "ok" | "pendente" | "erro",
+    /** Leitura de perfis (lista): "pendente" segura até liberarPerfis(). */
+    perfisModo: "ok" as "ok" | "pendente" | "erro",
+    perfisChamadas: 0,
+    liberarPerfis: [] as (() => void)[],
     listarChamadas: 0,
     updatePayloads: [] as Record<string, unknown>[],
     createPayloads: [] as Record<string, unknown>[],
@@ -39,6 +43,8 @@ vi.mock("@tanstack/react-start", () => ({
   createMiddleware: () => ({ server: (f: unknown) => f }),
 }));
 function consulta(tabela: string) {
+  if (tabela === "profiles") h.perfisChamadas++;
+  const modo = tabela === "profiles" ? h.perfisModo : "ok";
   const rows =
     tabela === "profiles"
       ? h.perfis
@@ -47,7 +53,15 @@ function consulta(tabela: string) {
         : [];
   const b: Record<string, unknown> = {};
   for (const m of ["select", "eq", "order", "in", "neq"]) b[m] = () => b;
-  b.then = (ok: (v: unknown) => unknown) => Promise.resolve({ data: rows, error: null }).then(ok);
+  b.then = (ok: (v: unknown) => unknown) => {
+    if (modo === "erro")
+      return Promise.resolve({ data: null, error: { message: "falha sintética" } }).then(ok);
+    if (modo === "pendente")
+      return new Promise((res) =>
+        h.liberarPerfis.push(() => res({ data: rows, error: null })),
+      ).then(ok);
+    return Promise.resolve({ data: rows, error: null }).then(ok);
+  };
   return b;
 }
 vi.mock("@/integrations/supabase/client", () => ({
@@ -155,13 +169,37 @@ beforeEach(() => {
   ];
   h.listarModo = "ok";
   h.listarChamadas = 0;
+  h.perfisModo = "ok";
+  h.perfisChamadas = 0;
+  h.liberarPerfis = [];
   h.updatePayloads = [];
   h.createPayloads = [];
   h.updateResposta = { ok: true, contratoNaoSalvo: false };
   h.createResposta = null;
 });
 afterEach(cleanup);
-describe("tela Usuários real — contrato (9 células)", () => {
+/** Admin cria pessoa; login criado, contrato não salvo. Devolve o aviso fixo. */
+async function criarComContratoNaoSalvo() {
+  fireEvent.click(await screen.findByRole("button", { name: /Novo usuário/ }));
+  const dlg = await screen.findByRole("dialog");
+  fireEvent.change(within(dlg).getByLabelText("Nome completo"), {
+    target: { value: "Nova Pessoa" },
+  });
+  fireEvent.change(within(dlg).getByLabelText("E-mail"), {
+    target: { value: "nova@exemplo.invalid" },
+  });
+  fireEvent.change(within(dlg).getByLabelText(/Telefone/), { target: { value: "11933334444" } });
+  fireEvent.change(within(dlg).getByLabelText(/Data do contrato/), {
+    target: { value: "15/03/2026" },
+  });
+  fireEvent.click(within(dlg).getByRole("button", { name: "12 meses" }));
+  h.createResposta = { id: h.NOVO, email: "nova@exemplo.invalid", contratoNaoSalvo: true };
+  fireEvent.click(within(dlg).getByRole("button", { name: "Criar usuário" }));
+  await waitFor(() => expect(h.createPayloads).toHaveLength(1));
+  return screen.findByTestId("contrato-nao-salvo");
+}
+
+describe("tela Usuários real — contrato (12 células)", () => {
   cell("R1 admin edita só o telefone: payload sem chave de contrato", async () => {
     montar(["admin"]);
     const dlg = await abrirEdicao();
@@ -319,5 +357,64 @@ describe("tela Usuários real — contrato (9 células)", () => {
       expect("prazoMeses" in h.updatePayloads[0]).toBe(false);
     },
   );
-  it("total de células", () => expect(executadas).toBe(9));
+  cell("R10 recarga de perfis pendente: aviso fica, 'Abrindo a edição…', nada abre", async () => {
+    montar(["admin"]);
+    await screen.findByText("Corretor Ficticio");
+    h.perfisModo = "pendente";
+    const aviso = await criarComContratoNaoSalvo();
+    fireEvent.click(within(aviso).getByRole("button", { name: "Completar agora" }));
+    expect(await within(aviso).findByText("Abrindo a edição…")).toBeTruthy();
+    expect(screen.getByTestId("contrato-nao-salvo")).toBe(aviso);
+    expect(
+      (within(aviso).getByRole("button", { name: "Abrindo…" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // Libera as leituras seguradas: abre a pessoa criada e só então o aviso some.
+    h.perfisModo = "ok";
+    h.liberarPerfis.forEach((f) => f());
+    const edicao = await screen.findByRole("dialog");
+    expect((within(edicao).getByLabelText("Nome completo") as HTMLInputElement).value).toBe(
+      "Nova Pessoa",
+    );
+    expect(screen.queryByTestId("contrato-nao-salvo")).toBeNull();
+    expect(h.createPayloads).toHaveLength(1);
+  });
+  cell("R11 recarga de perfis falha: aviso fica com 'Tentar de novo', sem diálogo", async () => {
+    montar(["admin"]);
+    await screen.findByText("Corretor Ficticio");
+    h.perfisModo = "erro";
+    const aviso = await criarComContratoNaoSalvo();
+    fireEvent.click(within(aviso).getByRole("button", { name: "Completar agora" }));
+    expect(await within(aviso).findByText(/Não deu para abrir a edição/)).toBeTruthy();
+    expect(within(aviso).getByRole("button", { name: "Tentar de novo" })).toBeTruthy();
+    expect(screen.getByTestId("contrato-nao-salvo")).toBe(aviso);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(h.createPayloads).toHaveLength(1);
+  });
+  cell(
+    "R12 falha e depois retry bem-sucedido: abre a pessoa certa, sem recriar login",
+    async () => {
+      montar(["admin"]);
+      await screen.findByText("Corretor Ficticio");
+      h.perfisModo = "erro";
+      const aviso = await criarComContratoNaoSalvo();
+      fireEvent.click(within(aviso).getByRole("button", { name: "Completar agora" }));
+      const retry = await within(aviso).findByRole("button", { name: "Tentar de novo" });
+      h.perfisModo = "ok";
+      const antes = h.perfisChamadas;
+      fireEvent.click(retry);
+      const edicao = await screen.findByRole("dialog");
+      expect(within(edicao).getByText("Editar dados do usuário")).toBeTruthy();
+      expect((within(edicao).getByLabelText("Nome completo") as HTMLInputElement).value).toBe(
+        "Nova Pessoa",
+      );
+      expect((within(edicao).getByLabelText("E-mail") as HTMLInputElement).value).toBe(
+        "nova@exemplo.invalid",
+      );
+      expect(h.perfisChamadas).toBeGreaterThan(antes);
+      expect(screen.queryByTestId("contrato-nao-salvo")).toBeNull();
+      expect(h.createPayloads).toHaveLength(1);
+    },
+  );
+  it("total de células", () => expect(executadas).toBe(12));
 });
