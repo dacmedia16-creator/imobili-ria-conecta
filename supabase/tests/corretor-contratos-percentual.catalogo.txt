@@ -1,0 +1,89 @@
+# Catálogo exato da suíte supabase/tests/corretor_contratos_percentual.sql (kit v3; migration 20270415120000, t_7729fdfd).
+# TOTAL = 85 = 10 listar + 13 salvar percentual + 2 auditoria + 8 acesso direto + 11 valores (função)
+#   + 5 valores (tabela) + 10 aviso (função) + 7 aviso na lista + 6 pendência + 6 compatibilidade v1
+#   + 3 apagar (legado) + 2 multiorg + 2 fuso. Um rótulo por linha.
+listar ve: super_admin (percentual e prazo da propria org)
+listar ve: admin (percentual e prazo da propria org)
+listar ve: staff (so leitura)
+listar nega 42501: gestor
+listar nega 42501: team_leader
+listar nega 42501: coordenador
+listar nega 42501: corretor (com percentual proprio)
+listar nega 42501: corretor de outra org
+listar admin de outra org nao ve a org A
+listar nega 42501: anon (sem login)
+salvar pct nega 42501 sem efeito: staff
+salvar pct nega 42501 sem efeito: gestor
+salvar pct nega 42501 sem efeito: team_leader
+salvar pct nega 42501 sem efeito: coordenador
+salvar pct nega 42501 sem efeito: corretor (o proprio)
+salvar pct nega 42501 sem efeito: corretor de outra org
+salvar pct nega 42501 sem efeito: admin de outra org
+salvar pct nega 42501 sem efeito: anon (sem login)
+salvar pct nega 42501 sem efeito: alvo de outra org
+salvar pct pode: super_admin grava percentual e prazo final
+salvar pct pode: admin altera percentual e prazo final
+salvar pct plataforma (D8) nega 42501 sem efeito: sem contexto
+salvar pct plataforma (D8) pode: contexto valido grava na A
+auditoria: 3 gravacoes registradas e negadas nao gravam
+auditoria: percentual antes/depois sem nenhuma data
+direto SELECT nega: corretor
+direto SELECT nega: gestor
+direto SELECT nega: staff
+direto SELECT nega: admin
+direto SELECT nega: anon
+direto INSERT nega: admin
+direto UPDATE nega: admin
+direto DELETE nega: admin
+valores: percentual 50 recusado sem efeito
+valores: percentual vazio recusado sem efeito
+valores: 40 com prazo final recusado
+valores: 45 com prazo final recusado
+valores: prazo final antes da data de inicio recusado
+valores: prazo final infinito recusado
+valores: 60 com prazo final aceito
+valores: 70 com prazo final aceito
+valores: 60 sem prazo final aceito (pendencia)
+valores: 70 sem prazo final aceito (pendencia)
+valores: troca 70 para 40 apaga o prazo final e preserva a data
+tabela: percentual 50 recusado
+tabela: 40 com prazo final recusado
+tabela: prazo final antes do inicio recusado
+tabela: linha sem nenhum dado recusada
+tabela: data sem prazo em meses recusada
+aviso: 61 dias antes = sem aviso
+aviso: 60 dias antes = 1o aviso
+aviso: 31 dias antes = 1o aviso
+aviso: 30 dias antes = 2o aviso
+aviso: vence hoje = 2o aviso (ainda nao vencido)
+aviso: venceu ontem = vencido
+aviso: 40 e 45 nunca
+aviso: sem percentual nunca
+aviso: 60/70 sem prazo final nunca
+aviso: virada de mes e ano conta dias de calendario
+lista aviso: 70 com prazo em 20 dias = 2o aviso
+lista aviso: 60 com prazo em 45 dias = 1o aviso
+lista aviso: 70 vencido ontem = vencido
+lista aviso: 60 com prazo em 90 dias = sem aviso
+lista aviso: 40/45, sem percentual e 60 sem prazo nunca
+lista aviso: contagem da A sem inativos nem outra org
+lista aviso: contagem da B so com a B
+pendencia: sem percentual (sem linha ou so data)
+pendencia: 60/70 sem prazo final (45 e sem percentual nao entram)
+pendencia: sem data de inicio
+pendencia: contagens da A (3 sem percentual, 1 sem prazo, 5 sem inicio)
+pendencia: perfil inativo e vinculo inativo fora da lista e das contagens
+pendencia: outra org conta so a propria
+v1: chaves antigas mantidas + novas (sem email/telefone/cpf)
+v1: pendente = sem data (linha so com percentual continua pendente)
+v1: renovacao em meses segue igual
+v1: salvar data e prazo preserva percentual e prazo final
+v1: data de inicio depois do prazo final recusada sem efeito
+v1: salvar data em linha so com percentual completa a linha
+apagar nega 42501: admin e linha mantida
+apagar pode: super_admin apaga linha sem percentual
+apagar pode: super_admin limpa so a data e mantem percentual e prazo final
+multiorg leitura: cada admin ve so o percentual da propria org
+multiorg alteracao: admin A muda so a linha da A, B preservada
+fuso: hoje da lista = dia SP com sessao em UTC+14 e UTC-12
+fuso: aviso padrao conta a partir do dia SP (30 dias = 2o aviso)
