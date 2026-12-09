@@ -14,12 +14,25 @@ export function FaixaAvisosPrazoContrato({
   elegivel: (userId: string) => boolean;
 }) {
   if (!avisos.habilitado) return null;
-  if (avisos.status === "erro")
+  if (avisos.status === "erro" || avisos.status === "tentando") {
+    // Durante "Tentar de novo" o aviso fica visível (role="alert" anuncia a troca do texto), com
+    // progresso e botão travado: um toque só, sem leitura duplicada. Nova falha devolve o botão.
+    const tentando = avisos.status === "tentando";
     return (
-      <ErrorState onRetry={() => void avisos.recarregar()}>
-        Não foi possível conferir os prazos dos contratos. A lista continua disponível.
-      </ErrorState>
+      <div aria-busy={tentando} data-testid="aviso-prazo-erro">
+        <ErrorState
+          retrying={tentando}
+          onRetry={() => {
+            if (!tentando) void avisos.recarregar();
+          }}
+        >
+          {tentando
+            ? "Conferindo os prazos de novo… A lista continua disponível."
+            : "Não foi possível conferir os prazos dos contratos. A lista continua disponível."}
+        </ErrorState>
+      </div>
     );
+  }
   if (avisos.status !== "ok") return null;
   const r = resumirAvisos(avisos.linhas, avisos.hoje, elegivel);
   if (r.total === 0) return null;

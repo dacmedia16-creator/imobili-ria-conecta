@@ -19,14 +19,15 @@ import {
 export function useAvisosPrazoContrato(habilitado: boolean) {
   const listar = useServerFn(listContractDeadlineAlerts);
   const [linhas, setLinhas] = useState<LinhaPrazo[]>([]);
-  const [status, setStatus] = useState<"carregando" | "ok" | "erro">("carregando");
+  // "tentando" = nova tentativa após erro: o aviso de erro fica na tela com progresso até a resposta.
+  const [status, setStatus] = useState<"carregando" | "ok" | "erro" | "tentando">("carregando");
   const [hoje, setHoje] = useState(() => hojeSaoPaulo());
   const seq = useRef(0);
 
   const recarregar = useCallback(async () => {
     if (!habilitado) return;
     const atual = ++seq.current;
-    setStatus((s) => (s === "erro" ? "carregando" : s));
+    setStatus((s) => (s === "erro" || s === "tentando" ? "tentando" : s));
     try {
       const r = await listar();
       if (atual !== seq.current) return; // só a leitura mais recente vale

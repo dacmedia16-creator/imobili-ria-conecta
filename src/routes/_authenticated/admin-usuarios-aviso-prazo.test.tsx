@@ -4,7 +4,7 @@
  * SPEC t_3fcef02a §10 F3: faixa só com 60/70 com prazo; 40/45/sem prazo nunca; 30 × 31 dias; vencido;
  * gestor/TL/corretor não veem e a leitura nem é chamada. 1º aviso 60 dias, 2º 30 dias, vermelho vencido.
  * Só a rede é falsa (mesmo molde de admin-usuarios-contrato-pendente.test.tsx). Dados sintéticos.
- * Total = 10, conferido no fim.
+ * Total = 12, conferido no fim.
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -15,7 +15,9 @@ const h = vi.hoisted(() => ({
   papeis: [] as { user_id: string; role: string }[],
   linhas: [] as { user_id: string; percentual: number; prazo_final: string }[],
   avisosChamadas: 0,
-  avisosModo: "ok" as "ok" | "erro",
+  avisosModo: "ok" as "ok" | "erro" | "pendente",
+  /** Resposta controlada: em "pendente", a leitura fica parada até o teste chamar soltar(ok). */
+  soltar: null as null | ((ok: boolean) => void),
   equipes: [] as Record<string, unknown>[],
   membros: [] as { membro_id: string; team_id: string }[],
 }));
@@ -68,7 +70,11 @@ vi.mock("@/lib/user-impersonation.functions", () => ({
 vi.mock("@/lib/contrato-avisos.functions", () => ({
   listContractDeadlineAlerts: async () => {
     h.avisosChamadas++;
-    if (h.avisosModo === "erro") throw new Error("falha sintética");
+    if (h.avisosModo === "pendente")
+      await new Promise<void>((resolve, reject) => {
+        h.soltar = (ok) => (ok ? resolve() : reject(new Error("falha sintética")));
+      });
+    else if (h.avisosModo === "erro") throw new Error("falha sintética");
     return { hoje: "2026-12-09", linhas: h.linhas.map((l) => ({ ...l })) };
   },
 }));
@@ -145,7 +151,7 @@ const seloDe = async (id: string) => {
 const texto = (testid: string) => screen.queryByTestId(testid)?.textContent ?? null;
 
 let executadas = 0;
-const TOTAL = 10;
+const TOTAL = 12;
 const cell = (nome: string, f: () => Promise<void>) =>
   it(nome, async () => {
     executadas++;
@@ -175,6 +181,7 @@ beforeEach(() => {
   ];
   h.avisosChamadas = 0;
   h.avisosModo = "ok";
+  h.soltar = null;
   // Equipe liderada por EU com todos os corretores: gestor/TL enxergam as pessoas na lista.
   h.equipes = [{ id: EQUIPE, nome: "Equipe Ficticia", lider_id: EU, parent_team_id: null }];
   h.membros = Object.keys(NOMES).map((id) => ({ membro_id: id, team_id: EQUIPE }));
@@ -268,6 +275,50 @@ describe("F3 v2 — avisos de prazo final na tela Usuários", () => {
       expect(screen.queryByText(/Não foi possível conferir os prazos/)).toBeNull();
     },
   );
+  for (const desfecho of ["sucesso", "nova falha"] as const)
+    cell(
+      `Tentar de novo com resposta atrasada (${desfecho}): espera visível e anunciada, um toque só`,
+      async () => {
+        h.avisosModo = "erro";
+        montar(["admin"]);
+        await screen.findByText(/Não foi possível conferir os prazos dos contratos/);
+        expect(h.avisosChamadas).toBe(1);
+        h.avisosModo = "pendente";
+        fireEvent.click(screen.getByRole("button", { name: /Tentar de novo/ }));
+        await waitFor(() => expect(h.avisosChamadas).toBe(2));
+        // Enquanto espera: o aviso continua na tela, numa região anunciável, com progresso e botão travado.
+        const alerta = screen.getByTestId("error-state");
+        expect(alerta.getAttribute("role")).toBe("alert");
+        expect(screen.getByTestId("aviso-prazo-erro").getAttribute("aria-busy")).toBe("true");
+        expect(alerta.textContent).toMatch(/Conferindo os prazos de novo/);
+        const botao = screen.getByRole("button", { name: /Carregando/ }) as HTMLButtonElement;
+        expect(botao.disabled).toBe(true);
+        fireEvent.click(botao);
+        await act(async () => {});
+        expect(h.avisosChamadas).toBe(2); // o segundo toque não dispara outra leitura
+        expect(screen.getByText(NOMES[V30])).toBeTruthy(); // a lista continua, sem recarregar
+        expect(screen.queryByTestId("faixa-aviso-prazo")).toBeNull();
+        await act(async () => {
+          h.soltar?.(desfecho === "sucesso");
+        });
+        if (desfecho === "sucesso") {
+          expect(await screen.findByTestId("faixa-aviso-prazo")).toBeTruthy();
+          expect(screen.getAllByTestId("selo-aviso-prazo")).toHaveLength(4);
+          expect(screen.queryByTestId("error-state")).toBeNull();
+        } else {
+          const b = await screen.findByRole("button", { name: /Tentar de novo/ });
+          expect((b as HTMLButtonElement).disabled).toBe(false);
+          expect(
+            screen.getByText(/Não foi possível conferir os prazos dos contratos/),
+          ).toBeTruthy();
+          expect(screen.getByTestId("aviso-prazo-erro").getAttribute("aria-busy")).toBe("false");
+          expect(screen.queryByText(/Conferindo os prazos de novo/)).toBeNull();
+          expect(screen.queryAllByTestId("selo-aviso-prazo")).toHaveLength(0);
+        }
+        expect(screen.getByText(NOMES[V30])).toBeTruthy();
+        expect(h.avisosChamadas).toBe(2);
+      },
+    );
   cell("virada do dia em São Paulo (não em UTC) sem recarregar a tela", async () => {
     // 23:30 de 09/12 em SP = 02:30 UTC de 10/12. Prazo 09/12: ainda "vence hoje".
     vi.setSystemTime(new Date("2026-12-10T02:30:00Z"));
