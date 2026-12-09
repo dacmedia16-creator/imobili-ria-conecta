@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import type { Session, User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
@@ -10,10 +10,16 @@ import {
   type OperationalImpersonation,
 } from "@/lib/user-impersonation";
 import {
+  MSG_LIDER,
   encerrarEntradasInterrompidas,
   restoreOperationalImpersonation,
+  voltarDaEntradaLider,
 } from "@/lib/user-impersonation.functions";
-import { recuperarEntradaLiderInterrompida } from "@/lib/entrar-como-tela";
+import {
+  recuperarEntradaLiderInterrompida,
+  voltarDaEntradaLiderNaTela,
+  type Resultado,
+} from "@/lib/entrar-como-tela";
 import { toast } from "sonner";
 import { effectiveRoles, fetchPlatformState, type PlatformContext } from "@/lib/platform-context";
 import { clearRouteAccessCache } from "@/lib/route-access";
@@ -51,6 +57,12 @@ type AuthCtx = {
   refreshRoles: () => Promise<void>;
   impersonation: OperationalImpersonation | null;
   restoreSuperAdmin: () => Promise<void>;
+  /**
+   * F5: volta do LÍDER (gestor/TL) para a própria conta, sem senha, pela credencial de retorno da entrada
+   * (`voltarDaEntradaLider`, cookie HttpOnly). Nunca lança; chamadas simultâneas (botão + prazo) viram uma.
+   * Só para entradas `modo: "lider"`; a plataforma segue em `restoreSuperAdmin`.
+   */
+  voltarDoLider: () => Promise<Resultado>;
   /** Super-admin da PLATAFORMA (platform_admins). Só controla a tela; o banco decide. */
   platformAdmin: boolean;
   /** Contexto ativo do super-admin da plataforma numa imobiliária (null = fora). */
@@ -74,6 +86,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [platformReady, setPlatformReady] = useState(false);
   const restoreImpersonationFn = useServerFn(restoreOperationalImpersonation);
   const encerrarInterrompidasFn = useServerFn(encerrarEntradasInterrompidas);
+  const voltarLiderFn = useServerFn(voltarDaEntradaLider);
+  const voltandoLider = useRef<Promise<Resultado> | null>(null);
 
   // Papéis reais (user_roles) + estado da plataforma. No contexto de uma imobiliária, os papéis
   // são os VIRTUAIS de administrador que o banco concede ao ator (nada é gravado em user_roles).
@@ -148,6 +162,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setImpersonation(null);
   };
 
+  const voltarDoLider = (): Promise<Resultado> => {
+    if (voltandoLider.current) return voltandoLider.current;
+    const state = readOperationalImpersonation();
+    if (state?.modo !== "lider") return Promise.resolve({ ok: false, mensagem: MSG_LIDER.voltar });
+    const p = voltarDaEntradaLiderNaTela(
+      { auditId: state.auditId, actorUserId: state.actorUserId },
+      { supabase, voltar: voltarLiderFn },
+    )
+      .catch((): Resultado => ({ ok: false, mensagem: MSG_LIDER.voltar }))
+      .finally(() => {
+        voltandoLider.current = null;
+      });
+    voltandoLider.current = p;
+    return p;
+  };
+
   const value: AuthCtx = {
     session,
     user: session?.user ?? null,
@@ -164,6 +194,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     impersonation: impersonationMatchesSession(impersonation, session) ? impersonation : null,
     restoreSuperAdmin,
+    voltarDoLider,
     platformAdmin,
     platformContext,
     platformReady,

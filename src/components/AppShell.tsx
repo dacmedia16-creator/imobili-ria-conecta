@@ -58,6 +58,12 @@ import { BrandHeroBackground } from "@/components/BrandHeroBackground";
 import { LogoComPlaquinha } from "@/components/LogoComPlaquinha";
 import type { ReactNode } from "react";
 import { endOperationalImpersonation } from "@/lib/user-impersonation.functions";
+import {
+  AvisoVoltou30Min,
+  FaixaEntrarComo,
+  FaixaEntrarComoGaveta,
+  useEntradaLider,
+} from "@/components/FaixaEntrarComo";
 import { toast } from "sonner";
 import { errorMessage } from "@/lib/errors";
 import { exclusiveEnabled } from "@/lib/exclusive-captures-db";
@@ -103,6 +109,7 @@ function SidebarNav({
   collapsed = false,
   onToggleCollapsed,
   impersonationBanner,
+  onVoltarLider,
   onBuscar,
   gruposFechados = [],
   onAlternarGrupo,
@@ -118,6 +125,8 @@ function SidebarNav({
   collapsed?: boolean;
   onToggleCollapsed?: () => void;
   impersonationBanner?: ReactNode;
+  /** F5: volta do líder (a mesma da faixa). */
+  onVoltarLider?: () => void;
   /** Abre a busca rápida (Ctrl+K). */
   onBuscar?: () => void;
   /** Grupos fechados pelo usuário (lembrados neste navegador). */
@@ -127,8 +136,14 @@ function SidebarNav({
 }) {
   const { user, roles, signOut, impersonation, restoreSuperAdmin, platformContext } = useAuth();
   const endImpersonationFn = useServerFn(endOperationalImpersonation);
+  const lider = impersonation?.modo === "lider";
 
   const handleSignOut = async () => {
+    // F5: o líder volta pela mesma porta da faixa (credencial de retorno, sem senha).
+    if (lider && onVoltarLider) {
+      onVoltarLider();
+      return;
+    }
     if (impersonation) {
       try {
         await endImpersonationFn({ data: { auditId: impersonation.auditId } });
@@ -148,11 +163,13 @@ function SidebarNav({
     window.location.assign(IS_HOMOLOG ? "/auth" : contaMaxLogoutUrl());
   };
 
-  const signOutLabel = impersonation
-    ? "Voltar à plataforma"
-    : IS_HOMOLOG
-      ? "Sair da homologação"
-      : "Sair da Conta MAX";
+  const signOutLabel = lider
+    ? "Voltar para minha conta"
+    : impersonation
+      ? "Voltar à plataforma"
+      : IS_HOMOLOG
+        ? "Sair da homologação"
+        : "Sair da Conta MAX";
   const papeis = [
     IS_HOMOLOG && platformAdmin ? "Super-admin da plataforma" : null,
     roles.length > 0 ? roles.map((r) => ROLE_LABEL[r]).join(", ") : null,
@@ -635,6 +652,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [userId, contextOrgId, locacaoVisible, chaveRoles]);
 
   const topBar = Boolean(impersonation || platformContext);
+  // F5: entrada de LÍDER (gestor/TL) tem faixa própria (2 linhas no celular); a da plataforma não muda.
+  const entradaLider = impersonation?.modo === "lider" ? impersonation : null;
+  const faixaLider = useEntradaLider(entradaLider);
   const endImpersonationFn = useServerFn(endOperationalImpersonation);
 
   const leaveImpersonation = async () => {
@@ -679,7 +699,14 @@ export function AppShell({ children }: { children: ReactNode }) {
   // Na sessão "Ver como" os papéis carregados já são os da pessoa vista.
   const papelVerComo = roles.map((r) => ROLE_LABEL[r]).join(", ");
   // Dentro da gaveta do celular a faixa "Ver como" fica no topo do próprio menu.
-  const drawerImpersonationBanner = impersonation ? (
+  const drawerImpersonationBanner = entradaLider ? (
+    <FaixaEntrarComoGaveta
+      entrada={entradaLider}
+      restante={faixaLider.restante}
+      voltando={faixaLider.voltando}
+      onVoltar={faixaLider.voltar}
+    />
+  ) : impersonation ? (
     <div
       role="status"
       data-testid="impersonation-banner-drawer"
@@ -743,7 +770,15 @@ export function AppShell({ children }: { children: ReactNode }) {
           </Button>
         </div>
       )}
-      {impersonation && (
+      {entradaLider && (
+        <FaixaEntrarComo
+          entrada={entradaLider}
+          restante={faixaLider.restante}
+          voltando={faixaLider.voltando}
+          onVoltar={faixaLider.voltar}
+        />
+      )}
+      {impersonation && !entradaLider && (
         <div
           role="status"
           data-testid="impersonation-banner"
@@ -780,6 +815,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           groups={navGroups}
           platformAdmin={platformAdmin}
           agencyBrand={agencyBrand}
+          onVoltarLider={faixaLider.voltar}
           collapsed={collapsed}
           onToggleCollapsed={toggleCollapsed}
           onBuscar={() => setBuscaAberta(true)}
@@ -796,7 +832,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         // padding empurra título e botões para baixo do relógio/bateria e o fundo branco do
         // cabeçalho cobre a barra de status (ícones escuros, legíveis). No navegador comum o
         // env() vale 0 e nada muda.
-        className={`sticky z-30 flex items-center justify-between gap-2 border-b bg-background pb-3 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] md:hidden print:hidden ${topBar ? "top-[calc(3rem+env(safe-area-inset-top))] pt-3" : "top-0 pt-[calc(0.75rem+env(safe-area-inset-top))]"}`}
+        className={`sticky z-30 flex items-center justify-between gap-2 border-b bg-background pb-3 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] md:hidden print:hidden ${entradaLider ? "top-[calc(5.75rem+env(safe-area-inset-top))] pt-3" : topBar ? "top-[calc(3rem+env(safe-area-inset-top))] pt-3" : "top-0 pt-[calc(0.75rem+env(safe-area-inset-top))]"}`}
       >
         <div className="flex min-w-0 items-center gap-2">
           <img
@@ -833,7 +869,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </Button>
             <SheetContent
               side="left"
-              className={`w-80 max-w-[88vw] overflow-hidden border-0 p-0 text-white [&>button]:z-20 [&>button]:text-white ${topBar ? "pt-[calc(3rem+env(safe-area-inset-top))] [&>button]:top-[calc(4rem+env(safe-area-inset-top))]" : "pt-[env(safe-area-inset-top)]"} pb-[env(safe-area-inset-bottom)]`}
+              className={`w-80 max-w-[88vw] overflow-hidden border-0 p-0 text-white [&>button]:z-20 [&>button]:text-white ${entradaLider ? "pt-[calc(5.75rem+env(safe-area-inset-top))] [&>button]:top-[calc(6.75rem+env(safe-area-inset-top))]" : topBar ? "pt-[calc(3rem+env(safe-area-inset-top))] [&>button]:top-[calc(4rem+env(safe-area-inset-top))]" : "pt-[env(safe-area-inset-top)]"} pb-[env(safe-area-inset-bottom)]`}
             >
               <BrandHeroBackground />
               <div className="pointer-events-none absolute inset-0 z-[1] bg-[#030a23]/85" />
@@ -844,6 +880,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 platformAdmin={platformAdmin}
                 agencyBrand={agencyBrand}
                 impersonationBanner={drawerImpersonationBanner}
+                onVoltarLider={faixaLider.voltar}
                 onNavigate={() => setMobileNavOpen(false)}
                 onBuscar={() => {
                   setMobileNavOpen(false);
@@ -862,7 +899,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <main
         id="conteudo-principal"
         tabIndex={-1}
-        className={`transition-[padding] duration-200 print:pl-0 ${collapsed ? "md:pl-16" : "md:pl-64"} ${topBar ? "pt-[calc(3rem+env(safe-area-inset-top))]" : ""} ${barraInferior ? "max-md:pb-[calc(3.5rem+env(safe-area-inset-bottom))] md:pb-[env(safe-area-inset-bottom)]" : "pb-[env(safe-area-inset-bottom)]"}`}
+        className={`transition-[padding] duration-200 print:pl-0 ${collapsed ? "md:pl-16" : "md:pl-64"} ${entradaLider ? "pt-[calc(5.75rem+env(safe-area-inset-top))] md:pt-[calc(3rem+env(safe-area-inset-top))]" : topBar ? "pt-[calc(3rem+env(safe-area-inset-top))]" : ""} ${barraInferior ? "max-md:pb-[calc(3.5rem+env(safe-area-inset-bottom))] md:pb-[env(safe-area-inset-bottom)]" : "pb-[env(safe-area-inset-bottom)]"}`}
       >
         <div className="mx-auto max-w-6xl p-4 md:p-8 print:max-w-none print:p-0">
           <div className="mb-4 hidden items-center justify-end gap-2 md:flex print:hidden">
@@ -871,6 +908,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </span>
             <NotificationBell />
           </div>
+          <AvisoVoltou30Min />
           {children}
         </div>
       </main>

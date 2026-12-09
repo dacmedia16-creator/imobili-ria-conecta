@@ -69,6 +69,37 @@ export function writeOperationalImpersonation(value: OperationalImpersonation | 
   window.dispatchEvent(new CustomEvent(IMPERSONATION_EVENT));
 }
 
+/**
+ * F5 (SPEC t_00bd5f3c §7): validade FIXA da entrada de líder (Q5: 30 min, sem renovar). O servidor é quem
+ * vence a entrada (expires_at = pedido + 30 min); aqui é só a faixa: contagem e volta automática. Conta a
+ * partir do `startedAt` já guardado nos metadados (nenhum campo novo no localStorage).
+ */
+export const LIDER_VALIDADE_MS = 30 * 60 * 1000;
+
+/** ms que faltam para a entrada de líder vencer; 0 = venceu (ou início ilegível: falha fechada). */
+export function liderRestanteMs(value: Pick<OperationalImpersonation, "startedAt">, agora: number) {
+  const inicio = Date.parse(value.startedAt);
+  if (!Number.isFinite(inicio)) return 0;
+  return Math.max(0, Math.min(LIDER_VALIDADE_MS, inicio + LIDER_VALIDADE_MS - agora));
+}
+
+/** Texto da contagem na faixa (só minutos: muda uma vez por minuto, sem tagarelar no leitor de tela). */
+export function textoRestante(ms: number) {
+  if (ms <= 0) return "tempo esgotado";
+  if (ms < 60_000) return "menos de 1 min";
+  return `restam ${Math.ceil(ms / 60_000)} min`;
+}
+
+/** Próxima mudança do texto da contagem (ms a partir de agora): só re-renderiza uma vez por minuto. */
+export function proximaMudancaMs(ms: number) {
+  if (ms <= 0) return null;
+  const resto = ms < 60_000 ? ms : ms % 60_000 || 60_000;
+  return Math.max(50, resto);
+}
+
+/** Aviso mostrado depois da volta automática (SPEC §5 item 4). */
+export const MSG_PASSOU_30_MIN = "Passou de 30 minutos. Você voltou para a sua conta.";
+
 export function impersonationMatchesSession(
   value: OperationalImpersonation | null,
   session: Session | null,
