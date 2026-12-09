@@ -185,6 +185,40 @@ describe("runners do Cancelar envio e corrigir não vazam texto do banco", () =>
     });
   }
 
+  it("concorrência: rollback extenso e válido não é recusado pelo preflight", () => {
+    const copia = mkdtempSync(path.join(TMP, "copia-grande-"));
+    fs.mkdirSync(path.join(copia, "supabase/tests"), { recursive: true });
+    fs.mkdirSync(path.join(copia, "supabase/migrations"), { recursive: true });
+    fs.mkdirSync(path.join(copia, "supabase/rollback"), { recursive: true });
+    fs.copyFileSync(
+      path.join(ROOT, "supabase/tests", CONC),
+      path.join(copia, "supabase/tests", CONC),
+    );
+    fs.copyFileSync(path.join(ROOT, MIG_REL), path.join(copia, MIG_REL));
+    // grep -q encerrava cedo sob pipefail: printf recebia SIGPIPE em um rollback grande.
+    fs.writeFileSync(
+      path.join(copia, RB_REL),
+      `BEGIN;\nSELECT 1;\n-- ${"x".repeat(1_000_000)}\nCOMMIT;\n`,
+    );
+    fs.writeFileSync(LOG, "");
+    const res = spawnSync("bash", [path.join(copia, "supabase/tests", CONC)], {
+      env: {
+        ...process.env,
+        PSQL_CONC: `bash ${FAKE}`,
+        MARCADOR,
+        FAKE_FALHAR: "",
+        FAKE_MODO: "falha",
+        FAKE_LOG: LOG,
+        TMPDIR: TMP,
+      },
+      encoding: "utf8",
+      timeout: 60000,
+    });
+    semVazamento(res);
+    expect(res.status).toBe(0);
+    expect(res.stdout).toMatch(/^OK: /m);
+  });
+
   it("fake-psql classifica cada chamada do runner de concorrência sem ambiguidade", () => {
     const res = rodar(CONC, "", "falha");
     expect(res.status).toBe(0);
