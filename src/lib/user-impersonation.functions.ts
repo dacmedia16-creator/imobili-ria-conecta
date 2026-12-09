@@ -660,8 +660,11 @@ export const voltarDaEntradaLider = createServerFn({ method: "POST" })
     const r = await rpcJson(service, "impersonation_retorno_consumir", {
       _sessao: sessaoId,
       _prova: await provaDe(segredo),
-    });
-    limpar(); // one-shot: consumida ou recusada, este cookie não serve mais.
+    }).catch(() => ({ ok: false, motivo: "erro" }) as Awaited<ReturnType<typeof rpcJson>>);
+    // Falha transitória (RPC/transporte sem resposta do banco): NÃO é resultado. A prova continua no cookie
+    // para a próxima tentativa (volta ou recuperação da inicialização); nada é dado como encerrado.
+    if (!r.ok && r.motivo === "erro") throw new Error(MSG_LIDER.voltar);
+    limpar(); // one-shot: consumida ou recusada pelo banco (terminal), este cookie não serve mais.
     if (!r.ok || typeof r.ator !== "string") throw new Error(MSG_LIDER.voltar);
 
     const admin = supabaseAdmin as ImpersonationClient;

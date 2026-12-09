@@ -500,6 +500,39 @@ describe("F3c — tela do líder (rota real + supabase-js do navegador), TOTAL=1
       const antes = o.st.linhas.length;
       await conferir(await disparar(U.C2), U.C2, U.TL1);
       expect(o.st.linhas.length).toBe(antes);
+      vi.mocked(navegador.auth.getSession).mockRestore();
+
+      // (e) COMPENSAÇÃO com falha transitória (#3469 item 2 / decisão MAX): exceção local depois da troca e a
+      //     1ª RPC de fechamento pela credencial responde com erro (sem encerrar). A credencial HttpOnly NÃO
+      //     pode ser apagada sem confirmação do banco; o aviso fica. Na carga seguinte, a recuperação fecha
+      //     a entrada com confirmação (auditoria encerrada e sessão Auth removida), sem finalize.
+      await loginNavegador(U.G1); // fixture própria deste passo: par G1→C2
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k, v) {
+        if (k === IMPERSONATION_STORAGE_KEY) throw new DOMException("cheio", "QuotaExceededError");
+        return setItem.call(this, k, v);
+      });
+      falharUmaVez.add("servidor:/rest/v1/rpc/impersonation_retorno_consumir");
+      await conferir(await disparar(U.C2), U.C2, U.G1);
+      vi.mocked(Storage.prototype.setItem).mockRestore();
+      expect(falharUmaVez.size).toBe(0); // a 1ª RPC de fechamento de fato falhou
+      const l5 = o.st.linhas.find((x) => x.actor_user_id === U.G1 && x.target_user_id === U.C2)!;
+      expect(l5.status).toBe("active"); // nada foi dado como encerrado
+      expect(o.st.authSessions.has(l5.auth_session_id!)).toBe(true);
+      expect(cookies.has(route.cookieRetorno(l5.id))).toBe(true); // credencial preservada
+      expect(tela.temAvisoTroca()).toBe(true);
+      await abrirAba(true); // nova carga
+      trilha = [];
+      expect(await recuperar()).toEqual({ r: "troca", avisos: [MSG_FALHA] });
+      expect(l5.status).toBe("ended");
+      expect(o.st.authSessions.has(l5.auth_session_id!)).toBe(false);
+      expect(cookies.has(route.cookieRetorno(l5.id))).toBe(false);
+      expect(tela.temAvisoTroca()).toBe(false);
+      expect(await usuarioNoNavegador()).toBe(U.G1);
+      expect(
+        trilha.filter(
+          (p) => p.path === "/rest/v1/operational_impersonation_sessions" && p.method !== "GET",
+        ),
+      ).toEqual([]); // sem finalize
     }),
   );
 
@@ -904,8 +937,9 @@ describe("F3c — tela do líder (rota real + supabase-js do navegador), TOTAL=1
       for (const t of tokensDoAlvo(U.C3)) expect(armazenamentoTodo()).not.toContain(t);
       expect(await usuarioNoNavegador()).toBe(U.TL2); // aba nova: o líder, sem senha
 
-      // (f) FALHA TRANSITÓRIA na recuperação (a RPC não responde): nada é dado como encerrado, nenhum
-      //     gatilho é apagado e não há aviso; a próxima carga tenta de novo e fecha com confirmação.
+      // (f) FALHA TRANSITÓRIA na recuperação (a RPC não responde): nada é dado como encerrado e nenhum
+      //     gatilho é apagado, mas a frase fixa aparece JÁ nesta carga (#3469/decisão MAX); a próxima carga
+      //     tenta de novo e fecha com confirmação, preservando a entrada viva da outra aba.
       await abrirAba(false);
       o.st.pode.add(`${U.TL2}>${U.C2}`); // fixture própria: par TL2→C2
       const instalou4 = morrerDepoisDoSetSession();
@@ -915,7 +949,22 @@ describe("F3c — tela do líder (rota real + supabase-js do navegador), TOTAL=1
       for (const [n, a] of travas) if (a === abaAtual) travas.delete(n);
       await abrirAba(false);
       falharUmaVez.add("servidor:/rest/v1/rpc/impersonation_retorno_consumir");
-      expect(await recuperar()).toEqual({ r: "pendente", avisos: [] });
+      expect(await recuperar()).toEqual({ r: "pendente", avisos: [MSG_FALHA] });
+      expect(l6.status).toBe("active"); // não afirma encerramento
+      expect(o.st.authSessions.has(l6.auth_session_id!)).toBe(true);
+      expect(cookies.has(route.cookieRetorno(l6.id))).toBe(true);
+      expect(tela.temAvisoTroca()).toBe(true);
+      expect(viva.status).toBe("active");
+      // (f') falha de TRANSPORTE da própria server function (sem resposta): mesma regra, aviso já agora.
+      await abrirAba(false);
+      const avisosTransporte: string[] = [];
+      const semResposta = await tela.recuperarEntradaLiderInterrompida({
+        encerrar: async () => {
+          throw new TypeError("Failed to fetch");
+        },
+        avisar: (m) => avisosTransporte.push(m),
+      });
+      expect([semResposta, avisosTransporte]).toEqual(["pendente", [MSG_FALHA]]);
       expect(l6.status).toBe("active");
       expect(cookies.has(route.cookieRetorno(l6.id))).toBe(true);
       expect(tela.temAvisoTroca()).toBe(true);

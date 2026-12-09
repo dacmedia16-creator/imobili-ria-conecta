@@ -291,10 +291,16 @@ export async function recuperarEntradaLiderInterrompida(d: {
       throw new Error("x");
     r = { fechadas: x.fechadas.map(String), pendentes: x.pendentes, restantes: x.restantes };
   } catch {
-    return "pendente"; // sem resposta: nada é apagado, a próxima carga tenta de novo
+    // Sem resposta: nada é apagado nem dado como encerrado; a pessoa já vê a frase fixa nesta carga e a
+    // próxima carga tenta de novo.
+    d.avisar?.(MSG_ENTRAR_FALHA);
+    return "pendente";
   }
-  // Recuperação incompleta: nenhum gatilho é apagado (o servidor manteve a credencial).
-  if (r.pendentes > 0) return "pendente";
+  // Recuperação incompleta: nenhum gatilho é apagado (o servidor manteve a credencial); aviso já agora.
+  if (r.pendentes > 0) {
+    d.avisar?.(MSG_ENTRAR_FALHA);
+    return "pendente";
+  }
   if (metaMorta && readOperationalImpersonation()?.auditId === lider!.auditId)
     writeOperationalImpersonation(null);
   if (r.restantes === 0) limparAviso();
