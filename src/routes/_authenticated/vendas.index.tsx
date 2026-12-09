@@ -1464,6 +1464,7 @@ function SalesList() {
                 <LegendaVezDeAgir />
               </div>
               <ListaVendas
+                mostrarAvisoDistrato
                 vendas={displayedSales}
                 profileName={profileName}
                 liderIdByCorretor={liderIdByCorretor}
