@@ -83,7 +83,7 @@ export function criarOraculo() {
     /** Intenções duráveis de revogação (20270414120000): sessao_id -> estado. */
     revogacao: new Map<
       string,
-      { alvo: string; marca: string; tentativas: number; concluido: boolean; otpVence: number }
+      { alvo: string; marca: string; tentativas: number; concluido: boolean }
     >(),
     tokens: new Map<string, { sid: string; user: string }>(), // access_token -> sessão
     emitidos: [] as { access: string; refresh: string; sid: string; user: string }[],
@@ -278,24 +278,28 @@ export function criarOraculo() {
         return { ok: false, motivo: "status_invalido" };
       if (st.revogacao.has(l.id)) return { ok: false, motivo: "ja_registrada" };
       const marca = id(5000 + ++seq);
-      // Janela do OTP (decisão #3424): registro + 24 h + 1 min.
-      const otpVence = Date.now() + (24 * 60 + 1) * 60_000;
-      st.revogacao.set(l.id, {
-        alvo: l.target_user_id,
-        marca,
-        tentativas: 0,
-        concluido: false,
-        otpVence,
-      });
+      st.revogacao.set(l.id, { alvo: l.target_user_id, marca, tentativas: 0, concluido: false });
       return { ok: true, motivo: "ok", marca };
     },
-    // Reconciliador: apaga sessões do alvo com a marca (exceto a vinculada a linha ativa no prazo),
-    // RELÊ auth.sessions e só conclui com linha terminal, janela do OTP + 2 min passada (#3424) e nada
-    // marcado vivo. Pending < 2 min: espera. sem_confirmacao = revogação NÃO confirmada nesta leitura.
+    // Reconciliador (decisão #3433): VARREDURA PERMANENTE. (a) intenções já concluídas: apaga qualquer
+    // sessão do alvo com a marca (commit atrasado do Auth); (b) abertas: apaga as marcadas (exceto a
+    // vinculada a linha ativa no prazo), RELÊ auth.sessions e põe o marcador com linha terminal e nada
+    // marcado vivo. Sem prazo. Pending < 2 min: espera. sem_confirmacao = não confirmada nesta leitura.
     impersonation_revogar_reconciliar: (b) => {
       let revogadas = 0;
       let abertas = 0;
       let sem = 0;
+      for (const [sid, v] of st.revogacao) {
+        if (!v.concluido || (b._sessao && b._sessao !== sid)) continue;
+        let n = 0;
+        for (const [s, u] of [...st.authSessions])
+          if (u === v.alvo && st.userAgents.get(s) === `entrar-como/${v.marca}`) {
+            st.authSessions.delete(s);
+            n++;
+          }
+        if (n) v.tentativas++;
+        revogadas += n;
+      }
       for (const [sid, v] of st.revogacao) {
         if (v.concluido || (b._sessao && b._sessao !== sid)) continue;
         const l = st.linhas.find((x) => x.id === sid)!;
@@ -332,7 +336,7 @@ export function criarOraculo() {
         )
           sem++;
         v.tentativas++;
-        if (terminal && Date.now() > v.otpVence + 2 * 60_000 && !resta) v.concluido = true;
+        if (terminal && !resta) v.concluido = true;
         else abertas++;
       }
       return { ok: abertas === 0, revogadas, abertas, sem_confirmacao: sem };

@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# Runner da 20270414120000_entrar_como_revogacao (cartão t_881460a7, F3 revisão 4 — decisão #3417).
+# Runner da 20270414120000_entrar_como_revogacao (cartão t_881460a7, F3 — decisões #3417 e #3433).
 # SÓ em container Docker DESCARTÁVEL sem rede, com o esquema do ADM (ex.: imagem f1r2-pg:base). Recusa container
 # com rede e o identificador da homologação antes de qualquer escrita. Falha de preparação = mensagem FIXA.
 # Usa o runner do kit da fábrica v3 SEM mudança de lógica (supabase/tests/kit-runner-sql.sh, cópia idêntica).
 # Cada rodada numa transação desfeita (ROLLBACK):
-#   1) suíte entrar_como_revogacao.sql, TOTAL=14: montagem -> F1 -> F2 -> F2b -> ESTA -> rollback -> ESTA
-#      -> texto do rollback real (rb_texto, gerado aqui; o caso 14 executa o rollback com emissão em trânsito);
-#   2) rollback desta migration sem população, TOTAL=4: F1 -> F2 -> F2b -> fotografa -> ESTA -> rollback -> compara;
-#   3) rollback COM população (sessão marcada não vinculada, vínculo ativo, login independente), TOTAL=4.
+#   1) suíte entrar_como_revogacao.sql, TOTAL=15: montagem -> F1 -> F2 -> F2b -> ESTA -> chave OFF -> rollback
+#      -> ESTA -> texto do rollback real (rb_texto, gerado aqui; o caso 14 executa o rollback com emissão em
+#      trânsito, sem chave OFF confirmada, com intenção recente e com sessão marcada tardia);
+#   2) rollback desta migration sem população, TOTAL=4: F1 -> F2 -> F2b -> fotografa -> ESTA -> chave OFF
+#      -> rollback -> compara;
+#   3) rollback COM população (sessão marcada não vinculada, vínculo encerrado, sessão marcada tardia viva,
+#      login independente), TOTAL=4: a varredura final síncrona do rollback revoga a tardia.
 # Controle (CONTROLE=1): a mesma suíte na base F2b (sem esta migration) TEM de reprovar.
 # Uso: bash supabase/tests/run-entrar-como-revogacao.sh <container>
 set -euo pipefail
@@ -33,7 +36,8 @@ RB="$RAIZ/supabase/rollback/20270414120000_entrar_como_revogacao.sql"
 MONT="$DIR/entrar_como_politica_montagem.sql"
 ANTES="$DIR/entrar_como_vinculo_estado_antes.sql"
 POP="$DIR/entrar_como_revogacao_populacao.sql"
-for f in "$F1" "$F2" "$F2B" "$MIG" "$RB" "$MONT" "$ANTES" "$POP" "$DIR/entrar_como_revogacao.sql" \
+OFF="$DIR/entrar_como_revogacao_chave_off.sql"
+for f in "$F1" "$F2" "$F2B" "$MIG" "$RB" "$MONT" "$ANTES" "$POP" "$OFF" "$DIR/entrar_como_revogacao.sql" \
          "$DIR/entrar_como_revogacao.catalogo.txt" "$DIR/entrar_como_revogacao_rollback.sql" \
          "$DIR/entrar_como_revogacao_rollback.catalogo.txt"; do
   [ -f "$f" ] && [ -r "$f" ] || pare "arquivo de entrada ausente"
@@ -53,17 +57,17 @@ grep -q 'RBTEXTO' "$RB" && pare "rollback contem o delimitador reservado"
 { printf 'CREATE TEMP TABLE rb_texto AS SELECT $RBTEXTO$'; cat "$RB"; printf '$RBTEXTO$::text AS t;\n'; } >"$RBT" \
   || pare "preparacao do texto do rollback"
 
-echo "== 1/3 suíte entrar_como_revogacao (14) =="
-bash "$DIR/kit-runner-sql.sh" "$DIR/entrar_como_revogacao.sql" 14 "$DIR/entrar_como_revogacao.catalogo.txt" "$MONT" "$F1" "$F2" "$F2B" "$MIG" "$RB" "$MIG" "$RBT"
+echo "== 1/3 suíte entrar_como_revogacao (15) =="
+bash "$DIR/kit-runner-sql.sh" "$DIR/entrar_como_revogacao.sql" 15 "$DIR/entrar_como_revogacao.catalogo.txt" "$MONT" "$F1" "$F2" "$F2B" "$MIG" "$OFF" "$RB" "$MIG" "$RBT"
 echo "== 2/3 rollback sem população: estado volta igual (4) =="
-bash "$DIR/kit-runner-sql.sh" "$DIR/entrar_como_revogacao_rollback.sql" 4 "$DIR/entrar_como_revogacao_rollback.catalogo.txt" "$F1" "$F2" "$F2B" "$ANTES" "$MIG" "$RB"
-echo "== 3/3 rollback com população: sessão marcada não vinculada revogada, resto intacto (4) =="
-bash "$DIR/kit-runner-sql.sh" "$DIR/entrar_como_revogacao_rollback.sql" 4 "$DIR/entrar_como_revogacao_rollback.catalogo.txt" "$MONT" "$F1" "$F2" "$F2B" "$ANTES" "$MIG" "$POP" "$RB"
+bash "$DIR/kit-runner-sql.sh" "$DIR/entrar_como_revogacao_rollback.sql" 4 "$DIR/entrar_como_revogacao_rollback.catalogo.txt" "$F1" "$F2" "$F2B" "$ANTES" "$MIG" "$OFF" "$RB"
+echo "== 3/3 rollback com população: sessões marcadas revogadas (inclusive a tardia), resto intacto (4) =="
+bash "$DIR/kit-runner-sql.sh" "$DIR/entrar_como_revogacao_rollback.sql" 4 "$DIR/entrar_como_revogacao_rollback.catalogo.txt" "$MONT" "$F1" "$F2" "$F2B" "$ANTES" "$MIG" "$POP" "$OFF" "$RB"
 if [ "${CONTROLE:-0}" = 1 ]; then
   echo "== controle: a mesma suíte na base F2b (sem esta migration) tem de REPROVAR =="
   rc=0
-  bash "$DIR/kit-runner-sql.sh" "$DIR/entrar_como_revogacao.sql" 14 "$DIR/entrar_como_revogacao.catalogo.txt" "$MONT" "$F1" "$F2" "$F2B" "$RBT" || rc=$?
+  bash "$DIR/kit-runner-sql.sh" "$DIR/entrar_como_revogacao.sql" 15 "$DIR/entrar_como_revogacao.catalogo.txt" "$MONT" "$F1" "$F2" "$F2B" "$RBT" || rc=$?
   [ "$rc" -ne 0 ] || pare "controle: a suite passou sem a migration"
   echo "controle ok: rc=$rc sem a migration"
 fi
-echo "RESULTADO GERAL: OK (14/14 + 4/4 + 4/4)"
+echo "RESULTADO GERAL: OK (15/15 + 4/4 + 4/4)"

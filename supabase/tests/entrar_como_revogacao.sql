@@ -1,14 +1,17 @@
--- Suíte da 20270414120000_entrar_como_revogacao (cartão t_881460a7, F3 revisão 4 — decisão #3417).
+-- Suíte da 20270414120000_entrar_como_revogacao (cartão t_881460a7, F3 — decisões #3417 e #3433).
 -- Rodar SEMPRE pelo runner (transação desfeita): bash supabase/tests/run-entrar-como-revogacao.sh <container>
--- Ordem no runner: montagem (F1) -> F1 -> F2 -> F2b -> ESTA migration -> rollback -> ESTA migration
---   -> texto do rollback (rb_texto, gerado pelo runner a partir do arquivo REAL de rollback) -> suíte.
--- TOTAL = 14 = registrar ok (1) + recusas sem escrita (1) + papéis do navegador (1) + pending recente (1)
+-- Ordem no runner: montagem (F1) -> F1 -> F2 -> F2b -> ESTA migration -> confirmação chave OFF -> rollback
+--   -> ESTA migration -> texto do rollback (rb_texto, gerado pelo runner a partir do arquivo REAL) -> suíte.
+-- TOTAL = 15 = registrar ok (1) + recusas sem escrita (1) + papéis do navegador (1) + pending recente (1)
 --            + bind não persistiu (1) + pending antigo e cruzamento com o vencimento (1)
 --            + reserva vencida antes da compensação (1) + vínculo ativo preservado e retorno (1)
 --            + idempotência (1) + marca sem intenção / plataforma (1) + status inválido (1) + cron (1)
---            + emissão em trânsito durante o vencimento (1) + emissão em trânsito durante o rollback (1).
--- Decisão #3424: a intenção só conclui depois de otp_vence_em + 2 min (janela do OTP) E de reler
--- auth.sessions sem sessão marcada; pg_temp.janela() simula a passagem desse tempo (só nesta transação).
+--            + emissão em trânsito durante o vencimento (1) + emissão em trânsito durante o rollback (1)
+--            + sessão marcada criada DEPOIS da conclusão (commit atrasado do Auth) (1).
+-- Decisão #3433: sem prazo como garantia. "Concluir" é só marcador de auditoria (linha terminal e Auth relido
+-- sem sessão marcada); a varredura revoga SEMPRE qualquer sessão com a marca de qualquer intenção, inclusive
+-- concluída. O rollback recusa sem chave OFF confirmada e com intenção de menos de 25 h, e faz varredura final.
+-- pg_temp.envelhecer_intencao() simula a passagem de 25 h desde o registro (só nesta transação).
 -- Rótulos: entrar_como_revogacao.catalogo.txt (kit v3). Saída: só ok/FALHA. Fixtures fictícias ecp-* da
 -- montagem da F1. Nenhuma marca, token ou dado pessoal é impresso.
 -- "Sessão Auth" aqui = linha em auth.sessions com user_agent, exatamente o que o GoTrue grava no verifyOtp
@@ -105,11 +108,12 @@ BEGIN
    WHERE id = pg_temp.id(_k);
   SET LOCAL session_replication_role = origin;
 END $$;
--- Passa a janela do OTP da intenção (registrado_em e otp_vence_em andam juntos: CHECK da janela mínima).
-CREATE FUNCTION pg_temp.janela(_k text) RETURNS void LANGUAGE sql AS $$
-  UPDATE public.operational_impersonation_revogacao
-     SET registrado_em = registrado_em - interval '25 hours', otp_vence_em = otp_vence_em - interval '25 hours'
-   WHERE sessao_id = pg_temp.id(_k) $$;
+-- Envelhece TODAS as intenções em 25 h (só nesta transação): condição de idade do rollback (#3433).
+CREATE FUNCTION pg_temp.envelhecer_intencoes() RETURNS void LANGUAGE sql AS $$
+  UPDATE public.operational_impersonation_revogacao SET registrado_em = registrado_em - interval '25 hours' $$;
+-- Confirmação explícita de chave OFF para o rollback (o banco não enxerga a env do servidor).
+CREATE FUNCTION pg_temp.chave(_v text) RETURNS void LANGUAGE sql AS
+  $$ SELECT set_config('entrar_como.chave_lideres', _v, false) $$;
 -- Roda o arquivo REAL de rollback (texto) numa subtransação; devolve 'ok' ou SQLSTATE|mensagem.
 CREATE FUNCTION pg_temp.rollback_real() RETURNS text LANGUAGE plpgsql AS $$
 BEGIN
@@ -139,8 +143,7 @@ SELECT pg_temp.ok(
   AND pg_temp.int('a1') ->> 'actor_user_id' = pg_temp.u('ges')::text
   AND pg_temp.int('a1') ->> 'organization_id' = '00000000-0000-4000-8000-000000000001'
   AND (pg_temp.int('a1') ->> 'tentativas')::int = 0 AND pg_temp.int('a1') ->> 'concluido_em' IS NULL
-  AND (pg_temp.int('a1') ->> 'otp_vence_em')::timestamptz - (pg_temp.int('a1') ->> 'registrado_em')::timestamptz
-      = interval '24 hours 1 minute'
+  AND NOT (pg_temp.int('a1') ? 'otp_vence_em')
   AND pg_temp.st('a1') = 'pending'
   AND (SELECT count(*) FROM auth.sessions)::text = (SELECT v FROM c WHERE k = 'n_auth'),
   'registrar: intencao duravel gravada para a reserva pending do proprio lider ANTES de qualquer sessao Auth, marca aleatoria devolvida');
@@ -198,15 +201,12 @@ SELECT pg_temp.ok((pg_temp.rec('a1') ->> 'abertas')::int = 1
 SELECT FROM pg_temp.sess('x1', 'cor_t', pg_temp.ua('a1'));             -- mesma marca em OUTRO usuário: não é do alvo
 INSERT INTO c SELECT 'can5', pg_temp.can('a1', 'ges');
 INSERT INTO c SELECT 'rec5', pg_temp.rec('a1')::text;
-INSERT INTO c SELECT 'int5', coalesce(pg_temp.int('a1') ->> 'concluido_em', '-');
-SELECT FROM pg_temp.janela('a1');
 INSERT INTO c SELECT 'rec5b', pg_temp.rec('a1')::text;
 SELECT pg_temp.ok((SELECT v FROM c WHERE k = 'can5') = 'ok' AND pg_temp.st('a1') = 'failed'
-  AND (SELECT v FROM c WHERE k = 'rec5')::jsonb = '{"ok": false, "abertas": 1, "revogadas": 1, "sem_confirmacao": 0}'::jsonb
-  AND (SELECT v FROM c WHERE k = 'int5') = '-'
+  AND (SELECT v FROM c WHERE k = 'rec5')::jsonb = '{"ok": true, "abertas": 0, "revogadas": 1, "sem_confirmacao": 0}'::jsonb
   AND (SELECT v FROM c WHERE k = 'rec5b')::jsonb = '{"ok": true, "abertas": 0, "revogadas": 0, "sem_confirmacao": 0}'::jsonb
   AND NOT pg_temp.viva('s1') AND pg_temp.viva('n1') AND pg_temp.viva('x1')
-  AND pg_temp.int('a1') ->> 'concluido_em' IS NOT NULL AND (pg_temp.int('a1') ->> 'tentativas')::int = 2,
+  AND pg_temp.int('a1') ->> 'concluido_em' IS NOT NULL AND (pg_temp.int('a1') ->> 'tentativas')::int = 1,
   'reconciliar: bind nao persistido (failed, sem sid) -> sessao marcada do alvo revogada e conferida no Auth; login independente e marca em outro usuario intactos');
 
 -- ===================== 6 pending antigo: revoga mas só conclui depois de terminal (cruzamento com o vencimento) =====================
@@ -218,7 +218,6 @@ INSERT INTO c SELECT 'viva6a', pg_temp.viva('s6')::text;
 INSERT INTO c SELECT 'int6a', coalesce(pg_temp.int('a6') ->> 'concluido_em', '-') || '|' || (pg_temp.int('a6') ->> 'tentativas');
 SELECT FROM pg_temp.envelhecer('a6', 28);                              -- requested_at -31 min: venceu
 INSERT INTO c SELECT 'exp6', pg_temp.expirar()::text;
-SELECT FROM pg_temp.janela('a6');
 INSERT INTO c SELECT 'rec6b', pg_temp.rec(NULL)::text;
 SELECT pg_temp.ok((SELECT v FROM c WHERE k = 'r6') = 'ok|ok'
   AND (SELECT v FROM c WHERE k = 'rec6a')::jsonb = '{"ok": false, "abertas": 1, "revogadas": 1, "sem_confirmacao": 0}'::jsonb
@@ -238,11 +237,10 @@ SELECT FROM pg_temp.envelhecer('a7', 31);
 INSERT INTO c SELECT 'exp7', pg_temp.expirar()::text;
 INSERT INTO c SELECT 'viva7', pg_temp.viva('s7')::text;                 -- F1 sozinha não revoga (linha sem sid)
 INSERT INTO c SELECT 'rec7', pg_temp.rec(NULL)::text;
-SELECT FROM pg_temp.janela('a7');
 INSERT INTO c SELECT 'rec7b', pg_temp.rec(NULL)::text;
 SELECT pg_temp.ok((SELECT v FROM c WHERE k = 'r7') = 'ok|ok' AND (SELECT v FROM c WHERE k = 'exp7') = '1'
   AND pg_temp.st('a7') = 'expired' AND (SELECT v FROM c WHERE k = 'viva7') = 'true'
-  AND (SELECT v FROM c WHERE k = 'rec7')::jsonb = '{"ok": false, "abertas": 1, "revogadas": 1, "sem_confirmacao": 0}'::jsonb
+  AND (SELECT v FROM c WHERE k = 'rec7')::jsonb = '{"ok": true, "abertas": 0, "revogadas": 1, "sem_confirmacao": 0}'::jsonb
   AND (SELECT v FROM c WHERE k = 'rec7b')::jsonb = '{"ok": true, "abertas": 0, "revogadas": 0, "sem_confirmacao": 0}'::jsonb
   AND NOT pg_temp.viva('s7') AND pg_temp.viva('n7') AND pg_temp.int('a7') ->> 'concluido_em' IS NOT NULL,
   'reconciliar: reserva vencida pelo cron da F1 antes da compensacao (sem sid na linha) -> sessao marcada revogada e conferida; login independente intacto');
@@ -257,7 +255,6 @@ INSERT INTO c SELECT 'rec8a', pg_temp.rec('a8')::text;
 INSERT INTO c SELECT 'viva8a', pg_temp.viva('s8')::text;
 INSERT INTO c SELECT 'con8', coalesce(pg_temp.svc(format('SELECT public.impersonation_retorno_consumir(%L, %L::bytea)',
   pg_temp.id('a8'), sha256('\x08'::bytea))) ->> 'motivo', '?');
-SELECT FROM pg_temp.janela('a8');
 INSERT INTO c SELECT 'rec8b', pg_temp.rec('a8')::text;
 SELECT pg_temp.ok((SELECT v FROM c WHERE k = 'r8') = 'ok|ok' AND (SELECT v FROM c WHERE k = 'vin8') = 'ok'
   AND (SELECT v FROM c WHERE k = 'rec8a')::jsonb = '{"ok": false, "abertas": 1, "revogadas": 0, "sem_confirmacao": 0}'::jsonb
@@ -302,68 +299,93 @@ SELECT pg_temp.ok(
   AND (SELECT count(*) FROM cron.job WHERE jobname = 'impersonation-expirar') = 1,
   'cron: impersonation-revogar a cada minuto (retentativa duravel) e impersonation-expirar da F1 intacto');
 
--- ===================== 13 emissão Auth em trânsito durante o vencimento (decisão #3424) =====================
+-- ===================== 15 sessão marcada criada DEPOIS da conclusão (decisão #3433) =====================
+-- Simula um commit atrasado do Auth: a intenção já foi concluída (marcador) há muito tempo; uma sessão com a
+-- marca aparece depois. A varredura do cron (sem argumento) e a chamada imediata (com a sessão) a revogam.
+-- Concluir não é desligar: o marcador continua, a contagem de tentativas sobe, nada mais é tocado.
+INSERT INTO c SELECT 'conc15', coalesce(pg_temp.int('a7') ->> 'concluido_em', '-');
+UPDATE public.operational_impersonation_revogacao
+   SET registrado_em = registrado_em - interval '30 days', concluido_em = concluido_em - interval '30 days'
+ WHERE sessao_id = pg_temp.id('a7');
+INSERT INTO c SELECT 'tent15', pg_temp.int('a7') ->> 'tentativas';
+SELECT FROM pg_temp.sess('s15', 'cor_o', pg_temp.ua('a7'));            -- commit atrasado do Auth
+SELECT FROM pg_temp.sess('n15', 'cor_o', 'Mozilla/5.0 (ensaio 15)');
+SELECT FROM pg_temp.sess('x15', 'cor_g', pg_temp.ua('a7'));            -- mesma marca em OUTRO usuário
+INSERT INTO c SELECT 'rec15a', pg_temp.rec(NULL)::text;
+INSERT INTO c SELECT 'viva15a', pg_temp.viva('s15')::text;
+SELECT FROM pg_temp.sess('s15b', 'cor_o', pg_temp.ua('a7'));           -- mais uma, agora pela chamada imediata
+INSERT INTO c SELECT 'rec15b', pg_temp.rec('a7')::text;
+SELECT pg_temp.ok((SELECT v FROM c WHERE k = 'conc15') <> '-'
+  AND (SELECT v FROM c WHERE k = 'rec15a')::jsonb = '{"ok": true, "abertas": 0, "revogadas": 1, "sem_confirmacao": 0}'::jsonb
+  AND (SELECT v FROM c WHERE k = 'viva15a') = 'false'
+  AND (SELECT v FROM c WHERE k = 'rec15b')::jsonb = '{"ok": true, "abertas": 0, "revogadas": 1, "sem_confirmacao": 0}'::jsonb
+  AND NOT pg_temp.viva('s15b') AND pg_temp.viva('n15') AND pg_temp.viva('x15') AND pg_temp.viva('n7')
+  AND pg_temp.int('a7') ->> 'concluido_em' IS NOT NULL
+  AND (pg_temp.int('a7') ->> 'tentativas')::int = (SELECT v FROM c WHERE k = 'tent15')::int + 2,
+  'sessao marcada criada apos a conclusao (commit atrasado): cron e chamada imediata a revogam; login independente intacto');
+
+-- ===================== 13 emissão Auth em trânsito durante o vencimento (decisão #3433) =====================
 -- Reserva e intenção gravadas; o verifyOtp ainda não confirmou no GoTrue quando a reserva vence e o cron
--- roda. Sem sessão visível e com a linha terminal, a intenção NÃO pode concluir (a janela do OTP segue
--- aberta). O commit do GoTrue chega depois: a rodada seguinte revoga. Só conclui após a janela + 2 min.
+-- roda. Sem sessão visível e com a linha terminal, a intenção recebe o MARCADOR de conclusão — mas isso não
+-- desliga nada: quando o commit do GoTrue chega, a próxima rodada (cron, sem argumento) revoga a sessão.
 INSERT INTO c SELECT 'r13', pg_temp.res('a13', 'ges', 'cor_g') || '|' || pg_temp.reg('a13', 'ges');
 SELECT FROM pg_temp.envelhecer('a13', 31);
 INSERT INTO c SELECT 'exp13', pg_temp.expirar()::text;
 INSERT INTO c SELECT 'rec13a', pg_temp.rec('a13')::text;                -- nenhuma sessão ainda (em trânsito)
 INSERT INTO c SELECT 'int13a', coalesce(pg_temp.int('a13') ->> 'concluido_em', '-');
 SELECT FROM pg_temp.sess('s13', 'cor_g', pg_temp.ua('a13'));           -- o GoTrue confirma a sessão agora
+SELECT FROM pg_temp.sess('n13', 'cor_g', 'Mozilla/5.0 (ensaio 13)');   -- login independente no mesmo instante
 INSERT INTO c SELECT 'rec13b', pg_temp.rec(NULL)::text;
 INSERT INTO c SELECT 'viva13b', pg_temp.viva('s13')::text;
-INSERT INTO c SELECT 'int13b', coalesce(pg_temp.int('a13') ->> 'concluido_em', '-');
--- Ainda dentro da janela, mas a 1 min do fim: continua aberta (fronteira).
-UPDATE public.operational_impersonation_revogacao
-   SET registrado_em = now() - interval '24 hours 2 minutes', otp_vence_em = now() + interval '1 minute' - interval '2 minutes'
- WHERE sessao_id = pg_temp.id('a13');
-INSERT INTO c SELECT 'rec13c', pg_temp.rec('a13')::text;
-SELECT FROM pg_temp.janela('a13');
-INSERT INTO c SELECT 'rec13d', pg_temp.rec('a13')::text;
+INSERT INTO c SELECT 'rec13c', pg_temp.rec(NULL)::text;
 SELECT pg_temp.ok((SELECT v FROM c WHERE k = 'r13') = 'ok|ok' AND (SELECT v FROM c WHERE k = 'exp13') = '1'
   AND pg_temp.st('a13') = 'expired'
-  AND (SELECT v FROM c WHERE k = 'rec13a')::jsonb = '{"ok": false, "abertas": 1, "revogadas": 0, "sem_confirmacao": 0}'::jsonb
-  AND (SELECT v FROM c WHERE k = 'int13a') = '-'
-  AND ((SELECT v FROM c WHERE k = 'rec13b')::jsonb ->> 'revogadas')::int = 1
-  AND (SELECT v FROM c WHERE k = 'viva13b') = 'false' AND (SELECT v FROM c WHERE k = 'int13b') = '-'
-  AND (SELECT v FROM c WHERE k = 'rec13c')::jsonb = '{"ok": false, "abertas": 1, "revogadas": 0, "sem_confirmacao": 0}'::jsonb
-  AND (SELECT v FROM c WHERE k = 'rec13d')::jsonb = '{"ok": true, "abertas": 0, "revogadas": 0, "sem_confirmacao": 0}'::jsonb
-  AND pg_temp.int('a13') ->> 'concluido_em' IS NOT NULL AND NOT pg_temp.viva('s13') AND pg_temp.viva('n1'),
-  'transito no vencimento: reserva expirada sem sessao visivel nao conclui; sessao que chega depois e revogada; so conclui apos janela do OTP + 2 min');
+  AND (SELECT v FROM c WHERE k = 'rec13a')::jsonb = '{"ok": true, "abertas": 0, "revogadas": 0, "sem_confirmacao": 0}'::jsonb
+  AND (SELECT v FROM c WHERE k = 'int13a') <> '-'
+  AND (SELECT v FROM c WHERE k = 'rec13b')::jsonb = '{"ok": true, "abertas": 0, "revogadas": 1, "sem_confirmacao": 0}'::jsonb
+  AND (SELECT v FROM c WHERE k = 'viva13b') = 'false'
+  AND (SELECT v FROM c WHERE k = 'rec13c')::jsonb = '{"ok": true, "abertas": 0, "revogadas": 0, "sem_confirmacao": 0}'::jsonb
+  AND NOT pg_temp.viva('s13') AND pg_temp.viva('n13') AND pg_temp.viva('n1'),
+  'transito no vencimento: reserva expirada sem sessao recebe so o marcador; sessao que chega depois e revogada pela varredura');
 
--- ===================== 14 emissão Auth em trânsito durante o rollback (decisão #3424) =====================
--- Arquivo REAL de rollback. Com intenção aberta (reserva já terminal, sessão ainda não visível) ele recusa
--- com código fixo e NÃO remove a recuperação; a sessão que chega depois é revogada. Concluída a intenção
--- (janela passou, Auth relido), o mesmo rollback roda e remove tudo.
+-- ===================== 14 emissão Auth em trânsito durante o rollback (decisão #3433) =====================
+-- Arquivo REAL de rollback. (a) sem a confirmação de chave OFF: recusa, nada removido; (b) chave OFF
+-- confirmada mas intenção com menos de 25 h: recusa, nada removido; a sessão tardia é revogada pela
+-- varredura; (c) 25 h depois, uma sessão marcada ainda viva (commit muito atrasado) é apagada pela VARREDURA
+-- FINAL SÍNCRONA do próprio rollback, que confere 0 sessões marcadas e só então remove tudo.
 INSERT INTO c SELECT 'r14', pg_temp.res('a14', 'tl', 'cor_t') || '|' || pg_temp.reg('a14', 'tl') || '|' || pg_temp.can('a14', 'tl');
+SELECT FROM pg_temp.chave('');
 INSERT INTO c SELECT 'fp14', pg_temp.fp();
 INSERT INTO c SELECT 'rb14a', pg_temp.rollback_real();
+SELECT FROM pg_temp.chave('off');
+INSERT INTO c SELECT 'rb14b', pg_temp.rollback_real();
 INSERT INTO c SELECT 'fp14b', pg_temp.fp();
 INSERT INTO c SELECT 'obj14', (to_regclass('public.operational_impersonation_revogacao') IS NOT NULL
   AND (SELECT count(*) FROM cron.job WHERE jobname = 'impersonation-revogar') = 1
   AND EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'impersonation_revogar_reconciliar'))::text;
 SELECT FROM pg_temp.sess('s14', 'cor_t', pg_temp.ua('a14'));           -- commit do GoTrue chega depois
 SELECT FROM pg_temp.sess('n14', 'cor_t', 'Mozilla/5.0 (ensaio)');
-INSERT INTO c SELECT 'rec14', pg_temp.rec('a14')::text;
+INSERT INTO c SELECT 'rec14', pg_temp.rec(NULL)::text;
 INSERT INTO c SELECT 'viva14', pg_temp.viva('s14')::text;
-SELECT FROM pg_temp.janela('a14');
-INSERT INTO c SELECT 'rec14b', pg_temp.rec(NULL)::text;
-INSERT INTO c SELECT 'abertas14', (SELECT count(*) FROM public.operational_impersonation_revogacao WHERE concluido_em IS NULL)::text;
-INSERT INTO c SELECT 'rb14b', pg_temp.rollback_real();
+SELECT FROM pg_temp.envelhecer_intencoes();
+SELECT FROM pg_temp.sess('s14b', 'cor_t', pg_temp.ua('a14'));          -- commit MUITO atrasado, sem cron depois
+SELECT FROM pg_temp.sess('s14c', 'cor_g', pg_temp.ua('a8'));           -- idem, de intenção concluída há tempo
+INSERT INTO c SELECT 'rb14c', pg_temp.rollback_real();
+SELECT FROM pg_temp.chave('');
 SELECT pg_temp.ok((SELECT v FROM c WHERE k = 'r14') = 'ok|ok|ok'
-  AND (SELECT v FROM c WHERE k = 'rb14a') LIKE 'P0001|rollback_revogacao_aberta'
+  AND (SELECT v FROM c WHERE k = 'rb14a') LIKE 'P0001|rollback_chave_ligada'
+  AND (SELECT v FROM c WHERE k = 'rb14b') LIKE 'P0001|rollback_revogacao_recente'
   AND (SELECT v FROM c WHERE k = 'fp14') = (SELECT v FROM c WHERE k = 'fp14b')
   AND (SELECT v FROM c WHERE k = 'obj14') = 'true'
   AND ((SELECT v FROM c WHERE k = 'rec14')::jsonb ->> 'revogadas')::int = 1
   AND (SELECT v FROM c WHERE k = 'viva14') = 'false'
-  AND (SELECT v FROM c WHERE k = 'abertas14') = '0'
-  AND (SELECT v FROM c WHERE k = 'rb14b') = 'ok'
+  AND (SELECT v FROM c WHERE k = 'rb14c') = 'ok'
   AND to_regclass('public.operational_impersonation_revogacao') IS NULL
   AND NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'impersonation-revogar')
-  AND NOT pg_temp.viva('s14') AND pg_temp.viva('n14') AND pg_temp.viva('n1'),
-  'transito no rollback: rollback real recusa com intencao aberta sem remover nada; sessao tardia revogada; apos concluir, o mesmo rollback remove tudo');
+  AND NOT pg_temp.viva('s14') AND NOT pg_temp.viva('s14b') AND NOT pg_temp.viva('s14c')
+  AND pg_temp.viva('n14') AND pg_temp.viva('n1') AND pg_temp.viva('n13') AND pg_temp.viva('x1')
+  AND pg_temp.viva('f10') AND pg_temp.viva('f10b'),
+  'transito no rollback: recusa sem chave OFF e com intencao < 25 h, nada removido; varredura final revoga sessao tardia e so entao remove');
 
 SELECT CASE WHEN ok THEN 'ok   ' ELSE 'FALHA' END || ' ' || msg FROM r;
 SELECT 'TOTAL=' || count(*) || ' ok=' || count(*) FILTER (WHERE ok) || ' falhas=' || count(*) FILTER (WHERE NOT ok) FROM r;

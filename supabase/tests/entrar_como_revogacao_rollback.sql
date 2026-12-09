@@ -32,7 +32,7 @@ SELECT pg_temp.ok(
                    WHERE EXISTS (SELECT 1 FROM auth.sessions a WHERE a.id = p.auth_id) IS DISTINCT FROM p.auth_existe)
   AND NOT EXISTS (SELECT 1 FROM ecv_auth_antes b
                    WHERE NOT EXISTS (SELECT 1 FROM auth.sessions a WHERE a.id = b.id AND md5(a::text) = b.m)),
-  'rollback revogacao: so roda com intencoes concluidas (revogadas e conferidas apos a janela do OTP); login independente e sessoes Auth anteriores intactos');
+  'rollback revogacao: chave OFF e intencoes >= 25 h; varredura final revoga toda sessao marcada (inclusive tardia); login independente intacto');
 
 SELECT CASE WHEN ok THEN 'ok   ' ELSE 'FALHA' END || ' ' || msg FROM r;
 SELECT 'TOTAL=' || count(*) || ' ok=' || count(*) FILTER (WHERE ok) || ' falhas=' || count(*) FILTER (WHERE NOT ok) FROM r;

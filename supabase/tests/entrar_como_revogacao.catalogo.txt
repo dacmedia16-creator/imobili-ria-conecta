@@ -1,4 +1,4 @@
-# Catalogo de rotulos (kit v3) da suite entrar_como_revogacao (F3, t_881460a7, decisao #3424): 14 = 1+1+1+1+1+1+1+1+1+1+1+1+1+1
+# Catalogo de rotulos (kit v3) da suite entrar_como_revogacao (F3, t_881460a7, decisoes #3424/#3433): 15 = 1+1+1+1+1+1+1+1+1+1+1+1+1+1+1
 registrar: intencao duravel gravada para a reserva pending do proprio lider ANTES de qualquer sessao Auth, marca aleatoria devolvida
 registrar recusa: reserva alheia, duplicada, parametros nulos, inexistente e linha da plataforma -> codigo fixo, nada gravado
 papeis: authenticated/anon nao registram nem reconciliam; tabela de intencoes fechada ate para service_role -> 42501, nada gravado
@@ -11,5 +11,6 @@ reconciliar: sem intencao aberta, repeticao nao grava nada (idempotente)
 reconciliar: user_agent com marca sem intencao registrada e sessao da plataforma nao sao tocados
 registrar recusa: reserva failed ou expired -> status_invalido, nada gravado
 cron: impersonation-revogar a cada minuto (retentativa duravel) e impersonation-expirar da F1 intacto
-transito no vencimento: reserva expirada sem sessao visivel nao conclui; sessao que chega depois e revogada; so conclui apos janela do OTP + 2 min
-transito no rollback: rollback real recusa com intencao aberta sem remover nada; sessao tardia revogada; apos concluir, o mesmo rollback remove tudo
+sessao marcada criada apos a conclusao (commit atrasado): cron e chamada imediata a revogam; login independente intacto
+transito no vencimento: reserva expirada sem sessao recebe so o marcador; sessao que chega depois e revogada pela varredura
+transito no rollback: recusa sem chave OFF e com intencao < 25 h, nada removido; varredura final revoga sessao tardia e so entao remove

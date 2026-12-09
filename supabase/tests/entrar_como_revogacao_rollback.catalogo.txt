@@ -2,4 +2,4 @@
 rollback revogacao: fotografia do antes nao vazia (F1+F2+F2b presentes, sem esta migration)
 rollback revogacao: estado depois = estado antes (fingerprints F1/F2/F2b, gatilhos, colunas, indices, grants, cron, linhas)
 rollback revogacao: tabela de intencoes, funcoes e cron removidos
-rollback revogacao: so roda com intencoes concluidas (revogadas e conferidas apos a janela do OTP); login independente e sessoes Auth anteriores intactos
+rollback revogacao: chave OFF e intencoes >= 25 h; varredura final revoga toda sessao marcada (inclusive tardia); login independente intacto

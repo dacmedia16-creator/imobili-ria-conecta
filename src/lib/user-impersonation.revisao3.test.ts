@@ -248,16 +248,15 @@ describe("F3 revisão 3 — regressões (fora do TOTAL=33)", () => {
     const l = o.st.linhas.at(-1)!;
     expect(l).toMatchObject({ status: "failed", auth_session_id: null });
     expect(o.st.authSessions.has(nova.sid)).toBe(false);
-    // Revogada e conferida no Auth; a intenção só conclui depois da janela do OTP (#3424).
-    expect(o.st.revogacao.get(l.id)).toMatchObject({ concluido: false });
-    o.st.revogacao.get(l.id)!.otpVence = Date.now() - 3 * 60_000;
+    // Revogada e conferida no Auth: a intenção recebe o marcador (a varredura segue permanente, #3433).
+    expect(o.st.revogacao.get(l.id)).toMatchObject({ concluido: true });
     // O token da sessão revogada não age: o middleware real recusa (GoTrue: session_not_found).
     const v = venda(U.C1);
     comToken(nova.access);
     o.st.falhas = {};
     await expect(excluir({ data: { saleId: v.id } })).rejects.toThrow();
     expect(o.st.arquivos.has(v.caminho) && o.st.vendas.has(v.id)).toBe(true);
-    // Login independente do corretor preservado; janela do OTP passada, o cron conclui sem revogar mais nada.
+    // Login independente do corretor preservado; o cron repete a varredura sem revogar mais nada.
     const rc = await o.fetchFalso(`${BASE}/rest/v1/rpc/impersonation_revogar_reconciliar`, {
       method: "POST",
       body: JSON.stringify({}),

@@ -1,45 +1,41 @@
--- 20270414120000_entrar_como_revogacao (cartão t_881460a7, F3 — decisão MAX Principal sobre o escalonamento
--- #3417). SÓ BANCO, ADITIVA: nenhuma função/gatilho/tabela da F1, F2 ou F2b é redefinida.
+-- 20270414120000_entrar_como_revogacao (cartão t_881460a7, F3 — decisões MAX Principal #3417 e #3433).
+-- SÓ BANCO, ADITIVA: nenhuma função/gatilho/tabela da F1, F2 ou F2b é redefinida.
 -- Problema: se a sessão Auth do alvo é criada pelo verifyOtp do servidor e o vínculo (bind F2b) não persiste,
 -- a revogação dependia do logout no GoTrue ou de uma gravação posterior do sid — ambos podem falhar.
 -- Solução: a intenção de revogar é DURÁVEL e registrada ANTES de a sessão Auth existir, e um reconciliador no
--- banco revoga e CONFIRMA no próprio Auth, com retentativa.
+-- banco revoga e CONFIRMA no próprio Auth, com retentativa — PARA SEMPRE (decisão #3433).
 --   1) impersonation_revogar_registrar(sessão, ator): chamada pelo servidor logo depois da reserva e ANTES do
 --      generateLink/verifyOtp. Grava (commit) uma intenção ligada à reserva de líder pending sem sid e devolve
 --      uma MARCA aleatória (uuid gerado aqui). O servidor manda o verifyOtp com User-Agent
 --      'entrar-como/<marca>': o GoTrue grava esse texto em auth.sessions.user_agent NA MESMA transação em que
 --      cria a sessão. Assim a sessão nasce rastreável, sem depender de nenhuma gravação posterior.
 --      Falha ao registrar = o servidor aborta antes de qualquer sessão Auth.
---   2) impersonation_revogar_reconciliar(sessão | NULL): para cada intenção aberta, apaga em auth.sessions as
---      sessões do ALVO com a marca (user_agent exato) — exceto a sessão legitimamente vinculada a uma linha
---      'active' ainda no prazo (essa é governada pela F1/F2b: expirar/retorno). Reserva pending só é
---      reconciliada depois de 2 min (start em andamento; se mesmo assim a sessão sumir, o bind F2b recusa com
---      sid_invalido e nada é entregue). Depois de apagar, RELÊ auth.sessions: a intenção só é concluída
---      (concluido_em) quando a linha está em estado terminal, a JANELA DO OTP já passou (otp_vence_em + 2 min,
---      decisão #3424) E não sobra nenhuma sessão com a marca. Senão soma uma tentativa e fica aberta (o cron
---      revisita a cada minuto, mesmo com a reserva terminal). Estado terminal da reserva ou log nunca valem
---      como prova. Devolve {ok, revogadas, abertas, sem_confirmacao}; sem_confirmacao = intenções desta
---      rodada cuja revogação no Auth NÃO foi confirmada (adiadas ou com sessão marcada viva). NULL = todas.
---   Janela do OTP (decisão #3424): a condição para concluir é TEMPO, sem trava com o GoTrue. otp_vence_em =
---      registrado_em + 24 h + 1 min. 24 h = teto da "Email OTP expiration" do Supabase (acima disso só pela
---      Management API, desaconselhado; o padrão é 1 h): nenhum token emitido para esta intenção pode virar
---      sessão depois desse instante. +1 min: o servidor só consome o link se a emissão (generateLink)
---      terminar até 60 s depois de começar a registrar a intenção; senão aborta sem verifyOtp. +2 min de
---      margem no reconciliador cobrem o commit do GoTrue em trânsito e diferença de relógio. Se o projeto
---      algum dia usar OTP acima de 24 h, esta constante tem de subir junto.
---   Rollback (decisão #3424): recusa ('rollback_revogacao_aberta') enquanto existir intenção não concluída;
---      nunca remove a recuperação com emissão possível em trânsito.
+--   2) impersonation_revogar_reconciliar(sessão | NULL): VARREDURA PERMANENTE. Para TODAS as intenções
+--      registradas — abertas OU já concluídas — apaga em auth.sessions as sessões do ALVO com a marca
+--      (user_agent exato), exceto a sessão legitimamente vinculada a uma linha 'active' ainda no prazo (essa é
+--      governada pela F1/F2b: expirar/retorno). Reserva pending só é tocada depois de 2 min (start em
+--      andamento; se mesmo assim a sessão sumir, o bind F2b recusa com sid_invalido e nada é entregue).
+--      Depois de apagar, RELÊ auth.sessions. "Concluir" (concluido_em) é SÓ marcador de auditoria: linha
+--      terminal e nenhuma sessão marcada viva nesta leitura. Concluir NUNCA desliga a cobertura: uma sessão
+--      marcada que o Auth confirme depois (commit atrasado) é revogada na rodada seguinte do cron.
+--      Não há prazo como garantia (decisão #3433): nem a expiração do OTP nem o tempo até o commit do Auth
+--      são verificáveis daqui. Estado terminal da reserva ou log nunca valem como prova.
+--      Devolve {ok, revogadas, abertas, sem_confirmacao}; abertas = intenções ainda sem o marcador;
+--      sem_confirmacao = intenções desta rodada cuja revogação NÃO foi confirmada nesta leitura (pending
+--      recente adiada ou sessão marcada ainda viva). NULL = todas.
+--   Rollback (decisão #3433): recusa sem confirmação explícita de chave OFF; recusa se houver intenção
+--      registrada há menos de 25 h; roda uma varredura final síncrona e só remove com 0 sessões marcadas.
 -- Apagar auth.sessions é a revogação no Auth: os refresh tokens caem em cascata (FK do GoTrue) e o GoTrue
 -- passa a responder session_not_found para o access token (mesma revogação da F1 impersonation_expirar).
 -- O login normal do corretor nunca é tocado: não tem a marca (nonce de 128 bits que só o servidor conhece).
 -- Plataforma, chave OFF e linhas legadas: nada muda (registrar recusa; sem intenção nada é reconciliado).
 -- Cron 'impersonation-revogar' a cada minuto (só se pg_cron existir, como a F1).
--- Rollback: supabase/rollback/20270414120000_entrar_como_revogacao.sql (só roda com todas as intenções
--- concluídas; recusa com mensagem fixa enquanto houver alguma aberta; testado com e sem população).
+-- Rollback: supabase/rollback/20270414120000_entrar_como_revogacao.sql (testado com e sem população).
 -- NÃO aplicar em produção antes da publicação final do "Entrar como" (checklist + "sim" de Denis).
 -- Sem BEGIN/COMMIT próprios.
 
 -- 1) Intenções de revogação. Fechada para todos os papéis; acesso só pelas funções abaixo.
+--    A linha NUNCA é apagada: é o rastro permanente que a varredura usa (marca -> alvo).
 CREATE TABLE IF NOT EXISTS public.operational_impersonation_revogacao (
   sessao_id       uuid PRIMARY KEY,
   organization_id uuid NOT NULL,
@@ -47,19 +43,17 @@ CREATE TABLE IF NOT EXISTS public.operational_impersonation_revogacao (
   target_user_id  uuid NOT NULL,
   marca           uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),
   registrado_em   timestamptz NOT NULL DEFAULT now(),
-  -- Fim do tempo em que um token emitido para esta intenção ainda pode virar sessão (decisão #3424).
-  otp_vence_em    timestamptz NOT NULL DEFAULT now() + interval '24 hours 1 minute',
   tentativas      integer NOT NULL DEFAULT 0,
   ultima_tentativa timestamptz,
-  concluido_em    timestamptz,
-  CONSTRAINT operational_impersonation_revogacao_janela_ck
-    CHECK (otp_vence_em >= registrado_em + interval '24 hours 1 minute'),
+  concluido_em    timestamptz,   -- só marcador de auditoria (decisão #3433); não desliga a varredura
   CONSTRAINT operational_impersonation_revogacao_sessao_fk
     FOREIGN KEY (sessao_id, organization_id)
     REFERENCES public.operational_impersonation_sessions (id, organization_id)
 );
 CREATE INDEX IF NOT EXISTS operational_impersonation_revogacao_abertas_idx
   ON public.operational_impersonation_revogacao (registrado_em) WHERE concluido_em IS NULL;
+CREATE INDEX IF NOT EXISTS operational_impersonation_revogacao_alvo_idx
+  ON public.operational_impersonation_revogacao (target_user_id);
 ALTER TABLE public.operational_impersonation_revogacao OWNER TO postgres;
 ALTER TABLE public.operational_impersonation_revogacao ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.operational_impersonation_revogacao FROM PUBLIC, anon, authenticated, service_role;
@@ -103,20 +97,37 @@ ALTER FUNCTION public.impersonation_revogar_registrar(uuid, uuid) OWNER TO postg
 REVOKE ALL ON FUNCTION public.impersonation_revogar_registrar(uuid, uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.impersonation_revogar_registrar(uuid, uuid) TO service_role;
 
--- 3) Reconciliador (cron e chamada imediata do servidor). Respostas: {ok, revogadas, abertas}.
---    _sessao NULL = todas as intenções abertas; senão só a da sessão pedida.
+-- 3) Reconciliador (cron e chamada imediata do servidor). Respostas: {ok, revogadas, abertas, sem_confirmacao}.
+--    _sessao NULL = todas as intenções; senão só a da sessão pedida.
 CREATE OR REPLACE FUNCTION public.impersonation_revogar_reconciliar(_sessao uuid DEFAULT NULL)
  RETURNS jsonb
  LANGUAGE plpgsql
  SECURITY DEFINER
  SET search_path TO 'public'
 AS $function$
-DECLARE _r record; _ua text; _n integer; _total integer := 0; _abertas integer := 0; _resta boolean;
-        _sem integer := 0;
+DECLARE _r record; _ua text; _n integer; _total integer := 0; _abertas integer := 0; _sem integer := 0;
 BEGIN
+  -- a) Varredura PERMANENTE das intenções já concluídas (decisão #3433): concluir foi só um marcador.
+  --    Linha concluída estava terminal (status terminal não volta), então nenhuma sessão é protegida.
+  --    Sessão marcada que o Auth confirmou DEPOIS da conclusão (commit atrasado) cai aqui.
+  WITH d AS (
+    DELETE FROM auth.sessions a
+     USING public.operational_impersonation_revogacao v
+     WHERE v.concluido_em IS NOT NULL AND (_sessao IS NULL OR v.sessao_id = _sessao)
+       AND a.user_id = v.target_user_id AND a.user_agent = 'entrar-como/' || v.marca::text
+    RETURNING v.sessao_id
+  ), u AS (
+    UPDATE public.operational_impersonation_revogacao x
+       SET tentativas = tentativas + 1, ultima_tentativa = now()
+     WHERE x.sessao_id IN (SELECT sessao_id FROM d)
+    RETURNING 1
+  )
+  SELECT count(*) INTO _n FROM d;
+  _total := _total + _n;
+
+  -- b) Intenções ainda sem o marcador.
   FOR _r IN
-    SELECT v.sessao_id, v.target_user_id, v.marca, v.otp_vence_em, s.status, s.auth_session_id, s.expires_at,
-           s.requested_at
+    SELECT v.sessao_id, v.target_user_id, v.marca, s.status, s.auth_session_id, s.expires_at, s.requested_at
       FROM public.operational_impersonation_revogacao v
       JOIN public.operational_impersonation_sessions s ON s.id = v.sessao_id
      WHERE v.concluido_em IS NULL AND (_sessao IS NULL OR v.sessao_id = _sessao)
@@ -133,26 +144,23 @@ BEGIN
     DELETE FROM auth.sessions a
      WHERE a.user_id = _r.target_user_id
        AND (a.user_agent = _ua
-            -- sid já gravado na linha (bind ou contingência) e linha terminal: revoga mesmo sem a marca
+            -- sid já gravado na linha (bind) e linha terminal: revoga mesmo sem a marca
             OR (a.id = _r.auth_session_id AND _r.status IN ('failed', 'ended', 'expired')))
        -- a sessão vinculada a uma linha ativa e no prazo é da F1/F2b (expirar/retorno), não daqui
        AND NOT (_r.status = 'active' AND _r.expires_at > now() AND a.id = _r.auth_session_id);
     GET DIAGNOSTICS _n = ROW_COUNT;
     _total := _total + _n;
-    -- Confirmação NO AUTH: relê auth.sessions; só conclui com linha terminal, janela do OTP encerrada
-    -- (nenhuma emissão em trânsito pode mais criar sessão: decisão #3424) e nenhuma sessão marcada viva.
-    -- A sessão vinculada a linha active no prazo não conta como "viva sem confirmação" (é governada pela F1).
-    _resta := EXISTS (SELECT 1 FROM auth.sessions a
-                       WHERE a.user_id = _r.target_user_id
-                         AND (a.user_agent = _ua OR a.id = _r.auth_session_id));
+    -- Confirmação NO AUTH: relê auth.sessions. Sem prazo como condição (decisão #3433).
     IF EXISTS (SELECT 1 FROM auth.sessions a
                 WHERE a.user_id = _r.target_user_id
                   AND (a.user_agent = _ua OR a.id = _r.auth_session_id)
                   AND NOT (_r.status = 'active' AND _r.expires_at > now() AND a.id = _r.auth_session_id)) THEN
       _sem := _sem + 1;
     END IF;
-    IF _r.status IN ('failed', 'ended', 'expired') AND now() > _r.otp_vence_em + interval '2 minutes'
-       AND NOT _resta THEN
+    IF _r.status IN ('failed', 'ended', 'expired')
+       AND NOT EXISTS (SELECT 1 FROM auth.sessions a
+                        WHERE a.user_id = _r.target_user_id
+                          AND (a.user_agent = _ua OR a.id = _r.auth_session_id)) THEN
       UPDATE public.operational_impersonation_revogacao
          SET concluido_em = now(), tentativas = tentativas + 1, ultima_tentativa = now()
        WHERE sessao_id = _r.sessao_id;
