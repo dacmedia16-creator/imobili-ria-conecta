@@ -320,6 +320,11 @@ describe("F3 — rota real, TOTAL=33", () => {
           (c) => c.method === "POST" && c.url.includes("/operational_impersonation_sessions"),
         )?.body,
       ).toMatchObject({ organization_id: ORG });
+      expect(
+        calls.find(
+          (c) => c.method === "POST" && c.url.includes("/operational_impersonation_sessions"),
+        )?.body,
+      ).not.toHaveProperty("expires_at");
     }));
   it("NEGA plataforma sem contexto", () =>
     run("plataforma -", async () => {

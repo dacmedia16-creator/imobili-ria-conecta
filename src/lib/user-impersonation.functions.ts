@@ -142,8 +142,13 @@ export const startOperationalImpersonation = createServerFn({ method: "POST" })
         actor_user_id: actorUserId,
         target_user_id: data.targetUserId,
         status: "pending",
-        requested_at: requestedAt.toISOString(),
-        expires_at: new Date(requestedAt.getTime() + 30 * 60 * 1000).toISOString(),
+        // Com a chave desligada, a plataforma conserva a sessão sem prazo (como hoje/F1).
+        ...(mode === "lider"
+          ? {
+              requested_at: requestedAt.toISOString(),
+              expires_at: new Date(requestedAt.getTime() + 30 * 60 * 1000).toISOString(),
+            }
+          : {}),
       })
       .select("id")
       .single();
