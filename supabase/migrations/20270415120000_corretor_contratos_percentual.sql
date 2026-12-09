@@ -212,7 +212,9 @@ BEGIN
     RAISE EXCEPTION 'Contrato so para corretor, gestor ou team leader desta imobiliaria' USING ERRCODE = '42501';
   END IF;
 
-  -- Linha travada até o fim: a checagem do prazo final e a gravação veem o mesmo estado.
+  -- Linha travada até o fim: a checagem do prazo final e a gravação veem o mesmo estado. A trava por
+  -- imobiliária/pessoa vale também para a 1ª gravação (sem linha ainda); mesma chave do salvar percentual.
+  PERFORM pg_advisory_xact_lock(hashtextextended('corretor_contratos:' || _org::text || ':' || _user::text, 0));
   SELECT c.data_contrato IS NOT NULL, c.prazo_final INTO _tinha, _prazo_final
     FROM public.corretor_contratos c WHERE c.organization_id = _org AND c.user_id = _user FOR UPDATE;
   _tinha := coalesce(_tinha, false);
@@ -303,6 +305,10 @@ BEGIN
     RAISE EXCEPTION 'Prazo final invalido' USING ERRCODE = '22023';
   END IF;
 
+  -- Serializa TODAS as gravações da mesma imobiliária/pessoa, inclusive a primeira (quando ainda não existe linha
+  -- para FOR UPDATE travar). Só depois lê o estado anterior: a 2ª gravação concorrente registra 60->70, não NULL->70
+  -- (revisão 2 t_7729fdfd). Mesma chave em contrato_corretor_salvar.
+  PERFORM pg_advisory_xact_lock(hashtextextended('corretor_contratos:' || _org::text || ':' || _user::text, 0));
   SELECT c.percentual, c.prazo_final, c.data_contrato INTO _antes_pct, _antes_prazo, _data
     FROM public.corretor_contratos c WHERE c.organization_id = _org AND c.user_id = _user FOR UPDATE;
   IF _prazo_final IS NOT NULL AND _data IS NOT NULL AND _prazo_final < _data THEN
