@@ -436,7 +436,7 @@ export const iniciarEntradaLider = createServerFn({ method: "POST" })
     const admin = supabaseAdmin as ImpersonationClient;
 
     // Estado da tentativa, para a compensação ÚNICA (qualquer falha/exceção depois da reserva passa por ela).
-    const t: Tentativa = { sessaoId, actorUserId, accessToken: null, segredo: null };
+    const t: Tentativa = { sessaoId, actorUserId, accessToken: null, sid: null, segredo: null };
     try {
       // 2) Link de uso único do alvo (Admin API: não envia e-mail).
       const { data: targetAuth, error: targetError } = await admin.auth.admin.getUserById(
@@ -464,6 +464,7 @@ export const iniciarEntradaLider = createServerFn({ method: "POST" })
       if (sessao?.access_token) t.accessToken = sessao.access_token;
       if (!sessao?.access_token || !sessao.refresh_token) throw new FalhaEntrada(MSG_LIDER.falha);
       const doToken = sessaoDoToken(sessao.access_token);
+      if (doToken && doToken.sub === data.targetUserId) t.sid = doToken.sid;
       if (!doToken || doToken.sub !== data.targetUserId) throw new FalhaEntrada(MSG_LIDER.falha);
 
       // 4) Bind atômico no banco (F2b): sid+alvo em auth.sessions, líder/org/prazo revalidados. O segredo
@@ -510,6 +511,8 @@ type Tentativa = {
   sessaoId: string;
   actorUserId: string;
   accessToken: string | null;
+  /** session_id da sessão Auth que o PRÓPRIO verifyOtp do servidor criou (nunca do navegador). */
+  sid: string | null;
   segredo: Uint8Array | null;
 };
 
@@ -524,11 +527,20 @@ const TERMINAIS = new Set(["failed", "ended", "expired"]);
  *  b) fecha a PRÓPRIA reserva: `pending` sem sid → `failed`; se o bind já tinha sido gravado (confirmação
  *     perdida), consome a própria prova → `ended` e apaga auth.sessions(sid, alvo);
  *  c) relê a linha e confere que ficou em estado terminal.
- * Se algum passo não puder ser confirmado, registra só um código fixo (sem ids, tokens ou dados pessoais);
- * a tentativa nunca foi entregue e o vencimento do servidor (30 min) fecha o que restar.
+ * Revogação Auth NÃO confirmada (logout indisponível) e bind não persistido: o `sid` da sessão criada pelo
+ * próprio verifyOtp é ESTACIONADO na própria reserva `pending` (UPDATE condicional e conferido: só a linha
+ * desta tentativa, ainda pending e sem sid). A partir daí a recuperação é durável e no banco, sem depender
+ * do GoTrue nem deste processo: o gatilho da F2 já recusa escrita com esse sid (pending não é vigente), as
+ * guardas recusam, e `impersonation_expirar()` (cron 1 min + toda chamada) apaga `auth.sessions(sid, alvo)`
+ * quando a reserva vence (≤ 30 min). Nesse modo a reserva não é cancelada: o alvo fica ocupado até vencer.
+ * Se algum passo não puder ser confirmado, registra só um código fixo (sem ids, tokens ou dados pessoais).
  * Devolve o resultado para quem precisar provar o estado final (testes).
  */
-export type ResultadoCompensacao = { revogada: boolean | null; linha: string | null };
+export type ResultadoCompensacao = {
+  revogada: boolean | null;
+  estacionada: boolean;
+  linha: string | null;
+};
 async function compensar(
   service: OrgAdminClient,
   admin: ImpersonationClient,
@@ -544,11 +556,35 @@ async function compensar(
       revogada = !r.error;
     }
   }
-  const cancel = await rpcJson(service, "impersonation_cancelar_reserva", {
-    _sessao: t.sessaoId,
-    _ator: t.actorUserId,
-  }).catch(() => ({ ok: false, motivo: "erro" }));
-  if (!cancel.ok && cancel.motivo !== "ja_encerrada" && t.segredo) {
+  let estacionada = false;
+  if (revogada === false && t.sid) {
+    // Logout indisponível: grava o sid na PRÓPRIA reserva ainda pending e sem sid (se o bind tivesse
+    // persistido, a linha já estaria active com o sid e o UPDATE não casa). O vencimento apaga a sessão Auth.
+    const { data: parada } = await service
+      .from("operational_impersonation_sessions")
+      .update({ auth_session_id: t.sid })
+      .eq("id", t.sessaoId)
+      .eq("actor_user_id", t.actorUserId)
+      .eq("status", "pending")
+      .is("auth_session_id", null)
+      .select("id, auth_session_id")
+      .maybeSingle()
+      .then(
+        (r) => r,
+        () => ({ data: null }),
+      );
+    estacionada = (parada as { auth_session_id?: string } | null)?.auth_session_id === t.sid;
+  }
+  // Com sessão Auth viva e não estacionada, NÃO cancelar: a linha terminal perderia o único caminho de
+  // limpeza durável. Só cancela quando a sessão foi revogada, não existe, ou o bind já está gravado.
+  const cancel =
+    estacionada || (revogada === false && t.sid)
+      ? { ok: false, motivo: "estacionada" }
+      : await rpcJson(service, "impersonation_cancelar_reserva", {
+          _sessao: t.sessaoId,
+          _ator: t.actorUserId,
+        }).catch(() => ({ ok: false, motivo: "erro" }));
+  if (!estacionada && !cancel.ok && cancel.motivo !== "ja_encerrada" && t.segredo) {
     // Bind gravado e confirmação perdida: a linha está 'active' com o sid; fecha pela própria prova.
     await rpcJson(service, "impersonation_retorno_consumir", {
       _sessao: t.sessaoId,
@@ -565,9 +601,12 @@ async function compensar(
       () => ({ data: null }),
     );
   const linha = (row as { status?: string } | null)?.status ?? null;
-  if (revogada === false || !linha || !TERMINAIS.has(linha))
-    console.error("[entrar-como] compensacao_nao_confirmada");
-  return { revogada, linha };
+  const fechada = !!linha && TERMINAIS.has(linha);
+  // Estacionada = recuperação durável confirmada (pending com o sid; o vencimento revoga no banco).
+  const confirmada = estacionada ? linha === "pending" || fechada : revogada !== false && fechada;
+  if (!confirmada) console.error("[entrar-como] compensacao_nao_confirmada");
+  else if (estacionada) console.error("[entrar-como] compensacao_estacionada");
+  return { revogada, estacionada, linha };
 }
 
 /** Origin igual ao do próprio servidor; Sec-Fetch-Site, se vier, tem de ser same-origin. */

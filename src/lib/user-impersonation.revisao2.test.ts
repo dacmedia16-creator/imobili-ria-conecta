@@ -252,10 +252,13 @@ describe("F3 revisão 2 — regressões (fora do TOTAL=33)", () => {
     });
   }
 
-  it("R2b revogação e cancelamento indisponíveis: resposta fixa, nada entregue, só código fixo no log; vencimento fecha a reserva", async () => {
+  it("R2b revogação, estacionamento do sid e cancelamento indisponíveis: resposta fixa, nada entregue, só código fixo no log; vencimento fecha a reserva", async () => {
+    // Revisão 3: com o logout falhando, o caminho normal é estacionar o sid (R5 do revisao3.test.ts).
+    // Aqui TUDO falha, inclusive o estacionamento — o pior caso continua sem entrega e com log fixo.
     login(U.G1);
     o.st.revogarEntreEtapas = `${U.G1}>${U.C1}`;
     o.st.falhas.logout = true;
+    o.st.falhas.estacionar = true;
     o.st.falhas.cancelar = true;
     const erro = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const e = (await lider({ data: { targetUserId: U.C1 } }).catch((x: Error) => x)) as Error;

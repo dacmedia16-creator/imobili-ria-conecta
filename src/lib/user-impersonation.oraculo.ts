@@ -87,7 +87,9 @@ export function criarOraculo() {
         | "pode_entrar"
         | "vincular_resposta_perdida"
         | "logout"
-        | "cancelar",
+        | "cancelar"
+        | "estacionar"
+        | "storage_remove",
         boolean
       >
     >,
@@ -99,6 +101,8 @@ export function criarOraculo() {
     >(),
     docs: new Map<string, string[]>(), // sale_id -> storage_path[]
     revogarEntreEtapas: null as string | null,
+    /** Gancho da revisão 3: muda o estado do "banco" ANTES de responder a uma rota (estado muda no meio). */
+    antesDe: null as { path: string; f: () => void } | null,
     usados: new Set<string>(),
     calls: [] as Chamada[],
   };
@@ -294,6 +298,11 @@ export function criarOraculo() {
     const auth = h.get("authorization");
     st.calls.push({ url, path, method, body, auth, apikey: h.get("apikey") });
     const q = new URLSearchParams(qs);
+    if (st.antesDe && st.antesDe.path === path) {
+      const g = st.antesDe;
+      st.antesDe = null;
+      g.f();
+    }
     const objeto = (h.get("accept") ?? "").includes("vnd.pgrst.object");
     if (path.startsWith("/rest/v1/rpc/")) {
       const fn = path.slice("/rest/v1/rpc/".length);
@@ -329,6 +338,8 @@ export function criarOraculo() {
         return json(objeto ? l : [l], 201);
       }
       if (method === "PATCH") {
+        if (st.falhas.estacionar && body && "auth_session_id" in body)
+          return json({ code: "XX000", message: "falha sintética interna" }, 500);
         const r = filtra(st.linhas, q);
         r.forEach((l) => Object.assign(l, body));
         return objeto
@@ -420,12 +431,18 @@ export function criarOraculo() {
       const dono = userDoBearer(auth);
       if (method === "GET") return one(v && v.corretor_id === dono ? v : null);
       if (method === "DELETE") {
-        // Gatilho F2: escrita com sessão de "entrar como" que não está vigente é recusada (42501).
+        // Gatilho F2 (impersonation_sessao_vigente): escrita com sessão de "entrar como" que não está
+        // ativa, no prazo e — para líder — com direito (impersonation_pode_entrar) é recusada (42501).
         const t = st.tokens.get((auth ?? "").replace(/^Bearer /, ""));
         const l = st.linhas.find((x) => x.auth_session_id === t?.sid);
         if (
           l &&
-          !(l.status === "active" && (!l.expires_at || Date.parse(l.expires_at) > Date.now()))
+          !(
+            l.status === "active" &&
+            (!l.expires_at || Date.parse(l.expires_at) > Date.now()) &&
+            (st.plataforma.has(l.actor_user_id) ||
+              st.pode.has(`${l.actor_user_id}>${l.target_user_id}`))
+          )
         )
           return json({ code: "42501", message: "impersonacao_encerrada" }, 403);
         if (!v || v.corretor_id !== dono) return json([]);
@@ -437,6 +454,12 @@ export function criarOraculo() {
       const sid = q.get("sale_id")?.slice(3) ?? "";
       return json((st.docs.get(sid) ?? []).map((p) => ({ storage_path: p })));
     }
+    if (
+      path === "/storage/v1/object/sale-documents" &&
+      method === "DELETE" &&
+      st.falhas.storage_remove
+    )
+      return json({ statusCode: "500", error: "x", message: "falha sintética interna" }, 500);
     if (path === "/storage/v1/object/sale-documents" && method === "DELETE") {
       const removidos = (body?.prefixes ?? []).filter((x: string) => st.arquivos.delete(x));
       return json(removidos.map((n: string) => ({ name: n })));

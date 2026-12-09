@@ -83,10 +83,24 @@ export function caminhoDaVenda(path: string, saleId: string, orgId: string | nul
 export const MSG_BANCO_APOS_STORAGE =
   "Os documentos foram apagados, mas o banco recusou a exclusão da venda. Avise o suporte.";
 
+export const MSG_ARQUIVOS_APOS_VENDA =
+  "A venda foi excluída, mas alguns documentos não saíram do armazenamento. Avise o suporte.";
+
+export type OpcoesExclusao = {
+  /**
+   * "Entrar como" (F3, revisão 3): a exclusão da venda com o JWT de quem chama vem PRIMEIRO e é o árbitro
+   * atômico da autorização (RLS + gatilho da F2, que revalida sessão, prazo e direito do líder no momento
+   * da escrita). Só depois de a venda sair o Storage é limpo com service_role. Se o direito deixou de valer
+   * a qualquer momento antes da escrita, nada é removido: arquivo e venda ficam como estavam.
+   */
+  vendaPrimeiro?: boolean;
+};
+
 export async function executarExclusaoVenda(
   deps: DependenciasExclusao,
   userId: string,
   saleId: string,
+  opcoes: OpcoesExclusao = {},
 ): Promise<{ arquivosRemovidos: number }> {
   const venda = await deps.lerVenda(saleId);
   if (!venda) throw new ExclusaoVendaError(MSG_NAO_ENCONTRADA, "nao_encontrada");
@@ -124,6 +138,7 @@ export async function executarExclusaoVenda(
     );
     throw new ExclusaoVendaError(MSG_CAMINHO_INVALIDO, "caminho_invalido");
   }
+  if (opcoes.vendaPrimeiro) return excluirVendaPrimeiro(deps, saleId, paths);
   if (paths.length > 0) {
     const { erro } = await deps.removerArquivos(paths);
     // Confere o resultado final, não a contagem do remove: arquivo já apagado numa tentativa
@@ -154,6 +169,34 @@ export async function executarExclusaoVenda(
       paths.length > 0 ? MSG_BANCO_APOS_STORAGE : (erro ?? MSG_SEM_PERMISSAO),
       "banco",
     );
+  }
+  return { arquivosRemovidos: paths.length };
+}
+
+/** Ordem "venda primeiro" (ver OpcoesExclusao.vendaPrimeiro). Caminhos já validados pelo chamador. */
+async function excluirVendaPrimeiro(
+  deps: DependenciasExclusao,
+  saleId: string,
+  paths: string[],
+): Promise<{ arquivosRemovidos: number }> {
+  const { apagadas, erro } = await deps.apagarVenda(saleId);
+  if (erro || apagadas !== 1) {
+    // Recusa do banco (sessão encerrada/vencida, líder sem direito, RLS): nenhum efeito no Storage.
+    console.error(`[excluir-venda] banco recusou a exclusão da venda ${saleId} (venda primeiro)`);
+    throw new ExclusaoVendaError(MSG_SEM_PERMISSAO, "banco");
+  }
+  if (paths.length === 0) return { arquivosRemovidos: 0 };
+  // Venda excluída de forma autorizada: limpeza privilegiada, com uma nova tentativa do que restar.
+  let restantes = paths;
+  for (let i = 0; i < 2 && restantes.length > 0; i++) {
+    await deps.removerArquivos(restantes).catch(() => undefined);
+    restantes = await deps.arquivosRestantes(paths).catch(() => restantes);
+  }
+  if (restantes.length > 0) {
+    console.error(
+      `[excluir-venda] ${restantes.length}/${paths.length} arquivo(s) ficaram no bucket após excluir a venda ${saleId}`,
+    );
+    throw new ExclusaoVendaError(MSG_ARQUIVOS_APOS_VENDA, "storage");
   }
   return { arquivosRemovidos: paths.length };
 }

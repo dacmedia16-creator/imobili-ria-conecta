@@ -47,6 +47,12 @@ export const FOLGA_PRAZO_MS = 60_000;
 export const MSG_SESSAO_ENCERRADA =
   "Este acesso já foi encerrado ou está no fim do prazo. Volte para a sua conta.";
 
+const comoOutro = new WeakMap<object, boolean>();
+/** `true` só depois de `assertSessaoPodeAgir(context)` ter visto uma sessão de "entrar como" vigente. */
+export function comoOutroNestaChamada(context: GuardContext): boolean {
+  return comoOutro.get(context) === true;
+}
+
 /**
  * Uso NORMAL da conta (o líder pode agir, D7) com efeito do servidor (service_role, Storage, envio externo):
  * chamada ANTES do primeiro efeito. Sessão comum (sem vínculo de "entrar como") passa sem mudança. Sessão de
@@ -54,6 +60,9 @@ export const MSG_SESSAO_ENCERRADA =
  * encerrada, vencida ou pendente é recusada antes de remover arquivo, enviar mensagem ou gravar com
  * service_role (a escrita com JWT seria recusada pelo banco depois, mas o efeito anterior não voltaria).
  * Chave desligada: não faz nada (comportamento anterior). Erro de leitura = recusa (falha fechada).
+ * Além de recusar, registra no próprio `context` da chamada se ela vem de uma sessão de "entrar como"
+ * vigente (`comoOutroNestaChamada`), para o chamador escolher uma ordem em que a escrita com JWT — que o
+ * banco revalida na hora — venha antes de qualquer efeito privilegiado. Sem consulta extra.
  */
 export async function assertSessaoPodeAgir(context: GuardContext): Promise<void> {
   if (!entrarComoLideresLigado(process.env.ENTRAR_COMO_LIDERES)) return;
@@ -75,4 +84,5 @@ export async function assertSessaoPodeAgir(context: GuardContext): Promise<void>
     (linhas[0].expires_at === null ||
       Date.parse(linhas[0].expires_at) - Date.now() > FOLGA_PRAZO_MS);
   if (!vigente) throw new ImpersonationBlockedError(MSG_SESSAO_ENCERRADA);
+  comoOutro.set(context, true);
 }
