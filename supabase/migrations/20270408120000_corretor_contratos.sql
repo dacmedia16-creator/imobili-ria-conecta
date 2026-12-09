@@ -77,6 +77,10 @@ GRANT EXECUTE ON FUNCTION public.contrato_proxima_renovacao(date, smallint, date
 --   _equipe: líder, co-líder (TL) ou membro da equipe (casa com qualquer equipe da pessoa).
 --   _so_pendentes: só quem está sem data/prazo.
 -- total_pendentes: da organização inteira, sem filtros (para a faixa de aviso).
+-- imobiliaria: nome da organização atual (a mesma da leitura; cabeçalho da folha de impressão).
+-- equipes_opcoes: TODAS as equipes da organização atual [{id, nome, lider_nome}], sem filtros, ordem nome,
+--   lider_nome, id. É a fonte do filtro _equipe na tela: staff não lê public.teams pela RLS, e o id separa
+--   equipes homônimas. Sem e-mail, telefone ou CPF (t_6d58d4aa).
 -- tempo_de_casa_meses: meses inteiros desde a data do contrato; NULL quando o contrato começa no futuro.
 CREATE OR REPLACE FUNCTION public.contratos_corretores_listar(
   _de date DEFAULT NULL,
@@ -122,6 +126,13 @@ BEGIN
     )
     SELECT jsonb_build_object(
       'hoje', _hoje,
+      'imobiliaria', (SELECT o.nome FROM public.organizations o WHERE o.id = _org),
+      'equipes_opcoes', coalesce((
+        SELECT jsonb_agg(jsonb_build_object('id', t.id, 'nome', t.nome, 'lider_nome', lp.nome)
+                         ORDER BY t.nome, lp.nome, t.id)
+          FROM public.teams t
+          LEFT JOIN public.profiles lp ON lp.id = t.lider_id
+         WHERE t.organization_id = _org), '[]'::jsonb),
       'total_pendentes', (SELECT count(*) FROM pessoas WHERE pendente),
       'corretores', coalesce((
         SELECT jsonb_agg(jsonb_build_object(
