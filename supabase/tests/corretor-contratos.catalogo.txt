@@ -1,6 +1,7 @@
 # Catálogo exato da suíte supabase/tests/corretor_contratos.sql (kit v3; migration 20270408120000, t_61daf1dc).
-# TOTAL = 72 = 10 listar + 9 pendência + 7 filtros + 5 saída + 11 salvar + 2 apagar + 2 auditoria
-#   + 8 acesso direto + 8 valores + 10 renovação. Um rótulo por linha, igual ao 2º argumento de pg_temp.ok.
+# TOTAL = 103 = 10 listar + 9 pendência + 7 filtros + 5 saída + 11 salvar + 2 apagar + 2 auditoria
+#   + 8 acesso direto + 8 valores + 10 renovação + 9 data inválida + 7 alvo elegível + 5 mesma pessoa em 2 orgs
+#   + 5 plataforma (D8) + 5 fuso. Um rótulo por linha, igual ao 2º argumento de pg_temp.ok.
 listar ve: super_admin (so a propria org)
 listar ve: admin (so a propria org)
 listar ve: staff (so a propria org)
@@ -73,3 +74,34 @@ renovacao: prazo 6
 renovacao: prazo 36
 renovacao: prazo 1 mes a mes
 renovacao: hoje padrao = dia de Sao Paulo
+data invalida funcao: infinity recusada 22023 sem linha nem auditoria
+data invalida funcao: -infinity recusada 22023 sem linha nem auditoria
+data invalida tabela: infinity recusada (service_role)
+data invalida tabela: -infinity recusada (service_role)
+data invalida auxiliar: data infinity/-infinity = sem renovacao (NULL, sem erro)
+data invalida auxiliar: hoje infinito ou prazo fora de 1-120 = NULL
+data invalida auxiliar: data no limite do calendario = NULL sem erro
+data invalida controle: listagem segue normal depois das recusas
+data valida futura: admin grava 2030 e a lista mostra a renovacao
+alvo pode: admin grava para gestor
+alvo pode: super_admin grava para team_leader
+alvo nega 42501 sem efeito: juridico da org
+alvo nega 42501 sem efeito: papel corretor so na outra org
+alvo nega 42501 sem efeito: perfil inativo
+alvo nega 42501 sem efeito: vinculo inativo
+alvo nega 42501 sem efeito: staff (papel nao elegivel)
+multiorg leitura: admin A ve so o contrato da A da pessoa dupla
+multiorg leitura: admin B ve so o contrato da B da mesma pessoa
+multiorg alteracao: admin A altera so a linha da A, B preservada
+multiorg alteracao: admin B altera so a linha da B, A preservada
+multiorg apagar: super_admin A apaga so a linha da A, B preservada
+plataforma (D8) listar pode: contexto valido na A ve a A
+plataforma (D8) listar nega 42501: sem contexto
+plataforma (D8) listar nega 42501: contexto encerrado
+plataforma (D8) salvar nega 42501 sem efeito: sem contexto
+plataforma (D8) salvar pode: contexto valido grava na A com auditoria na A
+fuso: hoje do relatorio = dia SP (oraculo UTC-3) com sessao em UTC+14
+fuso: hoje do relatorio = dia SP (oraculo UTC-3) com sessao em UTC-12
+fuso: virada garantida (uma das sessoes tem dia diferente do SP)
+fuso: renovacao padrao usa o dia SP com sessao em UTC+14 e UTC-12
+fuso: 01h30 UTC de 10/12 = 09/12 em SP, renovacao no proprio dia SP

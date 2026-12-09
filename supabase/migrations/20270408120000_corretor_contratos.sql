@@ -20,7 +20,8 @@
 CREATE TABLE IF NOT EXISTS public.corretor_contratos (
   organization_id uuid NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
   user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
-  data_contrato date NOT NULL,
+  -- Data finita: 'infinity'/'-infinity' quebrariam o cálculo da renovação (e o relatório inteiro).
+  data_contrato date NOT NULL CONSTRAINT corretor_contratos_data_finita CHECK (isfinite(data_contrato)),
   prazo_meses smallint NOT NULL CONSTRAINT corretor_contratos_prazo_1_120 CHECK (prazo_meses BETWEEN 1 AND 120),
   criado_por uuid,
   atualizado_por uuid,
@@ -46,7 +47,11 @@ DECLARE
   _m integer;
   _k integer;
 BEGIN
-  IF _data IS NULL OR _prazo IS NULL OR _hoje IS NULL OR _prazo < 1 THEN RETURN NULL; END IF;
+  -- Argumento ausente, prazo inválido ou data não finita: sem renovação (NULL), nunca erro.
+  IF _data IS NULL OR _prazo IS NULL OR _hoje IS NULL OR _prazo < 1 OR _prazo > 120
+     OR NOT isfinite(_data) OR NOT isfinite(_hoje) THEN
+    RETURN NULL;
+  END IF;
   -- Meses inteiros de calendário entre a data do contrato e hoje (estimativa por baixo de k).
   _m := (extract(year FROM _hoje)::integer - extract(year FROM _data)::integer) * 12
         + (extract(month FROM _hoje)::integer - extract(month FROM _data)::integer);
@@ -59,6 +64,8 @@ BEGIN
     _k := _k - 1;
   END LOOP;
   RETURN (_data + make_interval(months => _k * _prazo))::date;
+EXCEPTION WHEN datetime_field_overflow THEN
+  RETURN NULL;  -- data finita, mas no limite do calendário do Postgres: sem renovação, sem derrubar a lista.
 END $$;
 REVOKE ALL ON FUNCTION public.contrato_proxima_renovacao(date, smallint, date) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.contrato_proxima_renovacao(date, smallint, date) TO authenticated;
@@ -157,9 +164,18 @@ BEGIN
      OR NOT public.has_any_role(_uid, ARRAY['admin', 'super_admin']::public.app_role[]) THEN
     RAISE EXCEPTION 'Sem permissao para editar o contrato' USING ERRCODE = '42501';
   END IF;
+  -- Alvo: vínculo ativo nesta imobiliária e perfil ativo (os mesmos que o relatório mostra).
   IF _user IS NULL OR NOT EXISTS (SELECT 1 FROM public.organization_members m
-                                   WHERE m.organization_id = _org AND m.user_id = _user) THEN
+                                    JOIN public.profiles p ON p.id = m.user_id AND p.ativo IS TRUE
+                                   WHERE m.organization_id = _org AND m.user_id = _user AND m.ativo) THEN
     RAISE EXCEPTION 'Pessoa fora desta imobiliaria' USING ERRCODE = '42501';
+  END IF;
+  -- Contrato só para corretor, gestor ou team_leader NESTA imobiliária (resposta 1 de Denis). Papel elegível
+  -- só em outra unidade não vale.
+  IF NOT EXISTS (SELECT 1 FROM public.user_roles ur
+                  WHERE ur.user_id = _user AND ur.organization_id = _org
+                    AND ur.role IN ('corretor', 'gestor', 'team_leader')) THEN
+    RAISE EXCEPTION 'Contrato so para corretor, gestor ou team leader desta imobiliaria' USING ERRCODE = '42501';
   END IF;
 
   _tinha := EXISTS (SELECT 1 FROM public.corretor_contratos c WHERE c.organization_id = _org AND c.user_id = _user);
@@ -176,6 +192,9 @@ BEGIN
 
   IF _data IS NULL OR _prazo IS NULL THEN
     RAISE EXCEPTION 'Informe a data e o prazo do contrato juntos' USING ERRCODE = '22023';
+  END IF;
+  IF NOT isfinite(_data) THEN
+    RAISE EXCEPTION 'Data do contrato invalida' USING ERRCODE = '22023';
   END IF;
   IF _prazo < 1 OR _prazo > 120 THEN
     RAISE EXCEPTION 'Prazo do contrato deve ser de 1 a 120 meses' USING ERRCODE = '22023';
