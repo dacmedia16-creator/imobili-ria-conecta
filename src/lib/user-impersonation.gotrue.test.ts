@@ -225,35 +225,40 @@ const reconciliar = (sessao: string) =>
     sem_confirmacao: number;
   };
 /**
- * Arquivo REAL de rollback da 20270414120000 numa transação desfeita (o ensaio continua de pé).
- * `chaveOff` = quem aplica confirma ENTRAR_COMO_LIDERES desligada na mesma sessão (decisão #3433).
+ * Arquivo REAL de rollback (NÃO destrutivo, decisão #3443) da 20270414120000 numa transação desfeita.
+ * `chaveOff` = quem aplica confirma ENTRAR_COMO_LIDERES desligada na mesma sessão.
+ * Devolve 'mantida' quando, depois do rollback, a tabela de intenções, o reconciliador e o cron seguem lá.
  */
-const RECUSAS_ROLLBACK = [
-  "rollback_chave_ligada",
-  "rollback_revogacao_recente",
-  "rollback_sessao_marcada_viva",
-] as const;
+const ARQ_ROLLBACK = new URL(
+  "../../supabase/rollback/20270414120000_entrar_como_revogacao.sql",
+  import.meta.url,
+);
+const ARQ_MIGRATION = new URL(
+  "../../supabase/migrations/20270414120000_entrar_como_revogacao.sql",
+  import.meta.url,
+);
+const CHAVE_OFF = "SELECT FROM set_config('entrar_como.chave_lideres', 'off', true);";
+/** tabela | reconciliador | cron | EXECUTE do registrar para service_role (t/f). */
+const SQL_RECUPERACAO = `SELECT (to_regclass('public.operational_impersonation_revogacao') IS NOT NULL)::text::char || '|'
+  || (to_regprocedure('public.impersonation_revogar_reconciliar(uuid)') IS NOT NULL)::text::char || '|'
+  || (EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'impersonation-revogar'))::text::char || '|'
+  || has_function_privilege('service_role', 'public.impersonation_revogar_registrar(uuid,uuid)', 'EXECUTE')::text::char`;
 function rollbackReal(chaveOff: boolean): string {
-  const rb = readFileSync(
-    new URL("../../supabase/rollback/20270414120000_entrar_como_revogacao.sql", import.meta.url),
-    "utf8",
-  );
-  const chave = chaveOff ? "SELECT FROM set_config('entrar_como.chave_lideres', 'off', true);" : "";
+  const rb = readFileSync(ARQ_ROLLBACK, "utf8");
   try {
-    return sql(
-      `BEGIN;\n${chave}\n${rb}\nSELECT coalesce(to_regclass('public.operational_impersonation_revogacao')::text, 'removida');\nROLLBACK;`,
-    );
+    const r = sql(`BEGIN;\n${chaveOff ? CHAVE_OFF : ""}\n${rb}\n${SQL_RECUPERACAO};\nROLLBACK;`);
+    return r === "t|t|t|f" ? "mantida" : "removida";
   } catch (e) {
     const m = String((e as { stderr?: unknown }).stderr ?? "");
-    const r = RECUSAS_ROLLBACK.find((x) => m.includes(x));
-    return r ? `recusado:${r}` : "erro";
+    return m.includes("rollback_chave_ligada") ? "recusado:rollback_chave_ligada" : "erro";
   }
 }
-/** Idade de 25 h nas intenções das fixtures deste ensaio (condição de idade do rollback), só no descartável. */
-const envelhecerIntencoes = () =>
-  sql(
-    `UPDATE public.operational_impersonation_revogacao SET registrado_em = least(registrado_em, now() - interval '25 hours') WHERE target_user_id IN (${ALVOS.map((a) => `'${alvoId(a[1])}'`).join(",")})`,
-  );
+/** Rollback real EFETIVADO (commit) no descartável, com a chave OFF confirmada. */
+const rollbackEfetivo = () =>
+  sql(`BEGIN;\n${CHAVE_OFF}\n${readFileSync(ARQ_ROLLBACK, "utf8")}\nCOMMIT;`);
+/** Reaplica a migration (idempotente) para o resto do ensaio. */
+const reaplicarMigration = () => sql(`BEGIN;\n${readFileSync(ARQ_MIGRATION, "utf8")}\nCOMMIT;`);
+const recuperacaoInstalada = () => sql(SQL_RECUPERACAO);
 /**
  * Sessão real criada pelo GoTrue COM a marca da intenção (commit atrasado do Auth, decisão #3433): magic link
  * do alvo consumido com o User-Agent 'entrar-como/<marca>'. A marca só passa pela memória (nunca impressa).
@@ -632,37 +637,53 @@ describe.skipIf(!LIGADO)("F3 — integração GoTrue/PostgREST reais (fora do TO
     expect(await authAceita(normal.access_token, "cor_t")).toBe(true);
   });
 
-  it("#3433 emissão em trânsito durante o ROLLBACK (GoTrue real): rollback real recusa sem chave OFF e com intenção < 25 h, sem remover a recuperação; a sessão tardia é revogada; a varredura final do rollback cobre commit muito atrasado", async () => {
+  it("#3443 emissão em trânsito durante o ROLLBACK (GoTrue real): rollback real recusa sem chave OFF; com a chave OFF é não destrutivo — a recuperação fica instalada e revoga a sessão tardia criada DEPOIS dele; login independente vivo; sem token nem cookie", async () => {
     const normal = await sessaoReal("cor_g");
     let sessao = "";
     let semChave = "";
-    let recente = "";
+    let comChave = "";
     const criada = await entradaEmTransito("ges", "cor_g", (s) => {
       sessao = s;
       semChave = rollbackReal(false);
-      recente = rollbackReal(true);
+      comChave = rollbackReal(true); // em trânsito: o rollback roda e NÃO remove nada
     });
     expect(semChave).toBe("recusado:rollback_chave_ligada");
-    expect(recente).toBe("recusado:rollback_revogacao_recente");
-    expect(
-      sql("SELECT to_regclass('public.operational_impersonation_revogacao') IS NOT NULL"),
-    ).toBe("t");
+    expect(comChave).toBe("mantida");
+    expect(sessao).not.toBe("");
     expect(marcadasVivas(sessao)).toBe(0);
     expect(await authRecusa(criada)).toBe(true);
-    // Ainda com intenção recente: continua recusando, mesmo com a chave OFF confirmada.
-    expect(rollbackReal(true)).toBe("recusado:rollback_revogacao_recente");
-    // 25 h depois (só no descartável) e com um commit MUITO atrasado do Auth, sem cron no meio: a varredura
-    // final síncrona do próprio rollback revoga a sessão e só então remove (em transação desfeita).
-    envelhecerIntencoes();
+    // Rollback efetivado no descartável (commit), e DEPOIS dele um commit atrasado do GoTrue REAL com a marca.
+    rollbackEfetivo();
     const tardia = await sessaoMarcadaReal(sessao, "cor_g");
+    expect(await authAceita(tardia.access_token, "cor_g")).toBe(true);
     expect(marcadasVivas(sessao)).toBe(1);
-    expect(sessao).not.toBe("");
-    expect(rollbackReal(false)).toBe("recusado:rollback_chave_ligada");
-    expect(rollbackReal(true)).toBe("removida");
-    // A transação do ensaio foi desfeita: a recuperação segue de pé e o cron revoga a tardia de verdade.
-    expect(reconciliar(sessao)).toMatchObject({ revogadas: 1, sem_confirmacao: 0 });
+    // O reconciliador continua instalado (cron + função) e revoga; o GoTrue real recusa refresh e /user.
+    expect(recuperacaoInstalada()).toBe("t|t|t|f");
+    expect(JSON.parse(sql("SELECT public.impersonation_revogar_reconciliar()"))).toMatchObject({
+      sem_confirmacao: 0,
+    });
+    expect(marcadasVivas(sessao)).toBe(0);
     expect(await authRecusa(tardia)).toBe(true);
     expect(await authAceita(normal.access_token, "cor_g")).toBe(true);
+    expect(cookies.size).toBe(0);
+    // Depois do rollback não nasce intenção nova: a entrada aborta antes do link, sem token nem cookie.
+    const a = await sessaoReal("ges");
+    req = pedido({ authorization: "Bearer " + a.access_token });
+    verificados.length = 0;
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let erro: unknown = null;
+    try {
+      await (route.iniciarEntradaLider as Fn)({ data: { targetUserId: u("cor_g") } });
+    } catch (e) {
+      erro = e;
+    } finally {
+      log.mockRestore();
+      reaplicarMigration(); // o ensaio segue com a migration completa (GRANT idempotente)
+    }
+    expect((erro as Error)?.message).toBe(route.MSG_LIDER.falha);
+    expect(verificados).toHaveLength(0);
+    expect(cookies.size).toBe(0);
+    expect(recuperacaoInstalada()).toBe("t|t|t|t");
   });
 
   it("#3433 sessão marcada criada DEPOIS de a intenção ser concluída (commit atrasado do Auth, GoTrue real): o reconciliador a revoga; login independente vivo; tentativa falha sem token nem cookie", async () => {

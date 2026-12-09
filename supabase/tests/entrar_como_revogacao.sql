@@ -10,8 +10,8 @@
 --            + sessão marcada criada DEPOIS da conclusão (commit atrasado do Auth) (1).
 -- Decisão #3433: sem prazo como garantia. "Concluir" é só marcador de auditoria (linha terminal e Auth relido
 -- sem sessão marcada); a varredura revoga SEMPRE qualquer sessão com a marca de qualquer intenção, inclusive
--- concluída. O rollback recusa sem chave OFF confirmada e com intenção de menos de 25 h, e faz varredura final.
--- pg_temp.envelhecer_intencao() simula a passagem de 25 h desde o registro (só nesta transação).
+-- concluída. Decisão #3443: o rollback é NÃO destrutivo (recusa sem chave OFF confirmada; impede novas
+-- intenções; tabela, reconciliador e cron ficam instalados e seguem revogando depois dele).
 -- Rótulos: entrar_como_revogacao.catalogo.txt (kit v3). Saída: só ok/FALHA. Fixtures fictícias ecp-* da
 -- montagem da F1. Nenhuma marca, token ou dado pessoal é impresso.
 -- "Sessão Auth" aqui = linha em auth.sessions com user_agent, exatamente o que o GoTrue grava no verifyOtp
@@ -348,44 +348,52 @@ SELECT pg_temp.ok((SELECT v FROM c WHERE k = 'r13') = 'ok|ok' AND (SELECT v FROM
   AND NOT pg_temp.viva('s13') AND pg_temp.viva('n13') AND pg_temp.viva('n1'),
   'transito no vencimento: reserva expirada sem sessao recebe so o marcador; sessao que chega depois e revogada pela varredura');
 
--- ===================== 14 emissão Auth em trânsito durante o rollback (decisão #3433) =====================
--- Arquivo REAL de rollback. (a) sem a confirmação de chave OFF: recusa, nada removido; (b) chave OFF
--- confirmada mas intenção com menos de 25 h: recusa, nada removido; a sessão tardia é revogada pela
--- varredura; (c) 25 h depois, uma sessão marcada ainda viva (commit muito atrasado) é apagada pela VARREDURA
--- FINAL SÍNCRONA do próprio rollback, que confere 0 sessões marcadas e só então remove tudo.
+-- ===================== 14 emissão Auth em trânsito durante o rollback (decisão #3443) =====================
+-- Arquivo REAL de rollback, agora NÃO destrutivo. (a) sem a confirmação de chave OFF: recusa, nada alterado;
+-- (b) com a chave OFF confirmada e emissão Auth ainda em trânsito (intenção recente): o rollback roda, impede
+-- novas intenções e MANTÉM tabela, reconciliador e cron; (c) DEPOIS do rollback, o commit atrasado do GoTrue
+-- (sessão com a marca) e outra de intenção concluída há tempo são revogados pelo reconciliador, que continua
+-- instalado; uma nova tentativa de registrar intenção é recusada sem gravar nada; logins independentes vivos.
 INSERT INTO c SELECT 'r14', pg_temp.res('a14', 'tl', 'cor_t') || '|' || pg_temp.reg('a14', 'tl') || '|' || pg_temp.can('a14', 'tl');
 SELECT FROM pg_temp.chave('');
 INSERT INTO c SELECT 'fp14', pg_temp.fp();
 INSERT INTO c SELECT 'rb14a', pg_temp.rollback_real();
+INSERT INTO c SELECT 'fp14a', pg_temp.fp();
+INSERT INTO c SELECT 'grant14a', has_function_privilege('service_role', 'public.impersonation_revogar_registrar(uuid,uuid)', 'EXECUTE')::text;
 SELECT FROM pg_temp.chave('off');
 INSERT INTO c SELECT 'rb14b', pg_temp.rollback_real();
-INSERT INTO c SELECT 'fp14b', pg_temp.fp();
 INSERT INTO c SELECT 'obj14', (to_regclass('public.operational_impersonation_revogacao') IS NOT NULL
-  AND (SELECT count(*) FROM cron.job WHERE jobname = 'impersonation-revogar') = 1
-  AND EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'impersonation_revogar_reconciliar'))::text;
-SELECT FROM pg_temp.sess('s14', 'cor_t', pg_temp.ua('a14'));           -- commit do GoTrue chega depois
+  AND (SELECT count(*) FROM cron.job WHERE jobname = 'impersonation-revogar' AND schedule = '* * * * *'
+         AND command = 'select public.impersonation_revogar_reconciliar()') = 1
+  AND to_regprocedure('public.impersonation_revogar_reconciliar(uuid)') IS NOT NULL
+  AND to_regprocedure('public.impersonation_revogar_registrar(uuid,uuid)') IS NOT NULL
+  AND has_function_privilege('service_role', 'public.impersonation_revogar_reconciliar(uuid)', 'EXECUTE')
+  AND NOT has_function_privilege('service_role', 'public.impersonation_revogar_registrar(uuid,uuid)', 'EXECUTE')
+  AND (SELECT count(*) FROM public.operational_impersonation_revogacao WHERE sessao_id = pg_temp.id('a14')) = 1)::text;
+SELECT FROM pg_temp.sess('s14', 'cor_t', pg_temp.ua('a14'));           -- commit do GoTrue chega DEPOIS do rollback
 SELECT FROM pg_temp.sess('n14', 'cor_t', 'Mozilla/5.0 (ensaio)');
-INSERT INTO c SELECT 'rec14', pg_temp.rec(NULL)::text;
-INSERT INTO c SELECT 'viva14', pg_temp.viva('s14')::text;
-SELECT FROM pg_temp.envelhecer_intencoes();
-SELECT FROM pg_temp.sess('s14b', 'cor_t', pg_temp.ua('a14'));          -- commit MUITO atrasado, sem cron depois
 SELECT FROM pg_temp.sess('s14c', 'cor_g', pg_temp.ua('a8'));           -- idem, de intenção concluída há tempo
-INSERT INTO c SELECT 'rb14c', pg_temp.rollback_real();
+INSERT INTO c SELECT 'rec14', pg_temp.rec(NULL)::text;                  -- o cron segue rodando depois do rollback
+INSERT INTO c SELECT 'r14n', pg_temp.res('a14n', 'tl2', 'sub_g');
+INSERT INTO c SELECT 'fp14n', pg_temp.fp();
+INSERT INTO c SELECT 'reg14n', pg_temp.reg('a14n', 'tl2');               -- nova intenção: sem EXECUTE
 SELECT FROM pg_temp.chave('');
 SELECT pg_temp.ok((SELECT v FROM c WHERE k = 'r14') = 'ok|ok|ok'
   AND (SELECT v FROM c WHERE k = 'rb14a') LIKE 'P0001|rollback_chave_ligada'
-  AND (SELECT v FROM c WHERE k = 'rb14b') LIKE 'P0001|rollback_revogacao_recente'
-  AND (SELECT v FROM c WHERE k = 'fp14') = (SELECT v FROM c WHERE k = 'fp14b')
+  AND (SELECT v FROM c WHERE k = 'fp14') = (SELECT v FROM c WHERE k = 'fp14a')
+  AND (SELECT v FROM c WHERE k = 'grant14a') = 'true'
+  AND (SELECT v FROM c WHERE k = 'rb14b') = 'ok'
   AND (SELECT v FROM c WHERE k = 'obj14') = 'true'
-  AND ((SELECT v FROM c WHERE k = 'rec14')::jsonb ->> 'revogadas')::int = 1
-  AND (SELECT v FROM c WHERE k = 'viva14') = 'false'
-  AND (SELECT v FROM c WHERE k = 'rb14c') = 'ok'
-  AND to_regclass('public.operational_impersonation_revogacao') IS NULL
-  AND NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'impersonation-revogar')
-  AND NOT pg_temp.viva('s14') AND NOT pg_temp.viva('s14b') AND NOT pg_temp.viva('s14c')
+  AND ((SELECT v FROM c WHERE k = 'rec14')::jsonb ->> 'revogadas')::int = 2
+  AND ((SELECT v FROM c WHERE k = 'rec14')::jsonb ->> 'sem_confirmacao')::int = 0
+  AND NOT pg_temp.viva('s14') AND NOT pg_temp.viva('s14c')
+  AND (SELECT v FROM c WHERE k = 'r14n') = 'ok'
+  AND (SELECT v FROM c WHERE k = 'reg14n') = 'erro:42501'
+  AND (SELECT v FROM c WHERE k = 'fp14n') = pg_temp.fp()
+  AND NOT EXISTS (SELECT 1 FROM marcas WHERE k = 'a14n')
   AND pg_temp.viva('n14') AND pg_temp.viva('n1') AND pg_temp.viva('n13') AND pg_temp.viva('x1')
   AND pg_temp.viva('f10') AND pg_temp.viva('f10b'),
-  'transito no rollback: recusa sem chave OFF e com intencao < 25 h, nada removido; varredura final revoga sessao tardia e so entao remove');
+  'transito no rollback: recusa sem chave OFF; nao destrutivo, reconciliador e cron revogam a sessao tardia; nova intencao recusada sem gravar');
 
 SELECT CASE WHEN ok THEN 'ok   ' ELSE 'FALHA' END || ' ' || msg FROM r;
 SELECT 'TOTAL=' || count(*) || ' ok=' || count(*) FILTER (WHERE ok) || ' falhas=' || count(*) FILTER (WHERE NOT ok) FROM r;

@@ -23,14 +23,16 @@
 --      Devolve {ok, revogadas, abertas, sem_confirmacao}; abertas = intenções ainda sem o marcador;
 --      sem_confirmacao = intenções desta rodada cuja revogação NÃO foi confirmada nesta leitura (pending
 --      recente adiada ou sessão marcada ainda viva). NULL = todas.
---   Rollback (decisão #3433): recusa sem confirmação explícita de chave OFF; recusa se houver intenção
---      registrada há menos de 25 h; roda uma varredura final síncrona e só remove com 0 sessões marcadas.
+--   Rollback (decisão #3443): NÃO destrutivo. Exige confirmação explícita de chave OFF, impede novas
+--      intenções (REVOKE do registrar) e roda uma varredura; tabela, reconciliador, cron e funções FICAM.
+--      Rastro e recuperação são permanentes; remover exige cartão próprio com prova de drenagem do Auth.
 -- Apagar auth.sessions é a revogação no Auth: os refresh tokens caem em cascata (FK do GoTrue) e o GoTrue
 -- passa a responder session_not_found para o access token (mesma revogação da F1 impersonation_expirar).
 -- O login normal do corretor nunca é tocado: não tem a marca (nonce de 128 bits que só o servidor conhece).
 -- Plataforma, chave OFF e linhas legadas: nada muda (registrar recusa; sem intenção nada é reconciliado).
 -- Cron 'impersonation-revogar' a cada minuto (só se pg_cron existir, como a F1).
--- Rollback: supabase/rollback/20270414120000_entrar_como_revogacao.sql (testado com e sem população).
+-- Rollback (não destrutivo): supabase/rollback/20270414120000_entrar_como_revogacao.sql (testado com e sem
+-- população). Reversão padrão = desligar a chave ENTRAR_COMO_LIDERES; a recuperação continua instalada.
 -- NÃO aplicar em produção antes da publicação final do "Entrar como" (checklist + "sim" de Denis).
 -- Sem BEGIN/COMMIT próprios.
 

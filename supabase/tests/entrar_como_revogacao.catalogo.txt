@@ -13,4 +13,4 @@ registrar recusa: reserva failed ou expired -> status_invalido, nada gravado
 cron: impersonation-revogar a cada minuto (retentativa duravel) e impersonation-expirar da F1 intacto
 sessao marcada criada apos a conclusao (commit atrasado): cron e chamada imediata a revogam; login independente intacto
 transito no vencimento: reserva expirada sem sessao recebe so o marcador; sessao que chega depois e revogada pela varredura
-transito no rollback: recusa sem chave OFF e com intencao < 25 h, nada removido; varredura final revoga sessao tardia e so entao remove
+transito no rollback: recusa sem chave OFF; nao destrutivo, reconciliador e cron revogam a sessao tardia; nova intencao recusada sem gravar

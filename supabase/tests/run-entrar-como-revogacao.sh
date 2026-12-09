@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# Runner da 20270414120000_entrar_como_revogacao (cartão t_881460a7, F3 — decisões #3417 e #3433).
+# Runner da 20270414120000_entrar_como_revogacao (cartão t_881460a7, F3 — decisões #3417, #3433 e #3443).
 # SÓ em container Docker DESCARTÁVEL sem rede, com o esquema do ADM (ex.: imagem f1r2-pg:base). Recusa container
 # com rede e o identificador da homologação antes de qualquer escrita. Falha de preparação = mensagem FIXA.
 # Usa o runner do kit da fábrica v3 SEM mudança de lógica (supabase/tests/kit-runner-sql.sh, cópia idêntica).
 # Cada rodada numa transação desfeita (ROLLBACK):
 #   1) suíte entrar_como_revogacao.sql, TOTAL=15: montagem -> F1 -> F2 -> F2b -> ESTA -> chave OFF -> rollback
-#      -> ESTA -> texto do rollback real (rb_texto, gerado aqui; o caso 14 executa o rollback com emissão em
-#      trânsito, sem chave OFF confirmada, com intenção recente e com sessão marcada tardia);
+#      -> ESTA -> texto do rollback real (rb_texto, gerado aqui; o caso 14 executa o rollback NÃO destrutivo
+#      com emissão em trânsito, sem e com chave OFF confirmada, e a sessão tardia DEPOIS dele);
 #   2) rollback desta migration sem população, TOTAL=4: F1 -> F2 -> F2b -> fotografa -> ESTA -> chave OFF
-#      -> rollback -> compara;
+#      -> rollback -> compara (F1/F2/F2b iguais; a recuperação continua instalada);
 #   3) rollback COM população (sessão marcada não vinculada, vínculo encerrado, sessão marcada tardia viva,
-#      login independente), TOTAL=4: a varredura final síncrona do rollback revoga a tardia.
+#      login independente), TOTAL=4: a varredura do rollback revoga a tardia e, depois do rollback, o
+#      reconciliador ainda revoga um commit atrasado.
 # Controle (CONTROLE=1): a mesma suíte na base F2b (sem esta migration) TEM de reprovar.
 # Uso: bash supabase/tests/run-entrar-como-revogacao.sh <container>
 set -euo pipefail

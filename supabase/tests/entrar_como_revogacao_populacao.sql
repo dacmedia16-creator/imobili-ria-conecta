@@ -1,12 +1,13 @@
 -- População para o ensaio de rollback da 20270414120000 (t_881460a7): com F1+F2+F2b+esta migration aplicadas,
--- usa as RPCs como o servidor (service_role). Decisão #3433: o rollback exige chave OFF confirmada e
--- intenções com 25 h ou mais, e faz uma varredura final síncrona (as recusas ficam no caso 14 da suíte).
+-- usa as RPCs como o servidor (service_role). Decisão #3443: o rollback é NÃO destrutivo (exige chave OFF
+-- confirmada, impede novas intenções e roda uma varredura; a recuperação fica instalada). A recusa sem chave
+-- fica no caso 14 da suíte; o commit atrasado DEPOIS do rollback é criado na própria prova de rollback.
 -- Aqui o ciclo completo antes do rollback:
 --   p1: reserva + intenção + sessão Auth MARCADA não vinculada (bind não persistiu) -> cancelada; o
 --       reconciliador revoga, relê o Auth e põe o marcador de conclusão;
 --   p2: reserva + intenção + sessão marcada VINCULADA -> volta pela prova (ended); marcador;
 --   p3: sessão marcada TARDIA (commit atrasado do Auth, marca de p1) criada depois de tudo e SEM cron:
---       só a varredura final síncrona do rollback a revoga;
+--       a varredura do próprio rollback a revoga;
 --   n1: login normal independente do alvo de p1 (sem marca) -> intacto depois do rollback.
 -- Registra em ecr_pop o estado final esperado. Fixtures fictícias da montagem da F1. Sem saída.
 CREATE TEMP TABLE ecr_pop (sessao_id uuid, status_final text, auth_id uuid, auth_existe boolean);
@@ -44,14 +45,11 @@ BEGIN
   PERFORM set_config('request.jwt.claims', '', true);
   PERFORM set_config('mt.ctx', '', true);
   IF (x ->> 'abertas')::int <> 0 THEN RAISE EXCEPTION 'populacao: intencoes abertas'; END IF;
-  -- 25 h desde o registro (só nesta transação): condição de idade do rollback.
-  UPDATE public.operational_impersonation_revogacao SET registrado_em = registrado_em - interval '25 hours'
-   WHERE sessao_id IN (s1, s2);
   INSERT INTO auth.sessions (id, user_id, created_at, updated_at, user_agent) VALUES
     (md5('ecr-pop-3')::uuid, pg_temp.u('cor_g'), now(), now(), 'entrar-como/' || m1::text);
   INSERT INTO ecr_pop VALUES
     (s1, 'failed', md5('ecr-pop-1')::uuid, false),    -- marcada sem vínculo: revogada pelo reconciliador
     (s2, 'ended', md5('ecr-pop-2')::uuid, false),     -- vinculada: encerrada pela volta
-    (NULL, NULL, md5('ecr-pop-3')::uuid, false),      -- tardia: revogada pela varredura final do rollback
+    (NULL, NULL, md5('ecr-pop-3')::uuid, false),      -- tardia: revogada pela varredura do rollback
     (NULL, NULL, md5('ecr-pop-1n')::uuid, true);      -- login normal independente
 END $$;

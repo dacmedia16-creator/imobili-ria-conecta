@@ -1,5 +1,5 @@
-# Catalogo de rotulos (kit v3) da prova de rollback da 20270414120000 (t_881460a7): 4
+# Catalogo de rotulos (kit v3) da prova de rollback NAO destrutivo da 20270414120000 (t_881460a7, decisao #3443): 4
 rollback revogacao: fotografia do antes nao vazia (F1+F2+F2b presentes, sem esta migration)
-rollback revogacao: estado depois = estado antes (fingerprints F1/F2/F2b, gatilhos, colunas, indices, grants, cron, linhas)
-rollback revogacao: tabela de intencoes, funcoes e cron removidos
-rollback revogacao: chave OFF e intencoes >= 25 h; varredura final revoga toda sessao marcada (inclusive tardia); login independente intacto
+rollback revogacao: F1/F2/F2b intactos (fingerprints, gatilhos, colunas, indices, grants, cron, linhas); a mais so a recuperacao
+rollback revogacao: nao destrutivo - tabela, reconciliador e cron ficam; registrar sem EXECUTE (sem novas intencoes)
+rollback revogacao: sessoes marcadas revogadas (tardia antes e depois do rollback); rastro mantido; login independente intacto
