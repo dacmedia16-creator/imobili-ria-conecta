@@ -12,9 +12,19 @@ CREATE TEMP TABLE r(ok bool, msg text);
 GRANT ALL ON r TO authenticated, anon;
 CREATE FUNCTION pg_temp.ok(_ok bool, _msg text) RETURNS void LANGUAGE sql AS
   $$ INSERT INTO r VALUES (coalesce(_ok, false), _msg) $$;
--- Só o SQLSTATE (nunca a mensagem).
+-- Só devolve SQLSTATE para o caso anon/controles; mensagem nunca sai no relatório.
 CREATE FUNCTION pg_temp.err(_sql text) RETURNS text LANGUAGE plpgsql AS $$
 BEGIN EXECUTE _sql; RETURN NULL; EXCEPTION WHEN others THEN RETURN SQLSTATE; END $$;
+-- Uma negativa autenticada só passa pela recusa ESPECÍFICA da guarda real.
+-- A comparação interna não devolve a mensagem (nem um erro imprevisto) ao runner.
+CREATE FUNCTION pg_temp.recusa(_sql text, _codigo text, _mensagem text)
+RETURNS boolean LANGUAGE plpgsql AS $$
+BEGIN
+  EXECUTE _sql;
+  RETURN false;
+EXCEPTION WHEN others THEN
+  RETURN SQLSTATE = _codigo AND SQLERRM = _mensagem;
+END $$;
 -- Mesmo efeito do JWT no PostgREST; zera o cache de vínculo da sessão (cada requisição é nova).
 CREATE FUNCTION pg_temp.as_user(_uid text) RETURNS void LANGUAGE sql AS $$
   SELECT set_config('mt.ctx_m', '', false), set_config('mt.ctx', '', false),
@@ -29,10 +39,14 @@ CREATE FUNCTION pg_temp.n_extras(_cap uuid) RETURNS bigint LANGUAGE sql SECURITY
   $$ SELECT count(*) FROM public.exclusive_capture_witnesses WHERE capture_id = _cap $$;
 CREATE FUNCTION pg_temp.existe(_extra uuid) RETURNS boolean LANGUAGE sql SECURITY DEFINER AS
   $$ SELECT EXISTS (SELECT 1 FROM public.exclusive_capture_witnesses WHERE id = _extra) $$;
--- pode_gerir que a TELA recebe (exclusive_testemunhas); erro = a tela não monta o bloco (null).
+-- pode_gerir que a TELA recebe. Só a recusa de acesso prevista significa sem_bloco;
+-- falha interna inesperada não pode virar um falso negativo positivo.
 CREATE FUNCTION pg_temp.tela(_cap uuid) RETURNS text LANGUAGE plpgsql AS $$
 BEGIN RETURN CASE WHEN (public.exclusive_testemunhas(_cap)->>'pode_gerir')::bool THEN 'gerir' ELSE 'ver' END;
-EXCEPTION WHEN others THEN RETURN 'sem_bloco'; END $$;
+EXCEPTION WHEN others THEN
+  IF SQLSTATE = 'P0001' AND SQLERRM = 'Captação não disponível' THEN RETURN 'sem_bloco'; END IF;
+  RETURN 'erro_inesperado';
+END $$;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA pg_temp TO authenticated, anon;
 
 \set org_a 'a5200000-0000-4000-8000-0000000000a0'
@@ -73,7 +87,7 @@ INSERT INTO public.organization_members (organization_id, user_id, ativo) VALUES
 INSERT INTO public.user_roles (user_id, role, organization_id) VALUES
   (:'cr', 'corretor', :'org_a'), (:'co', 'corretor', :'org_a'), (:'g', 'gestor', :'org_a'),
   (:'ad', 'admin', :'org_a'), (:'sa', 'super_admin', :'org_a'), (:'lc', 'locacao', :'org_a'),
-  (:'gb', 'gestor', :'org_b');
+  (:'gb', 'corretor', :'org_b');
 INSERT INTO public.locacao_papeis (organization_id, user_id, papel) VALUES (:'org_a', :'lc', 'contratos');
 INSERT INTO public.teams (id, lider_id, nome, organization_id) VALUES (:'t1', :'g', 'Equipe F3', :'org_a');
 INSERT INTO public.team_members (membro_id, team_id, organization_id) VALUES
@@ -98,25 +112,29 @@ SET LOCAL ROLE authenticated;
 -- Captador (corretor da captação): vê os nomes, sem gerir; não remove.
 SELECT pg_temp.as_user(:'cr');
 SELECT pg_temp.ok(pg_temp.tela(:'cap') = 'ver', 'tela: captador (corretor) vê sem gerir');
-SELECT pg_temp.ok(pg_temp.err(format('SELECT public.exclusive_testemunha_extra_remover(%L, %L)', :'cap', :'xn')) IS NOT NULL
+SELECT pg_temp.ok(pg_temp.recusa(format('SELECT public.exclusive_testemunha_extra_remover(%L, %L)', :'cap', :'xn'),
+    'P0001', 'Apenas gestor, team leader, jurídico ou admin da imobiliária pode alterar o contrato')
   AND pg_temp.existe(:'xn') AND pg_temp.n_extras(:'cap') = 4, 'remover: captador (corretor) não remove');
 
 -- Outro corretor da mesma imobiliária.
 SELECT pg_temp.as_user(:'co');
 SELECT pg_temp.ok(pg_temp.tela(:'cap') = 'sem_bloco', 'tela: outro corretor sem bloco');
-SELECT pg_temp.ok(pg_temp.err(format('SELECT public.exclusive_testemunha_extra_remover(%L, %L)', :'cap', :'xn')) IS NOT NULL
+SELECT pg_temp.ok(pg_temp.recusa(format('SELECT public.exclusive_testemunha_extra_remover(%L, %L)', :'cap', :'xn'),
+    'P0001', 'Captação não disponível')
   AND pg_temp.existe(:'xn') AND pg_temp.n_extras(:'cap') = 4, 'remover: outro corretor não remove');
 
 -- Locação (setor de contratos da locação).
 SELECT pg_temp.as_user(:'lc');
 SELECT pg_temp.ok(pg_temp.tela(:'cap') = 'sem_bloco', 'tela: locação sem bloco');
-SELECT pg_temp.ok(pg_temp.err(format('SELECT public.exclusive_testemunha_extra_remover(%L, %L)', :'cap', :'xn')) IS NOT NULL
+SELECT pg_temp.ok(pg_temp.recusa(format('SELECT public.exclusive_testemunha_extra_remover(%L, %L)', :'cap', :'xn'),
+    'P0001', 'Captação não disponível')
   AND pg_temp.existe(:'xn') AND pg_temp.n_extras(:'cap') = 4, 'remover: locação não remove');
 
--- Gestor de OUTRA imobiliária.
+-- Corretor de OUTRA imobiliária (célula da §6).
 SELECT pg_temp.as_user(:'gb');
 SELECT pg_temp.ok(pg_temp.tela(:'cap') = 'sem_bloco', 'tela: outra imobiliária sem bloco');
-SELECT pg_temp.ok(pg_temp.err(format('SELECT public.exclusive_testemunha_extra_remover(%L, %L)', :'cap', :'xn')) IS NOT NULL
+SELECT pg_temp.ok(pg_temp.recusa(format('SELECT public.exclusive_testemunha_extra_remover(%L, %L)', :'cap', :'xn'),
+    'P0001', 'Captação não disponível')
   AND pg_temp.existe(:'xn') AND pg_temp.n_extras(:'cap') = 4, 'remover: outra imobiliária não remove');
 
 -- Sem login (papel anon do PostgREST): nem executa as RPCs.
