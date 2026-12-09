@@ -12,8 +12,8 @@
 --   O papel gravado (diretoria/gestor/tl) é decidido AQUI no servidor, nunca vem do cliente.
 -- Tabelas: RLS ligado, nenhum GRANT a anon/authenticated (só service_role). Acesso só pelas 3 funções.
 --
--- Rollback: supabase/rollback/20270403120000_metas_corretor_x_imobiliaria.sql (drop das 3 funções e 2 tabelas).
--- Testes:   supabase/tests/metas_quadro.sql (52) e metas_quadro_rollback.sql (ensaio), pelo kit runner-sql.sh v3;
+-- Rollback: supabase/rollback/20270407120000_metas_corretor_x_imobiliaria.sql (drop das 3 funções e 2 tabelas).
+-- Testes:   supabase/tests/metas_quadro.sql (54) e metas_quadro_rollback.sql (ensaio), pelo kit runner-sql.sh v3;
 --           metas_quadro_concorrencia.py (4, duas conexões reais).
 BEGIN;
 
@@ -183,12 +183,13 @@ BEGIN
     -- Mexeu em TRANSAÇÕES: recalcula VGV e VGC. Mexeu em TICKET: recalcula VGV. Valor efetivo = ajuste ou original.
     -- ORIGINAL só existe com meta oficial gravada (R7: sem meta oficial o original é "—"). Aí: transações = meta_vendas,
     --   VGC = meta_comissao e ticket = m.ticket (ou d.ticket > 0) das respostas. Plano parcial NÃO dá ticket original.
-    -- Regras:
-    --   * conta possível (transações e ticket efetivos conhecidos): VGV = conta (ticket 0 => R$ 0). Se transações e
-    --     ticket voltaram ao original (os 2 ajustes vazios), o VGV volta a herdar o original (NULL).
-    --   * conta impossível: VGV que era recalculado fica obsoleto e volta ao original (NULL); VGV digitado à mão fica.
-    --   * VGC (só ao mexer em transações): com base oficial, conta (ou herda o original se transações voltou ao
-    --     original); sem base, VGC recalculado obsoleto volta ao original e VGC digitado à mão fica.
+    -- Regras (iguais para VGV e VGC):
+    --   * há conta: VGV = (transações ÷ 2) × ticket (ticket 0 => R$ 0); VGC (só ao mexer em transações, com base
+    --     oficial) = transações × (VGC original ÷ transações original). O resultado substitui o valor atual.
+    --   * conta com o MESMO valor do digitado à mão (revisão 2): nada muda, nem a origem, nem o histórico; o valor
+    --     continua 'manual' e não será apagado se a base sumir depois.
+    --   * sem conta (os ajustes de transações/ticket voltaram ao original, ou a conta ficou impossível): o valor que
+    --     era RECALCULADO fica obsoleto e volta ao original (NULL); o valor digitado à mão FICA.
     -- VGV/VGC seguem editáveis à mão depois (vale o último digitado). Histórico marca origem 'recalculado'.
     IF _campo IN ('transacoes', 'ticket') THEN
       SELECT * INTO _a FROM public.metas_quadro_ajuste WHERE organization_id = _org AND ano = _ano AND user_id = _corretor;
@@ -205,20 +206,17 @@ BEGIN
       _tk := coalesce(_a.ticket, _tk_orig);
       _vgv := _a.vgv; _vgv_rec := _a.vgv_recalculado;
       _vgc := _a.vgc; _vgc_rec := _a.vgc_recalculado;
-      IF _a.transacoes IS NULL AND _a.ticket IS NULL THEN
-        IF _tr_orig IS NOT NULL OR _vgv_rec THEN _vgv := NULL; _vgv_rec := false; END IF;
-      ELSIF _tr IS NOT NULL AND _tk IS NOT NULL THEN
-        _vgv := round((_tr / 2) * _tk, 2); _vgv_rec := true;
+      IF (_a.transacoes IS NOT NULL OR _a.ticket IS NOT NULL) AND _tr IS NOT NULL AND _tk IS NOT NULL THEN
+        _vgv := round((_tr / 2) * _tk, 2);
+        -- Mesmo valor do digitado à mão: continua manual (não troca a origem sem histórico).
+        _vgv_rec := NOT (_vgv IS NOT DISTINCT FROM _a.vgv AND NOT _a.vgv_recalculado);
       ELSIF _vgv_rec THEN
-        _vgv := NULL; _vgv_rec := false;
+        _vgv := NULL; _vgv_rec := false;     -- derivado obsoleto volta ao original; manual fica
       END IF;
       IF _campo = 'transacoes' THEN
-        IF _tr_orig > 0 AND _vgc_orig IS NOT NULL THEN
-          IF _a.transacoes IS NULL THEN
-            _vgc := NULL; _vgc_rec := false;
-          ELSE
-            _vgc := round(_tr * (_vgc_orig / _tr_orig), 2); _vgc_rec := true;
-          END IF;
+        IF _a.transacoes IS NOT NULL AND _tr_orig > 0 AND _vgc_orig IS NOT NULL THEN
+          _vgc := round(_tr * (_vgc_orig / _tr_orig), 2);
+          _vgc_rec := NOT (_vgc IS NOT DISTINCT FROM _a.vgc AND NOT _a.vgc_recalculado);
         ELSIF _vgc_rec THEN
           _vgc := NULL; _vgc_rec := false;
         END IF;

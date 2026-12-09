@@ -1,10 +1,11 @@
--- Suíte SQL da migration 20270403120000 — Metas 2027 — Corretor × Imobiliária, F1 (t_9c25788e; spec t_5dadbee1 §11 F1).
+-- Suíte SQL da migration 20270407120000 — Metas 2027 — Corretor × Imobiliária, F1 (t_9c25788e; spec t_5dadbee1 §11 F1).
 -- Rode SEMPRE pelo kit (fabrica/kit-testes/runner-sql.sh v3), numa transação desfeita, em banco descartável:
---   PSQL=... bash runner-sql.sh supabase/tests/metas_quadro.sql 52 supabase/tests/metas_quadro.catalogo.txt \
---     supabase/tests/metas_quadro_fixture.sql supabase/migrations/20270403120000_metas_corretor_x_imobiliaria.sql
--- TOTAL = 52 = 9 papéis × 3 ações (ler, histórico, ajustar) 27 + efeitos de leitura 3 + nada gravado 1 + regras 13
+--   PSQL=... bash runner-sql.sh supabase/tests/metas_quadro.sql 54 supabase/tests/metas_quadro.catalogo.txt \
+--     supabase/tests/metas_quadro_fixture.sql supabase/migrations/20270407120000_metas_corretor_x_imobiliaria.sql
+-- TOTAL = 54 = 9 papéis × 3 ações (ler, histórico, ajustar) 27 + efeitos de leitura 3 + nada gravado 1 + regras 13
 --   + recálculo 4 (decisão de Denis 09/12: editar transações/ticket recalcula VGV/VGC; substitui R5)
---   + revisão 1: ACL/RLS 1 + ticket zero 1 + sem meta oficial 1 + plano parcial 1. Concorrência (2 conexões) fica em
+--   + revisão 1: ACL/RLS 1 + ticket zero 1 + sem meta oficial 1 + plano parcial 1
+--   + revisão 2: conta igual ao VGV manual 1 + conta igual ao VGC manual 1. Concorrência (2 conexões) fica em
 --   metas_quadro_concorrencia.py (TOTAL 4), porque precisa de transações reais commitadas.
 -- A suíte só produz rótulo, ok/FALHA e contagens. Nunca linha de tabela, nome ou e-mail (os rótulos das pessoas vêm
 -- da tabela temporária "pessoas" do fixture, nunca do banco).
@@ -481,6 +482,74 @@ DO $$ DECLARE e text[]; cp0 text; v_a3 numeric; v_a4_1 numeric; v_a4_2 numeric; 
     AND (SELECT md5(string_agg(c::text, '|' ORDER BY c.user_id)) FROM public.carreira_plano c
           WHERE c.user_id IN (pg_temp.id('c_a3'), pg_temp.id('c_a4'))) = cp0,
     'plano_parcial_nao_usa_ticket_das_respostas');
+END $$;
+
+-- (revisão 2, item 1) Conta que dá o MESMO valor do VGV digitado à mão não troca a origem: continua manual, sem
+-- histórico novo; perder a base depois NÃO apaga o manual. Controle: um VGV realmente derivado volta ao original (NULL)
+-- quando a base some. c_a4 (sem meta oficial) chega aqui com transações 30 e ticket vazio (caso anterior).
+DO $$ DECLARE e text[]; h0 bigint; v_igual numeric; rec_igual boolean; v_limpo numeric; v_der numeric; BEGIN
+  SELECT coalesce(max(id), 0) INTO h0 FROM public.metas_quadro_historico;
+  PERFORM pg_temp.as_user(pg_temp.id('adm'));
+  e := ARRAY[
+    pg_temp.err(format('SELECT public.metas_quadro_ajustar(%L::uuid, 2027, ''vgv'', 6000000)', pg_temp.id('c_a4'))),
+    pg_temp.err(format('SELECT public.metas_quadro_ajustar(%L::uuid, 2027, ''ticket'', 400000)', pg_temp.id('c_a4')))];
+  RESET ROLE;
+  SELECT vgv, vgv_recalculado INTO v_igual, rec_igual FROM public.metas_quadro_ajuste WHERE user_id = pg_temp.id('c_a4');
+  PERFORM pg_temp.as_user(pg_temp.id('adm'));
+  e := e || pg_temp.err(format('SELECT public.metas_quadro_ajustar(%L::uuid, 2027, ''ticket'', NULL)', pg_temp.id('c_a4')));
+  RESET ROLE;
+  SELECT vgv INTO v_limpo FROM public.metas_quadro_ajuste WHERE user_id = pg_temp.id('c_a4');
+  -- Controle: ticket 500.000 -> VGV derivado (30 ÷ 2) × 500.000 = 7.500.000; limpar o ticket -> volta ao original.
+  PERFORM pg_temp.as_user(pg_temp.id('adm'));
+  e := e || pg_temp.err(format('SELECT public.metas_quadro_ajustar(%L::uuid, 2027, ''ticket'', 500000)', pg_temp.id('c_a4')));
+  RESET ROLE;
+  SELECT vgv INTO v_der FROM public.metas_quadro_ajuste WHERE user_id = pg_temp.id('c_a4');
+  PERFORM pg_temp.as_user(pg_temp.id('adm'));
+  e := e || pg_temp.err(format('SELECT public.metas_quadro_ajustar(%L::uuid, 2027, ''ticket'', NULL)', pg_temp.id('c_a4')));
+  RESET ROLE;
+  PERFORM pg_temp.ok(e = ARRAY[NULL, NULL, NULL, NULL, NULL]::text[]
+    AND v_igual = 6000000 AND rec_igual = false AND v_limpo = 6000000 AND v_der = 7500000
+    AND EXISTS (SELECT 1 FROM public.metas_quadro_ajuste a WHERE a.user_id = pg_temp.id('c_a4')
+                  AND a.vgv IS NULL AND NOT a.vgv_recalculado AND a.ticket IS NULL)
+    AND (SELECT string_agg(h.campo || ':' || coalesce(h.valor_antes::text, '-') || '>' || coalesce(h.valor_depois::text, '-')
+                           || ':' || h.origem, ',' ORDER BY h.id)
+           FROM public.metas_quadro_historico h WHERE h.user_id = pg_temp.id('c_a4') AND h.id > h0)
+      = 'vgv:->6000000.00:manual,ticket:->400000.00:manual,ticket:400000.00>-:manual,'
+        'ticket:->500000.00:manual,vgv:6000000.00>7500000.00:recalculado,'
+        'ticket:500000.00>-:manual,vgv:7500000.00>-:recalculado',
+    'conta_igual_ao_vgv_manual_preserva_origem_e_valor');
+END $$;
+-- (revisão 2, item 1, VGC) Mesma regra no VGC, com base oficial (c_a3: VGC 100.000 ÷ 20 transações = 5.000 cada).
+-- VGC manual 175.000; transações 35 dá a MESMA conta -> continua manual, sem histórico de VGC; limpar transações NÃO
+-- apaga o manual. Controle: transações 40 -> VGC derivado 200.000; limpar transações -> volta ao original (NULL).
+DO $$ DECLARE e text[]; h0 bigint; c_igual numeric; rec_igual boolean; c_limpo numeric; c_der numeric; BEGIN
+  SELECT coalesce(max(id), 0) INTO h0 FROM public.metas_quadro_historico;
+  PERFORM pg_temp.as_user(pg_temp.id('gest_a'));
+  e := ARRAY[
+    pg_temp.err(format('SELECT public.metas_quadro_ajustar(%L::uuid, 2027, ''vgc'', 175000)', pg_temp.id('c_a3'))),
+    pg_temp.err(format('SELECT public.metas_quadro_ajustar(%L::uuid, 2027, ''transacoes'', 35)', pg_temp.id('c_a3')))];
+  RESET ROLE;
+  SELECT vgc, vgc_recalculado INTO c_igual, rec_igual FROM public.metas_quadro_ajuste WHERE user_id = pg_temp.id('c_a3');
+  PERFORM pg_temp.as_user(pg_temp.id('gest_a'));
+  e := e || pg_temp.err(format('SELECT public.metas_quadro_ajustar(%L::uuid, 2027, ''transacoes'', NULL)', pg_temp.id('c_a3')));
+  RESET ROLE;
+  c_limpo := pg_temp.aj('vgc');
+  PERFORM pg_temp.as_user(pg_temp.id('gest_a'));
+  e := e || pg_temp.err(format('SELECT public.metas_quadro_ajustar(%L::uuid, 2027, ''transacoes'', 40)', pg_temp.id('c_a3')));
+  RESET ROLE;
+  c_der := pg_temp.aj('vgc');
+  PERFORM pg_temp.as_user(pg_temp.id('gest_a'));
+  e := e || pg_temp.err(format('SELECT public.metas_quadro_ajustar(%L::uuid, 2027, ''transacoes'', NULL)', pg_temp.id('c_a3')));
+  RESET ROLE;
+  PERFORM pg_temp.ok(e = ARRAY[NULL, NULL, NULL, NULL, NULL]::text[]
+    AND c_igual = 175000 AND rec_igual = false AND c_limpo = 175000 AND c_der = 200000
+    AND EXISTS (SELECT 1 FROM public.metas_quadro_ajuste a WHERE a.user_id = pg_temp.id('c_a3')
+                  AND a.vgc IS NULL AND NOT a.vgc_recalculado AND a.transacoes IS NULL)
+    AND (SELECT string_agg(coalesce(h.valor_antes::text, '-') || '>' || coalesce(h.valor_depois::text, '-')
+                           || ':' || h.origem, ',' ORDER BY h.id)
+           FROM public.metas_quadro_historico h WHERE h.user_id = pg_temp.id('c_a3') AND h.campo = 'vgc' AND h.id > h0)
+      = '160000.00>175000.00:manual,175000.00>200000.00:recalculado,200000.00>-:recalculado',
+    'conta_igual_ao_vgc_manual_preserva_origem_e_valor');
 END $$;
 
 -- Relatório (não mude): só nome, ok/FALHA e contagem.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regressão de CONCORRÊNCIA da migration 20270403120000 (t_9c25788e, revisão 1 item 1). Só banco descartável.
+"""Regressão de CONCORRÊNCIA da migration 20270407120000 (t_9c25788e, revisão 1 item 1). Só banco descartável.
 
 Duas conexões reais gravam no MESMO corretor/ano quando ainda NÃO existe linha (o caso em que FOR UPDATE não trava):
   A) diretoria grava vgc=100 e segura a transação aberta;

@@ -1,5 +1,5 @@
 // Metas 2027 — Corretor × Imobiliária (F1, t_9c25788e): a fórmula de recálculo gravada no banco
-// (metas_quadro_ajustar, migration 20270403120000) tem de bater com a do Meu Plano (regras.ts metaOficialDoPlano).
+// (metas_quadro_ajustar, migration 20270407120000) tem de bater com a do Meu Plano (regras.ts metaOficialDoPlano).
 // Fonte única dos números: a linha RECALC_CASOS da suíte SQL e as linhas RECALC_* do fixture. A suíte SQL prova que o
 // banco produz esses números; este teste prova que regras.ts produz os MESMOS a partir do mesmo plano.
 import { readFileSync } from "node:fs";
