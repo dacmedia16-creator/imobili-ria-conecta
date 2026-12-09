@@ -1,4 +1,4 @@
--- 20270410120000_entrar_como_bloqueios (cartão t_08e59420, fatia F2 da SPEC t_00bd5f3c "Entrar como" para
+-- 20270412120000_entrar_como_bloqueios (cartão t_08e59420, fatia F2 da SPEC t_00bd5f3c "Entrar como" para
 -- Gestor e Team Leader). SÓ BANCO. Depende da F1 (20270329120000: expires_at, legado, status 'expired',
 -- impersonation_pode_entrar).
 --   D6  Bloqueios no próprio banco:
@@ -28,7 +28,7 @@
 --       (403). O resto da função é o de produção, literal (senha recusada, lista de emergência,
 --       exceção => segue o padrão).
 -- Fora da sessão, o gatilho de auditoria sai na 1ª leitura (sem session_id no JWT ou sem sessão marcada).
--- Rollback: supabase/rollback/20270410120000_entrar_como_bloqueios.sql (testado).
+-- Rollback: supabase/rollback/20270412120000_entrar_como_bloqueios.sql (testado).
 -- NÃO aplicar em produção sem o "sim" de Denis (R6: gatilho em auth.users e hook). Sem BEGIN/COMMIT próprios.
 
 -- 1) Coluna nova da auditoria (só nomes de colunas).
@@ -149,7 +149,7 @@ BEGIN
     END IF;
     EXECUTE format('CREATE TRIGGER %I AFTER INSERT OR UPDATE OR DELETE ON %s '
                    'FOR EACH ROW EXECUTE FUNCTION public.audit_operational_impersonation_action()', _nome, r.tabela);
-    EXECUTE format('COMMENT ON TRIGGER %I ON %s IS %L', _nome, r.tabela, 'entrar_como_bloqueios 20270410120000');
+    EXECUTE format('COMMENT ON TRIGGER %I ON %s IS %L', _nome, r.tabela, 'entrar_como_bloqueios 20270412120000');
     _n := _n + 1;
   END LOOP;
   RETURN _n;
