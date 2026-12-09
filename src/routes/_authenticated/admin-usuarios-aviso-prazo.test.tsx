@@ -149,6 +149,8 @@ const seloDe = async (id: string) => {
   return cartao.querySelector("[data-testid=selo-aviso-prazo]") as HTMLElement | null;
 };
 const texto = (testid: string) => screen.queryByTestId(testid)?.textContent ?? null;
+/** Primeiro elemento (o próprio ou ancestral) com aria-busy="true", ou null. */
+const ancestralOcupado = (el: Element) => el.closest('[aria-busy="true"]');
 
 let executadas = 0;
 const TOTAL = 12;
@@ -283,14 +285,18 @@ describe("F3 v2 — avisos de prazo final na tela Usuários", () => {
         montar(["admin"]);
         await screen.findByText(/Não foi possível conferir os prazos dos contratos/);
         expect(h.avisosChamadas).toBe(1);
+        const alertaDoErro = screen.getByTestId("error-state");
         h.avisosModo = "pendente";
         fireEvent.click(screen.getByRole("button", { name: /Tentar de novo/ }));
         await waitFor(() => expect(h.avisosChamadas).toBe(2));
         // Enquanto espera: o aviso continua na tela, numa região anunciável, com progresso e botão travado.
         const alerta = screen.getByTestId("error-state");
         expect(alerta.getAttribute("role")).toBe("alert");
-        expect(screen.getByTestId("aviso-prazo-erro").getAttribute("aria-busy")).toBe("true");
         expect(alerta.textContent).toMatch(/Conferindo os prazos de novo/);
+        // A região viva é a mesma já montada no erro e nenhum ancestral está ocupado
+        // (aria-busy=true deixaria o leitor de tela adiar o anúncio até o fim da consulta).
+        expect(alerta).toBe(alertaDoErro);
+        expect(ancestralOcupado(alerta)).toBeNull();
         const botao = screen.getByRole("button", { name: /Carregando/ }) as HTMLButtonElement;
         expect(botao.disabled).toBe(true);
         fireEvent.click(botao);
@@ -311,7 +317,7 @@ describe("F3 v2 — avisos de prazo final na tela Usuários", () => {
           expect(
             screen.getByText(/Não foi possível conferir os prazos dos contratos/),
           ).toBeTruthy();
-          expect(screen.getByTestId("aviso-prazo-erro").getAttribute("aria-busy")).toBe("false");
+          expect(ancestralOcupado(screen.getByTestId("error-state"))).toBeNull();
           expect(screen.queryByText(/Conferindo os prazos de novo/)).toBeNull();
           expect(screen.queryAllByTestId("selo-aviso-prazo")).toHaveLength(0);
         }

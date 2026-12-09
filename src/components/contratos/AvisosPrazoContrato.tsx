@@ -15,11 +15,13 @@ export function FaixaAvisosPrazoContrato({
 }) {
   if (!avisos.habilitado) return null;
   if (avisos.status === "erro" || avisos.status === "tentando") {
-    // Durante "Tentar de novo" o aviso fica visível (role="alert" anuncia a troca do texto), com
-    // progresso e botão travado: um toque só, sem leitura duplicada. Nova falha devolve o botão.
+    // Durante "Tentar de novo" o aviso fica visível, com progresso e botão travado: um toque só,
+    // sem leitura duplicada. Nova falha devolve o botão. A região viva (role="alert") é a mesma
+    // já montada no erro e não fica sob nenhum aria-busy=true: com ele, o leitor de tela pode
+    // adiar o anúncio de "Conferindo…" até o fim da consulta.
     const tentando = avisos.status === "tentando";
     return (
-      <div aria-busy={tentando} data-testid="aviso-prazo-erro">
+      <div data-testid="aviso-prazo-erro">
         <ErrorState
           retrying={tentando}
           onRetry={() => {
