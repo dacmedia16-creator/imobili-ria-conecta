@@ -16,6 +16,11 @@ import {
   updateUser,
 } from "@/lib/admin-users.functions";
 import {
+  FaixaAvisosPrazoContrato,
+  SeloAvisoPrazoContrato,
+} from "@/components/contratos/AvisosPrazoContrato";
+import { useAvisosPrazoContrato } from "@/components/contratos/useAvisosPrazoContrato";
+import {
   decideUserAction,
   grantableRoles,
   type Actor,
@@ -193,6 +198,9 @@ function AdminUsers() {
   };
   const [users, setUsers] = useState<AdminUser[]>([]);
   const podeLerContratos = hasAny(["admin", "super_admin"]);
+  /** Avisos de vencimento do prazo final (F3 v2, t_64a1823a): só quem cria usuário; os demais nem leem. */
+  const avisosPrazo = useAvisosPrazoContrato(podeLerContratos);
+  const recarregarAvisosPrazo = avisosPrazo.recarregar;
   const [contratos, setContratos] = useState<Record<string, ContratoUsuarioLinha>>({});
   const [contratosStatus, setContratosStatus] = useState<"carregando" | "ok" | "erro">(
     "carregando",
@@ -476,7 +484,8 @@ function AdminUsers() {
   const recarregarTudo = useCallback(() => {
     void load();
     void carregarContratos();
-  }, [load, carregarContratos]);
+    void recarregarAvisosPrazo();
+  }, [load, carregarContratos, recarregarAvisosPrazo]);
   useEffect(() => {
     load();
   }, [load]);
@@ -848,6 +857,11 @@ function AdminUsers() {
                     Contrato pendente
                   </span>
                 )}
+                <SeloAvisoPrazoContrato
+                  avisos={avisosPrazo}
+                  userId={u.id}
+                  elegivel={aindaElegivel(u.id)}
+                />
               </div>
               <div className="text-xs text-muted-foreground">{u.email}</div>
               <div className="mt-1 text-xs text-muted-foreground">
@@ -1160,6 +1174,7 @@ function AdminUsers() {
           </div>
         </section>
       )}
+      <FaixaAvisosPrazoContrato avisos={avisosPrazo} elegivel={aindaElegivel} />
       {/* Contrato do corretor v2 (F2, t_070d6985): percentual, prazo final e início — só quem cria usuário. */}
       {podeLerContratos && (
         <CompletarContratos

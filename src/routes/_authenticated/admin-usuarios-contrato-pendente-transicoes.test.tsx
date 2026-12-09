@@ -80,6 +80,10 @@ vi.mock("@/lib/user-impersonation.functions", () => ({
   restoreOperationalImpersonation: vi.fn(),
 }));
 const ELEGIVEIS = ["corretor", "gestor", "team_leader"];
+// F3 v2 (t_64a1823a): avisos de prazo têm leitura própria; aqui sem avisos (fora do escopo deste teste).
+vi.mock("@/lib/contrato-avisos.functions", () => ({
+  listContractDeadlineAlerts: async () => ({ hoje: "2026-12-09", linhas: [] }),
+}));
 vi.mock("@/lib/admin-users.functions", () => ({
   // Oráculo da leitura restrita da F2: ativos com papel de contrato; pendente = sem contrato salvo.
   listUserContracts: async () => {
