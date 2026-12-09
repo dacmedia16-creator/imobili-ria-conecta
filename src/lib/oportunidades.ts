@@ -365,8 +365,12 @@ export function bairroCasa(
     .some((p) => alvos.some((a) => a.length >= 3 && (a.includes(p) || p.includes(a))));
 }
 
-/** Zona/região genérica ("Zona Sul", "Região Norte" → depois de normBairro: "zona sul", "norte"). */
-const REGIAO_GENERICA = /^(?:zona(?: \w+)?|norte|sul|leste|oeste|centro oeste|centro sul)$/;
+/**
+ * Zona/região genérica ("Zona Sul", "Zona Centro Oeste", "Região Norte" → depois de normBairro:
+ * "zona sul", "zona centro oeste", "norte"). Zona com qualquer número de palavras não é bairro.
+ */
+const REGIAO_GENERICA =
+  /^(?:zona(?: \w+)*|norte|sul|leste|oeste|centro (?:norte|sul|leste|oeste))$/;
 const semCidade = (s: string) =>
   MUNICIPIOS.reduce((acc, c) => acc.replace(new RegExp(`\\b${sem(c)}\\b`, "g"), " "), s)
     .replace(/\s+/g, " ")
@@ -454,11 +458,13 @@ export function quartosOfertados(texto: string | null | undefined): number | nul
     // Só "/", "ou", "a", "e" ligam ALTERNATIVAS de quartos ("2/3", "2 ou 3"). Vírgula e hífen
     // separam campos do anúncio ("Bloco 8, 2 quartos", "Torre 4 - 2 dorms"): vale o número colado
     // à palavra. E número logo depois de bloco/torre/andar/lote/nº nunca é quarto.
-    const grupo = m[1].split(/\s*[,-]\s*/).at(-1)!;
+    const campos = m[1].split(/\s*[,-]\s*/);
+    const alternativas = campos.at(-1)!.split(/\s+(?:a|ou|e)\s+|\s*\/\s*/);
+    // O rótulo (bloco/torre…) só é dono do PRIMEIRO número da captura. Se vírgula/hífen já
+    // separou esse número ("Bloco 8, 3/2 quartos"), as alternativas restantes valem inteiras.
     const antes = t.slice(Math.max(0, m.index - 12), m.index);
-    const alternativas = ROTULO_CAMPO.test(antes)
-      ? [grupo.split(/\s+(?:a|ou|e)\s+|\s*\/\s*/).at(-1)!]
-      : grupo.split(/\s+(?:a|ou|e)\s+|\s*\/\s*/);
+    if (campos.length === 1 && ROTULO_CAMPO.test(antes)) alternativas.shift(); // "Bloco 8/2 quartos"
+    if (!alternativas.length) continue;
     const n = Math.max(...alternativas.map(qtd));
     if (!(n >= 1 && n <= 10)) continue;
     quartos = Math.max(quartos ?? 0, n);

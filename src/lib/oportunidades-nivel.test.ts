@@ -137,6 +137,16 @@ describe("encaixe com oferta do grupo × quartos (§3.2)", () => {
     const pede2 = procura("Procuro casa 2 quartos no Campolim", { bairro: "Campolim" });
     expect(casaGrupo(pede2, bloco)).toBe(true); // controle: pedido de 2 casa
     expect(quartosOfertados("Apto Torre 4 - 2 dorms")).toBe(2);
+    // Revisão 2: depois do campo do bloco/torre, "3/2" e "3 ou 2" são alternativas → o MAIOR (D1).
+    const bloco32 = anuncio("Casa à venda no Parque Campolim, Bloco 8, 3/2 quartos, R$ 850 mil.");
+    expect(quartosOfertados(bloco32.texto)).toBe(3);
+    expect(casaGrupo(pede3, bloco32)).toBe(true);
+    const torre = anuncio("Casa à venda no Parque Campolim, Torre 4 - 3 ou 2 quartos, R$ 850 mil.");
+    expect(quartosOfertados(torre.texto)).toBe(3);
+    expect(casaGrupo(pede3, torre)).toBe(true);
+    expect(
+      quartosOfertados(anuncio("Casa no Campolim, Bloco 8/2 quartos, R$ 850 mil.").texto),
+    ).toBe(2);
   });
   it("10: oferta '2/3 dorms' × procura de 3 passa", () => {
     executados++;
@@ -203,6 +213,22 @@ describe("encaixe parcial sem faixa de valor (§3.3)", () => {
     expect(encaixeNivel(zona, cap({ bairro: "Zona Sul" }))).toBeNull();
     const ofZona = oferta("Casa 3 dorms", { bairro: "Zona Sul" });
     expect(paresGrupo([zona, ofZona], new Set(), NOW).size).toBe(0);
+    // Revisão 2: zona composta ("Zona Centro Oeste") também não é bairro — grupo e captação.
+    const zco = {
+      ...anuncio("Procuro casa para compra na Zona Centro Oeste, 3 quartos.", "p1"),
+      corretor: "Ana Fictícia",
+      author_profile_id: "uAna",
+    };
+    expect(zco.kind).toBe("procura");
+    expect(zco.valor_max).toBeNull();
+    expect(zco.bairro).toBe("Zona Centro Oeste");
+    const ofZco = anuncio("Casa à venda na Zona Centro Oeste, 3 quartos.");
+    expect(ofZco.bairro).toBe("Zona Centro Oeste");
+    expect(paresGrupo([zco, ofZco], new Set(), NOW).size).toBe(0);
+    expect(encaixeNivel(zco, cap({ bairro: "Zona Centro Oeste" }))).toBeNull();
+    expect(paresCaptacao([zco], [cap({ bairro: "Zona Centro Oeste" })], new Set(), NOW)).toEqual(
+      [],
+    );
   });
   it("17: sem teto + 'Qualquer região' = null (D2)", () => {
     executados++;
