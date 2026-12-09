@@ -80,7 +80,24 @@ export function criarOraculo() {
     authSessions: new Map<string, string>(), // sid -> user
     tokens: new Map<string, { sid: string; user: string }>(), // access_token -> sessão
     emitidos: [] as { access: string; refresh: string; sid: string; user: string }[],
-    falhas: {} as Partial<Record<"generate_link" | "verify" | "pode_entrar", boolean>>,
+    falhas: {} as Partial<
+      Record<
+        | "generate_link"
+        | "verify"
+        | "pode_entrar"
+        | "vincular_resposta_perdida"
+        | "logout"
+        | "cancelar",
+        boolean
+      >
+    >,
+    // Exclusão de venda (regressão da revisão 2): Storage e tabela sales com estado.
+    arquivos: new Set<string>(),
+    vendas: new Map<
+      string,
+      { id: string; corretor_id: string; status: string; organization_id: string }
+    >(),
+    docs: new Map<string, string[]>(), // sale_id -> storage_path[]
     revogarEntreEtapas: null as string | null,
     usados: new Set<string>(),
     calls: [] as Chamada[],
@@ -183,6 +200,16 @@ export function criarOraculo() {
         )
       )
         return { ok: false, motivo: "alvo_ocupado" };
+      if (
+        st.linhas.some(
+          (l) =>
+            aberta(l) &&
+            (l.actor_user_id === b._ator ||
+              l.target_user_id === b._ator ||
+              l.actor_user_id === b._alvo),
+        )
+      )
+        return { ok: false, motivo: "em_cadeia" };
       const agora = new Date();
       const l: Linha = {
         id: novoId(),
@@ -252,6 +279,9 @@ export function criarOraculo() {
       return { ok: true, motivo: "ok", ator: t.ator };
     },
     home_banners_ativos: () => [],
+    is_active_user: (b) => st.perfis.get(b._user)?.ativo !== false,
+    has_any_role: () => false,
+    is_lead_of: () => false,
   };
 
   async function fetchFalso(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -267,6 +297,12 @@ export function criarOraculo() {
     const objeto = (h.get("accept") ?? "").includes("vnd.pgrst.object");
     if (path.startsWith("/rest/v1/rpc/")) {
       const fn = path.slice("/rest/v1/rpc/".length);
+      if (fn === "impersonation_cancelar_reserva" && st.falhas.cancelar)
+        return json({ code: "XX000", message: "falha sintética interna" }, 500);
+      if (fn === "impersonation_vincular" && st.falhas.vincular_resposta_perdida) {
+        rpc[fn](body ?? {}, auth); // o banco gravou; a confirmação se perdeu no caminho
+        return json({ code: "XX000", message: "falha sintética interna" }, 500);
+      }
       if (fn === "impersonation_pode_entrar" && st.falhas.pode_entrar)
         return json({ code: "XX000", message: "falha sintética interna" }, 500);
       const f = rpc[fn];
@@ -363,6 +399,8 @@ export function criarOraculo() {
         user: { id: uid, aud: "authenticated", email: emailDe(uid) },
       });
     }
+    if (path === "/auth/v1/logout" && st.falhas.logout)
+      return json({ code: 500, msg: "detalhe interno sintético" }, 500);
     if (path === "/auth/v1/logout") {
       const t = st.tokens.get((auth ?? "").replace(/^Bearer /, ""));
       if (t && q.get("scope") === "local") st.authSessions.delete(t.sid);
@@ -374,6 +412,43 @@ export function criarOraculo() {
       if (!t || st.authSessions.get(t.sid) !== t.user)
         return json({ code: 403, error_code: "session_not_found", msg: "x" }, 403);
       return json({ id: t.user, aud: "authenticated", email: emailDe(t.user) });
+    }
+    // ── Venda (RLS simplificada: o dono vê a própria) e Storage, para a regressão de excluirVenda.
+    if (path === "/rest/v1/sales") {
+      const sid = q.get("id")?.slice(3) ?? "";
+      const v = st.vendas.get(sid);
+      const dono = userDoBearer(auth);
+      if (method === "GET") return one(v && v.corretor_id === dono ? v : null);
+      if (method === "DELETE") {
+        // Gatilho F2: escrita com sessão de "entrar como" que não está vigente é recusada (42501).
+        const t = st.tokens.get((auth ?? "").replace(/^Bearer /, ""));
+        const l = st.linhas.find((x) => x.auth_session_id === t?.sid);
+        if (
+          l &&
+          !(l.status === "active" && (!l.expires_at || Date.parse(l.expires_at) > Date.now()))
+        )
+          return json({ code: "42501", message: "impersonacao_encerrada" }, 403);
+        if (!v || v.corretor_id !== dono) return json([]);
+        st.vendas.delete(sid);
+        return json([{ id: sid }]);
+      }
+    }
+    if (path === "/rest/v1/sale_documents") {
+      const sid = q.get("sale_id")?.slice(3) ?? "";
+      return json((st.docs.get(sid) ?? []).map((p) => ({ storage_path: p })));
+    }
+    if (path === "/storage/v1/object/sale-documents" && method === "DELETE") {
+      const removidos = (body?.prefixes ?? []).filter((x: string) => st.arquivos.delete(x));
+      return json(removidos.map((n: string) => ({ name: n })));
+    }
+    if (path === "/storage/v1/object/list/sale-documents" && method === "POST") {
+      const pasta = String(body?.prefix ?? "");
+      const off = Number(body?.offset ?? 0);
+      const itens = [...st.arquivos]
+        .filter((x) => x.startsWith(`${pasta}/`) && !x.slice(pasta.length + 1).includes("/"))
+        .map((x) => ({ name: x.slice(pasta.length + 1), id: `obj-${x.length}` }))
+        .slice(off);
+      return json(itens);
     }
     return json({ message: "rota sintética desconhecida" }, 404);
   }

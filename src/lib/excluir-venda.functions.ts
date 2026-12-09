@@ -8,6 +8,7 @@ import {
   executarExclusaoVenda,
   type DependenciasExclusao,
 } from "@/lib/excluir-venda";
+import { assertSessaoPodeAgir } from "@/lib/impersonation-guard";
 
 const Input = z.object({ saleId: z.string().uuid() });
 const BUCKET = "sale-documents";
@@ -28,6 +29,7 @@ export const excluirVenda = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => Input.parse(input))
   .handler(async ({ data, context }) => {
+    await assertSessaoPodeAgir(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const admin = supabaseAdmin as unknown as SupabaseClient;

@@ -10,6 +10,7 @@ import {
   paraWhatsapp,
 } from "@/lib/sale-notifications.functions";
 import { docsFinaisWhatsappLigado, mensagemFinal, nomeAnexoFinal } from "@/lib/locacao-finais";
+import { assertSessaoPodeAgir } from "@/lib/impersonation-guard";
 
 const BUCKET = "locacao-documentos";
 const MAX_BYTES = 16 * 1024 * 1024;
@@ -25,6 +26,7 @@ export const prepararFinalLocacao = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => z.object({ locacaoId: z.string().uuid(), tipo }).parse(input))
   .handler(async ({ data, context }) => {
+    await assertSessaoPodeAgir(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data: prep, error } = await user.rpc("locacao_final_preparar", {
       _id: data.locacaoId,
@@ -56,6 +58,7 @@ export const registrarFinalLocacao = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
+    await assertSessaoPodeAgir(context);
     const user = context.supabase as unknown as SupabaseClient;
     // Rejeita caminhos de fora desta locação ANTES da leitura com service_role.
     if (!new RegExp(`^[0-9a-f-]{36}/${data.locacaoId}/finais/[0-9a-f-]{36}\\.pdf$`).test(data.path))
@@ -234,12 +237,13 @@ export const enviarFinalLocacao = createServerFn({ method: "POST" })
       })
       .parse(input),
   )
-  .handler(async ({ data, context }) =>
-    enviarFinalInterno(
+  .handler(async ({ data, context }) => {
+    await assertSessaoPodeAgir(context);
+    return enviarFinalInterno(
       data.documentoId,
       "reenvio",
       data.destinatario,
       context.supabase as unknown as SupabaseClient,
       context.userId,
-    ),
-  );
+    );
+  });

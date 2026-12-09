@@ -288,9 +288,15 @@ export const MSG_LIDER = {
   voltar: "Não foi possível voltar automaticamente. Entre de novo com a sua conta Google.",
 } as const;
 
-/** Cookie da prova de retorno: `__Host-` (Secure, Path=/, sem Domain), HttpOnly, SameSite=Strict. */
-export const COOKIE_RETORNO = "__Host-entrar-como-retorno";
+/**
+ * Cookie da prova de retorno: `__Host-` (Secure, Path=/, sem Domain), HttpOnly, SameSite=Strict.
+ * UM cookie POR ENTRADA (nome = prefixo + auditId): duas entradas sobrepostas no mesmo navegador nunca
+ * sobrescrevem a prova uma da outra, e a volta consome só a prova da entrada pedida.
+ */
+export const COOKIE_RETORNO_PREFIXO = "__Host-entrar-como-retorno-";
+export const cookieRetorno = (auditId: string) => `${COOKIE_RETORNO_PREFIXO}${auditId}`;
 const JANELA_RETORNO_S = 24 * 60 * 60;
+const COOKIE_OPTS = { httpOnly: true, secure: true, sameSite: "strict", path: "/" } as const;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function b64urlDecode(s: string): Uint8Array | null {
@@ -427,91 +433,142 @@ export const iniciarEntradaLider = createServerFn({ method: "POST" })
       throw new Error(MSG_LIDER.falha);
     }
     const sessaoId = reserva.sessao_id;
-    const cancelar = async () => {
-      // Só a PRÓPRIA reserva; erro aqui não muda a resposta (o cron vence a reserva em 30 min).
-      await rpcJson(service, "impersonation_cancelar_reserva", {
-        _sessao: sessaoId,
-        _ator: actorUserId,
-      });
-    };
-
     const admin = supabaseAdmin as ImpersonationClient;
-    // 2) Link de uso único do alvo (Admin API: não envia e-mail).
-    const { data: targetAuth, error: targetError } = await admin.auth.admin.getUserById(
-      data.targetUserId,
-    );
-    const email = targetError ? null : targetAuth?.user?.email;
-    const link = email
-      ? await admin.auth.admin.generateLink({ type: "magiclink", email })
-      : { data: null, error: true };
-    const tokenHash = link.error ? null : link.data?.properties?.hashed_token;
-    if (!tokenHash) {
-      await cancelar();
-      throw new Error(MSG_LIDER.falha);
-    }
 
-    // 3) Consumo do OTP NO SERVIDOR, em cliente isolado por requisição (sem persistir/renovar).
-    const { createClient } = await import("@supabase/supabase-js");
-    const chave = process.env.SUPABASE_PUBLISHABLE_KEY as string;
-    const isolado = createClient(process.env.SUPABASE_URL as string, chave, {
-      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-      global: { fetch: fetchComChave(chave) },
-    });
-    const { data: verificado, error: otpError } = await isolado.auth.verifyOtp({
-      token_hash: tokenHash,
-      type: "magiclink",
-    });
-    const sessao = otpError ? null : verificado?.session;
-    if (!sessao?.access_token || !sessao.refresh_token) {
-      await cancelar();
-      throw new Error(MSG_LIDER.falha);
-    }
-    const revogar = async () => {
-      // Revoga SÓ a sessão recém-criada (scope local = este sid), com o próprio token dela.
-      await admin.auth.admin.signOut(sessao.access_token, "local").catch(() => undefined);
-    };
-    const doToken = sessaoDoToken(sessao.access_token);
-    if (!doToken || doToken.sub !== data.targetUserId) {
-      await revogar();
-      await cancelar();
-      throw new Error(MSG_LIDER.falha);
-    }
+    // Estado da tentativa, para a compensação ÚNICA (qualquer falha/exceção depois da reserva passa por ela).
+    const t: Tentativa = { sessaoId, actorUserId, accessToken: null, segredo: null };
+    try {
+      // 2) Link de uso único do alvo (Admin API: não envia e-mail).
+      const { data: targetAuth, error: targetError } = await admin.auth.admin.getUserById(
+        data.targetUserId,
+      );
+      const email = targetError ? null : targetAuth?.user?.email;
+      const link = email
+        ? await admin.auth.admin.generateLink({ type: "magiclink", email })
+        : { data: null, error: true };
+      const tokenHash = link.error ? null : link.data?.properties?.hashed_token;
+      if (!tokenHash) throw new FalhaEntrada(MSG_LIDER.falha);
 
-    // 4) Bind atômico no banco (F2b): sid+alvo em auth.sessions, líder/org/prazo revalidados.
-    const segredo = crypto.getRandomValues(new Uint8Array(32));
-    const vinculo = await rpcJson(service, "impersonation_vincular", {
-      _sessao: sessaoId,
-      _sid: doToken.sid,
-      _alvo: data.targetUserId,
-      _prova: await provaDe(segredo),
-    });
-    if (!vinculo.ok) {
-      await revogar();
-      await cancelar();
-      if (vinculo.motivo === "alvo_ocupado") throw new Error(MSG_LIDER.ocupado);
-      if (vinculo.motivo === "sem_permissao" || vinculo.motivo === "org_divergente")
-        throw new Error(MSG_LIDER.negado);
-      throw new Error(MSG_LIDER.falha);
-    }
+      // 3) Consumo do OTP NO SERVIDOR, em cliente isolado por requisição (sem persistir/renovar).
+      const { createClient } = await import("@supabase/supabase-js");
+      const chave = process.env.SUPABASE_PUBLISHABLE_KEY as string;
+      const isolado = createClient(process.env.SUPABASE_URL as string, chave, {
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+        global: { fetch: fetchComChave(chave) },
+      });
+      const { data: verificado, error: otpError } = await isolado.auth.verifyOtp({
+        token_hash: tokenHash,
+        type: "magiclink",
+      });
+      const sessao = otpError ? null : verificado?.session;
+      if (sessao?.access_token) t.accessToken = sessao.access_token;
+      if (!sessao?.access_token || !sessao.refresh_token) throw new FalhaEntrada(MSG_LIDER.falha);
+      const doToken = sessaoDoToken(sessao.access_token);
+      if (!doToken || doToken.sub !== data.targetUserId) throw new FalhaEntrada(MSG_LIDER.falha);
 
-    // 5) Só agora: prova de retorno no cookie (só o servidor lê) e tokens do alvo para a tela.
-    const { setCookie } = await import("@tanstack/react-start/server");
-    setCookie(COOKIE_RETORNO, `${sessaoId}.${b64urlEncode(segredo)}`, {
-      httpOnly: true,
-      secure: true,
-      sameSite: "strict",
-      path: "/",
-      maxAge: JANELA_RETORNO_S,
-    });
-    return {
-      auditId: sessaoId,
-      session: {
-        access_token: sessao.access_token,
-        refresh_token: sessao.refresh_token,
-      },
-      target: { id: profile.id as string, name: (profile.nome as string | null) ?? null },
-    };
+      // 4) Bind atômico no banco (F2b): sid+alvo em auth.sessions, líder/org/prazo revalidados. O segredo
+      //    fica registrado ANTES da chamada: se a confirmação se perder depois do commit, a compensação
+      //    encerra a linha pela própria prova (impersonation_retorno_consumir).
+      t.segredo = crypto.getRandomValues(new Uint8Array(32));
+      const vinculo = await rpcJson(service, "impersonation_vincular", {
+        _sessao: sessaoId,
+        _sid: doToken.sid,
+        _alvo: data.targetUserId,
+        _prova: await provaDe(t.segredo),
+      });
+      if (!vinculo.ok) {
+        if (vinculo.motivo === "alvo_ocupado") throw new FalhaEntrada(MSG_LIDER.ocupado);
+        if (vinculo.motivo === "sem_permissao" || vinculo.motivo === "org_divergente")
+          throw new FalhaEntrada(MSG_LIDER.negado);
+        throw new FalhaEntrada(MSG_LIDER.falha);
+      }
+
+      // 5) Só agora: prova de retorno no cookie DESTA entrada (só o servidor lê) e tokens para a tela.
+      const { setCookie } = await import("@tanstack/react-start/server");
+      setCookie(cookieRetorno(sessaoId), `${sessaoId}.${b64urlEncode(t.segredo)}`, {
+        ...COOKIE_OPTS,
+        maxAge: JANELA_RETORNO_S,
+      });
+      return {
+        auditId: sessaoId,
+        session: {
+          access_token: sessao.access_token,
+          refresh_token: sessao.refresh_token,
+        },
+        target: { id: profile.id as string, name: (profile.nome as string | null) ?? null },
+      };
+    } catch (e) {
+      await compensar(service, admin, t);
+      throw new Error(e instanceof FalhaEntrada ? e.message : MSG_LIDER.falha);
+    }
   });
+
+/** Erro com mensagem fixa já escolhida (nunca o texto bruto do Auth/PostgREST). */
+class FalhaEntrada extends Error {}
+
+type Tentativa = {
+  sessaoId: string;
+  actorUserId: string;
+  accessToken: string | null;
+  segredo: Uint8Array | null;
+};
+
+/** Estados terminais da linha de auditoria (nada aberto). */
+const TERMINAIS = new Set(["failed", "ended", "expired"]);
+
+/**
+ * Compensação ÚNICA da entrada que falhou depois da reserva. Nada é devolvido ao navegador (nem tokens,
+ * nem cookie). Passos, cada um com o resultado CONFERIDO:
+ *  a) revoga SÓ a sessão Auth recém-criada (logout scope=local com o próprio token; 2 tentativas). A sessão
+ *     normal do corretor, se existir, não é tocada;
+ *  b) fecha a PRÓPRIA reserva: `pending` sem sid → `failed`; se o bind já tinha sido gravado (confirmação
+ *     perdida), consome a própria prova → `ended` e apaga auth.sessions(sid, alvo);
+ *  c) relê a linha e confere que ficou em estado terminal.
+ * Se algum passo não puder ser confirmado, registra só um código fixo (sem ids, tokens ou dados pessoais);
+ * a tentativa nunca foi entregue e o vencimento do servidor (30 min) fecha o que restar.
+ * Devolve o resultado para quem precisar provar o estado final (testes).
+ */
+export type ResultadoCompensacao = { revogada: boolean | null; linha: string | null };
+async function compensar(
+  service: OrgAdminClient,
+  admin: ImpersonationClient,
+  t: Tentativa,
+): Promise<ResultadoCompensacao> {
+  let revogada: boolean | null = null;
+  if (t.accessToken) {
+    revogada = false;
+    for (let i = 0; i < 2 && !revogada; i++) {
+      const r = await admin.auth.admin
+        .signOut(t.accessToken, "local")
+        .catch(() => ({ error: true }));
+      revogada = !r.error;
+    }
+  }
+  const cancel = await rpcJson(service, "impersonation_cancelar_reserva", {
+    _sessao: t.sessaoId,
+    _ator: t.actorUserId,
+  }).catch(() => ({ ok: false, motivo: "erro" }));
+  if (!cancel.ok && cancel.motivo !== "ja_encerrada" && t.segredo) {
+    // Bind gravado e confirmação perdida: a linha está 'active' com o sid; fecha pela própria prova.
+    await rpcJson(service, "impersonation_retorno_consumir", {
+      _sessao: t.sessaoId,
+      _prova: await provaDe(t.segredo),
+    }).catch(() => undefined);
+  }
+  const { data: row } = await service
+    .from("operational_impersonation_sessions")
+    .select("status")
+    .eq("id", t.sessaoId)
+    .maybeSingle()
+    .then(
+      (r) => r,
+      () => ({ data: null }),
+    );
+  const linha = (row as { status?: string } | null)?.status ?? null;
+  if (revogada === false || !linha || !TERMINAIS.has(linha))
+    console.error("[entrar-como] compensacao_nao_confirmada");
+  return { revogada, linha };
+}
 
 /** Origin igual ao do próprio servidor; Sec-Fetch-Site, se vier, tem de ser same-origin. */
 function mesmaOrigem(request: Request | undefined): boolean {
@@ -528,46 +585,43 @@ function mesmaOrigem(request: Request | undefined): boolean {
 
 /**
  * Volta do líder para a própria conta, SEM senha e SEM depender do JWT do alvo (funciona com
- * auth.sessions já apagada, inclusive depois de vencer). Exige a prova one-shot do cookie `__Host-`
- * (nunca só o auditId), Origin do próprio site e consome a prova no banco (sem replay). Não reavalia
- * acesso ao alvo: emite acesso só ao próprio ator. Sem prova válida: login Google normal.
+ * auth.sessions já apagada, inclusive depois de vencer). Recebe o `auditId` da entrada a encerrar e exige
+ * a prova one-shot DESSA entrada (cookie `__Host-` próprio, nunca só o auditId), Origin do próprio site,
+ * e consome a prova no banco (sem replay). Provas de outras entradas no mesmo navegador não são lidas nem
+ * apagadas. Não reavalia acesso ao alvo: emite acesso só ao próprio ator. Sem prova válida: login Google.
  */
-export const voltarDaEntradaLider = createServerFn({ method: "POST" }).handler(async () => {
-  const { getRequest, getCookie, setCookie } = await import("@tanstack/react-start/server");
-  const limpar = () =>
-    setCookie(COOKIE_RETORNO, "", {
-      httpOnly: true,
-      secure: true,
-      sameSite: "strict",
-      path: "/",
-      maxAge: 0,
+export const voltarDaEntradaLider = createServerFn({ method: "POST" })
+  .validator((input: unknown) => auditSchema.parse(input))
+  .handler(async ({ data }) => {
+    const { getRequest, getCookie, setCookie } = await import("@tanstack/react-start/server");
+    const nome = cookieRetorno(data.auditId);
+    const limpar = () => setCookie(nome, "", { ...COOKIE_OPTS, maxAge: 0 });
+    if (!mesmaOrigem(getRequest())) throw new Error(MSG_LIDER.voltar);
+    const bruto = getCookie(nome) ?? "";
+    const [sessaoId, segredoB64, ...resto] = bruto.split(".");
+    const segredo = segredoB64 ? b64urlDecode(segredoB64) : null;
+    if (resto.length || sessaoId !== data.auditId || segredo?.length !== 32) {
+      if (bruto) limpar();
+      throw new Error(MSG_LIDER.voltar);
+    }
+
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const service = supabaseAdmin as unknown as OrgAdminClient;
+    await expirar(service);
+    const r = await rpcJson(service, "impersonation_retorno_consumir", {
+      _sessao: sessaoId,
+      _prova: await provaDe(segredo),
     });
-  if (!mesmaOrigem(getRequest())) throw new Error(MSG_LIDER.voltar);
-  const bruto = getCookie(COOKIE_RETORNO) ?? "";
-  const [sessaoId, segredoB64, ...resto] = bruto.split(".");
-  const segredo = segredoB64 ? b64urlDecode(segredoB64) : null;
-  if (resto.length || !sessaoId || !UUID_RE.test(sessaoId) || segredo?.length !== 32) {
-    limpar();
-    throw new Error(MSG_LIDER.voltar);
-  }
+    limpar(); // one-shot: consumida ou recusada, este cookie não serve mais.
+    if (!r.ok || typeof r.ator !== "string") throw new Error(MSG_LIDER.voltar);
 
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  const service = supabaseAdmin as unknown as OrgAdminClient;
-  await expirar(service);
-  const r = await rpcJson(service, "impersonation_retorno_consumir", {
-    _sessao: sessaoId,
-    _prova: await provaDe(segredo),
+    const admin = supabaseAdmin as ImpersonationClient;
+    const { data: actorAuth, error: actorError } = await admin.auth.admin.getUserById(r.ator);
+    const email = actorError ? null : actorAuth?.user?.email;
+    const link = email
+      ? await admin.auth.admin.generateLink({ type: "magiclink", email })
+      : { data: null, error: true };
+    const tokenHash = link.error ? null : link.data?.properties?.hashed_token;
+    if (!tokenHash) throw new Error(MSG_LIDER.voltar);
+    return { tokenHash };
   });
-  limpar(); // one-shot: consumida ou recusada, o cookie não serve mais.
-  if (!r.ok || typeof r.ator !== "string") throw new Error(MSG_LIDER.voltar);
-
-  const admin = supabaseAdmin as ImpersonationClient;
-  const { data: actorAuth, error: actorError } = await admin.auth.admin.getUserById(r.ator);
-  const email = actorError ? null : actorAuth?.user?.email;
-  const link = email
-    ? await admin.auth.admin.generateLink({ type: "magiclink", email })
-    : { data: null, error: true };
-  const tokenHash = link.error ? null : link.data?.properties?.hashed_token;
-  if (!tokenHash) throw new Error(MSG_LIDER.voltar);
-  return { tokenHash };
-});

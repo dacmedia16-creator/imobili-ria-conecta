@@ -40,3 +40,39 @@ export async function assertNotImpersonating(context: GuardContext): Promise<voi
   if (error) throw new ImpersonationBlockedError(REASONS.impersonatingBlocked);
   if ((data ?? []).length > 0) throw new ImpersonationBlockedError(REASONS.impersonatingBlocked);
 }
+
+/** Folga antes do fim do prazo: cobre os passos de uma operação (listar, remover, gravar) sem atravessar
+ *  a virada de 30 min no meio dela. */
+export const FOLGA_PRAZO_MS = 60_000;
+export const MSG_SESSAO_ENCERRADA =
+  "Este acesso já foi encerrado ou está no fim do prazo. Volte para a sua conta.";
+
+/**
+ * Uso NORMAL da conta (o líder pode agir, D7) com efeito do servidor (service_role, Storage, envio externo):
+ * chamada ANTES do primeiro efeito. Sessão comum (sem vínculo de "entrar como") passa sem mudança. Sessão de
+ * "entrar como" só passa se estiver `active` e, quando tem prazo, com mais de FOLGA_PRAZO_MS até vencer —
+ * encerrada, vencida ou pendente é recusada antes de remover arquivo, enviar mensagem ou gravar com
+ * service_role (a escrita com JWT seria recusada pelo banco depois, mas o efeito anterior não voltaria).
+ * Chave desligada: não faz nada (comportamento anterior). Erro de leitura = recusa (falha fechada).
+ */
+export async function assertSessaoPodeAgir(context: GuardContext): Promise<void> {
+  if (!entrarComoLideresLigado(process.env.ENTRAR_COMO_LIDERES)) return;
+  const sid = sessionIdOf(context);
+  if (!sid) return;
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const admin = supabaseAdmin as unknown as import("@supabase/supabase-js").SupabaseClient;
+  const { data, error } = await admin
+    .from("operational_impersonation_sessions")
+    .select("status, expires_at")
+    .eq("auth_session_id", sid)
+    .limit(2);
+  if (error) throw new ImpersonationBlockedError(MSG_SESSAO_ENCERRADA);
+  const linhas = (data ?? []) as { status: string; expires_at: string | null }[];
+  if (linhas.length === 0) return;
+  const vigente =
+    linhas.length === 1 &&
+    linhas[0].status === "active" &&
+    (linhas[0].expires_at === null ||
+      Date.parse(linhas[0].expires_at) - Date.now() > FOLGA_PRAZO_MS);
+  if (!vigente) throw new ImpersonationBlockedError(MSG_SESSAO_ENCERRADA);
+}

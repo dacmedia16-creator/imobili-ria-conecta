@@ -14,6 +14,12 @@ const ENV = {
   pg: process.env.ENSAIO_PG,
 };
 const LIGADO = Boolean(ENV.gotrue && ENV.rest && ENV.secret && ENV.pg);
+// Trava (revisão 2): nenhuma escrita acontece antes de provar o trio descartável. Se as variáveis vierem
+// mas a prova falhar, o ensaio PARA no beforeAll com motivo fixo (não é pulado em silêncio).
+let travaOk = false;
+function exigirTrava() {
+  if (!travaOk) throw new Error("ensaio sem prova de isolamento: nenhuma escrita permitida");
+}
 const BASE = "http://ensaio-local.invalid";
 const ORIGEM = "https://adm.exemplo-teste.invalid";
 // IDs: atores ecp-* da montagem F1 (md5); alvos próprios do ensaio com UUID v4 (exigido pelo validador real).
@@ -75,6 +81,7 @@ function jwt(claims: Record<string, unknown>) {
     .digest("base64url")}`;
 }
 function sql(q: string): string {
+  exigirTrava();
   return execFileSync(
     "docker",
     [
@@ -100,6 +107,7 @@ const realFetch = globalThis.fetch;
 vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input instanceof Request ? input.url : input);
   if (!url.startsWith(BASE)) throw new Error("rota fora do ensaio");
+  exigirTrava();
   const path = url.slice(BASE.length);
   const destino = path.startsWith("/auth/v1/")
     ? `${ENV.gotrue}${path.slice("/auth/v1".length)}`
@@ -185,6 +193,10 @@ const contaLinhas = () =>
 
 describe.skipIf(!LIGADO)("F3 — integração GoTrue/PostgREST reais (fora do TOTAL=33)", () => {
   beforeAll(async () => {
+    const { provarIsolamento, dockerReal } = await import("@/lib/user-impersonation.ensaio-trava");
+    const prova = provarIsolamento(ENV, await dockerReal());
+    if (!prova.ok) throw new Error(`ensaio recusado: ${prova.motivo}`);
+    travaOk = true;
     process.env.SUPABASE_URL = BASE;
     process.env.SUPABASE_PUBLISHABLE_KEY = jwt({ role: "anon" });
     process.env.SUPABASE_SERVICE_ROLE_KEY = jwt({ role: "service_role" });
@@ -205,9 +217,10 @@ describe.skipIf(!LIGADO)("F3 — integração GoTrue/PostgREST reais (fora do TO
   beforeEach(() => {
     process.env.ENTRAR_COMO_LIDERES = "on";
     cookies.clear();
-    // Isola os casos: encerra sobras abertas só neste banco descartável.
+    // Isola os casos: encerra SÓ as linhas abertas das fixtures deste ensaio (alvos f3e-*), nada além.
+    const alvos = ALVOS.map((a) => `'${alvoId(a[1])}'`).join(",");
     sql(
-      "SET session_replication_role = replica; UPDATE public.operational_impersonation_sessions SET status = 'ended', ended_at = now() WHERE status IN ('pending','active');",
+      `SET session_replication_role = replica; UPDATE public.operational_impersonation_sessions SET status = 'ended', ended_at = now() WHERE status IN ('pending','active') AND target_user_id IN (${alvos}) AND actor_user_id IN ('${md5("ges")}','${md5("tl")}');`,
     );
   });
 
@@ -233,7 +246,7 @@ describe.skipIf(!LIGADO)("F3 — integração GoTrue/PostgREST reais (fora do TO
     expect(sql("SELECT count(*) FROM public.operational_impersonation_retorno")).not.toBe("0");
     expect(
       sql(
-        `SELECT count(*) FROM public.operational_impersonation_retorno WHERE encode(prova_hash,'hex') LIKE '%${cookies.get(route.COOKIE_RETORNO)!.split(".")[1]}%'`,
+        `SELECT count(*) FROM public.operational_impersonation_retorno WHERE encode(prova_hash,'hex') LIKE '%${cookies.get(route.cookieRetorno(r.auditId))!.split(".")[1]}%'`,
       ),
     ).toBe("0");
     // Token do alvo passa no middleware real e cai na guarda das funções privilegiadas.
@@ -243,7 +256,9 @@ describe.skipIf(!LIGADO)("F3 — integração GoTrue/PostgREST reais (fora do TO
     ).rejects.toThrow("Volte para a sua conta");
     // Volta: prova one-shot, link do PRÓPRIO ator, sessão do alvo apagada, linha encerrada.
     req = pedido({});
-    const v = (await (route.voltarDaEntradaLider as Fn)()) as { tokenHash: string };
+    const v = (await (route.voltarDaEntradaLider as Fn)({ data: { auditId: r.auditId } })) as {
+      tokenHash: string;
+    };
     const { createClient } = await import("@supabase/supabase-js");
     const pub = createClient(BASE, process.env.SUPABASE_PUBLISHABLE_KEY!, {
       auth: { persistSession: false, autoRefreshToken: false },
@@ -258,7 +273,7 @@ describe.skipIf(!LIGADO)("F3 — integração GoTrue/PostgREST reais (fora do TO
     ).toBe("ended");
     expect(sql(`SELECT count(*) FROM auth.sessions WHERE id = '${linha[1]}'`)).toBe("0");
     // Sem replay: o cookie foi apagado; a mesma prova reapresentada é recusada.
-    expect(cookies.has(route.COOKIE_RETORNO)).toBe(false);
+    expect(cookies.has(route.cookieRetorno(r.auditId))).toBe(false);
   });
 
   it("vencido: auth.sessions apagada, JWT do alvo recusado pelo middleware real (getClaims→getUser), volta sem senha", async () => {
@@ -268,7 +283,7 @@ describe.skipIf(!LIGADO)("F3 — integração GoTrue/PostgREST reais (fora do TO
       auditId: string;
       session: { access_token: string };
     };
-    const prova = cookies.get(route.COOKIE_RETORNO)!;
+    const prova = cookies.get(route.cookieRetorno(r.auditId))!;
     const sid = sidDe(r.session.access_token);
     // Simula a passagem dos 30 min (só neste banco descartável): fronteira inclusiva expires_at <= now().
     sql(
@@ -285,7 +300,9 @@ describe.skipIf(!LIGADO)("F3 — integração GoTrue/PostgREST reais (fora do TO
     ).toBe("expired");
     expect(sql(`SELECT count(*) FROM auth.sessions WHERE id = '${sid}'`)).toBe("0");
     req = pedido({});
-    const v = (await (route.voltarDaEntradaLider as Fn)()) as { tokenHash: string };
+    const v = (await (route.voltarDaEntradaLider as Fn)({ data: { auditId: r.auditId } })) as {
+      tokenHash: string;
+    };
     expect(typeof v.tokenHash).toBe("string");
     expect(
       sql(`SELECT status FROM public.operational_impersonation_sessions WHERE id = '${r.auditId}'`),
@@ -295,9 +312,11 @@ describe.skipIf(!LIGADO)("F3 — integração GoTrue/PostgREST reais (fora do TO
     await expect(
       (route.endOperationalImpersonation as Fn)({ data: { auditId: r.auditId } }),
     ).rejects.toThrow(/Unauthorized/);
-    cookies.set(route.COOKIE_RETORNO, prova);
+    cookies.set(route.cookieRetorno(r.auditId), prova);
     req = pedido({});
-    await expect((route.voltarDaEntradaLider as Fn)()).rejects.toThrow(route.MSG_LIDER.voltar);
+    await expect(
+      (route.voltarDaEntradaLider as Fn)({ data: { auditId: r.auditId } }),
+    ).rejects.toThrow(route.MSG_LIDER.voltar);
   });
 
   it("negativos reais (outra equipe, outra imobiliária, TL→TL, chave OFF): nenhuma linha e nenhuma sessão Auth do alvo", async () => {
@@ -339,7 +358,7 @@ describe.skipIf(!LIGADO)("F3 — integração GoTrue/PostgREST reais (fora do TO
       assertNotImpersonating({ claims: { session_id: sidNormal } }),
     ).resolves.toBeUndefined();
     req = pedido({});
-    await (route.voltarDaEntradaLider as Fn)();
+    await (route.voltarDaEntradaLider as Fn)({ data: { auditId: r.auditId } });
     expect(
       sql(`SELECT status FROM public.operational_impersonation_sessions WHERE id = '${r.auditId}'`),
     ).toBe("ended");

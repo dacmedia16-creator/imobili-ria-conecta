@@ -18,6 +18,7 @@ import {
   EVENTOS_FOTO,
   type AvisoFoto,
 } from "@/lib/photo-notifications";
+import { assertSessaoPodeAgir } from "@/lib/impersonation-guard";
 
 const Input = z.object({
   sessionId: z.string().uuid(),
@@ -36,6 +37,7 @@ export const notifyPhotoSession = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => Input.parse(input))
   .handler(async ({ data, context }) => {
+    await assertSessaoPodeAgir(context);
     const vazio = { notified: 0, sent: 0 };
     try {
       const { supabase, userId } = context;

@@ -265,7 +265,7 @@ describe("F3 — rota real, TOTAL=33", () => {
         // Cookie da prova: __Host-, HttpOnly, Secure, SameSite=Strict, Path=/; no banco só sha256(segredo).
         expect(setCookies).toHaveLength(1);
         const ck = setCookies[0];
-        expect(ck.name).toBe(route.COOKIE_RETORNO);
+        expect(ck.name).toBe(route.cookieRetorno(r.auditId)); // um cookie POR entrada
         expect(ck.name.startsWith("__Host-")).toBe(true);
         expect(ck.opts).toMatchObject({
           httpOnly: true,
@@ -372,21 +372,21 @@ describe("F3 — rota real, TOTAL=33", () => {
       const r = await entrar(U.TL1, U.C2);
       const sid = o.st.linhas.find((x) => x.id === r.auditId)!.auth_session_id!;
       req = pedido({ "sec-fetch-site": "same-origin" }); // sem JWT: não depende da sessão do alvo
-      const v = (await voltar()) as { tokenHash: string };
+      const v = (await voltar({ data: { auditId: r.auditId } })) as { tokenHash: string };
       expect(v.tokenHash).toMatch(new RegExp(`^hash-${U.TL1}-`));
       expect(
         o.st.calls.filter((c) => c.path === "/auth/v1/admin/generate_link").map((c) => c.body),
       ).toEqual([expect.objectContaining({ email: emailDe(U.TL1) })]);
       expect(o.st.linhas.find((x) => x.id === r.auditId)!.status).toBe("ended");
       expect(o.st.authSessions.has(sid)).toBe(false);
-      expect(cookies.has(route.COOKIE_RETORNO)).toBe(false);
+      expect(cookies.has(route.cookieRetorno(r.auditId))).toBe(false);
     }),
   );
   it(
     "PERMITE voltar depois de vencer (auth.sessions apagada, JWT do alvo recusado); status fica expired; sem replay",
     run(async () => {
       const r = await entrar();
-      const prova = cookies.get(route.COOKIE_RETORNO)!;
+      const prova = cookies.get(route.cookieRetorno(r.auditId))!;
       const l = o.st.linhas.find((x) => x.id === r.auditId)!;
       l.expires_at = new Date(Date.now() - 1).toISOString();
       login(U.G1);
@@ -395,13 +395,13 @@ describe("F3 — rota real, TOTAL=33", () => {
       // O token do alvo não passa mais no middleware real (getClaims HS256 → getUser → sessão sumiu).
       comToken(r.session.access_token);
       await expect(end({ data: { auditId: r.auditId } })).rejects.toThrow(/Unauthorized/);
-      const v = (await voltar()) as { tokenHash: string };
+      const v = (await voltar({ data: { auditId: r.auditId } })) as { tokenHash: string };
       expect(v.tokenHash).toMatch(new RegExp(`^hash-${U.G1}-`));
       expect(l.status).toBe("expired");
       // Replay da mesma prova: recusado, sem novo link.
-      cookies.set(route.COOKIE_RETORNO, prova);
+      cookies.set(route.cookieRetorno(r.auditId), prova);
       o.st.calls = [];
-      await expect(voltar()).rejects.toThrow(M.voltar);
+      await expect(voltar({ data: { auditId: r.auditId } })).rejects.toThrow(M.voltar);
       expect(o.st.calls.some((c) => c.path === "/auth/v1/admin/generate_link")).toBe(false);
     }),
   );
@@ -422,7 +422,7 @@ describe("F3 — rota real, TOTAL=33", () => {
       comToken(r.session.access_token);
       await end({ data: { auditId: r.auditId } });
       req = pedido({});
-      await voltar();
+      await voltar({ data: { auditId: r.auditId } });
       const paths = o.st.calls.map((c) => c.path);
       expect(
         paths.filter((p) =>
@@ -459,7 +459,7 @@ describe("F3 — rota real, TOTAL=33", () => {
         .filter((f) => /\.(ts|tsx)$/.test(f) && !/\.test\.tsx?$/.test(f))
         .map((f) => [f.replace(/\\/g, "/"), readFileSync(join(root, f), "utf8")] as const)
         .filter(([, s]) => s.includes("createServerFn("));
-      const achadas = new Map<string, { admin: boolean; guarda: boolean }>();
+      const achadas = new Map<string, { admin: boolean; guarda: boolean; agir: boolean }>();
       for (const [f, s] of arquivos) {
         const total = s.split("createServerFn(").length - 1;
         const partes = s.split(/(?=^export const \w+ = createServerFn\()/m);
@@ -473,15 +473,22 @@ describe("F3 — rota real, TOTAL=33", () => {
           const h =
             /\.handler\(async \([^)]*\)(?::[^=]+)? =>(?: \{\n\s*([^\n]*)|\s*\n| \w+\()/.exec(p);
           expect(h, `${f}#${nome}: handler fora do padrão`).not.toBeNull();
+          const primeira = h![1]?.trim() ?? "";
           achadas.set(`${f}#${nome}`, {
             admin: usaAdmin,
-            guarda: h![1]?.trim() === "await assertNotImpersonating(context);",
+            guarda: primeira === "await assertNotImpersonating(context);",
+            agir: primeira === "await assertSessaoPodeAgir(context);",
           });
         }
       }
       const G = "guarda";
+      // Uso normal (o líder pode agir, D7) COM efeito do servidor antes da escrita com JWT (Storage,
+      // service_role, envio externo, IA): a 1ª linha confere que a sessão pode agir ANTES do 1º efeito.
+      const AGIR = "agir";
+      // Uso normal SEM efeito irreversível do servidor: só lê/gera URL assinada de leitura, ou grava só
+      // pelo JWT (RPC/tabela), que o banco recusa e audita na F2 quando a sessão não está vigente.
       const NORMAL =
-        "uso normal da conta (o líder pode agir, D7): auditado pelos gatilhos da F2; não gere usuário, papel ou plataforma";
+        "uso normal sem efeito irreversível do servidor: leitura/URL assinada ou escrita só pelo JWT (F2 recusa e audita)";
       const PUBLICO = "rota pública sem JWT de usuário: token próprio validado no servidor";
       const CICLO = "ciclo da própria entrada: o alvo encerra/volta (bloquear prenderia a sessão)";
       const lista = (arq: string, nomes: string[], why: string) =>
@@ -605,50 +612,34 @@ describe("F3 — rota real, TOTAL=33", () => {
           ["linkDoVideoWiki"],
           "só gera URL assinada de vídeo da Wiki; não lê o usuário nem grava nada",
         ),
-        ...lista(
-          "ajuda-max-locacao-sugestoes.functions.ts",
-          ["registrarEnvioLocacao", "linkDoPrintLocacao"],
-          NORMAL,
-        ),
-        ...lista("ajuda-max-locacao.functions.ts", ["perguntarAjudaMaxLocacao"], NORMAL),
-        ...lista(
-          "ajuda-sugestoes.functions.ts",
-          ["criarChamado", "responderChamado", "linkDoPrint"],
-          NORMAL,
-        ),
-        ...lista("captacao-notifications.functions.ts", ["notifyCaptureTransition"], NORMAL),
+        ...lista("ajuda-max-locacao-sugestoes.functions.ts", ["registrarEnvioLocacao"], AGIR),
+        ...lista("ajuda-max-locacao-sugestoes.functions.ts", ["linkDoPrintLocacao"], NORMAL),
+        ...lista("ajuda-max-locacao.functions.ts", ["perguntarAjudaMaxLocacao"], AGIR),
+        ...lista("ajuda-sugestoes.functions.ts", ["criarChamado", "responderChamado"], AGIR),
+        ...lista("ajuda-sugestoes.functions.ts", ["linkDoPrint"], NORMAL),
+        ...lista("captacao-notifications.functions.ts", ["notifyCaptureTransition"], AGIR),
         ...lista(
           "captacao-remover-documento.functions.ts",
           ["removerDocumentoCaptacao", "removerProprietarioCaptacao", "limparArquivoSubstituido"],
-          NORMAL,
+          AGIR,
         ),
-        ...lista("excluir-venda.functions.ts", ["excluirVenda"], NORMAL),
+        ...lista("excluir-venda.functions.ts", ["excluirVenda"], AGIR),
+        ...lista("home-banners.functions.ts", ["prepararEnvioBanner"], AGIR),
         ...lista(
           "home-banners.functions.ts",
-          [
-            "bannersDoInicio",
-            "bannersCadastro",
-            "prepararEnvioBanner",
-            "salvarBanner",
-            "ativarBanner",
-            "excluirBanner",
-          ],
+          ["bannersDoInicio", "bannersCadastro", "salvarBanner", "ativarBanner", "excluirBanner"],
           NORMAL,
         ),
-        ...lista("leads-ia-envio.functions.ts", ["enviarMensagemIa"], NORMAL),
-        ...lista("leads-ia.functions.ts", ["responderComoCliente"], NORMAL),
-        ...lista("locacao-avisos.functions.ts", ["enviarAvisosLocacao"], NORMAL),
+        ...lista("leads-ia-envio.functions.ts", ["enviarMensagemIa"], AGIR),
+        ...lista("leads-ia.functions.ts", ["responderComoCliente"], AGIR),
+        ...lista("locacao-avisos.functions.ts", ["enviarAvisosLocacao"], AGIR),
         ...lista(
           "locacao-finais.functions.ts",
-          [
-            "prepararFinalLocacao",
-            "registrarFinalLocacao",
-            "linkFinalLocacao",
-            "enviarFinalLocacao",
-          ],
-          NORMAL,
+          ["prepararFinalLocacao", "registrarFinalLocacao", "enviarFinalLocacao"],
+          AGIR,
         ),
-        ...lista("locacao-ia.functions.ts", ["lerDocumentoLocacao"], NORMAL),
+        ...lista("locacao-finais.functions.ts", ["linkFinalLocacao"], NORMAL),
+        ...lista("locacao-ia.functions.ts", ["lerDocumentoLocacao"], AGIR),
         ...lista("locacao-links.functions.ts", ["emitirLinkLocacao"], NORMAL),
         ...lista("locacao-pre-links.functions.ts", ["emitirLinkPreLocacao"], NORMAL),
         ...lista(
@@ -656,8 +647,14 @@ describe("F3 — rota real, TOTAL=33", () => {
           [
             "prepararEnvioDocumentoLocacao",
             "prepararEnvioMinutaLocacao",
-            "linkMinutaLocacao",
             "prepararEnvioAnexoLocacao",
+          ],
+          AGIR,
+        ),
+        ...lista(
+          "locacao.functions.ts",
+          [
+            "linkMinutaLocacao",
             "linkAnexoLocacao",
             "linkDocumentoLocacao",
             "baixarPacoteAdministradora",
@@ -665,13 +662,13 @@ describe("F3 — rota real, TOTAL=33", () => {
           NORMAL,
         ),
         ...lista("oportunidades-encaixes.functions.ts", ["encaixesDoMural"], NORMAL),
-        ...lista("owner-feedback.functions.ts", ["suggestOwnerRecommendation"], NORMAL),
-        ...lista("photo-notifications.functions.ts", ["notifyPhotoSession"], NORMAL),
-        ...lista("proposta-compra.functions.ts", ["enviarProposta"], NORMAL),
+        ...lista("owner-feedback.functions.ts", ["suggestOwnerRecommendation"], AGIR),
+        ...lista("photo-notifications.functions.ts", ["notifyPhotoSession"], AGIR),
+        ...lista("proposta-compra.functions.ts", ["enviarProposta"], AGIR),
         ...lista(
           "sale-notifications.functions.ts",
           ["notifySaleStatusChange", "notifySaleComment"],
-          NORMAL,
+          AGIR,
         ),
       };
       const comAdmin = [...achadas]
@@ -680,8 +677,10 @@ describe("F3 — rota real, TOTAL=33", () => {
         .sort();
       expect(comAdmin).toEqual(Object.keys(ESPERADO).sort()); // fechada: função nova exige classificação
       for (const [k, why] of Object.entries(ESPERADO)) {
-        if (why !== G) expect(why.length, `${k}: exceção sem justificativa`).toBeGreaterThan(30);
+        if (why !== G && why !== AGIR)
+          expect(why.length, `${k}: exceção sem justificativa`).toBeGreaterThan(30);
         expect(achadas.get(k)!.guarda, k).toBe(why === G);
+        expect(achadas.get(k)!.agir, k).toBe(why === AGIR);
       }
       const src = readFileSync(join(root, "lib/user-impersonation.functions.ts"), "utf8");
       const corpo = src.slice(

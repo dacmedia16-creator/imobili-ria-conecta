@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { assertSessaoPodeAgir } from "@/lib/impersonation-guard";
 
 /**
  * Arquivos da locação (t_74426f94). O bucket "locacao-documentos" é privado e não tem política para o navegador:
@@ -28,6 +29,7 @@ export const prepararEnvioDocumentoLocacao = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
+    await assertSessaoPodeAgir(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data: prep, error } = await user.rpc("locacao_documento_preparar", {
       _id: data.locacaoId,
@@ -53,6 +55,7 @@ export const prepararEnvioMinutaLocacao = createServerFn({ method: "POST" })
     z.object({ locacaoId: z.string().uuid(), ext: z.enum(["pdf", "doc", "docx"]) }).parse(input),
   )
   .handler(async ({ data, context }) => {
+    await assertSessaoPodeAgir(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data: prep, error } = await user.rpc("locacao_minuta_preparar", {
       _id: data.locacaoId,
@@ -114,6 +117,7 @@ export const prepararEnvioAnexoLocacao = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
+    await assertSessaoPodeAgir(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data: prep, error } = await user.rpc("locacao_anexo_preparar", {
       _id: data.locacaoId,
