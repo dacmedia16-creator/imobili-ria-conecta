@@ -1,7 +1,7 @@
 # Catálogo exato da suíte supabase/tests/corretor_contratos.sql (kit v3; migration 20270408120000, t_61daf1dc).
-# TOTAL = 103 = 10 listar + 9 pendência + 7 filtros + 5 saída + 11 salvar + 2 apagar + 2 auditoria
+# TOTAL = 115 = 10 listar + 9 pendência + 7 filtros + 5 saída + 11 salvar + 2 apagar + 2 auditoria
 #   + 8 acesso direto + 8 valores + 10 renovação + 9 data inválida + 7 alvo elegível + 5 mesma pessoa em 2 orgs
-#   + 5 plataforma (D8) + 5 fuso. Um rótulo por linha, igual ao 2º argumento de pg_temp.ok.
+#   + 5 plataforma (D8) + 5 fuso + 12 imobiliária/equipes_opcoes (t_6d58d4aa). Um rótulo por linha, igual ao 2º argumento de pg_temp.ok.
 listar ve: super_admin (so a propria org)
 listar ve: admin (so a propria org)
 listar ve: staff (so a propria org)
@@ -105,3 +105,15 @@ fuso: hoje do relatorio = dia SP (oraculo UTC-3) com sessao em UTC-12
 fuso: virada garantida (uma das sessoes tem dia diferente do SP)
 fuso: renovacao padrao usa o dia SP com sessao em UTC+14 e UTC-12
 fuso: 01h30 UTC de 10/12 = 09/12 em SP, renovacao no proprio dia SP
+equipes opcoes: staff recebe imobiliaria e equipes da propria org
+equipes opcoes: admin recebe imobiliaria e equipes da propria org
+equipes opcoes: super_admin recebe imobiliaria e equipes da propria org
+equipes opcoes: plataforma (D8) com contexto valido recebe a A
+equipes opcoes: admin da B recebe so o nome e as equipes da B
+equipes opcoes: A e B nao veem equipes nem nome uma da outra (mesmo nome de equipe)
+equipes opcoes: homonimas aparecem com ids distintos
+equipes opcoes: filtro pelo id de cada homonima separa as pessoas
+equipes opcoes: pessoa em 2 equipes aparece uma vez e casa com o filtro de qualquer uma
+equipes opcoes: iguais com e sem filtros (de, ate, equipe, so pendentes)
+equipes opcoes: so id, nome e lider_nome (sem email/telefone/cpf)
+saida topo: campos antigos mantidos + imobiliaria e equipes_opcoes

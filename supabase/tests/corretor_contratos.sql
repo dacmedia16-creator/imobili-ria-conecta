@@ -3,16 +3,19 @@
 --   supabase/tests/run-corretor-contratos.sh
 -- Dados 100% fictícios criados aqui, dentro da transação desfeita. Saída: só rótulo, ok/FALHA e contagens.
 --
--- TOTAL ESPERADO = 103 (lista exata em corretor-contratos.catalogo.txt):
+-- TOTAL ESPERADO = 115 (lista exata em corretor-contratos.catalogo.txt):
 --   10 listar por papel + 9 pendência + 7 filtros + 5 saída + 11 salvar (10 papéis + alvo de outra org)
 --   + 2 apagar + 2 auditoria + 8 acesso direto + 8 valores (4 pela função + 4 na tabela) + 10 renovação
---   + 9 data inválida + 7 alvo elegível + 5 mesma pessoa em 2 orgs + 5 plataforma (D8) + 5 fuso = 103.
+--   + 9 data inválida + 7 alvo elegível + 5 mesma pessoa em 2 orgs + 5 plataforma (D8) + 5 fuso
+--   + 12 imobiliária e equipes_opcoes (t_6d58d4aa) = 115.
 --
 -- Imobiliária A: super_admin (sa), admin (ad), staff (st), gestor (ge, líder da equipe 1), team leader
 --   (tl, co-líder da equipe 2), coordenador (co), juridico (ju), corretores c1 (contrato há 15 meses, membro
 --   da equipe 2 e co-líder da equipe 1), c2 (pendente, equipe 2), cf (contrato que começa daqui a 2 meses), ci (perfil inativo),
 --   cv (vínculo inativo na org), pa (dono da plataforma com papel corretor).
 -- Imobiliária B: admin (ab) e corretor (cb, com contrato). Sem login: papel anon de verdade.
+-- Equipes: A tem t1 "Equipe Um" (líder ge), t2 "Equipe Dois" (sem líder) e t3 "Equipe Dois" HOMÔNIMA (líder tl,
+--   co-líder cf); B tem tb "Equipe B" (líder ab) e tb2 "Equipe Um" (mesmo nome da t1 da A, sem líder).
 -- Nas duas: dd (corretor na A e na B, contratos diferentes em cada uma); xe (coordenador na A, corretor na B:
 --   papel elegível só na outra imobiliária). Plataforma: pl (dono da plataforma, sem vínculo com a A) com sessão
 --   psid em "Entrar como" na A e sessão psid2 com o contexto já encerrado (D8).
@@ -85,6 +88,8 @@ GRANT EXECUTE ON FUNCTION pg_temp.ok(bool, text), pg_temp.err(text), pg_temp.try
 \set t1 'a0000000-0000-4000-8000-0000000000f1'
 \set t2 'a0000000-0000-4000-8000-0000000000f2'
 \set tb 'b0000000-0000-4000-8000-0000000000f1'
+\set t3 'a0000000-0000-4000-8000-0000000000f3'
+\set tb2 'b0000000-0000-4000-8000-0000000000f2'
 
 -- Montagem (sem gatilhos, só nesta transação) ------------------------------------------------------------
 SELECT (now() AT TIME ZONE 'America/Sao_Paulo')::date AS hoje \gset
@@ -122,12 +127,13 @@ INSERT INTO public.platform_org_context_sessions (actor_user_id, auth_session_id
   VALUES (:'pl', :'psid', :'org_a', now() + interval '1 hour', NULL),
          (:'pl', :'psid2', :'org_a', now() + interval '1 hour', now());
 INSERT INTO public.teams (id, lider_id, nome, organization_id) VALUES
-  (:'t1', :'ge', 'Equipe Um', :'org_a'), (:'t2', NULL, 'Equipe Dois', :'org_a'), (:'tb', :'ab', 'Equipe B', :'org_b');
+  (:'t1', :'ge', 'Equipe Um', :'org_a'), (:'t2', NULL, 'Equipe Dois', :'org_a'), (:'tb', :'ab', 'Equipe B', :'org_b'),
+  (:'t3', :'tl', 'Equipe Dois', :'org_a'), (:'tb2', NULL, 'Equipe Um', :'org_b');
 INSERT INTO public.team_members (membro_id, team_id, organization_id) VALUES
   (:'c1', :'t2', :'org_a'), (:'c2', :'t2', :'org_a'), (:'cb', :'tb', :'org_b');
 -- team_members.membro_id é único: c1 entra na 2ª equipe como co-líder (caso "2 equipes").
 INSERT INTO public.team_co_leaders (team_id, user_id, organization_id) VALUES
-  (:'t2', :'tl', :'org_a'), (:'t1', :'c1', :'org_a');
+  (:'t2', :'tl', :'org_a'), (:'t1', :'c1', :'org_a'), (:'t3', :'cf', :'org_a');
 INSERT INTO public.corretor_contratos (organization_id, user_id, data_contrato, prazo_meses) VALUES
   (:'org_a', :'c1', :'d_c1', 12), (:'org_a', :'cf', :'d_cf', 12), (:'org_b', :'cb', DATE '2026-01-01', 12),
   (:'org_a', :'dd', DATE '2025-01-01', 12), (:'org_b', :'dd', DATE '2024-06-01', 24);
@@ -142,6 +148,9 @@ SELECT public.contratos_corretores_listar(_ate => :'hoje'::date) AS l_ate \gset
 SELECT public.contratos_corretores_listar(_equipe => :'t1'::uuid) AS l_t1 \gset
 SELECT public.contratos_corretores_listar(_equipe => :'t2'::uuid) AS l_t2 \gset
 SELECT public.contratos_corretores_listar(_equipe => :'tb'::uuid) AS l_tb \gset
+SELECT public.contratos_corretores_listar(_equipe => :'t3'::uuid) AS l_t3 \gset
+SELECT public.contratos_corretores_listar(_de => (:'hoje'::date - 30), _ate => (:'hoje'::date + 365),
+                                          _equipe => :'t3'::uuid, _so_pendentes => false) AS l_combo \gset
 RESET ROLE;
 SELECT pg_temp.as_user(:'sa');
 SELECT public.contratos_corretores_listar() AS l_sa \gset
@@ -567,6 +576,56 @@ SELECT pg_temp.ok(public.contrato_proxima_renovacao(DATE '2025-12-09', 12::small
                   AND public.contrato_proxima_renovacao(DATE '2025-12-09', 12::smallint,
                     (TIMESTAMPTZ '2026-12-10 01:30:00+00' AT TIME ZONE 'UTC')::date) = DATE '2027-12-09',
                   'fuso: 01h30 UTC de 10/12 = 09/12 em SP, renovacao no proprio dia SP');
+
+-- 15) IMOBILIÁRIA E EQUIPES_OPCOES (12) (t_6d58d4aa) ------------------------------------------------------------
+-- Esperado: todas as equipes da org atual, ordem nome, lider_nome (nulo por último), id. Homônimas com ids distintos.
+SELECT jsonb_build_array(
+         jsonb_build_object('id', :'t3'::uuid, 'nome', 'Equipe Dois', 'lider_nome', 'Pessoa TL'),
+         jsonb_build_object('id', :'t2'::uuid, 'nome', 'Equipe Dois', 'lider_nome', NULL),
+         jsonb_build_object('id', :'t1'::uuid, 'nome', 'Equipe Um', 'lider_nome', 'Pessoa GE')) AS opc_a \gset
+SELECT jsonb_build_array(
+         jsonb_build_object('id', :'tb'::uuid, 'nome', 'Equipe B', 'lider_nome', 'Pessoa AB'),
+         jsonb_build_object('id', :'tb2'::uuid, 'nome', 'Equipe Um', 'lider_nome', NULL)) AS opc_b \gset
+SELECT pg_temp.ok(:'l_st'::jsonb->>'imobiliaria' = 'Imobiliaria Exemplo A' AND :'l_st'::jsonb->'equipes_opcoes' = :'opc_a'::jsonb,
+                  'equipes opcoes: staff recebe imobiliaria e equipes da propria org');
+SELECT pg_temp.ok(:'l_ad'::jsonb->>'imobiliaria' = 'Imobiliaria Exemplo A' AND :'l_ad'::jsonb->'equipes_opcoes' = :'opc_a'::jsonb,
+                  'equipes opcoes: admin recebe imobiliaria e equipes da propria org');
+SELECT pg_temp.ok(:'l_sa'::jsonb->>'imobiliaria' = 'Imobiliaria Exemplo A' AND :'l_sa'::jsonb->'equipes_opcoes' = :'opc_a'::jsonb,
+                  'equipes opcoes: super_admin recebe imobiliaria e equipes da propria org');
+SELECT pg_temp.ok(:'l_pl'::jsonb->>'imobiliaria' = 'Imobiliaria Exemplo A' AND :'l_pl'::jsonb->'equipes_opcoes' = :'opc_a'::jsonb,
+                  'equipes opcoes: plataforma (D8) com contexto valido recebe a A');
+SELECT pg_temp.ok(:'l_ab'::jsonb->>'imobiliaria' = 'Imobiliaria Exemplo B' AND :'l_ab'::jsonb->'equipes_opcoes' = :'opc_b'::jsonb,
+                  'equipes opcoes: admin da B recebe so o nome e as equipes da B');
+SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM jsonb_array_elements(:'l_ad'::jsonb->'equipes_opcoes') e
+                               WHERE e->>'id' IN (:'tb', :'tb2'))
+                  AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(:'l_ab'::jsonb->'equipes_opcoes') e
+                                   WHERE e->>'id' IN (:'t1', :'t2', :'t3'))
+                  AND :'l_ad'::jsonb->>'imobiliaria' <> :'l_ab'::jsonb->>'imobiliaria',
+                  'equipes opcoes: A e B nao veem equipes nem nome uma da outra (mesmo nome de equipe)');
+SELECT pg_temp.ok((SELECT count(*) FROM jsonb_array_elements(:'l_ad'::jsonb->'equipes_opcoes') e WHERE e->>'nome' = 'Equipe Dois') = 2
+                  AND (SELECT count(DISTINCT e->>'id') FROM jsonb_array_elements(:'l_ad'::jsonb->'equipes_opcoes') e
+                        WHERE e->>'nome' = 'Equipe Dois') = 2,
+                  'equipes opcoes: homonimas aparecem com ids distintos');
+SELECT pg_temp.ok(pg_temp.ids(:'l_t3') = pg_temp.idset(ARRAY[:'tl', :'cf']::uuid[])
+                  AND pg_temp.ids(:'l_t2') = pg_temp.idset(ARRAY[:'tl', :'c1', :'c2']::uuid[]),
+                  'equipes opcoes: filtro pelo id de cada homonima separa as pessoas');
+SELECT pg_temp.ok((SELECT count(*) FROM jsonb_array_elements(:'l_t1'::jsonb->'corretores') e WHERE e->>'user_id' = :'c1') = 1
+                  AND (SELECT count(*) FROM jsonb_array_elements(:'l_t2'::jsonb->'corretores') e WHERE e->>'user_id' = :'c1') = 1
+                  AND (SELECT count(*) FROM jsonb_array_elements(:'l_ad'::jsonb->'corretores') e WHERE e->>'user_id' = :'c1') = 1,
+                  'equipes opcoes: pessoa em 2 equipes aparece uma vez e casa com o filtro de qualquer uma');
+SELECT pg_temp.ok(:'l_pend'::jsonb->'equipes_opcoes' = :'opc_a'::jsonb AND :'l_de'::jsonb->'equipes_opcoes' = :'opc_a'::jsonb
+                  AND :'l_ate'::jsonb->'equipes_opcoes' = :'opc_a'::jsonb AND :'l_t1'::jsonb->'equipes_opcoes' = :'opc_a'::jsonb
+                  AND :'l_t2'::jsonb->'equipes_opcoes' = :'opc_a'::jsonb AND :'l_t3'::jsonb->'equipes_opcoes' = :'opc_a'::jsonb
+                  AND :'l_combo'::jsonb->'equipes_opcoes' = :'opc_a'::jsonb AND :'l_tb'::jsonb->'equipes_opcoes' = :'opc_a'::jsonb
+                  AND :'l_combo'::jsonb->>'imobiliaria' = 'Imobiliaria Exemplo A'
+                  AND pg_temp.ids(:'l_combo') = pg_temp.idset(ARRAY[:'cf']::uuid[]),
+                  'equipes opcoes: iguais com e sem filtros (de, ate, equipe, so pendentes)');
+SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM jsonb_array_elements(:'l_ad'::jsonb->'equipes_opcoes') e
+                               WHERE (SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(e) k) <> ARRAY['id', 'lider_nome', 'nome']),
+                  'equipes opcoes: so id, nome e lider_nome (sem email/telefone/cpf)');
+SELECT pg_temp.ok((SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(:'l_ad'::jsonb) k)
+                  = ARRAY['corretores', 'equipes_opcoes', 'hoje', 'imobiliaria', 'total_pendentes'],
+                  'saida topo: campos antigos mantidos + imobiliaria e equipes_opcoes');
 
 -- Relatório (não mude): só nome, ok/FALHA e contagem.
 SELECT CASE WHEN ok THEN 'ok   ' ELSE 'FALHA' END || ' ' || msg FROM r;
