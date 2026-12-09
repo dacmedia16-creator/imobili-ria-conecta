@@ -129,7 +129,7 @@ function statusEOriginal(p: PessoaRpc): { status: StatusLinha; original: Cinco }
   };
 }
 
-type AjusteRpc = {
+export type AjusteRpc = {
   user_id: string;
   updated_by_nome?: string | null;
   updated_por_papel?: string | null;
