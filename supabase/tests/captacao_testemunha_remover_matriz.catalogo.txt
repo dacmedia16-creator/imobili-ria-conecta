@@ -1,0 +1,18 @@
+# Catálogo da suíte captacao_testemunha_remover_matriz.sql (Fatia 3, t_52f3e05b). Kit v3.
+# TOTAL = 16 = 8 papéis da §6 (captador, outro corretor, locação, outra imobiliária, sem login, gestor, admin, MAX) × 2.
+tela: captador (corretor) vê sem gerir
+remover: captador (corretor) não remove
+tela: outro corretor sem bloco
+remover: outro corretor não remove
+tela: locação sem bloco
+remover: locação não remove
+tela: outra imobiliária sem bloco
+remover: outra imobiliária não remove
+tela: sem login sem bloco (42501)
+remover: sem login não remove (42501)
+tela: gestor gere
+remover: gestor remove
+tela: admin gere
+remover: admin remove
+tela: MAX (super_admin) gere
+remover: MAX (super_admin) remove
