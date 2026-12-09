@@ -4,7 +4,7 @@
 # Só homologação ou banco descartável (o runner recusa a ref de produção). Tudo numa transação DESFEITA.
 #   PSQL="psql <conexão>" bash supabase/tests/run-captacao-data-errada-nunca-aprova.sh
 #   MODO=antes ... controle negativo: no lugar da migration/rollback entram arquivos vazios (função de hoje).
-#                  Têm de falhar R1–R4, R6 e R10 (e R15, que procura a linha nova). O runner sai com código 1.
+#                  Falham R1, R4–R6, R10 e R15; R2/R3 já passam na base e são regressões. O runner sai com código 1.
 set -euo pipefail
 DIR=$(cd "$(dirname "$0")" && pwd)
 RAIZ=$(cd "$DIR/../.." && pwd)
