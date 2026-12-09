@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { Printer } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/lib/auth";
+import { ROLE_LABEL, useAuth } from "@/lib/auth";
+import { mascararData } from "@/lib/data-mascara";
 import { anyOf, requireRoles } from "@/lib/route-access";
 import { Button } from "@/components/ui/button";
 
@@ -19,7 +20,48 @@ type Contrato = {
   proxima_renovacao: string | null;
   pendente: boolean;
 };
-type Resposta = { hoje: string; corretores: Contrato[]; total_pendentes: number };
+type EquipeOpcao = { id: string; nome: string; lider_nome: string | null };
+type Resposta = {
+  hoje: string;
+  imobiliaria: string;
+  equipes_opcoes: EquipeOpcao[];
+  corretores: Contrato[];
+  total_pendentes: number;
+};
+/** Resposta só vale com todos os campos que a tela e a folha usam; senão é erro (nunca lista vazia). */
+function respostaValida(data: unknown): data is Resposta {
+  const r = data as Resposta | null;
+  return (
+    !!r &&
+    typeof r.hoje === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(r.hoje) &&
+    typeof r.imobiliaria === "string" &&
+    !!r.imobiliaria.trim() &&
+    Array.isArray(r.corretores) &&
+    Array.isArray(r.equipes_opcoes) &&
+    r.equipes_opcoes.every((e) => !!e && typeof e.id === "string" && typeof e.nome === "string")
+  );
+}
+/** Rótulo da equipe; homônimas ganham o líder (ou um número) para nunca ficarem iguais. */
+function rotulosEquipes(opcoes: EquipeOpcao[]): Map<string, string> {
+  const porNome = new Map<string, EquipeOpcao[]>();
+  for (const e of opcoes) porNome.set(e.nome, [...(porNome.get(e.nome) ?? []), e]);
+  const rotulos = new Map<string, string>();
+  for (const [nome, lista] of porNome) {
+    lista.forEach((e, i) => {
+      if (lista.length === 1) rotulos.set(e.id, nome);
+      else if (e.lider_nome && lista.filter((x) => x.lider_nome === e.lider_nome).length === 1)
+        rotulos.set(e.id, `${nome} — líder ${e.lider_nome}`);
+      else rotulos.set(e.id, `${nome} (${i + 1})`);
+    });
+  }
+  return rotulos;
+}
+const PAPEL_EMISSOR: [string, string][] = [
+  ["super_admin", ROLE_LABEL.super_admin],
+  ["admin", ROLE_LABEL.admin],
+  ["staff", ROLE_LABEL.staff],
+];
 const pt = (iso: string | null) =>
   iso && /^\d{4}-\d{2}-\d{2}$/.test(iso)
     ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`
@@ -82,19 +124,36 @@ function ContratosCorretores() {
   const [erro, setErro] = useState(false);
   const [carregando, setCarregando] = useState(true);
   const [avisoImpressao, setAvisoImpressao] = useState(false);
+  const [avisoNovoDia, setAvisoNovoDia] = useState(false);
+  // Dia (São Paulo) que a leitura atual representa. Mudou o dia? Relê do banco: o recorte do atalho e
+  // a próxima renovação calculada pela F1 passam a usar o mesmo dia novo, sem remontar a tela.
+  const [dia, setDia] = useState(hojeSp);
+  const [opcoes, setOpcoes] = useState<EquipeOpcao[]>([]);
+  const [lidoPara, setLidoPara] = useState<string | null>(null);
   const permitido = !!session && !authLoading && podeVer(roles);
   const deIso = isoDoCampo(de),
     ateIso = isoDoCampo(ate);
+  const dataIncompleta = (!!de && de.length < 10) || (!!ate && ate.length < 10);
   const dataInvalida =
-    (!!de && !deIso) || (!!ate && !ateIso) || (!!deIso && !!ateIso && deIso > ateIso);
+    (!!de && de.length === 10 && !deIso) ||
+    (!!ate && ate.length === 10 && !ateIso) ||
+    (!!deIso && !!ateIso && deIso > ateIso);
+  const filtroDatasPronto = !dataIncompleta && !dataInvalida;
   const identity = session?.user.id;
   const roleKey = [...roles].sort().join(",");
+  /** Confere o dia em SP agora; se virou, marca para reler e avisa. Devolve true se o dia mudou. */
+  const conferirDia = () => {
+    const agora = hojeSp();
+    if (agora === dia) return false;
+    setDia(agora);
+    return true;
+  };
   useEffect(() => {
     let ativo = true;
     setResultado(null);
     setErro(false);
     setCarregando(true);
-    if (!permitido || dataInvalida) {
+    if (!permitido || !filtroDatasPronto) {
       setCarregando(false);
       return () => {
         ativo = false;
@@ -105,14 +164,18 @@ function ContratosCorretores() {
         const { data, error } = await db.rpc("contratos_corretores_listar", {
           _de: deIso,
           _ate: ateIso,
-          _equipe: null,
+          _equipe: equipe || null,
           _so_pendentes: pendentes,
         });
         if (!ativo) return;
-        if (error || !data || !Array.isArray((data as Resposta).corretores)) {
+        if (error || !respostaValida(data)) {
           setErro(true);
           setResultado(null);
-        } else setResultado(data as Resposta);
+        } else {
+          setResultado(data);
+          setLidoPara(dia);
+          setOpcoes(data.equipes_opcoes);
+        }
         setCarregando(false);
       } catch {
         if (ativo) {
@@ -125,37 +188,74 @@ function ContratosCorretores() {
     return () => {
       ativo = false;
     };
-  }, [identity, roleKey, permitido, deIso, ateIso, pendentes, tentativa, dataInvalida]);
-  const equipes = useMemo(
+  }, [
+    identity,
+    roleKey,
+    permitido,
+    deIso,
+    ateIso,
+    equipe,
+    pendentes,
+    tentativa,
+    filtroDatasPronto,
+    dia,
+  ]);
+  // Aba aberta atravessando a meia-noite: confere o dia a cada minuto e ao voltar para a aba.
+  useEffect(() => {
+    const conferir = () => {
+      if (conferirDia()) setAvisoNovoDia(true);
+    };
+    const timer = window.setInterval(conferir, 60_000);
+    document.addEventListener("visibilitychange", conferir);
+    window.addEventListener("focus", conferir);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", conferir);
+      window.removeEventListener("focus", conferir);
+    };
+  });
+  const rotulos = useMemo(() => rotulosEquipes(opcoes), [opcoes]);
+  const opcoesOrdenadas = useMemo(
     () =>
-      [...new Set(resultado?.corretores.flatMap((c) => c.equipes ?? []) ?? [])].sort((a, b) =>
-        a.localeCompare(b, "pt-BR"),
+      [...opcoes].sort((a, b) =>
+        (rotulos.get(a.id) ?? "").localeCompare(rotulos.get(b.id) ?? "", "pt-BR"),
       ),
-    [resultado],
+    [opcoes, rotulos],
   );
-  const hoje = hojeSp();
-  const inicioRenovacoes = resultado?.hoje ?? hoje;
+  // O recorte do atalho usa o MESMO dia que o banco usou para calcular a próxima renovação.
+  const inicioRenovacoes = resultado?.hoje ?? dia;
   const fimRenovacoes = maisTresMeses(inicioRenovacoes);
   const linhas = useMemo(
     () =>
       (resultado?.corretores ?? []).filter(
         (c) =>
-          (!equipe || c.equipes.includes(equipe)) &&
           (!pendentes || c.pendente) &&
           (!renovacoes ||
             (!!c.proxima_renovacao &&
               c.proxima_renovacao >= inicioRenovacoes &&
               c.proxima_renovacao <= fimRenovacoes)),
       ),
-    [resultado, equipe, pendentes, renovacoes, inicioRenovacoes, fimRenovacoes],
+    [resultado, pendentes, renovacoes, inicioRenovacoes, fimRenovacoes],
   );
-  const pronto = permitido && !carregando && !erro && !dataInvalida && !!resultado;
+  const pronto =
+    permitido && !carregando && !erro && filtroDatasPronto && !!resultado && lidoPara === dia;
+  const alternarRenovacoes = () => {
+    if (conferirDia()) setAvisoNovoDia(true);
+    setRenovacoes((v) => !v);
+  };
   const emitir = () => {
+    // Virou o dia desde a leitura: relê antes de imprimir (a folha nunca sai com o dia anterior).
+    if (conferirDia()) {
+      setAvisoNovoDia(true);
+      setAvisoImpressao(false);
+      return;
+    }
     if (!pronto || !linhas.length) {
       setAvisoImpressao(true);
       return;
     }
     setAvisoImpressao(false);
+    setAvisoNovoDia(false);
     window.print();
   };
   const limpar = () => {
@@ -167,6 +267,24 @@ function ContratosCorretores() {
     setAvisoImpressao(false);
   };
   const nomeEmissor = user?.user_metadata?.full_name || "Usuário da imobiliária";
+  const papelEmissor = PAPEL_EMISSOR.find(([r]) => roles.includes(r as never))?.[1] ?? "";
+  const rotuloEquipe = equipe ? (rotulos.get(equipe) ?? "selecionada") : "todas";
+  const entrada =
+    deIso && ateIso
+      ? `${pt(deIso)} a ${pt(ateIso)}`
+      : deIso
+        ? `a partir de ${pt(deIso)} (sem data final)`
+        : ateIso
+          ? `até ${pt(ateIso)} (sem data inicial)`
+          : "";
+  const filtrosFolha = [
+    resultado?.imobiliaria ?? "",
+    renovacoes ? `Renovações: ${pt(inicioRenovacoes)} a ${pt(fimRenovacoes)}` : "",
+    entrada ? `Entrada: ${entrada}` : "",
+    `Equipe: ${rotuloEquipe}`,
+    pendentes ? "Só pendentes" : "",
+    `Emitido em ${pt(resultado?.hoje ?? dia)} por ${nomeEmissor}${papelEmissor ? ` (${papelEmissor})` : ""}`,
+  ].filter(Boolean);
   return (
     <section className="mx-auto max-w-6xl space-y-4 px-3 py-4 sm:px-6" data-contratos-page>
       <style data-contratos-print>{`
@@ -189,7 +307,7 @@ function ContratosCorretores() {
           <button
             type="button"
             aria-pressed={renovacoes}
-            onClick={() => setRenovacoes((v) => !v)}
+            onClick={alternarRenovacoes}
             className={`min-h-11 rounded-full border px-4 text-sm font-medium ${renovacoes ? "bg-blue-700 text-white" : "bg-white"}`}
           >
             Renovações dos próximos 3 meses
@@ -213,9 +331,9 @@ function ContratosCorretores() {
               onChange={(e) => setEquipe(e.target.value)}
             >
               <option value="">Todas as equipes</option>
-              {equipes.map((n) => (
-                <option key={n} value={n}>
-                  {n}
+              {opcoesOrdenadas.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {rotulos.get(t.id)}
                 </option>
               ))}
             </select>
@@ -225,10 +343,12 @@ function ContratosCorretores() {
             <input
               aria-label="Entrada — de"
               inputMode="numeric"
+              autoComplete="off"
+              maxLength={10}
               placeholder="dd/mm/aaaa"
               className="mt-1 block min-h-12 w-full rounded-lg border px-3 text-base"
               value={de}
-              onChange={(e) => setDe(e.target.value)}
+              onChange={(e) => setDe(mascararData(e.target.value))}
             />
           </label>
           <label className="text-sm font-medium">
@@ -236,23 +356,31 @@ function ContratosCorretores() {
             <input
               aria-label="Entrada — até"
               inputMode="numeric"
+              autoComplete="off"
+              maxLength={10}
               placeholder="dd/mm/aaaa"
               className="mt-1 block min-h-12 w-full rounded-lg border px-3 text-base"
               value={ate}
-              onChange={(e) => setAte(e.target.value)}
+              onChange={(e) => setAte(mascararData(e.target.value))}
             />
           </label>
         </div>
+        <p className="text-xs text-slate-600">Digite só os números, ex.: 09122026.</p>
         {dataInvalida && (
           <p role="alert" className="text-red-700">
             Confira as datas: use dd/mm/aaaa e deixe “de” antes de “até”.
+          </p>
+        )}
+        {avisoNovoDia && (
+          <p role="status" className="rounded-lg border border-blue-300 bg-blue-50 p-3">
+            Virou o dia. A lista foi atualizada para {pt(dia)}.
           </p>
         )}
         <Button
           type="button"
           className="min-h-12 w-full sm:w-auto"
           onClick={emitir}
-          disabled={carregando || !permitido || erro || dataInvalida}
+          disabled={carregando || !permitido || erro || !filtroDatasPronto}
         >
           <Printer className="mr-2 size-4" /> IMPRIMIR
         </Button>
@@ -330,12 +458,8 @@ function ContratosCorretores() {
             <h2 className="text-lg font-bold">
               Contratos dos corretores{renovacoes ? " — Renovações dos próximos 3 meses" : ""}
             </h2>
-            <p className="mb-3 text-sm">
-              {renovacoes ? `Renovações: ${pt(inicioRenovacoes)} a ${pt(fimRenovacoes)} · ` : ""}
-              {deIso || ateIso
-                ? `Entrada: ${deIso ? pt(deIso) : "início"} a ${ateIso ? pt(ateIso) : "hoje"} · `
-                : ""}
-              Equipe: {equipe || "todas"} · Emitido em {pt(hoje)} por {nomeEmissor}
+            <p className="mb-3 text-sm" data-testid="folha-meta">
+              {filtrosFolha.join(" · ")}
             </p>
             <Tabela linhas={linhas} />
             <p className="mt-3 border-t pt-2 text-xs">
