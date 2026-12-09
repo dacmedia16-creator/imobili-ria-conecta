@@ -215,6 +215,9 @@ const estado = {
   falhaPlanos: false,
   falhaAjustes: false,
   ajustesMalformados: false,
+  /** Corpo devolvido no lugar do normal (casos de contrato quebrado ou vazio válido). undefined = normal. */
+  planosCorpo: undefined as unknown,
+  ajustesCorpo: undefined as unknown,
 };
 const LEITURAS_RPC = ["metas_equipe_planos", "metas_quadro_ajustes_ler"];
 const ESCRITA = /metas_quadro_ajustar|carreira_plano_|insert|upsert/i;
@@ -285,10 +288,12 @@ function banco(
     if (rpc === "is_platform_super_admin") return { status: 200, body: false };
     if (rpc === "current_org_id") return { status: 200, body: pessoa.org };
     if (rpc === "ficha_minha_situacao") return { status: 200, body: { aplica: false } };
+    if (rpc === "meu_plano_2027_enabled") return { status: 200, body: true };
     if (rpc === "metas_equipe_planos") {
       if (estado.falhaPlanos) return erro(500, "XX000", "falha simulada");
       const e = escopo(uid);
       if (e === "42501") return erro(403, "42501", "Sem acesso");
+      if (estado.planosCorpo !== undefined) return { status: 200, body: estado.planosCorpo };
       if (e === "B") return { status: 200, body: PLANOS_B };
       return {
         status: 200,
@@ -300,6 +305,7 @@ function banco(
       const e = escopo(uid);
       if (e === "42501") return erro(403, "42501", "Sem acesso");
       if (estado.ajustesMalformados) return { status: 200, body: { ano: 2027 } };
+      if (estado.ajustesCorpo !== undefined) return { status: 200, body: estado.ajustesCorpo };
       if (e === "B") return { status: 200, body: { ano: 2027, ajustes: [] } };
       const ids = new Set(e.pessoas.map((x) => x.user_id));
       return {
@@ -308,6 +314,25 @@ function banco(
       };
     }
     return { status: 200, body: null };
+  }
+  if (caminho.startsWith("/rest/v1/carreira_plano?")) {
+    // RLS do banco: cada um lê só o próprio plano. Aqui só a Ana tem linha (a meta ORIGINAL dela).
+    const dono = PESSOAS_A.find((x) => x.user_id === uid && "meta_oficial" in x && x.meta_oficial);
+    const linhaPlano = dono
+      ? {
+          respostas: dono.respostas,
+          ativacao_inicio: null,
+          assinado_corretor_em: dono.assinado_em,
+          assinado_broker_em: null,
+          meta_oficial: dono.meta_oficial,
+          meta_oficial_em: dono.meta_oficial_em,
+        }
+      : null;
+    return objeto
+      ? linhaPlano
+        ? { status: 200, body: linhaPlano }
+        : erro(406, "PGRST116", "sem linha")
+      : { status: 200, body: linhaPlano ? [linhaPlano] : [] };
   }
   return objeto ? erro(406, "PGRST116", "sem linha") : { status: 200, body: [] };
 }
@@ -521,6 +546,8 @@ beforeEach(() => {
     falhaPlanos: false,
     falhaAjustes: false,
     ajustesMalformados: false,
+    planosCorpo: undefined,
+    ajustesCorpo: undefined,
   });
   buscaCrua = { v: ABA };
 });
@@ -698,44 +725,58 @@ describe(
     });
 
     // ---------------------------------------------------------------- Meu Plano do corretor intocado (1)
-    it("meu_plano_corretor_nao_chama_nem_mostra_ajuste: só a aba nova lê os ajustes; corretor não tem menu nem rota", async () => {
+    it("meu_plano_corretor_nao_chama_nem_mostra_ajuste: a Ana (meta ajustada pela diretoria) abre o Meu Plano real e vê só o original", async () => {
       executados++;
-      const raiz = process.cwd();
-      const todos: string[] = [];
-      const andar = (d: string) => {
-        for (const n of readdirSync(d)) {
-          const f = path.join(d, n);
-          if (statSync(f).isDirectory()) andar(f);
-          else if (/\.(ts|tsx)$/.test(n) && !/\.test\.(ts|tsx)$/.test(n))
-            todos.push(path.relative(raiz, f));
-        }
-      };
-      andar(path.join(raiz, "src"));
-      // Quem CHAMA uma função do quadro (rpc("metas_quadro_…")), não quem só cita o nome em comentário.
-      const chama = /rpc\(\s*["'`]metas_quadro_/;
-      const leem = todos.filter((f) => chama.test(readFileSync(path.join(raiz, f), "utf8")));
-      // A F2 não toca o Meu Plano: o único leitor dos ajustes é o componente da aba (fora de minha-carreira/meu-plano).
-      expect(leem).toEqual(["src/components/metas-2027/CorretorXImobiliaria.tsx"]);
+      // A diretoria ajustou a Ana na fixture (transações 18 → 14, VGV 4,68 mi → 3,64 mi, VGC 234 mil → 182 mil).
+      expect(AJUSTES_A.find((a) => a.user_id === U.ana)).toMatchObject({
+        transacoes: 14,
+        vgc: 182000,
+      });
+      await entrarComo(P.corretor);
+      buscaCrua = { v: "tela", id: "p32" }; // tela "Isso vira a sua meta 2027" (mostra a meta oficial gravada)
+      const [{ Route: Layout }, { Route: Plano }, { AuthProvider }] = await Promise.all([
+        import("@/routes/_authenticated/route"),
+        import("@/routes/_authenticated/minha-carreira_.plano"),
+        import("@/lib/auth"),
+      ]);
+      const opc = (r: unknown) =>
+        (
+          r as {
+            options: { beforeLoad: (a: unknown) => Promise<unknown>; component: ComponentType };
+          }
+        ).options;
+      // Guardas REAIS do layout e do Meu Plano deixam a corretora entrar (é a tela dela).
+      await opc(Layout).beforeLoad({ location: { pathname: "/minha-carreira/plano" } });
+      await opc(Plano).beforeLoad({});
+      render(createElement(AuthProvider, null, createElement(opc(Plano).component)));
+      let tela: HTMLElement | null = null;
+      for (let i = 0; i < 100 && !(tela = screen.queryByTestId("tela-p32")); i++) await esperar(50);
+      expect(tela, "o Meu Plano real da Ana não renderizou").not.toBeNull();
+      await esperar(200);
+      const txt = so(document.body.textContent);
+      // O ORIGINAL dela aparece (meta oficial gravada no Meu Plano).
+      expect(txt).toMatch(
+        /Meta oficial gravada em .*VGC R\$ 234\.000 · 18 transações · 24 captações/,
+      );
+      // Nada do valor da imobiliária nem do quadro.
+      expect(txt).not.toMatch(
+        /182\.000|3\.640\.000|14 transações|Imobiliária|Corretor × Imobiliária/,
+      );
+      // Leu o próprio plano com o token dela e NÃO chamou nenhuma leitura do quadro nem dos planos da equipe.
       expect(
-        todos.filter(
-          (f) =>
-            /minha-carreira|meu-plano/.test(f) &&
-            /CorretorXImobiliaria|metas_quadro/.test(readFileSync(path.join(raiz, f), "utf8")),
-        ),
-      ).toEqual([]);
-      // Controle: o detector acha a chamada real do componente (senão o filtro acima não provaria nada).
-      expect(
-        chama.test(
-          readFileSync(
-            path.join(raiz, "src/components/metas-2027/CorretorXImobiliaria.tsx"),
-            "utf8",
-          ),
+        estado.chamadas.some(
+          (c) => c.url.startsWith("/rest/v1/carreira_plano?") && c.uid === P.corretor.id,
         ),
       ).toBe(true);
-      // E o corretor (dono da meta da Ana) não abre a rota: nenhum valor da imobiliária chega a ele.
+      expect(estado.chamadas.filter((c) => /metas_quadro|metas_equipe_planos/.test(c.url))).toEqual(
+        [],
+      );
+      expect(escritas()).toEqual([]);
+      cleanup();
+      // E a aba do quadro continua fechada para ela (guarda real), sem nenhuma RPC de metas.
+      estado.chamadas = [];
       expect(await abrir(P.corretor)).toBe("/dashboard");
       expect(rpcsMetas()).toEqual([]);
-      expect(estado.chamadas.some((c) => c.url.includes("metas_quadro"))).toBe(false);
     });
 
     // ---------------------------------------------------------------- gestor sem total da empresa (1)
@@ -760,6 +801,7 @@ describe(
         JSON.stringify({
           s: { ...r.sobreposta, toques: r.sobreposta.toques.length },
           c: { ...r.classica, toques: r.classica.toques.length },
+          d: r.computador,
         }),
       );
       expect(r.errosPagina).toEqual([]);
@@ -785,6 +827,29 @@ describe(
       }
       expect(r.sobreposta.larguraUtil).toBe(390);
       expect(r.classica.larguraUtil).toBeLessThan(390);
+      // Celular: só cartões (a tabela do computador fica escondida).
+      expect(r.sobreposta.tabelasVisiveis).toBe(0);
+      expect(r.classica.tabelasVisiveis).toBe(0);
+      // Computador (1280 px, mesma rota viva): tabela por equipe com as mesmas métricas, total e autoria; sem cartões.
+      const d = r.computador;
+      expect(d.viewport).toBe(1280);
+      expect(d.cartoesVisiveis).toBe(0);
+      expect(d.tabelasVisiveis).toBe(1); // só a equipe do gestor, sem total da empresa
+      expect(d.rolagemHorizontal).toBe(false);
+      expect(d.tabelaCabe).toBe(true);
+      expect(d.cabecalho).toEqual([
+        "Corretor",
+        "Captações",
+        "Transações",
+        "Ticket médio",
+        "VGV",
+        "VGC",
+        "Último ajuste",
+      ]);
+      expect(d.linhas).toBe(3);
+      expect(d.total).toMatch(/Total Equipe Alfa/);
+      expect(d.total).toMatch(/orig\. R\$ 241\.579.*R\$ 231\.905/);
+      expect(d.autoria).toContain("Último ajuste: Diretora Fictícia (Diretoria) · 09/12 10:14");
       expect(r.escritas).toEqual([]);
     }, 400_000);
 
@@ -811,6 +876,32 @@ describe(
       expect(within(linha(ana, "captacoes")).getByTestId("imob").dataset.ajustado).toBe("nao");
       expect(within(linha(ana, "transacoes")).getByTestId("imob").dataset.ajustado).toBe("sim");
       expect(screen.getByTestId("cxi").textContent).not.toMatch(/%/);
+      // Computador: a tabela da equipe tem os mesmos corretores, as 5 colunas, o total e o último ajuste.
+      const tab = screen.getByTestId(`cxi-tabela-${T1}`);
+      expect(tab.closest("[data-layout]")?.getAttribute("data-layout")).toBe("tabela");
+      expect(
+        [...tab.querySelectorAll("thead th")].map((th) => th.getAttribute("data-rotulo")),
+      ).toEqual([
+        "Corretor",
+        "Captações",
+        "Transações",
+        "Ticket médio",
+        "VGV",
+        "VGC",
+        "Último ajuste",
+      ]);
+      const ta = within(tab).getByTestId(`cxi-tlinha-${U.ana}`);
+      expect(so(within(ta).getByTestId("t-vgc").textContent)).toMatch(
+        /orig\. R\$ 234\.000.*R\$ 182\.000.*▼ −R\$ 52\.000/,
+      );
+      expect(within(ta).getByTestId("t-ultimo-ajuste").textContent).toBe(
+        "Último ajuste: Diretora Fictícia (Diretoria) · 09/12 10:14",
+      );
+      const tt = within(tab).getByTestId("t-total");
+      expect(so(within(within(tt).getByTestId("t-vgv")).getByTestId("t-imob").textContent)).toBe(
+        "R$ 9.740.000",
+      );
+      expect(within(tab).getByTestId(`cxi-tlinha-${U.caio}`).dataset.status).toBe("nao_preencheu");
     });
 
     it("total_empresa_so_diretoria: diretoria vê o total da empresa (todas as equipes + Sem equipe); gestor e TL não", async () => {
@@ -832,19 +923,36 @@ describe(
       }
     });
 
-    it("ticket_total_ponderado: ticket do total = VGV ÷ (transações ÷ 2), pesado pelas vendas, nunca a média dos tickets", async () => {
+    it("ticket_total_ponderado: ticket do total = VGV total ÷ transações totais (R6), nunca a média dos tickets", async () => {
       executados++;
       await abrir(P.admin);
       const t = screen.getByTestId(`cxi-total-${T1}`);
-      // Original: 9.180.000 ÷ (38 ÷ 2) = 483.157,89 → R$ 483.158. Média simples (520 + 450)/2 = 485.000 (errado).
-      expect(total(t, "ticket").orig).toMatch(/orig\. R\$ 483\.158$/);
-      // Imobiliária: 9.740.000 ÷ (42 ÷ 2) = 463.809,52 → R$ 463.810. Média simples (520+450+400)/3 = 456.667 (errado).
-      expect(total(t, "ticket").imob).toMatch(/^R\$ 463\.810$/);
-      expect(so(t.textContent)).not.toMatch(/485\.000|456\.667/);
-      // Consistência com o Meu Plano: equipe em que todos têm o mesmo ticket mostra esse ticket (Edu: 400 mil).
-      const beta = screen.getByTestId(`cxi-total-${T2}`);
-      expect(total(beta, "ticket").orig).toMatch(/orig\. R\$ 400\.000$/);
+      // Equipe Alfa, original: 9.180.000 ÷ 38 = 241.578,95 → R$ 241.579. Média simples (520 + 450)/2 = 485.000 (errado);
+      // fórmula antiga VGV ÷ (transações ÷ 2) = 483.158 (errado).
+      expect(total(t, "ticket").orig).toMatch(/orig\. R\$ 241\.579$/);
+      // Imobiliária: 9.740.000 ÷ 42 = 231.904,76 → R$ 231.905. Média simples 456.667 e antiga 463.810 (errados).
+      expect(total(t, "ticket").imob).toMatch(/^R\$ 231\.905$/);
+      expect(so(t.textContent)).not.toMatch(/485\.000|456\.667|483\.158|463\.810/);
+      // Empresa: 11.780.000 ÷ 52 = 226.538,46 → R$ 226.538; imobiliária 12.940.000 ÷ 60 = 215.666,67 → R$ 215.667.
+      const emp = screen.getByTestId("cxi-total-empresa");
+      expect(total(emp, "ticket")).toEqual({ orig: "orig. R$ 226.538", imob: "R$ 215.667" });
+      // A tabela do computador mostra os mesmos totais.
+      const tf = within(screen.getByTestId(`cxi-tabela-${T1}`)).getByTestId("t-total");
+      expect(so(within(within(tf).getByTestId("t-ticket")).getByTestId("t-orig").textContent)).toBe(
+        "orig. R$ 241.579",
+      );
+      expect(so(within(within(tf).getByTestId("t-ticket")).getByTestId("t-imob").textContent)).toBe(
+        "R$ 231.905",
+      );
+      // O ticket de cada corretor não muda (Ana: R$ 520.000 das respostas do Meu Plano).
+      expect(so(within(linha(cartao(U.ana), "ticket")).getByTestId("orig").textContent)).toBe(
+        "orig. R$ 520.000",
+      );
+      expect(screen.getByTestId("cxi-ajuda-ticket").textContent).toBe(
+        "Ticket médio do total = VGV total ÷ transações totais. Não é a média dos tickets.",
+      );
       const { ticketPonderado } = await import("@/components/metas-2027/CorretorXImobiliariaCalc");
+      expect(ticketPonderado(9180000, 38)).toBe(241578.95);
       expect(ticketPonderado(1000000, 0)).toBeNull(); // sem transações = sem ticket (nunca divide por zero)
       expect(ticketPonderado(null, 4)).toBeNull();
     });
@@ -898,34 +1006,88 @@ describe(
     });
 
     // ---------------------------------------------------------------- erro ≠ zero (1)
-    it("erro_de_leitura_nao_vira_zero: falha em qualquer leitura mostra erro + Tentar de novo, sem 0 nem original; retry carrega", async () => {
+    it("erro_de_leitura_nao_vira_zero: cada falha/contrato quebrado mostra erro + Tentar de novo, sem cartão nem total; retry recupera; vazio e zero válidos não são erro", async () => {
       executados++;
-      for (const falha of ["falhaPlanos", "falhaAjustes", "ajustesMalformados"] as const) {
+      const AJ = (extra: Record<string, unknown>) => ({
+        ano: 2027,
+        ajustes: [{ ...AJUSTES_A[1], ...extra }],
+      });
+      const CASOS: [string, Partial<typeof estado>][] = [
+        ["planos: erro 500", { falhaPlanos: true }],
+        ["ajustes: erro 500", { falhaAjustes: true }],
+        ["ajustes: sem a lista", { ajustesMalformados: true }],
+        ["planos: null", { planosCorpo: null }],
+        ["planos: {}", { planosCorpo: {} }],
+        [
+          "planos: pessoa sem user_id",
+          { planosCorpo: { todas: true, modulo_plano: true, equipes: [], pessoas: [{}] } },
+        ],
+        ["ajustes: linha vazia [{}]", { ajustesCorpo: { ano: 2027, ajustes: [{}] } }],
+        ["ajustes: valor não numérico", { ajustesCorpo: AJ({ vgv: "abc" }) }],
+        ["ajustes: valor negativo", { ajustesCorpo: AJ({ captacoes: -3 }) }],
+        [
+          "ajustes: coluna ausente",
+          { ajustesCorpo: { ano: 2027, ajustes: [{ user_id: U.bruno, captacoes: 36 }] } },
+        ],
+      ];
+      const limpo = {
+        falhaPlanos: false,
+        falhaAjustes: false,
+        ajustesMalformados: false,
+        planosCorpo: undefined,
+        ajustesCorpo: undefined,
+      };
+      for (const [nome, caso] of CASOS) {
         cleanup();
-        Object.assign(estado, {
-          falhaPlanos: false,
-          falhaAjustes: false,
-          ajustesMalformados: false,
-          chamadas: [],
-        });
-        estado[falha] = true;
+        Object.assign(estado, limpo, { chamadas: [] }, caso);
         await abrir(P.admin);
         const erro = screen.getByTestId("cxi-erro");
-        expect(erro.getAttribute("role")).toBe("alert");
-        expect(erro.textContent, falha).toContain("Não consegui carregar as metas agora.");
+        expect(erro.getAttribute("role"), nome).toBe("alert");
+        expect(erro.textContent, nome).toContain("Não consegui carregar as metas agora.");
         const txt = screen.getByTestId("cxi").textContent ?? "";
-        // Nada de número: nem zero, nem o original fingindo de valor da imobiliária.
-        expect(txt, falha).not.toMatch(/R\$|\b0\b|Imobiliária \d|Total/);
-        expect(screen.queryAllByTestId(/^cxi-corretor-|^cxi-total-/)).toHaveLength(0);
+        // Nada de número: nem zero, nem o original fingindo de valor da imobiliária, nem "ninguém na equipe".
+        expect(txt, nome).not.toMatch(/R\$|\b0\b|Imobiliária \d|Total|Ninguém/);
+        expect(
+          screen.queryAllByTestId(
+            /^cxi-corretor-|^cxi-total-|^cxi-tabela-|^cxi-tlinha-|^cxi-sem-equipe/,
+          ),
+          nome,
+        ).toHaveLength(0);
         // "Tentar de novo" chama as leituras de novo e, com o banco de volta, mostra os números.
-        estado[falha] = false;
+        Object.assign(estado, limpo);
         const antes = rpcsMetas().length;
         fireEvent.click(within(erro).getByRole("button", { name: /Tentar de novo/ }));
         for (let i = 0; i < 60 && !screen.queryByTestId(`cxi-total-${T1}`); i++) await esperar(50);
-        expect(rpcsMetas().length, falha).toBe(antes + 2);
-        expect(screen.queryByTestId("cxi-erro")).toBeNull();
-        expect(total(screen.getByTestId(`cxi-total-${T1}`), "captacoes").imob).toBe("72");
+        expect(rpcsMetas().length, nome).toBe(antes + 2);
+        expect(screen.queryByTestId("cxi-erro"), nome).toBeNull();
+        expect(total(screen.getByTestId(`cxi-total-${T1}`), "captacoes").imob, nome).toBe("72");
       }
+      // Controle 1: listas vazias VÁLIDAS = estado vazio, não erro.
+      cleanup();
+      Object.assign(estado, limpo, {
+        planosCorpo: { todas: true, modulo_plano: true, equipes: [], pessoas: [] },
+        ajustesCorpo: { ano: 2027, ajustes: [] },
+      });
+      await abrir(P.admin);
+      expect(screen.queryByTestId("cxi-erro")).toBeNull();
+      expect(screen.getByTestId("cxi-sem-equipe").textContent).toContain(
+        "Ninguém com meta para mostrar ainda.",
+      );
+      // Controle 2: zero legítimo e null de coluna passam (Bruno: VGV ajustado para 0; demais colunas sem ajuste).
+      cleanup();
+      Object.assign(estado, limpo, {
+        ajustesCorpo: { ano: 2027, ajustes: [{ ...AJUSTES_A[1], captacoes: null, vgv: 0 }] },
+      });
+      await abrir(P.admin);
+      expect(screen.queryByTestId("cxi-erro")).toBeNull();
+      const vgvBruno = within(linha(cartao(U.bruno), "vgv")).getByTestId("imob");
+      expect(vgvBruno.dataset.ajustado).toBe("sim");
+      expect(so(vgvBruno.textContent)).toBe("● Imobiliária R$ 0");
+      expect(within(linha(cartao(U.bruno), "captacoes")).getByTestId("imob").dataset.ajustado).toBe(
+        "nao",
+      );
+      // Alfa imobiliária: Ana 4.680.000 (sem ajuste) + Bruno 0 = 4.680.000.
+      expect(total(screen.getByTestId(`cxi-total-${T1}`), "vgv").imob).toBe("R$ 4.680.000");
       expect(escritas()).toEqual([]);
     });
 
@@ -956,6 +1118,7 @@ type Medida = {
   dentroDoAppShell: boolean;
   titulo: string | null;
   vazando: number;
+  tabelasVisiveis: number;
   cartoes: { esquerda: number; direita: number; largura: number }[];
   toques: {
     texto: string;
@@ -967,9 +1130,23 @@ type Medida = {
   }[];
 };
 
-async function jornadaNoChrome390(
-  pessoa: Pessoa,
-): Promise<{ sobreposta: Medida; classica: Medida; errosPagina: string[]; escritas: string[] }> {
+async function jornadaNoChrome390(pessoa: Pessoa): Promise<{
+  sobreposta: Medida;
+  classica: Medida;
+  computador: {
+    viewport: number;
+    cartoesVisiveis: number;
+    tabelasVisiveis: number;
+    rolagemHorizontal: boolean;
+    tabelaCabe: boolean;
+    cabecalho: string[];
+    linhas: number;
+    total: string;
+    autoria: string[];
+  };
+  errosPagina: string[];
+  escritas: string[];
+}> {
   const http = await import("node:http");
   const { spawn } = await import("node:child_process");
   const raiz = process.cwd();

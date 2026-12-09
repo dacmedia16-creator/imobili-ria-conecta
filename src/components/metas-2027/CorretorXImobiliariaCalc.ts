@@ -17,7 +17,11 @@
  */
 import { num, ok } from "@/lib/meu-plano-2027/regras";
 import { planoComSelo } from "@/lib/metas-2027/consolidado";
-import type { PlanosRpc, PessoaRpc } from "@/lib/metas-2027/painel-gestor";
+import {
+  normalizarPlanosRpc,
+  type PlanosRpc,
+  type PessoaRpc,
+} from "@/lib/metas-2027/painel-gestor";
 
 /** Nome único em todo lugar (SPEC D9). */
 export const NOME_ABA = "Metas 2027 — Corretor × Imobiliária";
@@ -132,25 +136,65 @@ type AjusteRpc = {
   updated_at?: string | null;
 } & Partial<Record<Coluna, unknown>>;
 
-/** Lê o retorno de metas_quadro_ajustes_ler ({ ano, ajustes: [...] }). Formato inesperado = erro (nunca vira 0). */
+/** Erro de formato de uma resposta do banco: a tela mostra erro + "Tentar de novo" (R11), nunca números parciais. */
+export class FormatoInesperado extends Error {
+  constructor(o_que: string) {
+    super(`Resposta ${o_que} em formato inesperado`);
+    this.name = "FormatoInesperado";
+  }
+}
+
+const ehObj = (x: unknown): x is Record<string, unknown> =>
+  !!x && typeof x === "object" && !Array.isArray(x);
+/** Valor de coluna aceito: null (sem ajuste / sem original) ou número finito ≥ 0 (zero é legítimo). */
+const valorOk = (v: unknown) =>
+  v === null ||
+  (typeof v === "number" && Number.isFinite(v) && v >= 0) ||
+  (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v)) && Number(v) >= 0);
+
+/**
+ * Confere o contrato de metas_equipe_planos ANTES do normalizador legado (que transforma null/{} em listas vazias
+ * para o painel antigo). Aqui, resposta sem estrutura = erro, nunca "ninguém na equipe". Listas vazias válidas passam.
+ */
+export function validarPlanosRpc(x: unknown): PlanosRpc {
+  const errado = () => new FormatoInesperado("dos planos");
+  if (!ehObj(x) || typeof x.todas !== "boolean") throw errado();
+  if (!Array.isArray(x.equipes) || !Array.isArray(x.pessoas)) throw errado();
+  for (const e of x.equipes)
+    if (!ehObj(e) || typeof e.id !== "string" || typeof e.nome !== "string") throw errado();
+  for (const p of x.pessoas)
+    if (!ehObj(p) || typeof p.user_id !== "string" || !p.user_id) throw errado();
+  return normalizarPlanosRpc(x);
+}
+
+/**
+ * Lê o retorno de metas_quadro_ajustes_ler ({ ano, ajustes: [...] }, F1). Qualquer linha ou campo fora do contrato
+ * (sem user_id, coluna ausente, valor negativo/não numérico, papel desconhecido, corretor repetido) = erro: nunca é
+ * descartado em silêncio nem vira herança do original.
+ */
 export function normalizarAjustesRpc(x: unknown): Map<string, AjusteRpc> {
-  const o = x as { ajustes?: unknown } | null;
-  if (!o || typeof o !== "object" || !Array.isArray(o.ajustes))
-    throw new Error("Resposta dos ajustes em formato inesperado");
+  const errado = () => new FormatoInesperado("dos ajustes");
+  if (!ehObj(x) || !Array.isArray(x.ajustes)) throw errado();
   const m = new Map<string, AjusteRpc>();
-  for (const a of o.ajustes as AjusteRpc[])
-    if (a && typeof a.user_id === "string") m.set(a.user_id, a);
+  for (const a of x.ajustes) {
+    if (!ehObj(a) || typeof a.user_id !== "string" || !a.user_id || m.has(a.user_id))
+      throw errado();
+    for (const { k } of COLUNAS) if (!(k in a) || !valorOk(a[k])) throw errado();
+    const papel = a.updated_por_papel;
+    if (papel != null && papel !== "diretoria" && papel !== "gestor" && papel !== "tl")
+      throw errado();
+    m.set(a.user_id, a as AjusteRpc);
+  }
   return m;
 }
 
 /**
- * Ticket total ponderado (R6, nunca média dos tickets). Regra do Meu Plano (Nota Denis 09/12 na SPEC; regras.ts):
- * cada venda tem 2 lados, VGV = (transações ÷ 2) × ticket. Logo o ticket do grupo = VGV total ÷ (transações ÷ 2),
- * que é a média dos tickets pesada pelo número de vendas de cada um.
+ * Ticket total ponderado (SPEC R6 e maquete §1): VGV total ÷ transações totais, nunca a média dos tickets.
+ * Sem transações (ou sem VGV) = sem ticket (nunca divide por zero). O ticket de cada corretor não passa por aqui.
  */
 export function ticketPonderado(vgv: number | null, transacoes: number | null): number | null {
   if (vgv == null || transacoes == null || transacoes <= 0) return null;
-  return r2(vgv / (transacoes / 2));
+  return r2(vgv / transacoes);
 }
 
 function somar(linhas: readonly LinhaCorretor[]): Totais {

@@ -158,7 +158,9 @@ try {
       return { texto: (e.textContent || '').trim().slice(0, 60), altura: r.height, largura: r.width,
         esquerda: r.left, direita: r.right, livreParaToque: !!topo && (topo === e || e.contains(topo)) };
     });
-    const cartoes = [...caixa.querySelectorAll('[data-testid^="cxi-corretor-"]')].map(c => {
+    const visivel = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    const tabelasVisiveis = [...caixa.querySelectorAll('[data-testid^="cxi-tabela-"]')].filter(visivel).length;
+    const cartoes = [...caixa.querySelectorAll('[data-testid^="cxi-corretor-"]')].filter(visivel).map(c => {
       const r = c.getBoundingClientRect();
       return { esquerda: r.left, direita: r.right, largura: r.width };
     });
@@ -172,7 +174,7 @@ try {
       rolagemHorizontal: el.scrollWidth > el.clientWidth || document.body.scrollWidth > el.clientWidth,
       dentroDoAppShell: !!principal && principal.contains(caixa),
       titulo: (caixa.querySelector('[data-testid="cxi-titulo"]') || {}).textContent || null,
-      toques, cartoes, vazando,
+      toques, cartoes, vazando, tabelasVisiveis,
     };
   })()`;
   const sobreposta = await avaliar(medir);
@@ -183,7 +185,36 @@ try {
   );
   await espera(400);
   const classica = await avaliar(medir);
-  saida = { sobreposta, classica, errosPagina };
+  // 3) Computador (1280 px): a mesma rota viva vira tabela por equipe (SPEC §4); os cartões somem.
+  await avaliar(`(() => { document.documentElement.style.overflowY = ''; return true; })()`);
+  await em("Emulation.setDeviceMetricsOverride", {
+    width: 1280,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await espera(600);
+  const computador = await avaliar(`(() => {
+    const caixa = document.querySelector('[data-testid="cxi"]');
+    const visivel = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    const tabelas = [...caixa.querySelectorAll('[data-testid^="cxi-tabela-"]')].filter(visivel);
+    const t = tabelas[0];
+    const el = document.documentElement;
+    const caixaT = t ? t.parentElement.getBoundingClientRect() : null;
+    const so = (x) => (x || '').split(String.fromCharCode(160)).join(' ').split(String.fromCharCode(10)).join(' ').trim();
+    return {
+      viewport: innerWidth,
+      cartoesVisiveis: [...caixa.querySelectorAll('[data-testid^="cxi-corretor-"]')].filter(visivel).length,
+      tabelasVisiveis: tabelas.length,
+      rolagemHorizontal: el.scrollWidth > el.clientWidth,
+      tabelaCabe: !!t && t.getBoundingClientRect().width <= caixaT.width + 0.5,
+      cabecalho: t ? [...t.querySelectorAll('thead th')].map(th => th.getAttribute('data-rotulo')) : [],
+      linhas: t ? t.querySelectorAll('tbody tr').length : 0,
+      total: t ? [...t.querySelector('[data-testid="t-total"]').children].map(c => so(c.textContent)).join(' | ') : '',
+      autoria: t ? [...t.querySelectorAll('[data-testid="t-ultimo-ajuste"]')].map(e => so(e.textContent)) : [],
+    };
+  })()`);
+  saida = { sobreposta, classica, computador, errosPagina };
 } catch (e) {
   saida = { erro: e.message, errosPagina };
 } finally {
