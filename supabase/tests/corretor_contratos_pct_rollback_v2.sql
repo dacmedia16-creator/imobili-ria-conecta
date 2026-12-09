@@ -1,4 +1,4 @@
--- Ensaio do rollback da 20270415120000 (t_7729fdfd), depois da v2: grava dados no formato novo.
+-- Ensaio do rollback da 20270328160000 (t_7729fdfd), depois da v2: grava dados no formato novo.
 --   RB1 (linha da v1) ganha percentual 60 + prazo final  -> depois do rollback volta exatamente ao da v1.
 --   RB3 (sem linha na v1) ganha só percentual 40          -> linha nova da v2; o rollback a apaga.
 -- Confere também que a v2 não mudou nenhuma linha da v1 ao ser aplicada.

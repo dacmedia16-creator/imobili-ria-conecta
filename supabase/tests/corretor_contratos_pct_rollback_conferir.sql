@@ -1,4 +1,4 @@
--- Conferência do rollback da 20270415120000 (t_7729fdfd), logo depois dele. Falha FECHADA (P0001).
+-- Conferência do rollback da 20270328160000 (t_7729fdfd), logo depois dele. Falha FECHADA (P0001).
 --   1) funções novas sumiram; listar/salvar têm o MESMO texto da v1 (md5 do pg_get_functiondef);
 --   2) colunas e regras da tabela iguais às da v1 (md5);
 --   3) linhas da v1 iguais (md5), linha só da v2 apagada; nada mais mudou.

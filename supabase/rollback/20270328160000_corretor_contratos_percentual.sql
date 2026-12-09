@@ -1,4 +1,4 @@
--- Rollback da 20270415120000_corretor_contratos_percentual (t_7729fdfd).
+-- Rollback da 20270328160000_corretor_contratos_percentual (t_7729fdfd).
 -- Volta EXATAMENTE ao estado da 20270328150000 (já em produção):
 --   1) apaga as 2 funções novas (contrato_corretor_percentual_salvar e contrato_aviso_prazo);
 --   2) apaga só as linhas que a v2 criou e a v1 não aceita (sem data/prazo, só com percentual) e devolve as

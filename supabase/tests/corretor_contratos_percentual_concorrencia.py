@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regressão de CONCORRÊNCIA da migration 20270415120000 (t_7729fdfd, revisão 2 item 1). Só banco DESCARTÁVEL.
+"""Regressão de CONCORRÊNCIA da migration 20270328160000 (t_7729fdfd, revisão 2 item 1). Só banco DESCARTÁVEL.
 
 Duas conexões reais gravam a MESMA pessoa quando ainda NÃO existe linha em corretor_contratos (o caso em que FOR UPDATE
 não trava nada):
@@ -40,7 +40,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MIG = ROOT / "supabase" / "migrations"
 RB = ROOT / "supabase" / "rollback"
 V1 = MIG / "20270328150000_corretor_contratos.sql"
-V2 = MIG / os.environ.get("V2_ARQUIVO", "20270415120000_corretor_contratos_percentual.sql")
+V2 = MIG / os.environ.get("V2_ARQUIVO", "20270328160000_corretor_contratos_percentual.sql")
 if os.environ.get("V2_CAMINHO"):  # controle negativo: mutante da v2
     V2 = Path(os.environ["V2_CAMINHO"])
 FIX = ROOT / "supabase" / "tests" / "corretor_contratos_pct_rollback_ensaio.sql"
@@ -228,7 +228,7 @@ def preparar():
 def desfazer():
     ids = ",".join(f"'{i}'" for i in TODOS)
     run(f"""BEGIN; SET LOCAL client_min_messages=warning;
-    {(RB / '20270415120000_corretor_contratos_percentual.sql').read_text()}
+    {(RB / '20270328160000_corretor_contratos_percentual.sql').read_text()}
     {(RB / '20270328150000_corretor_contratos.sql').read_text()}
     SET LOCAL session_replication_role = replica;
     DELETE FROM public.activity_logs WHERE organization_id = '{ORG}';

@@ -1,4 +1,4 @@
-# Catálogo exato da suíte supabase/tests/corretor_contratos_percentual.sql (kit v3; migration 20270415120000, t_7729fdfd).
+# Catálogo exato da suíte supabase/tests/corretor_contratos_percentual.sql (kit v3; migration 20270328160000, t_7729fdfd).
 # TOTAL = 96 = 10 listar + 13 salvar percentual + 2 auditoria + 8 acesso direto + 11 valores (função)
 #   + 8 valores (tabela) + 10 aviso (função) + 7 aviso na lista + 6 pendência + 3 estagiário
 #   + 6 compatibilidade v1 + 3 apagar (legado) + 2 multiorg + 2 fuso (sessão) + 5 fuso (instante fixo).

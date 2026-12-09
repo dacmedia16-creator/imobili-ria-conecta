@@ -1,5 +1,5 @@
--- Ensaio do rollback da 20270415120000 (t_7729fdfd) com população representativa.
--- Ordem no runner: 20270328150000 (v1) -> ESTE -> 20270415120000 (v2) -> corretor_contratos_pct_rollback_v2.sql
+-- Ensaio do rollback da 20270328160000 (t_7729fdfd) com população representativa.
+-- Ordem no runner: 20270328150000 (v1) -> ESTE -> 20270328160000 (v2) -> corretor_contratos_pct_rollback_v2.sql
 --   -> rollback -> corretor_contratos_pct_rollback_conferir.sql -> v2 -> v2 (idempotente) -> suíte.
 -- Aqui: grava 2 contratos da v1 (formato antigo) e fotografa (md5) as linhas e o texto das 2 funções da v1.
 SET LOCAL session_replication_role = replica;

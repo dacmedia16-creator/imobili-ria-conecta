@@ -21,7 +21,7 @@
 --     `pendencias` e `avisos` (contagens da organização inteira, sem filtros).
 -- Organização: sempre public.current_org_id(); o corpo da chamada nunca escolhe a organização. Hoje = dia SP.
 --
--- Rollback: supabase/rollback/20270415120000_corretor_contratos_percentual.sql.
+-- Rollback: supabase/rollback/20270328160000_corretor_contratos_percentual.sql.
 -- Sem BEGIN/COMMIT próprios: o teste a inclui numa transação desfeita. Idempotente.
 
 -- 1) Tabela: colunas novas e regras ----------------------------------------------------------------------
