@@ -22,6 +22,7 @@ const R = vi.hoisted(() => {
     fora: 0,
     toasts: [] as string[],
     avisos: [] as unknown[],
+    leituras: [] as string[],
     banco: (() => ({ status: 404, body: {} })) as (
       url: string,
       metodo: string,
@@ -122,7 +123,10 @@ vi.mock("sonner", () => {
 });
 vi.mock("@/lib/exclusive-captures-ai.functions", () => ({
   extractCaptureDocument: () => Promise.resolve({ ok: false }),
-  extractSignedContract: () => Promise.resolve({ ok: true, values: {} }),
+  extractSignedContract: (a: { data: { storagePath: string } }) => {
+    R.leituras.push(a.data.storagePath); // V15: a leitura só existe para o arquivo efetivamente anexado
+    return Promise.resolve({ ok: true, values: {} });
+  },
 }));
 vi.mock("@/lib/captacao-remover-documento.functions", () => ({
   limparArquivoSubstituido: () => Promise.resolve(null),
@@ -597,23 +601,51 @@ const TOTAL_FATIA2 = 23;
 let executadosFatia2 = 0;
 
 const ORG = "11111111-1111-4111-8111-111111111111";
+const ORG_OUTRA = "22222222-2222-4222-8222-222222222222";
 const CAP_ID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+const CAP_OUTRA = "eeeeeeee-eeee-4eee-8eee-ffffffffffff"; // captação da OUTRA imobiliária (fixture distinta)
 const CAPTADOR = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const GESTOR_LIDER = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const OUTRO_CORRETOR = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+const ADM = "aaaaaaaa-aaaa-4aaa-8aaa-000000000001";
+const MAX_SUPER = "aaaaaaaa-aaaa-4aaa-8aaa-000000000002";
+const LOCACAO = "aaaaaaaa-aaaa-4aaa-8aaa-000000000003";
+const CORRETOR_OUTRA_ORG = "aaaaaaaa-aaaa-4aaa-8aaa-000000000004";
+const ADM_OUTRA_ORG = "aaaaaaaa-aaaa-4aaa-8aaa-000000000005";
+// Matriz §6 (fixtures fictícias): imobiliária e papel de cada pessoa. "abre" = RLS exclusive_can_view da captação.
+const PESSOAS: Record<string, { org: string; papeis: string[] }> = {
+  [CAPTADOR]: { org: ORG, papeis: ["corretor"] },
+  [GESTOR_LIDER]: { org: ORG, papeis: ["gestor"] },
+  [OUTRO_CORRETOR]: { org: ORG, papeis: ["corretor"] },
+  [ADM]: { org: ORG, papeis: ["admin"] },
+  [MAX_SUPER]: { org: ORG, papeis: ["super_admin"] }, // MAX dentro da imobiliária (contexto de plataforma)
+  [LOCACAO]: { org: ORG, papeis: ["locacao"] },
+  [CORRETOR_OUTRA_ORG]: { org: ORG_OUTRA, papeis: ["corretor"] },
+  [ADM_OUTRA_ORG]: { org: ORG_OUTRA, papeis: ["admin"] },
+};
 const DOC_ID = "99999999-9999-4999-8999-000000000001";
 const LEITURA_EM = "2026-11-30T12:00:01+00:00";
 type Linha = Record<string, unknown>;
 const B = {
   capture: {} as Linha,
+  outra: {} as Linha, // captação da outra imobiliária
   docs: [] as Linha[],
-  tela: null as unknown,
+  tela: null as unknown as unknown | (() => unknown),
   telaFalha: false,
   modo: "valendo",
   aoEnviar: null as null | ((rpc: string, corpo: Linha) => Linha),
 };
-// Quem vê a captação (exclusive_can_view): o captador e o gestor líder dele. Outro corretor e anon não.
-const ve = (sub: string | null) => sub === CAPTADOR || sub === GESTOR_LIDER;
+// Quem vê a captação (exclusive_can_view): o captador e, na MESMA imobiliária, gestor líder, Adm e MAX.
+// Outro corretor, Locação, qualquer pessoa de outra imobiliária e anon não.
+const veCap = (sub: string | null, cap: Linha) => {
+  const p = sub ? PESSOAS[sub] : undefined;
+  if (!p || p.org !== cap.organization_id) return false;
+  return (
+    sub === cap.captor_id || p.papeis.some((r) => ["gestor", "admin", "super_admin"].includes(r))
+  );
+};
+const ve = (sub: string | null) => veCap(sub, B.capture);
+const idDaUrl = (url: string) => /[?&]id=eq\.([0-9a-f-]+)/.exec(url)?.[1] ?? null;
 const erroPg = (status: number, code: string, message: string): Resp => ({
   status,
   body: { code, message, details: null, hint: null },
@@ -629,26 +661,38 @@ function bancoFatia2(
   const c = (corpo ?? {}) as Linha;
   if (caminho.startsWith("/storage/v1/object/"))
     return { status: 200, body: { Key: caminho, Id: "arquivo-ficticio" } };
-  if (caminho === "/rest/v1/exclusive_captures")
-    return ve(sub)
-      ? { status: 200, body: objeto ? B.capture : [B.capture] }
-      : objeto
-        ? erroPg(406, "PGRST116", "JSON object requested, multiple (or no) rows returned")
-        : { status: 200, body: [] };
+  if (caminho === "/rest/v1/exclusive_captures") {
+    const id = idDaUrl(url);
+    const linhas = [B.capture, B.outra].filter((l) => veCap(sub, l) && (!id || l.id === id));
+    return objeto
+      ? linhas.length === 1
+        ? { status: 200, body: linhas[0] }
+        : erroPg(406, "PGRST116", "JSON object requested, multiple (or no) rows returned")
+      : { status: 200, body: linhas };
+  }
   if (caminho === "/rest/v1/exclusive_documents")
     return { status: 200, body: ve(sub) ? B.docs : [] };
+  if (caminho === "/rest/v1/user_roles")
+    return { status: 200, body: (PESSOAS[sub ?? ""]?.papeis ?? []).map((role) => ({ role })) };
   if (!caminho.startsWith("/rest/v1/rpc/"))
     return objeto ? erroPg(406, "PGRST116", "sem linha") : { status: 200, body: [] };
   const rpc = caminho.slice("/rest/v1/rpc/".length);
   if (!sub) return erroPg(401, "42501", "permission denied");
   switch (rpc) {
     case "current_org_id":
-      return { status: 200, body: ORG };
+      return { status: 200, body: PESSOAS[sub]?.org ?? null };
+    case "is_platform_super_admin":
+      return { status: 200, body: false };
     case "exclusive_auto_modo":
       return { status: 200, body: B.modo };
     case "exclusive_auto_tela":
       if (!ve(sub)) return erroPg(400, "P0001", "Captação não disponível");
-      return B.telaFalha ? erroPg(500, "XX000", "falha simulada") : { status: 200, body: B.tela };
+      return B.telaFalha
+        ? erroPg(500, "XX000", "falha simulada")
+        : {
+            status: 200,
+            body: typeof B.tela === "function" ? (B.tela as () => unknown)() : B.tela,
+          };
     case "exclusive_save":
       B.capture.form_data = c._form;
       return { status: 200, body: null };
@@ -743,6 +787,14 @@ function preparaF(o: { tela?: unknown; comContrato?: boolean; modo?: string } = 
           },
         ]
       : [];
+  B.outra = {
+    ...B.capture,
+    id: CAP_OUTRA,
+    organization_id: ORG_OUTRA,
+    captor_id: CORRETOR_OUTRA_ORG,
+    created_by: CORRETOR_OUTRA_ORG,
+    broker_name: "Corretor Outra Ficticia",
+  };
   B.tela = o.tela ?? telaF(avF());
   B.telaFalha = false;
   B.modo = o.modo ?? (o.tela as { modo?: string } | undefined)?.modo ?? "valendo";
@@ -938,7 +990,7 @@ describe("Fatia 2 — confirmação do Enviar, frase prévia e 'A data está err
       expect(acimaDe(previa, within(caixa).getByTestId("auto-enviar-gestor"))).toBe(true);
     });
 
-  it("V9: erro de conferência (erro_valendo): frase 'aguardando' acima da saída para o gestor", async () => {
+  it("V9: erro de conferência (erro_valendo): frase 'aguardando' acima da saída; a saída só encaminha e não aprova", async () => {
     executadosFatia2++;
     preparaF();
     B.telaFalha = true;
@@ -949,7 +1001,27 @@ describe("Fatia 2 — confirmação do Enviar, frase prévia e 'A data está err
     expect(within(erro).getByText(TEXTO_ERRO_TELA_AUTO_VALENDO)).toBeTruthy();
     const previa = within(erro).getByTestId("auto-previa-gestor");
     expect(previa.textContent).toBe(SPEC_PREVIA_AGUARDA);
-    expect(acimaDe(previa, within(erro).getByTestId("auto-erro-enviar-gestor"))).toBe(true);
+    const saida = within(erro).getByTestId("auto-erro-enviar-gestor") as HTMLButtonElement;
+    expect(acimaDe(previa, saida)).toBe(true);
+    expect(saida.disabled).toBe(false);
+    fireEvent.click(saida);
+    await waitFor(() => expect(R.toasts).toContain(TEXTO_ENVIADO_GESTOR_AGUARDA));
+    expect(rpcs("exclusive_auto_enviar_gestor")).toEqual([
+      {
+        _id: CAP_ID,
+        _data_errada: false,
+        _document_id: null,
+        _leitura_em: null,
+        _so_encaminhar: true,
+      },
+    ]);
+    expect(escritasF()).toEqual(["exclusive_auto_enviar_gestor"]);
+    expect(B.capture.status).toBe("enviada");
+    expect(R.toasts).not.toContain(TEXTO_APROVADA);
+    expect(confirmarF).not.toHaveBeenCalled(); // P3: a frase prévia basta
+    await waitFor(() =>
+      expect(R.avisos).toEqual([{ data: { captureId: CAP_ID, evento: "enviada" } }]),
+    );
   });
 
   it("V10: 'A data está errada' abre a confirmação NOVA, com o texto exato da §4", async () => {
@@ -1014,10 +1086,18 @@ describe("Fatia 2 — confirmação do Enviar, frase prévia e 'A data está err
     B.aoEnviar = () => ({ status: "enviada", destino: "selo" });
     montaRota(CAPTADOR);
     const caixa = await abrirEnvio();
-    expect(within(caixa).getByText(SPEC_CONTESTADA)).toBeTruthy();
+    // O CARTÃO INTEIRO (título, texto de envio, prévia do contrato e o bloco de envio), não só o envio-auto.
+    const cartaoInteiro = caixa.closest("div.space-y-3") as HTMLElement;
+    expect(cartaoInteiro).toBeTruthy();
+    const textoCartao = cartaoInteiro.textContent ?? "";
+    expect(within(cartaoInteiro).getAllByText(SPEC_CONTESTADA)).toHaveLength(1);
+    expect(textoCartao).not.toMatch(/aprovada na hora/);
+    expect(textoCartao).not.toMatch(/será aprovada/);
+    expect(textoCartao).not.toContain(TEXTO_MOTIVO_GESTOR); // "aprovada com um selo" seria falso
+    expect(within(cartaoInteiro).queryByTestId("texto-envio-manual")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/aprovada na hora/);
     expect((within(caixa).getByTestId("auto-enviar") as HTMLButtonElement).disabled).toBe(true);
     expect(within(caixa).queryByRole("button", { name: BOTAO_DATA_ERRADA })).toBeNull();
-    expect(within(caixa).queryByText(TEXTO_MOTIVO_GESTOR)).toBeNull(); // "aprovada com selo" seria falso
     expect(within(caixa).getByTestId("auto-previa-gestor").textContent).toBe(SPEC_PREVIA_AGUARDA);
     const gestor = within(caixa).getByTestId("auto-enviar-gestor") as HTMLButtonElement;
     expect(gestor.disabled).toBe(false);
@@ -1026,6 +1106,7 @@ describe("Fatia 2 — confirmação do Enviar, frase prévia e 'A data está err
     fireEvent.click(gestor);
     await waitFor(() => expect(R.toasts).toContain(TEXTO_ENVIADO_GESTOR_AGUARDA));
     expect(escritasF()).toEqual(["exclusive_auto_enviar_gestor"]);
+    expect(R.toasts).not.toContain(TEXTO_APROVADA);
   });
 
   it("V14: so_registrar = tela de hoje (mesmo cartão do banco sem a F2; sem frase prévia; confirmação antiga)", async () => {
@@ -1061,41 +1142,66 @@ describe("Fatia 2 — confirmação do Enviar, frase prévia e 'A data está err
     expect(escritasF()).toEqual(["exclusive_transition"]);
   });
 
-  it("V15: jornada do celular no caminho feliz = 3 toques (arquivo, Enviar, Sim)", async () => {
+  it("V15: jornada do celular no caminho feliz = 3 toques (arquivo, Enviar, Sim), leitura do arquivo anexado", async () => {
     executadosFatia2++;
-    preparaF({
-      comContrato: false,
-      tela: telaF(
-        avF({ tem_leitura: false, bloqueios: ["a"], data_base: null, data_fonte: null }),
-        null,
-      ),
-    });
+    preparaF({ comContrato: false });
+    // Falso backend: a avaliação só fica pronta para o documento EFETIVAMENTE registrado E lido pela IA (mesmo
+    // storage_path). Antes disso, a tela é a de "sem leitura" (Enviar desligado).
+    const semLeitura = telaF(
+      avF({ tem_leitura: false, bloqueios: ["a"], data_base: null, data_fonte: null }),
+      null,
+    );
+    let telaPronta: { document_id: string | null } | null = null;
+    B.tela = () => {
+      const doc = B.docs.find((d) => d.kind === "assinado");
+      if (!doc || !R.leituras.includes(String(doc.storage_path))) return semLeitura;
+      telaPronta = telaF(avF(), String(doc.id));
+      return telaPronta;
+    };
     let toques = 0;
+    const toque = (alvo: Element, e: "click" | "change" = "click", dados?: object) => {
+      toques++;
+      if (e === "change") fireEvent.change(alvo, dados);
+      else fireEvent.click(alvo);
+    };
     confirmarF.mockImplementation(() => {
-      toques++; // toque 3: "OK"/"Sim" na confirmação
+      toques++; // toque 3: "OK"/"Sim" na confirmação nativa
       return true;
     });
     montaRota(CAPTADOR);
     const input = await screen.findByLabelText("Enviar Contrato assinado (PDF ou foto)");
-    B.tela = telaF(avF());
-    toques++; // toque 1: escolher o arquivo/foto
-    fireEvent.change(input, {
+    expect(R.leituras).toEqual([]);
+    toque(input, "change", {
       target: { files: [new File(["%PDF-1.4"], "contrato.pdf", { type: "application/pdf" })] },
-    });
+    }); // toque 1: arquivo/foto
+    // Sem toque no passo: depois da leitura a rota leva direto ao envio.
     const caixa = await screen.findByTestId("envio-auto", {}, { timeout: 4000 });
     await within(caixa).findByText(TEXTO_TUDO_CERTO("28/11/2026"));
-    toques++; // toque 2: Enviar
-    fireEvent.click(within(caixa).getByTestId("auto-enviar"));
+    const registrado = rpcs("exclusive_register_document") as Linha[];
+    expect(registrado).toHaveLength(1);
+    const doc = B.docs.find((d) => d.kind === "assinado")!;
+    expect(doc.storage_path).toBe(registrado[0]._path);
+    expect(R.leituras).toEqual([registrado[0]._path]); // a leitura é do arquivo anexado
+    expect(telaPronta).toMatchObject({ document_id: doc.id }); // avaliação ligada ao documento criado
+    expect(doc.id).not.toBe(DOC_ID);
+    toque(within(caixa).getByTestId("auto-enviar")); // toque 2: Enviar
     await waitFor(() => expect(R.toasts).toContain(TEXTO_APROVADA));
     expect(toques).toBe(3);
+    expect(confirmarF).toHaveBeenCalledTimes(1);
     expect(rpcs("exclusive_auto_enviar")).toEqual([{ _id: CAP_ID }]);
     expect(escritasF()).toEqual(["exclusive_auto_enviar"]);
+    expect(B.capture.status).toBe("aprovada");
   });
 
-  it("V16: Chrome 390 px: botões ≥ 48 px, frase prévia acima do botão, sem rolagem horizontal", async () => {
+  it("V16: Chrome 390 px na ROTA: botões ≥ 48 px, frase prévia acima do botão, sem rolagem horizontal", async () => {
     executadosFatia2++;
-    const m = await medirEnvioNoChrome390();
-    console.log("V16 medida Chrome 390px (dados fictícios):", JSON.stringify(m));
+    // Pior caso de texto: aviso longo (e) com o rótulo de envio da rota. Dados fictícios.
+    preparaF({ tela: telaF(avF({ avisos: ["e"], destino: "selo" })) });
+    montaRota(CAPTADOR);
+    await abrirEnvio();
+    // HTML da página REAL montada pela rota (cabeçalho, passos, cartão), dentro do <main> do AppShell.
+    const m = await medirRotaNoChrome390(document.body.innerHTML);
+    console.log("V16 medida Chrome 390px (rota, dados fictícios):", JSON.stringify(m));
     expect(m.viewport).toBe(390);
     expect(m.rolagemHorizontal).toBe(false);
     expect(Object.keys(m.botoes).sort()).toEqual([
@@ -1105,37 +1211,102 @@ describe("Fatia 2 — confirmação do Enviar, frase prévia e 'A data está err
     ]);
     for (const b of Object.values(m.botoes)) {
       expect(b.altura).toBeGreaterThanOrEqual(48);
-      expect(b.direita).toBeLessThanOrEqual(390);
+      expect(b.esquerda).toBeGreaterThanOrEqual(0);
+      expect(b.direita).toBeLessThanOrEqual(m.larguraUtil);
     }
     expect(m.previaFundo).toBeGreaterThan(0);
     expect(m.previaFundo).toBeLessThanOrEqual(m.botoes["auto-enviar-gestor"].topo);
+    expect(m.botoes["auto-enviar"].topo).toBeLessThan(m.previaTopo); // uma coluna: Enviar, prévia, gestor
   });
 
-  it("V17 (neg.): gestor líder abre a captação do corretor → bloco de envio automático NÃO aparece", async () => {
+  // Papéis que ABREM a captação (§6: gestor/Adm/MAX veem a leitura) mas NÃO têm o envio (a RPC exige o captador).
+  const ABREM: [string, string, string[]][] = [
+    ["gestor líder", GESTOR_LIDER, ["gestor"]],
+    ["Adm", ADM, ["admin"]],
+    ["MAX", MAX_SUPER, ["super_admin"]],
+  ];
+  it("V17 (neg.): gestor líder, Adm e MAX abrem a captação → sem envio, no estado normal e no erro_valendo", async () => {
     executadosFatia2++;
-    preparaF();
-    montaRota(GESTOR_LIDER, ["gestor"]);
-    await waitFor(() => expect(rpcs("exclusive_auto_tela").length).toBeGreaterThan(0));
-    fireEvent.click(await screen.findByRole("button", { name: /Envio e aprovação/ }));
-    await screen.findByTestId("texto-envio-manual"); // o passo abriu (o gestor vê a captação)
-    expect(screen.queryByTestId("envio-auto")).toBeNull();
-    expect(screen.queryByTestId("auto-previa-gestor")).toBeNull();
-    expect(screen.queryByTestId("auto-enviar")).toBeNull();
-    expect(screen.queryByRole("button", { name: BOTAO_ENVIAR_GESTOR })).toBeNull();
-    expect(escritasF()).toEqual([]);
+    for (const [, uid, papeis] of ABREM)
+      for (const erro of [false, true]) {
+        preparaF();
+        B.telaFalha = erro;
+        R.chamadas = [];
+        montaRota(uid, papeis);
+        await waitFor(() => expect(rpcs("exclusive_auto_tela").length).toBeGreaterThan(0));
+        if (erro)
+          await waitFor(() => expect(rpcs("exclusive_auto_modo").length).toBeGreaterThan(0));
+        fireEvent.click(await screen.findByRole("button", { name: /Envio e aprovação/ }));
+        await screen.findByTestId("texto-envio-manual"); // a captação está visível para este papel
+        await new Promise((r) => setTimeout(r, 30));
+        expect(screen.queryByTestId("envio-auto")).toBeNull();
+        expect(screen.queryByTestId("auto-erro")).toBeNull();
+        expect(screen.queryByTestId("auto-erro-enviar-gestor")).toBeNull();
+        expect(screen.queryByTestId("auto-previa-gestor")).toBeNull();
+        expect(screen.queryByTestId("auto-enviar")).toBeNull();
+        expect(screen.queryByRole("button", { name: BOTAO_ENVIAR_GESTOR })).toBeNull();
+        expect(screen.queryByRole("button", { name: /Enviar e aprovar/ })).toBeNull();
+        expect(escritasF()).toEqual([]);
+        expect(R.chamadas.every((c) => c.sub === uid)).toBe(true);
+        expect(B.capture.status).toBe("rascunho");
+        cleanup();
+      }
     expect(confirmarF).not.toHaveBeenCalled();
   });
 
-  it("V18 (neg.): outro corretor da mesma imobiliária → captação indisponível, sem bloco de envio", async () => {
+  it("V18 (neg.): outro corretor, Locação e outra imobiliária → captação indisponível, sem envio e sem escrita", async () => {
     executadosFatia2++;
-    preparaF();
-    montaRota(OUTRO_CORRETOR);
-    expect(await screen.findByText("Captação não encontrada ou sem acesso.")).toBeTruthy();
-    expect(screen.queryByTestId("envio-auto")).toBeNull();
-    expect(screen.queryByTestId("auto-previa-gestor")).toBeNull();
-    expect(rpcs("exclusive_auto_tela")).toEqual([]);
+    const NAO_ABREM: [string, string, string[]][] = [
+      ["outro corretor", OUTRO_CORRETOR, ["corretor"]],
+      ["Locação", LOCACAO, ["locacao"]],
+      ["corretor de outra imobiliária", CORRETOR_OUTRA_ORG, ["corretor"]],
+      ["Adm de outra imobiliária", ADM_OUTRA_ORG, ["admin"]],
+    ];
+    for (const [, uid, papeis] of NAO_ABREM) {
+      preparaF();
+      const antes = JSON.stringify([B.capture, B.outra, B.docs]);
+      R.chamadas = [];
+      montaRota(uid, papeis);
+      expect(await screen.findByText("Captação não encontrada ou sem acesso.")).toBeTruthy();
+      expect(screen.queryByTestId("envio-auto")).toBeNull();
+      expect(screen.queryByTestId("auto-erro")).toBeNull();
+      expect(screen.queryByTestId("auto-previa-gestor")).toBeNull();
+      expect(screen.queryByRole("button", { name: BOTAO_ENVIAR_GESTOR })).toBeNull();
+      expect(rpcs("exclusive_auto_tela")).toEqual([]);
+      expect(escritasF()).toEqual([]);
+      expect(R.chamadas.every((c) => c.sub === uid)).toBe(true);
+      expect(JSON.stringify([B.capture, B.outra, B.docs])).toBe(antes);
+      cleanup();
+    }
+    // A outra imobiliária tem a PRÓPRIA captação (fixture distinta) e o corretor dela a enxerga: o vazio acima é de
+    // escopo, não de dado ausente.
+    expect(
+      bancoFatia2(
+        `/rest/v1/exclusive_captures?select=*&id=eq.${CAP_OUTRA}`,
+        "GET",
+        CORRETOR_OUTRA_ORG,
+        null,
+        true,
+      ),
+    ).toMatchObject({ status: 200, body: { id: CAP_OUTRA, organization_id: ORG_OUTRA } });
+    // Locação: a guarda da rota autenticada (antes do componente) já manda para o Início.
+    R.uid = LOCACAO;
+    const { supabase: cli } = await import("@/integrations/supabase/client");
+    const sessao = vi
+      .spyOn(cli.auth, "getSession")
+      .mockResolvedValue({ data: { session: { user: { id: LOCACAO } } }, error: null } as never);
+    const beforeLoad = (
+      RotaAutenticada as unknown as {
+        options: { beforeLoad: (a: { location: { pathname: string } }) => Promise<void> };
+      }
+    ).options.beforeLoad;
+    R.chamadas = [];
+    await expect(
+      beforeLoad({ location: { pathname: `/exclusividades/${CAP_ID}` } }),
+    ).rejects.toMatchObject({ to: "/dashboard" });
+    sessao.mockRestore();
     expect(escritasF()).toEqual([]);
-    expect(R.chamadas.every((c) => c.sub === OUTRO_CORRETOR)).toBe(true);
+    expect(rpcs("exclusive_auto_tela")).toEqual([]);
   });
 
   it("V19 (neg.): sem login → a rota redireciona para /auth e nenhuma RPC é chamada", async () => {
@@ -1156,50 +1327,31 @@ describe("Fatia 2 — confirmação do Enviar, frase prévia e 'A data está err
 });
 
 /**
- * V16: renderiza o componente REAL (EnvioAutoManual, renderToStaticMarkup) dentro do mesmo cartão da rota
- * (Card/CardContent), com o CSS REAL do projeto (src/styles.css compilado pelo tailwindcss do repo, só com as classes
- * usadas), e abre no Google Chrome headless num iframe de 390 px. Mede getBoundingClientRect dos três botões e da
- * frase prévia. Sem Chrome = o teste FALHA (não pula). CHROME=<caminho> troca o binário. Dados fictícios.
+ * V16: pega o HTML da página REAL montada pela rota /exclusividades/$id (no jsdom, com o banco falso e dados
+ * fictícios), coloca dentro do mesmo <main> do AppShell (mx-auto max-w-6xl p-4), compila o CSS REAL do projeto
+ * (src/styles.css pelo tailwindcss do repo, com todas as classes usadas na página) e abre no Google Chrome headless
+ * num iframe de 390 px (o Chrome não deixa a janela menor que 500 px). Mede getBoundingClientRect dos três botões e da
+ * frase prévia, depois das transições, com a barra de rolagem clássica. Sem Chrome = o teste FALHA.
  */
-async function medirEnvioNoChrome390(): Promise<{
+async function medirRotaNoChrome390(htmlRota: string): Promise<{
   viewport: number;
+  larguraUtil: number;
   rolagemHorizontal: boolean;
+  previaTopo: number;
   previaFundo: number;
-  botoes: Record<string, { altura: number; topo: number; direita: number }>;
+  botoes: Record<string, { altura: number; topo: number; esquerda: number; direita: number }>;
 }> {
-  const { renderToStaticMarkup } = await import("react-dom/server");
   const { compile } = await import("tailwindcss");
-  const { Card, CardContent } = await import("@/components/ui/card");
   const fs = await import("node:fs");
   const os = await import("node:os");
   const path = await import("node:path");
   const { execFileSync } = await import("node:child_process");
   const raiz = process.cwd();
   const nm = (p: string) => path.join(raiz, "node_modules", p);
-  // Pior caso de texto: um aviso longo + a frase da data; botões com o rótulo mais longo ("Salvar, enviar e aprovar").
-  const html = renderToStaticMarkup(
-    createElement(
-      Card,
-      null,
-      createElement(
-        CardContent,
-        { className: "space-y-3" },
-        createElement(EnvioAutoManual, {
-          tela: tela(av({ avisos: ["e"], destino: "selo" })),
-          busy: false,
-          rotuloEnviar: "Salvar, enviar e aprovar",
-          pendencias: 0,
-          hoje: "2026-12-09",
-          onEnviar: () => {},
-          onInformarData: () => {},
-          onEnviarGestor: () => {},
-        }),
-      ),
-    ),
-  );
+  const html = `<main id="conteudo-principal" class="pb-[env(safe-area-inset-bottom)]"><div class="mx-auto max-w-6xl p-4 md:p-8">${htmlRota}</div></main>`;
   const classes = new Set<string>();
   for (const m of html.matchAll(/class="([^"]*)"/g))
-    for (const c of m[1].split(/\s+/)) classes.add(c);
+    for (const c of m[1].split(/\s+/)) if (c) classes.add(c.replace(/&amp;/g, "&"));
   const estilos = path.join(raiz, "src/styles.css");
   const compilado = await compile(fs.readFileSync(estilos, "utf8"), {
     base: path.dirname(estilos),
@@ -1217,21 +1369,22 @@ async function medirEnvioNoChrome390(): Promise<{
   const css = compilado.build([...classes]);
   const tela390 = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head>
-<body class="bg-background text-foreground"><main class="p-4">${html}</main></body></html>`;
+<body class="bg-background text-foreground">${html}</body></html>`;
   const pagina = `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0}</style></head>
 <body><iframe id="cel" style="width:390px;height:844px;border:0"></iframe>
 <script>
 document.getElementById('cel').srcdoc=${JSON.stringify(tela390).replace(/</g, "\\u003c")};
-document.getElementById('cel').addEventListener('load',()=>{
-const w=document.getElementById('cel').contentWindow,d=w.document;
+document.getElementById('cel').addEventListener('load',()=>setTimeout(()=>{
+const w=document.getElementById('cel').contentWindow,d=w.document,el=d.documentElement;
 const botoes={};
 for(const id of ['auto-enviar','auto-data-errada','auto-enviar-gestor']){const e=d.querySelector('[data-testid="'+id+'"]');
-  if(e){const r=e.getBoundingClientRect();botoes[id]={altura:r.height,topo:r.top,direita:r.right};}}
+  if(e){const r=e.getBoundingClientRect();botoes[id]={altura:r.height,topo:r.top,esquerda:r.left,direita:r.right};}}
 const p=d.querySelector('[data-testid="auto-previa-gestor"]');
 const out=document.createElement('pre');out.id='medida';
-out.textContent=JSON.stringify({viewport:w.innerWidth,rolagemHorizontal:d.documentElement.scrollWidth>w.innerWidth,
-  previaFundo:p?p.getBoundingClientRect().bottom:0,botoes});
-document.body.appendChild(out);});
+out.textContent=JSON.stringify({viewport:w.innerWidth,larguraUtil:el.clientWidth,
+  rolagemHorizontal:el.scrollWidth>el.clientWidth||d.body.scrollWidth>el.clientWidth,
+  previaTopo:p?p.getBoundingClientRect().top:0,previaFundo:p?p.getBoundingClientRect().bottom:0,botoes});
+document.body.appendChild(out);},500));
 </script></body></html>`;
   const pasta = fs.mkdtempSync(path.join(os.tmpdir(), "v16-envio-"));
   try {
@@ -1243,11 +1396,11 @@ document.body.appendChild(out);});
         "--headless=new",
         "--no-sandbox",
         "--disable-gpu",
-        "--hide-scrollbars",
         "--no-first-run",
         `--user-data-dir=${path.join(pasta, "perfil")}`,
-        "--window-size=390,844",
+        "--window-size=500,900",
         "--force-device-scale-factor=1",
+        "--virtual-time-budget=3000",
         "--dump-dom",
         `file://${arq}`,
       ],

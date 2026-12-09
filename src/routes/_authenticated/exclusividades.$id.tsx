@@ -283,6 +283,7 @@ import {
   TEXTO_ERRO_TELA_AUTO,
   TEXTO_ERRO_TELA_AUTO_VALENDO,
   TEXTO_MANUAL_ENVIO_VALENDO,
+  leituraContestada,
   textoConfirmaEnviar,
   type TelaAuto,
 } from "@/lib/captacao-auto-textos";
@@ -2746,9 +2747,12 @@ function ExclusiveDetail() {
                     </div>
                   </div>
                 ) : manual ? (
-                  <p className="text-sm" data-testid="texto-envio-manual">
-                    {valendo ? TEXTO_MANUAL_ENVIO_VALENDO : TEXTO_MANUAL_ENVIO}
-                  </p>
+                  // P1 (Fatia 2): leitura contestada não promete aprovação; a frase da §4 fica no cartão de envio.
+                  autoValendo(telaAuto) && leituraContestada(telaAuto.avaliacao) ? null : (
+                    <p className="text-sm" data-testid="texto-envio-manual">
+                      {valendo ? TEXTO_MANUAL_ENVIO_VALENDO : TEXTO_MANUAL_ENVIO}
+                    </p>
+                  )
                 ) : (
                   <p className="text-sm">
                     Campos e documentos completos. O gestor confere e gera o contrato. Se for
@@ -2783,7 +2787,10 @@ function ExclusiveDetail() {
                     </Button>
                   </div>
                 )}
-                {valendo && capture.captor_id !== user?.id ? null : valendo ? (
+                {/* Fatia 2 (§6): o envio automático é só do captador (mesma guarda captor_id = auth.uid() da RPC),
+                    também na saída de erro: gestor/Adm/MAX abrem a captação, mas não recebem botão de envio. */}
+                {(valendo || telaAutoErroValendo) &&
+                capture.captor_id !== user?.id ? null : valendo ? (
                   <EnvioAutoManual
                     tela={telaAuto}
                     busy={busy}
@@ -2806,9 +2813,7 @@ function ExclusiveDetail() {
                     >
                       {BOTAO_TENTAR_DE_NOVO}
                     </Button>
-                    {telaAutoErroValendo && capture.captor_id === user?.id && (
-                      <PreviaGestor aguarda />
-                    )}
+                    {telaAutoErroValendo && <PreviaGestor aguarda />}
                     {telaAutoErroValendo && (
                       // `valendo` confirmado: saída segura. Pedido explícito: o banco deixa em 'enviada', nunca aprova.
                       <Button

@@ -95,6 +95,11 @@ export const PREVIA_GESTOR_APROVA =
 export const PREVIA_GESTOR_AGUARDA =
   "Ao tocar aqui, a captação vai ficar aguardando o gestor. Ela não é aprovada antes disso.";
 
+/** P1: a leitura atual já foi contestada pelo corretor (motivo G6 = data_contestada no banco). */
+export function leituraContestada(a: AvaliacaoAuto | null | undefined): boolean {
+  return (a?.motivos_gestor ?? []).includes("G6");
+}
+
 /** Texto da confirmação do Enviar: com aviso (e–h) ou motivo de gestor (G1–G7) = selo; senão, o simples. */
 export function textoConfirmaEnviar(a: AvaliacaoAuto | null | undefined): string {
   const aviso = (a?.avisos ?? []).some((k) => ["e", "f", "g", "h"].includes(k));
@@ -165,7 +170,7 @@ export function mensagensAuto(a: AvaliacaoAuto | null | undefined): MensagensAut
   if (b.has("b")) bloqueios.push({ codigo: "b", texto: TEXTO_SEM_PRAZO });
   if (b.has("c")) bloqueios.push({ codigo: "c", texto: TEXTO_VENCIDO(dataBr(a.vence_em)) });
   // P1 (Fatia 2, t_1877a57d): leitura já contestada (G6) não aprova com selo; o banco recusa o Enviar (Fatia 1).
-  const contestada = (a.motivos_gestor ?? []).includes("G6");
+  const contestada = leituraContestada(a);
   if (contestada) bloqueios.push({ codigo: "data_contestada", texto: TEXTO_DATA_CONTESTADA });
   const avisos: MensagensAuto["avisos"] = [];
   for (const k of ["e", "f", "g"] as const)
