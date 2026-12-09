@@ -1,4 +1,4 @@
--- Rollback de 20270402120000_entrar_como_bloqueios (cartão t_08e59420, F2). Volta ao estado anterior:
+-- Rollback de 20270406120000_entrar_como_bloqueios (cartão t_08e59420, F2). Volta ao estado anterior:
 --   - auditoria: definição de produção/homologação (md5 13942cbc630fc947873a916114fe358d), literal;
 --   - hook do Auth: definição de 20261012170000 (md5 a8d08c7ebe586b9cbfc7c615f5462041), literal;
 --   - gatilhos de bloqueio (auth.users, profiles, user_roles) e suas funções removidos;
@@ -15,19 +15,23 @@ DROP FUNCTION IF EXISTS public.impersonation_bloqueia_auth_users();
 DROP TRIGGER IF EXISTS trg_01_entrar_como_bloqueio ON public.profiles;
 DROP TRIGGER IF EXISTS trg_01_entrar_como_bloqueio ON public.user_roles;
 DROP FUNCTION IF EXISTS public.impersonation_bloqueia_marcada();
+-- (a auditoria é recriada abaixo com o corpo de produção, que não usa a regra de vigência)
+DROP FUNCTION IF EXISTS public.impersonation_sessao_vigente(public.operational_impersonation_sessions);
 
 DO $cobertura$
 DECLARE r record;
 BEGIN
   FOR r IN
-    SELECT t.tgrelid::regclass AS tabela
+    SELECT t.tgrelid::regclass AS tabela, t.tgname
       FROM pg_trigger t
-     WHERE t.tgname = 'audit_operational_impersonation' AND NOT t.tgisinternal
-       AND obj_description(t.oid, 'pg_trigger') = 'entrar_como_bloqueios 20270402120000'
+     WHERE t.tgname IN ('audit_operational_impersonation', 'audit_operational_impersonation_regra')
+       AND NOT t.tgisinternal
+       AND obj_description(t.oid, 'pg_trigger') = 'entrar_como_bloqueios 20270406120000'
   LOOP
-    EXECUTE format('DROP TRIGGER audit_operational_impersonation ON %s', r.tabela);
+    EXECUTE format('DROP TRIGGER %I ON %s', r.tgname, r.tabela);
   END LOOP;
 END $cobertura$;
+DROP FUNCTION IF EXISTS public.impersonation_auditoria_cobrir();
 
 create or replace function public.audit_operational_impersonation_action()
 returns trigger

@@ -1,7 +1,7 @@
--- Suíte da 20270402120000_entrar_como_bloqueios (cartão t_08e59420, F2 da SPEC t_00bd5f3c §9).
+-- Suíte da 20270406120000_entrar_como_bloqueios (cartão t_08e59420, F2 da SPEC t_00bd5f3c §9).
 -- Rodar SEMPRE pelo runner (transação desfeita): bash supabase/tests/run-entrar-como-bloqueios.sh
 -- Ordem no runner: guarda -> montagem (F1) -> F1 -> F2 -> rollback F2 -> F2 -> ESTA suíte.
--- TOTAL = 25 = 8 auth.users + 2 ended/expired + 3 profiles + 3 user_roles + 9 auditoria/hook/cobertura/RLS.
+-- TOTAL = 25 = 8 auth.users + 2 ended/expired + 3 profiles + 3 user_roles + 9 auditoria/hook/cobertura/RLS (revisão 2: precedência sessao_como_expirada, perda de direito do alvo, oráculo independente).
 -- Rótulos: entrar_como_bloqueios.catalogo.txt (kit v3). Saída: só nome, ok/FALHA. Fixtures fictícias
 -- (ecp-*@example.test, telefones 5500000000xxx) nas agências de homologação A e B.
 
@@ -60,6 +60,8 @@ CREATE FUNCTION pg_temp.acoes(_sid text) RETURNS bigint LANGUAGE sql AS $$
 --  v   : TL2    -> cor_o, active mas vencida (pedida há 40 min, cron ainda não passou)
 --  x   : TL     -> aux_t, active; o TL perde a equipe durante a sessão (§10)
 --  p   : plataforma -> mix_g, active (sem validade, como hoje)
+--  y   : TL2    -> sub_g, active (criada só no bloco da auditoria, depois dos testes de auth.users); o ALVO
+--        perde o direito durante a sessão (papel a mais, depois inativo) (§10)
 DO $$
 DECLARE k text;
 BEGIN
@@ -69,11 +71,12 @@ BEGIN
   VALUES (pg_temp.u('del_x'), '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
           'ecp-del_x@example.test', jsonb_build_object('organization_id', '00000000-0000-4000-8000-000000000001'::uuid),
           jsonb_build_object('nome', 'Teste del_x'), now(), now(), now());
-  FOREACH k IN ARRAY ARRAY['g','t','s','v','x','p'] LOOP
+  FOREACH k IN ARRAY ARRAY['g','t','s','v','x','p','y'] LOOP
     INSERT INTO auth.sessions (id, user_id, created_at, updated_at)
     VALUES (md5('ecb-' || k)::uuid,
             pg_temp.u(CASE k WHEN 'g' THEN 'cor_g' WHEN 't' THEN 'cor_t' WHEN 's' THEN 'sub_g'
-                             WHEN 'v' THEN 'cor_o' WHEN 'x' THEN 'aux_t' ELSE 'mix_g' END), now(), now());
+                             WHEN 'v' THEN 'cor_o' WHEN 'x' THEN 'aux_t' WHEN 'y' THEN 'sub_g'
+                             ELSE 'mix_g' END), now(), now());
   END LOOP;
   PERFORM set_config('role', 'service_role', true);
   INSERT INTO public.operational_impersonation_sessions
@@ -171,15 +174,21 @@ SELECT pg_temp.ok(
   'auth.users com sessao expired: alteracao permitida');
 
 -- ===================== 3 profiles (marca da sessão no JWT) =====================
-CREATE TEMP TABLE pf_antes AS SELECT telefone, email FROM public.profiles WHERE id = pg_temp.u('cor_g');
-SELECT pg_temp.ok(
-  pg_temp.e_como('cor_g', 'g', format('UPDATE public.profiles SET telefone = %L WHERE id = %L', '5500000000106', pg_temp.u('cor_g'))) = '42501|entrar_como_bloqueado'
-  AND (SELECT telefone FROM public.profiles WHERE id = pg_temp.u('cor_g')) IS NOT DISTINCT FROM (SELECT telefone FROM pf_antes),
-  'profiles com sessao marcada: telefone bloqueado e nada muda');
-SELECT pg_temp.ok(
-  pg_temp.e_como('cor_g', 'g', format('UPDATE public.profiles SET email = %L WHERE id = %L', 'ecp-outro@example.test', pg_temp.u('cor_g'))) = '42501|entrar_como_bloqueado'
-  AND (SELECT email FROM public.profiles WHERE id = pg_temp.u('cor_g')) IS NOT DISTINCT FROM (SELECT email FROM pf_antes),
-  'profiles com sessao marcada: e-mail bloqueado e nada muda');
+-- Sessão vigente (g): 'entrar_como_bloqueado'. Sessão encerrada (t) ou ativa já vencida (v): o erro do D7,
+-- 'sessao_como_expirada', vem ANTES do bloqueio. Em todos os casos nada grava.
+CREATE TEMP TABLE pf_antes AS SELECT id, telefone, email FROM public.profiles
+  WHERE id IN (pg_temp.u('cor_g'), pg_temp.u('cor_t'), pg_temp.u('cor_o'));
+CREATE FUNCTION pg_temp.pf_igual() RETURNS boolean LANGUAGE sql AS $$
+  SELECT count(*) = 3 AND bool_and(p.telefone IS NOT DISTINCT FROM a.telefone AND p.email IS NOT DISTINCT FROM a.email)
+    FROM pf_antes a JOIN public.profiles p ON p.id = a.id $$;
+CREATE FUNCTION pg_temp.pf_tres(_col text, _val text) RETURNS boolean LANGUAGE sql AS $$
+  SELECT pg_temp.e_como('cor_g', 'g', format('UPDATE public.profiles SET %I = %L WHERE id = %L', _col, _val, pg_temp.u('cor_g'))) = '42501|entrar_como_bloqueado'
+     AND pg_temp.e_como('cor_t', 't', format('UPDATE public.profiles SET %I = %L WHERE id = %L', _col, _val, pg_temp.u('cor_t'))) = '42501|sessao_como_expirada'
+     AND pg_temp.e_como('cor_o', 'v', format('UPDATE public.profiles SET %I = %L WHERE id = %L', _col, _val, pg_temp.u('cor_o'))) = '42501|sessao_como_expirada' $$;
+SELECT pg_temp.ok(pg_temp.pf_tres('telefone', '5500000000106') AND pg_temp.pf_igual(),
+  'profiles telefone: sessao vigente bloqueada; encerrada ou vencida -> sessao_como_expirada; nada muda');
+SELECT pg_temp.ok(pg_temp.pf_tres('email', 'ecp-outro@example.test') AND pg_temp.pf_igual(),
+  'profiles e-mail: sessao vigente bloqueada; encerrada ou vencida -> sessao_como_expirada; nada muda');
 INSERT INTO x SELECT 'pf_ig', pg_temp.e_como('cor_g', 'g', format('UPDATE public.profiles SET pagina_pessoal_url = %L WHERE id = %L', 'https://ecb.example.test/ig', pg_temp.u('cor_g')));
 SELECT pg_temp.ok(
   (SELECT e FROM x WHERE k = 'pf_ig') IS NULL AND EXISTS (SELECT 1 FROM x WHERE k = 'pf_ig')
@@ -189,43 +198,88 @@ SELECT pg_temp.ok(
 -- ===================== 3 user_roles (marca da sessão no JWT) =====================
 -- UPDATE pelo caminho que a RLS libera ao próprio corretor (preferência de aviso); INSERT e DELETE pelo
 -- caminho de uma função SECURITY DEFINER (dono, RLS não se aplica): quem barra é o gatilho, não a RLS.
+-- Vigente (g): 'entrar_como_bloqueado'; encerrada (t) e vencida (v): 'sessao_como_expirada'. Nada grava.
 CREATE TEMP TABLE ur_antes AS SELECT md5(string_agg(id::text || role::text || notificar_whatsapp::text, ',' ORDER BY id)) h,
-  count(*) c FROM public.user_roles WHERE user_id = pg_temp.u('cor_g');
+  count(*) c, count(DISTINCT user_id) u
+  FROM public.user_roles WHERE user_id IN (pg_temp.u('cor_g'), pg_temp.u('cor_t'), pg_temp.u('cor_o'));
 CREATE FUNCTION pg_temp.ur_igual() RETURNS boolean LANGUAGE sql AS $$
   SELECT (SELECT md5(string_agg(id::text || role::text || notificar_whatsapp::text, ',' ORDER BY id))
-            FROM public.user_roles WHERE user_id = pg_temp.u('cor_g')) = (SELECT h FROM ur_antes) $$;
-CREATE FUNCTION pg_temp.e_definer(_sql text) RETURNS text LANGUAGE plpgsql AS $$
+            FROM public.user_roles WHERE user_id IN (pg_temp.u('cor_g'), pg_temp.u('cor_t'), pg_temp.u('cor_o')))
+         = (SELECT h FROM ur_antes) AND (SELECT u FROM ur_antes) = 3 $$;
+CREATE FUNCTION pg_temp.e_definer(_alvo text, _sid text, _sql text) RETURNS text LANGUAGE plpgsql AS $$
 DECLARE x text;
 BEGIN
-  RESET ROLE; PERFORM pg_temp.como_definer(pg_temp.u('cor_g'), md5('ecb-g')::uuid);
+  RESET ROLE; PERFORM pg_temp.como_definer(pg_temp.u(_alvo), md5('ecb-' || _sid)::uuid);
   x := pg_temp.e(_sql); PERFORM pg_temp.sem_jwt(); RETURN x;
 END $$;
+-- Executa o mesmo comando (com %s = id do alvo) nas três sessões e confere os três erros.
+CREATE FUNCTION pg_temp.ur_tres(_definer boolean, _sql text) RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE r text[] := '{}'; par text[];
+BEGIN
+  FOREACH par SLICE 1 IN ARRAY ARRAY[['cor_g','g'],['cor_t','t'],['cor_o','v']] LOOP
+    r := r || CASE WHEN _definer THEN pg_temp.e_definer(par[1], par[2], format(_sql, pg_temp.u(par[1])))
+                   ELSE pg_temp.e_como(par[1], par[2], format(_sql, pg_temp.u(par[1]))) END;
+  END LOOP;
+  RETURN r = ARRAY['42501|entrar_como_bloqueado', '42501|sessao_como_expirada', '42501|sessao_como_expirada'];
+END $$;
 SELECT pg_temp.ok(
-  pg_temp.e_definer(format('INSERT INTO public.user_roles (organization_id, user_id, role) SELECT organization_id, id, %L FROM public.profiles WHERE id = %L',
-                           'gestor', pg_temp.u('cor_g'))) = '42501|entrar_como_bloqueado'
+  pg_temp.ur_tres(true, $q$INSERT INTO public.user_roles (organization_id, user_id, role) SELECT organization_id, id, 'gestor' FROM public.profiles WHERE id = '%s'$q$)
   AND pg_temp.ur_igual(),
-  'user_roles com sessao marcada: insert bloqueado e nada muda');
+  'user_roles insert: sessao vigente bloqueada; encerrada ou vencida -> sessao_como_expirada; nada muda');
 SELECT pg_temp.ok(
-  pg_temp.e_como('cor_g', 'g', format('UPDATE public.user_roles SET notificar_whatsapp = NOT notificar_whatsapp WHERE user_id = %L', pg_temp.u('cor_g'))) = '42501|entrar_como_bloqueado'
+  pg_temp.ur_tres(false, $q$UPDATE public.user_roles SET notificar_whatsapp = NOT notificar_whatsapp WHERE user_id = '%s'$q$)
   AND pg_temp.ur_igual(),
-  'user_roles com sessao marcada: update bloqueado e nada muda');
+  'user_roles update: sessao vigente bloqueada; encerrada ou vencida -> sessao_como_expirada; nada muda');
 SELECT pg_temp.ok(
-  pg_temp.e_definer(format('DELETE FROM public.user_roles WHERE user_id = %L', pg_temp.u('cor_g'))) = '42501|entrar_como_bloqueado'
-  AND pg_temp.ur_igual() AND (SELECT c FROM ur_antes) >= 1,
-  'user_roles com sessao marcada: delete bloqueado e nada muda');
+  pg_temp.ur_tres(true, $q$DELETE FROM public.user_roles WHERE user_id = '%s'$q$)
+  AND pg_temp.ur_igual() AND (SELECT c FROM ur_antes) >= 3,
+  'user_roles delete: sessao vigente bloqueada; encerrada ou vencida -> sessao_como_expirada; nada muda');
 
 -- ===================== 9 auditoria, hook, cobertura, RLS =====================
 -- 1) Escrita recusada: sessão vencida (ainda active), encerrada, e líder que perdeu a equipe (§10).
 CREATE TEMP TABLE cl_antes AS SELECT count(*) c FROM public.clientes;
 CREATE TEMP TABLE ac_antes AS SELECT count(*) c FROM public.operational_impersonation_actions;
 DELETE FROM public.team_co_leaders WHERE team_id = pg_temp.t('aux') AND user_id = pg_temp.u('tl');
+CREATE TEMP TABLE perda (passo text PRIMARY KEY, e text);
+-- Sessão y (TL2 -> sub_g), no prazo e com direito; a v vencida do mesmo líder não o ocupa (D9 da F1).
+DO $$
+BEGIN
+  PERFORM set_config('role', 'service_role', true);
+  INSERT INTO public.operational_impersonation_sessions
+    (organization_id, actor_user_id, target_user_id, status, requested_at, started_at, auth_session_id)
+  SELECT p.organization_id, pg_temp.u('tl2'), p.id, 'active', now() - interval '1 minute', now() - interval '1 minute',
+         md5('ecb-y')::uuid
+    FROM public.profiles p WHERE p.id = pg_temp.u('sub_g');
+  RESET ROLE;
+END $$;
+INSERT INTO perda SELECT 'antes', CASE WHEN public.impersonation_pode_entrar(pg_temp.u('tl2'), pg_temp.u('sub_g'))
+  AND (SELECT status FROM public.operational_impersonation_sessions WHERE auth_session_id = md5('ecb-y')::uuid) = 'active'
+  THEN 'vigente' ELSE 'montagem_y' END;
+-- Alvo y ganha um papel além de corretor (Q6): a sessão deixa de valer.
+INSERT INTO public.user_roles (organization_id, user_id, role)
+  SELECT organization_id, id, 'financeiro' FROM public.profiles WHERE id = pg_temp.u('sub_g');
+INSERT INTO perda SELECT 'papel', pg_temp.e_como('sub_g', 'y', format('INSERT INTO public.clientes (nome) VALUES (%L)', 'ECB-VALOR-Y1'));
+-- Papel volta ao normal e o alvo é inativado: também deixa de valer.
+DELETE FROM public.user_roles WHERE user_id = pg_temp.u('sub_g') AND role = 'financeiro';
+DO $$
+BEGIN
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', pg_temp.u('adm_g'), 'role', 'authenticated')::text, true);
+  PERFORM set_config('mt.ctx', '', true);
+  UPDATE public.profiles SET ativo = false WHERE id = pg_temp.u('sub_g');
+  PERFORM pg_temp.sem_jwt();
+END $$;
+-- Inativo: a RLS do corretor já recusaria; pelo caminho de uma função SECURITY DEFINER (sem RLS) quem barra
+-- é o gatilho da auditoria.
+INSERT INTO perda SELECT 'inativo', pg_temp.e_definer('sub_g', 'y', format('INSERT INTO public.clientes (nome) VALUES (%L)', 'ECB-VALOR-Y2'));
 SELECT pg_temp.ok(
   pg_temp.e_como('cor_o', 'v', format('INSERT INTO public.clientes (nome) VALUES (%L)', 'ECB-VALOR-V')) = '42501|sessao_como_expirada'
   AND pg_temp.e_como('cor_t', 't', format('INSERT INTO public.clientes (nome) VALUES (%L)', 'ECB-VALOR-T')) = '42501|sessao_como_expirada'
   AND pg_temp.e_como('aux_t', 'x', format('INSERT INTO public.clientes (nome) VALUES (%L)', 'ECB-VALOR-X')) = '42501|sessao_como_expirada'
+  AND (SELECT array_agg(e ORDER BY passo) FROM perda) = ARRAY['vigente', '42501|sessao_como_expirada', '42501|sessao_como_expirada']
+  AND NOT (SELECT ativo FROM public.profiles WHERE id = pg_temp.u('sub_g'))
   AND (SELECT count(*) FROM public.clientes) = (SELECT c FROM cl_antes)
   AND (SELECT count(*) FROM public.operational_impersonation_actions) = (SELECT c FROM ac_antes),
-  'auditoria: escrita com sessao vencida, encerrada ou sem direito -> sessao_como_expirada e nada gravado');
+  'auditoria: escrita com sessao vencida, encerrada, lider sem equipe, alvo com outro papel ou inativo -> sessao_como_expirada e nada gravado');
 
 -- 2) Escrita no prazo: auditada (ator, alvo, tabela, operação, registro).
 CREATE TEMP TABLE cl_g AS SELECT gen_random_uuid() AS id;
@@ -263,25 +317,70 @@ SELECT pg_temp.ok(pg_temp.acoes('g') >= 2 AND NOT EXISTS (
      WHERE to_jsonb(a)::text ~* '(ECB-VALOR|5500000000999|ecb-valor@|ecb\.example\.test)'),
   'auditoria: nenhum valor gravado na auditoria');
 
--- 5) Cobertura por regra: zero tabelas públicas graváveis por authenticated sem o gatilho.
+-- 5) Cobertura por regra. Oráculo INDEPENDENTE da migration: lê as ACLs brutas (relacl e attacl via
+--    aclexplode) e a cadeia de papéis por pg_auth_members recursivo, sem has_*_privilege nem pg_has_role.
+--    Coberta = gatilho da auditoria HABILITADO (tgenabled <> 'D'), por linha, AFTER, de INSERT+UPDATE+DELETE.
+--    Prova do oráculo: 3 tabelas novas (desfeitas no ROLLBACK) que a regra antiga NÃO pegava:
+--      ecb_cob_coluna  -> só GRANT UPDATE (coluna) a authenticated;
+--      ecb_cob_papel   -> GRANT INSERT a um papel do qual authenticated é membro;
+--      ecb_cob_off     -> gatilho da auditoria existe, mas DESABILITADO.
+--    O oráculo tem de apontar exatamente essas 3; depois de impersonation_auditoria_cobrir(), 0.
+CREATE FUNCTION pg_temp.descobertas() RETURNS TABLE (tabela text) LANGUAGE sql AS $$
+  WITH RECURSIVE papeis(oid) AS (
+    SELECT 'authenticated'::regrole::oid UNION SELECT 0::oid
+    UNION SELECT m.roleid FROM pg_auth_members m JOIN papeis p ON m.member = p.oid
+  ), escreve AS (
+    SELECT c.oid FROM pg_class c, aclexplode(c.relacl) a
+     WHERE a.grantee IN (SELECT oid FROM papeis) AND a.privilege_type IN ('INSERT', 'UPDATE', 'DELETE')
+    UNION
+    SELECT at.attrelid FROM pg_attribute at, aclexplode(at.attacl) a
+     WHERE NOT at.attisdropped AND at.attnum > 0
+       AND a.grantee IN (SELECT oid FROM papeis) AND a.privilege_type IN ('INSERT', 'UPDATE')
+  )
+  SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+     AND c.relname NOT IN ('operational_impersonation_sessions', 'operational_impersonation_actions')
+     AND c.oid IN (SELECT oid FROM escreve)
+     AND (NOT c.relrowsecurity OR EXISTS (
+           SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid AND p.polpermissive AND p.polcmd IN ('a', 'w', 'd', '*')
+              AND p.polroles && ARRAY(SELECT oid FROM papeis)))
+     AND NOT EXISTS (
+           SELECT 1 FROM pg_trigger t JOIN pg_proc f ON f.oid = t.tgfoid
+            WHERE t.tgrelid = c.oid AND NOT t.tgisinternal
+              AND f.proname = 'audit_operational_impersonation_action' AND f.pronamespace = 'public'::regnamespace
+              AND t.tgenabled <> 'D'
+              AND (t.tgtype::int & 1) = 1 AND (t.tgtype::int & 66) = 0 AND (t.tgtype::int & 28) = 28)
+$$;
+CREATE TEMP TABLE cob (passo text PRIMARY KEY, lista text[], n int);
+INSERT INTO cob SELECT 'antes_prova', array_agg(tabela ORDER BY tabela), count(*) FROM pg_temp.descobertas();
+CREATE TABLE public.ecb_cob_coluna (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), obs text);
+GRANT UPDATE (obs) ON public.ecb_cob_coluna TO authenticated;
+CREATE ROLE ecb_cob_grupo NOLOGIN;
+GRANT ecb_cob_grupo TO authenticated;
+CREATE TABLE public.ecb_cob_papel (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), obs text);
+GRANT INSERT ON public.ecb_cob_papel TO ecb_cob_grupo;
+CREATE TABLE public.ecb_cob_off (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), obs text);
+GRANT INSERT, UPDATE, DELETE ON public.ecb_cob_off TO authenticated;
+CREATE TRIGGER audit_operational_impersonation AFTER INSERT OR UPDATE OR DELETE ON public.ecb_cob_off
+  FOR EACH ROW EXECUTE FUNCTION public.audit_operational_impersonation_action();
+ALTER TABLE public.ecb_cob_off DISABLE TRIGGER audit_operational_impersonation;
+INSERT INTO cob SELECT 'com_prova', array_agg(tabela ORDER BY tabela), count(*) FROM pg_temp.descobertas();
+INSERT INTO cob SELECT 'criados', NULL, public.impersonation_auditoria_cobrir();
+INSERT INTO cob SELECT 'depois', array_agg(tabela ORDER BY tabela), count(*) FROM pg_temp.descobertas();
 SELECT pg_temp.ok(
-  (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relispartition
-      AND c.relname NOT IN ('operational_impersonation_sessions', 'operational_impersonation_actions')
-      AND (has_table_privilege('authenticated', c.oid, 'INSERT') OR has_table_privilege('authenticated', c.oid, 'UPDATE')
-           OR has_table_privilege('authenticated', c.oid, 'DELETE'))
-      AND (NOT c.relrowsecurity OR EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid AND p.polpermissive
-             AND p.polcmd IN ('a', 'w', 'd', '*')
-             AND (p.polroles @> ARRAY[0::oid] OR p.polroles @> ARRAY['authenticated'::regrole::oid])))
-      AND NOT EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal
-             AND t.tgfoid = 'public.audit_operational_impersonation_action()'::regprocedure
-             AND t.tgtype & 28 = 28 AND t.tgtype & 1 = 1)) = 0
+  (SELECT n FROM cob WHERE passo = 'antes_prova') = 0
+  AND (SELECT lista FROM cob WHERE passo = 'com_prova') = ARRAY['ecb_cob_coluna', 'ecb_cob_off', 'ecb_cob_papel']
+  AND (SELECT n FROM cob WHERE passo = 'criados') = 3
+  AND (SELECT n FROM cob WHERE passo = 'depois') = 0
+  AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.ecb_cob_off'::regclass
+               AND tgname = 'audit_operational_impersonation_regra' AND tgenabled = 'O')
   AND (SELECT count(DISTINCT t.tgrelid) FROM pg_trigger t
-        WHERE t.tgfoid = 'public.audit_operational_impersonation_action()'::regprocedure AND NOT t.tgisinternal) > 20
+        WHERE t.tgfoid = 'public.audit_operational_impersonation_action()'::regprocedure AND NOT t.tgisinternal
+          AND t.tgenabled <> 'D') > 20
   AND (SELECT count(*) FROM pg_trigger t
         WHERE t.tgfoid = 'public.audit_operational_impersonation_action()'::regprocedure AND NOT t.tgisinternal
           AND t.tgrelid IN ('public.operational_impersonation_sessions'::regclass, 'public.operational_impersonation_actions'::regclass)) = 0,
-  'cobertura: zero tabelas gravaveis por authenticated sem gatilho de auditoria');
+  'cobertura: oraculo independente acha zero tabelas gravaveis sem gatilho ativo (grant por coluna, papel herdado e gatilho desabilitado detectados)');
 
 -- 6/7) Hook do Auth: renovação recusada para sessão encerrada/vencida; renova sessão normal.
 CREATE FUNCTION pg_temp.hook(_alvo text, _sid uuid) RETURNS jsonb LANGUAGE sql AS $$

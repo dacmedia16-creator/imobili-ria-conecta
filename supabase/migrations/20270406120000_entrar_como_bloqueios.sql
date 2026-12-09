@@ -1,4 +1,4 @@
--- 20270402120000_entrar_como_bloqueios (cartão t_08e59420, fatia F2 da SPEC t_00bd5f3c "Entrar como" para
+-- 20270406120000_entrar_como_bloqueios (cartão t_08e59420, fatia F2 da SPEC t_00bd5f3c "Entrar como" para
 -- Gestor e Team Leader). SÓ BANCO. Depende da F1 (20270329120000: expires_at, legado, status 'expired',
 -- impersonation_pode_entrar).
 --   D6  Bloqueios no próprio banco:
@@ -8,22 +8,27 @@
 --         tokens de confirmação/recuperação, raw_* etc. ficam FORA (o login por magic link segue igual).
 --         "Aberta" = o mesmo critério da F1 (impersonation_sessao_validade): com validade, expires_at no
 --         futuro; legado sem validade, só nos primeiros 30 min; sessão nova da plataforma, até encerrar.
---       - profiles (telefone, email) e user_roles (insert/update/delete): recusados (42501
---         'entrar_como_bloqueado') quando o session_id do JWT é de uma sessão "entrar como" (qualquer status).
+--       - profiles (telefone, email) e user_roles (insert/update/delete), quando o session_id do JWT é de uma
+--         sessão "entrar como": sessão vigente -> 42501 'entrar_como_bloqueado'; sessão encerrada, vencida ou
+--         de líder que perdeu o direito -> 42501 'sessao_como_expirada' (o mesmo erro do D7). Nada grava.
 --   D7  Auditoria "feito por X em nome de Y" (reaproveita operational_impersonation_actions):
---       (a) cobertura por REGRA: toda tabela pública gravável por authenticated (grant de escrita e RLS
---           desligada ou política permissiva de INSERT/UPDATE/DELETE/ALL para authenticated/PUBLIC) recebe
---           o gatilho audit_operational_impersonation;
+--       (a) cobertura por REGRA: toda tabela pública gravável por authenticated (privilégio EFETIVO de
+--           INSERT/UPDATE/DELETE, na tabela OU em qualquer coluna, direto, por PUBLIC ou por papel do qual
+--           authenticated é membro; e RLS desligada ou política permissiva de escrita para PUBLIC,
+--           authenticated ou papel do qual ele é membro) recebe o gatilho de auditoria. Só conta como
+--           coberta a tabela com gatilho HABILITADO (O/A), por linha, AFTER, de INSERT+UPDATE+DELETE.
+--           A regra fica em public.impersonation_auditoria_cobrir() (só o dono executa), chamada aqui;
 --       (b) changed_columns text[]: só NOMES de colunas (INSERT = colunas não nulas; UPDATE = colunas que
 --           mudaram; DELETE = vazio). Nunca valores;
 --       (c) escrita com sessão vencida, encerrada ou cujo líder perdeu o direito (reavalia
---           impersonation_pode_entrar, SPEC §10) -> 42501 'sessao_como_expirada'. Sessão da plataforma: só
---           o status conta (como hoje, sem validade).
+--           impersonation_pode_entrar, SPEC §10: equipe, papel, ativo) -> 42501 'sessao_como_expirada'.
+--           Sessão da plataforma: só o status conta (como hoje, sem validade). Regra única em
+--           public.impersonation_sessao_vigente(), usada pela auditoria e pelos bloqueios de profiles/user_roles.
 --   D5  Hook do Auth (login_so_google_hook): recusa renovar sessão "entrar como" encerrada/vencida
 --       (403). O resto da função é o de produção, literal (senha recusada, lista de emergência,
 --       exceção => segue o padrão).
 -- Fora da sessão, o gatilho de auditoria sai na 1ª leitura (sem session_id no JWT ou sem sessão marcada).
--- Rollback: supabase/rollback/20270402120000_entrar_como_bloqueios.sql (testado).
+-- Rollback: supabase/rollback/20270406120000_entrar_como_bloqueios.sql (testado).
 -- NÃO aplicar em produção sem o "sim" de Denis (R6: gatilho em auth.users e hook). Sem BEGIN/COMMIT próprios.
 
 -- 1) Coluna nova da auditoria (só nomes de colunas).
@@ -33,6 +38,21 @@ ALTER TABLE public.operational_impersonation_actions ADD COLUMN IF NOT EXISTS ch
 CREATE INDEX IF NOT EXISTS operational_impersonation_auth_session_any_idx
   ON public.operational_impersonation_sessions (auth_session_id)
   WHERE auth_session_id IS NOT NULL;
+
+-- 3a) Vigência da sessão marcada (regra única, D7c + §10): ativa, no prazo e, para líder, ainda com direito.
+CREATE OR REPLACE FUNCTION public.impersonation_sessao_vigente(_sessao public.operational_impersonation_sessions)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  SELECT _sessao.status = 'active'
+     AND (_sessao.expires_at IS NULL OR _sessao.expires_at > now())
+     AND (EXISTS (SELECT 1 FROM public.platform_admins pa WHERE pa.user_id = _sessao.actor_user_id)
+          OR coalesce(public.impersonation_pode_entrar(_sessao.actor_user_id, _sessao.target_user_id), false))
+$function$;
+ALTER FUNCTION public.impersonation_sessao_vigente(public.operational_impersonation_sessions) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.impersonation_sessao_vigente(public.operational_impersonation_sessions) FROM PUBLIC, anon, authenticated;
 
 -- 3) Auditoria (D7). Mesmo nome e atributos de produção (SECURITY DEFINER, search_path public, VOLATILE).
 --    CREATE OR REPLACE mantém dono e permissões (EXECUTE) como estão; nada de grant novo.
@@ -65,10 +85,7 @@ begin
   end if;
 
   -- Escrita com sessão encerrada/vencida, ou de líder que perdeu o direito (SPEC §10): recusada.
-  if v_session.status <> 'active'
-     or (v_session.expires_at is not null and v_session.expires_at <= now())
-     or (not exists (select 1 from public.platform_admins pa where pa.user_id = v_session.actor_user_id)
-         and not coalesce(public.impersonation_pode_entrar(v_session.actor_user_id, v_session.target_user_id), false)) then
+  if not coalesce(public.impersonation_sessao_vigente(v_session), false) then
     raise exception 'sessao_como_expirada' using errcode = '42501';
   end if;
 
@@ -92,34 +109,55 @@ begin
 end;
 $function$;
 
--- 4) Cobertura por regra (D7a): liga o gatilho em toda tabela gravável por authenticated que ainda não o tem.
-DO $cobertura$
-DECLARE r record;
+-- 4) Cobertura por regra (D7a). Privilégio efetivo (tabela ou coluna; has_*_privilege já considera PUBLIC e
+--    papéis herdados) e política de escrita por papel efetivo (pg_has_role). Gatilho desabilitado, de
+--    instrução, BEFORE ou parcial não conta como cobertura: a tabela ganha um gatilho completo novo (com outro
+--    nome se o nome padrão já estiver ocupado). Marca por COMMENT: o rollback remove só o que a F2 criou.
+--    Devolve quantos gatilhos criou (0 quando já está tudo coberto).
+CREATE OR REPLACE FUNCTION public.impersonation_auditoria_cobrir()
+ RETURNS integer
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+DECLARE r record; _nome text; _n integer := 0;
 BEGIN
   FOR r IN
-    SELECT c.oid::regclass AS tabela
-      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-     WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+    SELECT c.oid, c.oid::regclass AS tabela
+      FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
        AND c.relname NOT IN ('operational_impersonation_sessions', 'operational_impersonation_actions')
-       AND (has_table_privilege('authenticated', c.oid, 'INSERT')
-            OR has_table_privilege('authenticated', c.oid, 'UPDATE')
-            OR has_table_privilege('authenticated', c.oid, 'DELETE'))
+       AND (pg_catalog.has_table_privilege('authenticated', c.oid, 'INSERT, UPDATE, DELETE')
+            OR pg_catalog.has_any_column_privilege('authenticated', c.oid, 'INSERT, UPDATE'))
        AND (NOT c.relrowsecurity
-            OR EXISTS (SELECT 1 FROM pg_policy p
+            OR EXISTS (SELECT 1 FROM pg_catalog.pg_policy p
                         WHERE p.polrelid = c.oid AND p.polpermissive AND p.polcmd IN ('a', 'w', 'd', '*')
-                          AND (p.polroles @> ARRAY[0::oid] OR p.polroles @> ARRAY['authenticated'::regrole::oid])))
-       AND NOT EXISTS (SELECT 1 FROM pg_trigger t JOIN pg_proc f ON f.oid = t.tgfoid
+                          AND EXISTS (SELECT 1 FROM unnest(p.polroles) pr(r)
+                                       WHERE pr.r = 0 OR pg_catalog.pg_has_role('authenticated', pr.r, 'MEMBER'))))
+       AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t
                         WHERE t.tgrelid = c.oid AND NOT t.tgisinternal
-                          AND f.oid = 'public.audit_operational_impersonation_action()'::regprocedure)
-     ORDER BY 1::text
+                          AND t.tgfoid = 'public.audit_operational_impersonation_action()'::pg_catalog.regprocedure
+                          AND t.tgenabled IN ('O', 'A')
+                          AND t.tgtype & 1 = 1            -- por linha
+                          AND t.tgtype & 2 = 0            -- AFTER
+                          AND t.tgtype & 64 = 0           -- não INSTEAD OF
+                          AND t.tgtype & 28 = 28)         -- INSERT + DELETE + UPDATE
+     ORDER BY c.oid::regclass::text
   LOOP
-    EXECUTE format('CREATE TRIGGER audit_operational_impersonation AFTER INSERT OR UPDATE OR DELETE ON %s '
-                   'FOR EACH ROW EXECUTE FUNCTION public.audit_operational_impersonation_action()', r.tabela);
-    -- Marca: o rollback remove só os gatilhos que ESTA migration criou (os 20 de produção ficam).
-    EXECUTE format('COMMENT ON TRIGGER audit_operational_impersonation ON %s IS %L', r.tabela,
-                   'entrar_como_bloqueios 20270402120000');
+    _nome := 'audit_operational_impersonation';
+    IF EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid = r.oid AND t.tgname = _nome) THEN
+      _nome := 'audit_operational_impersonation_regra';
+    END IF;
+    EXECUTE format('CREATE TRIGGER %I AFTER INSERT OR UPDATE OR DELETE ON %s '
+                   'FOR EACH ROW EXECUTE FUNCTION public.audit_operational_impersonation_action()', _nome, r.tabela);
+    EXECUTE format('COMMENT ON TRIGGER %I ON %s IS %L', _nome, r.tabela, 'entrar_como_bloqueios 20270406120000');
+    _n := _n + 1;
   END LOOP;
-END $cobertura$;
+  RETURN _n;
+END $function$;
+ALTER FUNCTION public.impersonation_auditoria_cobrir() OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.impersonation_auditoria_cobrir() FROM PUBLIC, anon, authenticated, service_role;
+
+DO $$ BEGIN PERFORM public.impersonation_auditoria_cobrir(); END $$;
 
 -- 5) D6 em auth.users: olha a tabela de sessões (o GoTrue grava sem JWT).
 CREATE OR REPLACE FUNCTION public.impersonation_bloqueia_auth_users()
@@ -171,11 +209,23 @@ CREATE OR REPLACE FUNCTION public.impersonation_bloqueia_marcada()
  SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-DECLARE _sid uuid := nullif(auth.jwt() ->> 'session_id', '')::uuid;
+DECLARE
+  _sid uuid := nullif(auth.jwt() ->> 'session_id', '')::uuid;
+  _s public.operational_impersonation_sessions%rowtype;
 BEGIN
-  IF _sid IS NOT NULL
-     AND EXISTS (SELECT 1 FROM public.operational_impersonation_sessions s WHERE s.auth_session_id = _sid) THEN
-    RAISE EXCEPTION 'entrar_como_bloqueado' USING ERRCODE = '42501';
+  IF _sid IS NOT NULL THEN
+    SELECT * INTO _s FROM public.operational_impersonation_sessions s
+     WHERE s.auth_session_id = _sid
+     ORDER BY (s.status = 'active') DESC, s.requested_at DESC
+     LIMIT 1;
+    IF FOUND THEN
+      -- Sessão já encerrada/vencida/sem direito: o mesmo erro do D7 (a tela manda voltar para a própria
+      -- conta). Sessão vigente: bloqueio do D6 (disponível só na conta do corretor).
+      IF NOT coalesce(public.impersonation_sessao_vigente(_s), false) THEN
+        RAISE EXCEPTION 'sessao_como_expirada' USING ERRCODE = '42501';
+      END IF;
+      RAISE EXCEPTION 'entrar_como_bloqueado' USING ERRCODE = '42501';
+    END IF;
   END IF;
   IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
   RETURN NEW;

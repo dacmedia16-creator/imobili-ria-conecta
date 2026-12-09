@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runner da F2 "Entrar como" para líderes (cartão t_08e59420, migration 20270402120000). SÓ HOMOLOGAÇÃO.
+# Runner da F2 "Entrar como" para líderes (cartão t_08e59420, migration 20270406120000). SÓ HOMOLOGAÇÃO.
 # Usa o runner do kit da fábrica v3 SEM mudança de lógica (supabase/tests/kit-runner-sql.sh = cópia idêntica, cmp,
 # de fabrica/kit-testes/runner-sql.sh). Três rodadas, cada uma numa transação desfeita (ROLLBACK):
 #   1) suíte entrar_como_bloqueios.sql, TOTAL=25: montagem(F1) -> F1 -> F2 -> rollback F2 -> F2;
@@ -26,8 +26,8 @@ case "${PGUSER:-}" in *.qvhyepwduhlgqwpgmpvh) ;; *) echo "Recusado: usuário nã
 export PSQL="psql"
 
 F1="$RAIZ/supabase/migrations/20270329120000_entrar_como_politica.sql"
-MIG="$RAIZ/supabase/migrations/20270402120000_entrar_como_bloqueios.sql"
-RB="$RAIZ/supabase/rollback/20270402120000_entrar_como_bloqueios.sql"
+MIG="$RAIZ/supabase/migrations/20270406120000_entrar_como_bloqueios.sql"
+RB="$RAIZ/supabase/rollback/20270406120000_entrar_como_bloqueios.sql"
 GUARDA="$DIR/entrar_como_politica_guarda.sql"
 MONT="$DIR/entrar_como_politica_montagem.sql"
 LEG="$DIR/entrar_como_politica_legado.sql"
