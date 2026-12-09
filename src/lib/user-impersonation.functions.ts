@@ -296,6 +296,8 @@ export const MSG_LIDER = {
 export const COOKIE_RETORNO_PREFIXO = "__Host-entrar-como-retorno-";
 export const cookieRetorno = (auditId: string) => `${COOKIE_RETORNO_PREFIXO}${auditId}`;
 const JANELA_RETORNO_S = 24 * 60 * 60;
+/** Teto entre o início do registro da intenção e o fim do generateLink (o +1 min de otp_vence_em, #3424). */
+export const EMISSAO_MAX_MS = 60_000;
 const COOKIE_OPTS = { httpOnly: true, secure: true, sameSite: "strict", path: "/" } as const;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -447,6 +449,10 @@ export const iniciarEntradaLider = createServerFn({ method: "POST" })
       //     no User-Agent do verifyOtp; o GoTrue a grava em auth.sessions junto com a sessão, e o
       //     reconciliador do banco revoga por ela mesmo que nada mais seja gravado depois. Sem intenção
       //     confirmada, não há verifyOtp.
+      //     Janela do OTP (decisão #3424): o banco fixa otp_vence_em = registro + 24 h + 1 min. O link só é
+      //     consumido se a emissão terminar até EMISSAO_MAX_MS depois do início do registro; senão aborta
+      //     sem verifyOtp (o token, se existir, morre sozinho dentro da janela já coberta pela intenção).
+      const inicioRegistro = Date.now();
       const intencao = await rpcJson(service, "impersonation_revogar_registrar", {
         _sessao: sessaoId,
         _ator: actorUserId,
@@ -464,6 +470,7 @@ export const iniciarEntradaLider = createServerFn({ method: "POST" })
         : { data: null, error: true };
       const tokenHash = link.error ? null : link.data?.properties?.hashed_token;
       if (!tokenHash) throw new FalhaEntrada(MSG_LIDER.falha);
+      if (Date.now() - inicioRegistro > EMISSAO_MAX_MS) throw new FalhaEntrada(MSG_LIDER.falha);
 
       // 3) Consumo do OTP NO SERVIDOR, em cliente isolado por requisição (sem persistir/renovar).
       const { createClient } = await import("@supabase/supabase-js");
@@ -596,11 +603,13 @@ async function compensar(
   const linha = (row as { status?: string } | null)?.status ?? null;
   const fechada = !!linha && TERMINAIS.has(linha);
   // Reconciliação imediata desta entrada (a mesma do cron): revoga a sessão marcada e confirma no Auth.
-  // Com o logout já confirmado ela só registra a conclusão; sem ele, é quem revoga.
+  // A intenção em si continua ABERTA até a janela do OTP passar (#3424) — o cron a revisita a cada minuto;
+  // aqui só importa se, nesta leitura de auth.sessions, não sobrou sessão marcada (sem_confirmacao = 0).
   const rec: Record<string, unknown> = await rpcJson(service, "impersonation_revogar_reconciliar", {
     _sessao: t.sessaoId,
   }).catch(() => ({ ok: false, motivo: "erro" }));
-  const reconciliada = rec.ok === true && rec.abertas === 0;
+  // Falha de transporte não traz sem_confirmacao (rpcJson devolve só {ok:false, motivo:"erro"}).
+  const reconciliada = typeof rec.sem_confirmacao === "number" && rec.sem_confirmacao === 0;
   if (!fechada || !(revogada !== false || reconciliada))
     console.error("[entrar-como] compensacao_pendente_reconciliador");
   return { revogada, reconciliada, linha };

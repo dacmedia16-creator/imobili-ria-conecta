@@ -5,6 +5,7 @@
 // Saída: só nomes de teste e booleanos; nenhum token, e-mail ou nome.
 import { createHash, createHmac } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const ENV = {
@@ -108,6 +109,8 @@ const realFetch = globalThis.fetch;
 const falhar = new Set<string>();
 /** Revisão 4: respostas reais do /verify capturadas (tokens só em memória, nunca impressos). */
 const verificados: { access_token: string; refresh_token: string }[] = [];
+/** Decisão #3424: gancho executado antes de o /verify chegar ao GoTrue real (emissão em trânsito). */
+let antesDoVerify: (() => void) | null = null;
 vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input instanceof Request ? input.url : input);
   if (!url.startsWith(BASE)) throw new Error("rota fora do ensaio");
@@ -119,6 +122,12 @@ vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
       headers: { "content-type": "application/json" },
     });
   if (path.startsWith("/auth/v1/verify")) {
+    // Decisão #3424: o que acontece ENQUANTO a emissão está em trânsito (antes do commit no GoTrue).
+    if (antesDoVerify) {
+      const f = antesDoVerify;
+      antesDoVerify = null;
+      f();
+    }
     const r = await realFetchDestino(input, init, path);
     if (r.ok) verificados.push((await r.clone().json()) as (typeof verificados)[number]);
     return r;
@@ -207,6 +216,41 @@ const contaSessoesAuth = (k: string) =>
   Number(sql(`SELECT count(*) FROM auth.sessions WHERE user_id = '${u(k)}'`));
 const contaLinhas = () =>
   Number(sql("SELECT count(*) FROM public.operational_impersonation_sessions"));
+/** Reconciliador real (a mesma função do cron), só para a intenção pedida. */
+const reconciliar = (sessao: string) =>
+  JSON.parse(sql(`SELECT public.impersonation_revogar_reconciliar('${sessao}')`)) as {
+    ok: boolean;
+    abertas: number;
+    revogadas: number;
+    sem_confirmacao: number;
+  };
+/** Passa a janela do OTP (otp_vence_em + 2 min) da intenção, só no banco descartável. */
+const passarJanela = (sessao: string) =>
+  sql(
+    `UPDATE public.operational_impersonation_revogacao SET registrado_em = registrado_em - interval '25 hours', otp_vence_em = otp_vence_em - interval '25 hours' WHERE sessao_id = '${sessao}'`,
+  );
+/** Arquivo REAL de rollback da 20270414120000 numa transação desfeita (o ensaio continua de pé). */
+function rollbackReal(): string {
+  const rb = readFileSync(
+    new URL("../../supabase/rollback/20270414120000_entrar_como_revogacao.sql", import.meta.url),
+    "utf8",
+  );
+  try {
+    return sql(
+      `BEGIN;\n${rb}\nSELECT coalesce(to_regclass('public.operational_impersonation_revogacao')::text, 'removida');\nROLLBACK;`,
+    );
+  } catch (e) {
+    const m = String((e as { stderr?: unknown }).stderr ?? "");
+    return m.includes("rollback_revogacao_aberta") ? "recusado:rollback_revogacao_aberta" : "erro";
+  }
+}
+/** Sessões Auth vivas com a marca DESTA intenção (o que o reconciliador procura). */
+const marcadasVivas = (sessao: string) =>
+  Number(
+    sql(
+      `SELECT count(*) FROM auth.sessions a JOIN public.operational_impersonation_revogacao v ON v.target_user_id = a.user_id AND a.user_agent = 'entrar-como/' || v.marca::text WHERE v.sessao_id = '${sessao}'`,
+    ),
+  );
 
 describe.skipIf(!LIGADO)("F3 — integração GoTrue/PostgREST reais (fora do TOTAL=33)", () => {
   beforeAll(async () => {
@@ -406,24 +450,21 @@ describe.skipIf(!LIGADO)("F3 — integração GoTrue/PostgREST reais (fora do TO
     expect(verificados).toHaveLength(1);
     const criada = verificados[0];
     const sid = sidDe(criada.access_token);
-    const linha = sql(
-      `SELECT s.status || '|' || coalesce(s.auth_session_id::text, '-') FROM public.operational_impersonation_sessions s JOIN public.operational_impersonation_revogacao v ON v.sessao_id = s.id WHERE v.target_user_id = '${u("cor_g")}' ORDER BY v.registrado_em DESC LIMIT 1`,
-    );
+    const [sessaoId, linha] = sql(
+      `SELECT s.id || '#' || s.status || '|' || coalesce(s.auth_session_id::text, '-') FROM public.operational_impersonation_sessions s JOIN public.operational_impersonation_revogacao v ON v.sessao_id = s.id WHERE v.target_user_id = '${u("cor_g")}' ORDER BY v.registrado_em DESC LIMIT 1`,
+    ).split("#");
     expect(linha).toBe("failed|-");
-    // A sessão nasceu com a marca da intenção prévia (GoTrue gravou o User-Agent do verifyOtp)...
+    // A reconciliação imediata (reserva já 'failed') apagou a sessão marcada de auth.sessions, sem gravar o
+    // sid na linha; a intenção fica ABERTA até a janela do OTP (#3424), com a tentativa contada.
+    expect(sql(`SELECT count(*) FROM auth.sessions WHERE id = '${sid}'`)).toBe("0");
     expect(
       sql(
-        `SELECT count(*) FROM public.operational_impersonation_revogacao v WHERE v.target_user_id = '${u("cor_g")}' AND v.concluido_em IS NOT NULL AND v.tentativas >= 1`,
+        `SELECT (concluido_em IS NULL)::text || '|' || (tentativas >= 1)::text FROM public.operational_impersonation_revogacao WHERE sessao_id = '${sessaoId}'`,
       ),
-    ).not.toBe("0");
-    // ...e a reconciliação imediata (reserva já 'failed') a apagou de auth.sessions, sem gravar o sid na linha.
-    expect(sql(`SELECT count(*) FROM auth.sessions WHERE id = '${sid}'`)).toBe("0");
-    // Rodada do cron (mesma função agendada): nada mais a fazer, idempotente.
-    const rc = JSON.parse(sql("SELECT public.impersonation_revogar_reconciliar()")) as {
-      ok: boolean;
-      abertas: number;
-    };
-    expect(rc).toMatchObject({ ok: true, abertas: 0 });
+    ).toBe("true|true");
+    expect(reconciliar(sessaoId)).toMatchObject({ ok: false, abertas: 1, sem_confirmacao: 0 });
+    passarJanela(sessaoId);
+    expect(reconciliar(sessaoId)).toMatchObject({ ok: true, abertas: 0, sem_confirmacao: 0 });
     // Estado EFETIVO no GoTrue real: refresh e /user da sessão criada são recusados.
     const { createClient } = await import("@supabase/supabase-js");
     const pub = createClient(BASE, process.env.SUPABASE_PUBLISHABLE_KEY!, {
@@ -438,8 +479,124 @@ describe.skipIf(!LIGADO)("F3 — integração GoTrue/PostgREST reais (fora do TO
     expect(vivo.user?.id).toBe(u("cor_g"));
     expect(
       sql(
-        `SELECT count(*) FROM public.operational_impersonation_revogacao WHERE target_user_id = '${u("cor_g")}' AND concluido_em IS NULL`,
+        `SELECT (concluido_em IS NOT NULL)::text FROM public.operational_impersonation_revogacao WHERE sessao_id = '${sessaoId}'`,
+      ),
+    ).toBe("true");
+  });
+
+  // ───── Decisão #3424: conclusão por TEMPO; emissão Auth em trânsito no GoTrue REAL.
+  /** Entrada que falha com a emissão em trânsito; `noMeio` roda antes de o /verify chegar ao GoTrue. */
+  async function entradaEmTransito(ator: string, alvo: string, noMeio: (sessao: string) => void) {
+    const a = await sessaoReal(ator);
+    req = pedido({ authorization: "Bearer " + a.access_token });
+    verificados.length = 0;
+    falhar.add("/rest/v1/rpc/impersonation_vincular"); // bind não persiste
+    falhar.add("/auth/v1/logout"); // o logout também falha: só o reconciliador pode revogar
+    antesDoVerify = () => {
+      const s = sql(
+        `SELECT id FROM public.operational_impersonation_sessions WHERE target_user_id = '${u(alvo)}' AND status = 'pending' ORDER BY requested_at DESC LIMIT 1`,
+      );
+      noMeio(s);
+    };
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let erro: unknown = null;
+    try {
+      await (route.iniciarEntradaLider as Fn)({ data: { targetUserId: u(alvo) } });
+    } catch (e) {
+      erro = e;
+    } finally {
+      falhar.clear();
+      antesDoVerify = null;
+      log.mockRestore();
+    }
+    expect([route.MSG_LIDER.falha, route.MSG_LIDER.negado]).toContain((erro as Error)?.message);
+    expect(cookies.size).toBe(0);
+    expect(verificados).toHaveLength(1); // o GoTrue real criou a sessão DEPOIS do "meio"
+    return verificados[0];
+  }
+  async function authRecusa(criada: { access_token: string; refresh_token: string }) {
+    const { createClient } = await import("@supabase/supabase-js");
+    const pub = createClient(BASE, process.env.SUPABASE_PUBLISHABLE_KEY!, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { data: ref } = await pub.auth.refreshSession({ refresh_token: criada.refresh_token });
+    const { data: quem } = await pub.auth.getUser(criada.access_token);
+    return ref.session === null && quem.user === null;
+  }
+  async function authAceita(access: string, k: string) {
+    const { createClient } = await import("@supabase/supabase-js");
+    const pub = createClient(BASE, process.env.SUPABASE_PUBLISHABLE_KEY!, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { data } = await pub.auth.getUser(access);
+    return data.user?.id === u(k);
+  }
+
+  it("#3424 emissão em trânsito durante o VENCIMENTO (GoTrue real): reserva vence e o reconciliador roda antes da sessão existir → não conclui; a sessão que nasce depois é revogada; conclui só após a janela", async () => {
+    const normal = await sessaoReal("cor_t");
+    let sessao = "";
+    let noMeio: ReturnType<typeof reconciliar> | null = null;
+    let concluidaNoMeio = "";
+    const criada = await entradaEmTransito("tl", "cor_t", (s) => {
+      sessao = s;
+      // A reserva vence (só neste banco descartável) e o cron da F1 + o reconciliador rodam AGORA.
+      sql(
+        `SET session_replication_role = replica; UPDATE public.operational_impersonation_sessions SET requested_at = now() - interval '31 minutes', expires_at = now() - interval '1 minute' WHERE id = '${s}';`,
+      );
+      sql("SELECT public.impersonation_expirar()");
+      noMeio = reconciliar(s);
+      concluidaNoMeio = sql(
+        `SELECT (concluido_em IS NOT NULL)::text FROM public.operational_impersonation_revogacao WHERE sessao_id = '${s}'`,
+      );
+    });
+    expect(
+      sql(`SELECT status FROM public.operational_impersonation_sessions WHERE id = '${sessao}'`),
+    ).toBe("expired");
+    // No meio: linha terminal, nenhuma sessão marcada visível — e mesmo assim NÃO concluiu.
+    expect(noMeio).toMatchObject({ ok: false, abertas: 1, revogadas: 0, sem_confirmacao: 0 });
+    expect(concluidaNoMeio).toBe("false");
+    // A sessão que o GoTrue criou depois já foi revogada (compensação → reconciliador) e o Auth recusa.
+    expect(marcadasVivas(sessao)).toBe(0);
+    expect(await authRecusa(criada)).toBe(true);
+    expect(reconciliar(sessao)).toMatchObject({ ok: false, abertas: 1, sem_confirmacao: 0 });
+    passarJanela(sessao);
+    expect(reconciliar(sessao)).toMatchObject({ ok: true, abertas: 0, sem_confirmacao: 0 });
+    expect(await authAceita(normal.access_token, "cor_t")).toBe(true);
+  });
+
+  it("#3424 emissão em trânsito durante o ROLLBACK (GoTrue real): rollback real recusa sem remover a recuperação; a sessão tardia é revogada; após a janela o mesmo rollback roda", async () => {
+    const normal = await sessaoReal("cor_g");
+    let sessao = "";
+    let noMeio = "";
+    const criada = await entradaEmTransito("ges", "cor_g", (s) => {
+      sessao = s;
+      noMeio = rollbackReal();
+    });
+    expect(noMeio).toBe("recusado:rollback_revogacao_aberta");
+    expect(
+      sql("SELECT to_regclass('public.operational_impersonation_revogacao') IS NOT NULL"),
+    ).toBe("t");
+    expect(marcadasVivas(sessao)).toBe(0);
+    expect(await authRecusa(criada)).toBe(true);
+    // Ainda dentro da janela: o rollback continua recusando.
+    expect(rollbackReal()).toBe("recusado:rollback_revogacao_aberta");
+    // Fecha a janela de TODAS as intenções das fixtures deste ensaio e reconcilia (a mesma função do cron).
+    const alvos = ALVOS.map((a) => `'${alvoId(a[1])}'`).join(",");
+    sql(
+      `UPDATE public.operational_impersonation_revogacao SET registrado_em = registrado_em - interval '25 hours', otp_vence_em = otp_vence_em - interval '25 hours' WHERE concluido_em IS NULL AND target_user_id IN (${alvos})`,
+    );
+    sql(
+      `SET session_replication_role = replica; UPDATE public.operational_impersonation_sessions SET status = 'ended', ended_at = now() WHERE status IN ('pending','active') AND target_user_id IN (${alvos});`,
+    );
+    sql("SELECT public.impersonation_revogar_reconciliar()");
+    expect(
+      sql(
+        "SELECT count(*) FROM public.operational_impersonation_revogacao WHERE concluido_em IS NULL",
       ),
     ).toBe("0");
+    expect(sessao).not.toBe("");
+    // Agora o rollback real roda (em transação desfeita: o ensaio continua de pé).
+    expect(rollbackReal()).toBe("removida");
+    expect(await authAceita(normal.access_token, "cor_g")).toBe(true);
   });
 });

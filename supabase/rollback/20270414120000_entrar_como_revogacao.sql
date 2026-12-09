@@ -1,35 +1,26 @@
--- Rollback de 20270414120000_entrar_como_revogacao (cartão t_881460a7, F3 revisão 4). Volta ao estado da F2b.
+-- Rollback de 20270414120000_entrar_como_revogacao (cartão t_881460a7, F3). Volta ao estado da F2b.
 -- Tudo num ÚNICO bloco DO (atômico mesmo se quem aplica não abrir transação). Sem BEGIN/COMMIT próprios.
+-- Decisão #3424: a intenção é o único rastro de uma sessão Auth que ainda pode nascer de uma emissão em
+-- trânsito. Por isso o rollback NUNCA remove a recuperação enquanto houver intenção não concluída — e o
+-- reconciliador só conclui depois da janela do OTP (otp_vence_em + 2 min) e de reler auth.sessions vazia.
 --   0) LOCK operational_impersonation_sessions IN EXCLUSIVE MODE e depois operational_impersonation_revogacao
---      IN ACCESS EXCLUSIVE MODE (mesma ordem das funções: sessão, depois intenção), sem impasse;
---   1) antes de remover a intenção (o único rastro de sessões não vinculadas), revoga no Auth TODA sessão com
---      a marca de uma intenção ainda aberta, EXCETO a sessão legitimamente vinculada a linha 'active' no
---      prazo (governada pela F1/F2b). Login independente do corretor não tem a marca: fica intacto;
---   2) drenagem verificada: se sobrar sessão marcada não vinculada, aborta inteiro ('rollback_revogacao_aberta');
---   3) remove o cron 'impersonation-revogar', as 2 funções e a tabela.
--- Nada da F1/F2/F2b é tocado. Testado: supabase/tests/run-entrar-como-revogacao.sh (sem e com população).
+--      IN ACCESS EXCLUSIVE MODE (mesma ordem das funções: sessão, depois intenção). Um registrar concorrente
+--      espera; depois do DROP ele falha e o servidor aborta antes de qualquer verifyOtp;
+--   1) se existir QUALQUER intenção com concluido_em nulo: RAISE 'rollback_revogacao_aberta', nada removido.
+--      O que fazer: manter ENTRAR_COMO_LIDERES desligada, aguardar o cron 'impersonation-revogar' concluir
+--      as intenções (até 24 h + 3 min depois da última entrada) e rodar de novo;
+--   2) remove o cron 'impersonation-revogar', as 2 funções e a tabela.
+-- Nada da F1/F2/F2b é tocado. Testado: supabase/tests/run-entrar-como-revogacao.sh (sem população, com
+-- população já concluída, e recusa com intenção aberta/emissão em trânsito na suíte principal).
 DO $rollback$
 BEGIN
   IF to_regclass('public.operational_impersonation_revogacao') IS NOT NULL THEN
     LOCK TABLE public.operational_impersonation_sessions IN EXCLUSIVE MODE;
     LOCK TABLE public.operational_impersonation_revogacao IN ACCESS EXCLUSIVE MODE;
-
-    DELETE FROM auth.sessions a
-     USING public.operational_impersonation_revogacao v
-      JOIN public.operational_impersonation_sessions s ON s.id = v.sessao_id
-     WHERE v.concluido_em IS NULL
-       AND a.user_id = v.target_user_id
-       AND a.user_agent = 'entrar-como/' || v.marca::text
-       AND NOT (s.status = 'active' AND s.expires_at > now() AND a.id = s.auth_session_id);
-
-    IF EXISTS (SELECT 1
-                 FROM public.operational_impersonation_revogacao v
-                 JOIN public.operational_impersonation_sessions s ON s.id = v.sessao_id
-                 JOIN auth.sessions a ON a.user_id = v.target_user_id
-                                     AND a.user_agent = 'entrar-como/' || v.marca::text
-                WHERE v.concluido_em IS NULL
-                  AND NOT (s.status = 'active' AND s.expires_at > now() AND a.id = s.auth_session_id)) THEN
-      RAISE EXCEPTION 'rollback_revogacao_aberta';
+    IF EXISTS (SELECT 1 FROM public.operational_impersonation_revogacao WHERE concluido_em IS NULL) THEN
+      RAISE EXCEPTION 'rollback_revogacao_aberta'
+        USING HINT = 'Ha intencao de revogacao nao concluida (janela do OTP aberta ou sessao marcada viva). '
+                     'Mantenha ENTRAR_COMO_LIDERES desligada, aguarde o cron impersonation-revogar e rode de novo.';
     END IF;
   END IF;
 

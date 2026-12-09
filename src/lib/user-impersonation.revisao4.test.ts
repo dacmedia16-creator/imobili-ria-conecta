@@ -95,7 +95,12 @@ async function cron() {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({}),
   });
-  return (await r.json()) as { ok: boolean; revogadas: number; abertas: number };
+  return (await r.json()) as {
+    ok: boolean;
+    revogadas: number;
+    abertas: number;
+    sem_confirmacao: number;
+  };
 }
 /** Estado efetivo no Auth: o GoTrue aceita o access token? (/auth/v1/user exige a sessão viva). */
 async function authAceita(access: string) {
@@ -107,6 +112,10 @@ async function authAceita(access: string) {
 /** Reserva "envelhece" (o reconciliador só age em pending com 2 min ou mais). */
 const envelhecer = (l: { requested_at: string }) =>
   (l.requested_at = new Date(Date.now() - 3 * 60_000).toISOString());
+/** Passa a janela do OTP da intenção (otp_vence_em + 2 min, decisão #3424). */
+const passarJanela = (sessao: string) => {
+  o.st.revogacao.get(sessao)!.otpVence = Date.now() - 3 * 60_000;
+};
 
 // ───────────── Revisão 4 (escalonamento #3417, decisão MAX Principal): revogação Auth DURÁVEL.
 describe("F3 revisão 4 — revogação durável no Auth (fora do TOTAL=33)", () => {
@@ -158,6 +167,10 @@ describe("F3 revisão 4 — revogação durável no Auth (fora do TOTAL=33)", ()
     expect(await authAceita(nova.access)).toBe(false);
     // Login independente do corretor preservado.
     expect(await authAceita(normal.access)).toBe(true);
+    // A intenção segue aberta até a janela do OTP (#3424); depois o cron conclui.
+    expect(o.st.revogacao.get(l.id)).toMatchObject({ concluido: false });
+    passarJanela(l.id);
+    expect(await cron()).toMatchObject({ ok: true, abertas: 0, sem_confirmacao: 0 });
     expect(o.st.revogacao.get(l.id)).toMatchObject({ concluido: true });
   });
 
@@ -194,9 +207,12 @@ describe("F3 revisão 4 — revogação durável no Auth (fora do TOTAL=33)", ()
     login(U.G1);
     await lider({ data: { targetUserId: U.CI } }).catch(() => undefined); // expirar em toda chamada
     expect(l.status).toBe("expired");
+    // Linha terminal e Auth limpo, mas a janela do OTP segue aberta (#3424): não conclui.
+    expect(await cron()).toMatchObject({ ok: false, abertas: 1, sem_confirmacao: 0 });
+    passarJanela(l.id);
     expect(await cron()).toMatchObject({ ok: true, abertas: 0 });
-    // 2 tentativas contadas (a rodada com a reserva recente só adia, não conta).
-    expect(v).toMatchObject({ concluido: true, tentativas: 2 });
+    // 3 tentativas contadas (a rodada com a reserva recente só adia, não conta).
+    expect(v).toMatchObject({ concluido: true, tentativas: 3 });
     expect(await authAceita(normal.access)).toBe(true);
   });
 
@@ -224,6 +240,9 @@ describe("F3 revisão 4 — revogação durável no Auth (fora do TOTAL=33)", ()
     expect(l.status).toBe("expired");
     expect(await authAceita(nova.access)).toBe(false);
     expect(await authAceita(normal.access)).toBe(true);
+    expect(o.st.revogacao.get(l.id)).toMatchObject({ concluido: false });
+    passarJanela(l.id);
+    expect(await cron()).toMatchObject({ ok: true, abertas: 0 });
     expect(o.st.revogacao.get(l.id)).toMatchObject({ concluido: true });
   });
 
@@ -246,6 +265,8 @@ describe("F3 revisão 4 — revogação durável no Auth (fora do TOTAL=33)", ()
     req = pedido({});
     await voltar({ data: { auditId: r.auditId } });
     expect(await authAceita(r.session.access_token)).toBe(false);
+    expect(await cron()).toMatchObject({ ok: false, abertas: 1, sem_confirmacao: 0 });
+    passarJanela(r.auditId);
     expect(await cron()).toMatchObject({ ok: true, abertas: 0 });
     expect(o.st.revogacao.get(r.auditId)).toMatchObject({ concluido: true });
     expect(await authAceita(normal.access)).toBe(true);
@@ -257,5 +278,92 @@ describe("F3 revisão 4 — revogação durável no Auth (fora do TOTAL=33)", ()
     await expect(lider({ data: { targetUserId: U.C1 } })).rejects.toThrow(M.desligado);
     expect(o.st.calls.some((c) => c.path.includes("impersonation_revogar"))).toBe(false);
     expect(o.st.revogacao.size).toBe(0);
+  });
+});
+
+// ───────────── Decisão #3424 (escalonamento da revisão 5): conclusão por TEMPO (janela do OTP).
+describe("F3 decisão #3424 — emissão Auth em trânsito (fora do TOTAL=33)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("R7 emissão em trânsito durante o vencimento: cron com reserva terminal e sem sessão NÃO conclui; a sessão que chega depois é revogada; só conclui após a janela", async () => {
+    const normal = o.emitir(U.C1);
+    login(U.G1);
+    o.st.revogarEntreEtapas = `${U.G1}>${U.C1}`;
+    o.st.falhas.logout = true;
+    // Enquanto o verifyOtp "está no GoTrue" (antes de a sessão existir), a reserva vence e o cron roda.
+    let noMeio: { ok: boolean; abertas: number; sem_confirmacao: number } | null = null;
+    o.st.antesDe = {
+      path: "/auth/v1/verify",
+      f: () => {
+        const l = o.st.linhas.at(-1)!;
+        envelhecer(l);
+        l.expires_at = new Date(Date.now() - 1).toISOString();
+        void o.fetchFalso(`${BASE}/rest/v1/rpc/impersonation_expirar`, { method: "POST" });
+        void cron().then((r) => (noMeio = r));
+      },
+    };
+    const erro = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const e = (await lider({ data: { targetUserId: U.C1 } }).catch((x: Error) => x)) as Error;
+    expect([M.negado, M.falha]).toContain(e.message);
+    erro.mockRestore();
+    expect(setCookies).toEqual([]);
+    const l = o.st.linhas.at(-1)!;
+    const v = o.st.revogacao.get(l.id)!;
+    // No meio: reserva já terminal, nenhuma sessão marcada visível → continuou ABERTA (não concluiu).
+    expect(noMeio).toMatchObject({ ok: false, abertas: 1 });
+    expect(l.status).toBe("expired");
+    // A sessão nasceu depois (commit do GoTrue em trânsito); compensação + cron a revogam no Auth.
+    const nova = o.st.emitidos.filter((x) => x.user === U.C1).at(-1)!;
+    await cron();
+    expect(await authAceita(nova.access)).toBe(false);
+    expect(v.concluido).toBe(false);
+    // Fronteira: 1 min antes do fim da margem (otp_vence_em + 2 min) ainda não conclui.
+    v.otpVence = Date.now() - 60_000;
+    expect(await cron()).toMatchObject({ ok: false, abertas: 1, sem_confirmacao: 0 });
+    passarJanela(l.id);
+    expect(await cron()).toMatchObject({ ok: true, abertas: 0, sem_confirmacao: 0 });
+    expect(v.concluido).toBe(true);
+    expect(await authAceita(normal.access)).toBe(true);
+  });
+
+  it("R7b emissão lenta (generateLink termina mais de 60 s depois do registro): aborta SEM verifyOtp, nada entregue, nenhuma sessão Auth", async () => {
+    login(U.G1);
+    let agora = Date.now();
+    const real = Date.now;
+    vi.spyOn(Date, "now").mockImplementation(() => agora);
+    o.st.antesDe = {
+      path: "/auth/v1/admin/generate_link",
+      f: () => {
+        agora = real() + 61_000;
+      },
+    };
+    const e = (await lider({ data: { targetUserId: U.C1 } }).catch((x: Error) => x)) as Error;
+    expect(e.message).toBe(M.falha);
+    expect(o.st.calls.some((c) => c.path === "/auth/v1/verify")).toBe(false);
+    expect(o.st.emitidos.filter((x) => x.user === U.C1)).toEqual([]);
+    expect(setCookies).toEqual([]);
+    const l = o.st.linhas.at(-1)!;
+    expect(l).toMatchObject({ status: "failed", auth_session_id: null });
+    // A intenção existe e só conclui depois da janela, mesmo sem sessão.
+    expect(o.st.revogacao.get(l.id)).toMatchObject({ concluido: false });
+  });
+
+  it("R7c controle: emissão rápida (até 60 s) segue o fluxo normal e entrega a sessão", async () => {
+    login(U.G1);
+    let agora = Date.now();
+    const real = Date.now;
+    vi.spyOn(Date, "now").mockImplementation(() => agora);
+    o.st.antesDe = {
+      path: "/auth/v1/admin/generate_link",
+      f: () => {
+        agora = real() + 59_000;
+      },
+    };
+    const r = (await lider({ data: { targetUserId: U.C1 } })) as Entrada;
+    expect(typeof r.session.access_token).toBe("string");
+    expect(o.st.calls.some((c) => c.path === "/auth/v1/verify")).toBe(true);
   });
 });
