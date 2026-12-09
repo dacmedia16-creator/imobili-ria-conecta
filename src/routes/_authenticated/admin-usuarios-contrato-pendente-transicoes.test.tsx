@@ -24,6 +24,8 @@ const h = vi.hoisted(() => ({
   papeisFalham: false,
   /** Quando definido, a próxima leitura de contratos espera esta promessa. */
   segurarContratos: null as Promise<void> | null,
+  /** Quando definido, a próxima leitura de perfis fotografa o estado e espera esta promessa. */
+  segurarPerfis: null as Promise<void> | null,
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -47,12 +49,17 @@ function consulta(tabela: string) {
         : tabela === "user_roles"
           ? h.papeis.map((p) => ({ ...p }))
           : [];
+  const espera = tabela === "profiles" ? h.segurarPerfis : null;
+  if (espera) h.segurarPerfis = null;
   const b: Record<string, unknown> = {};
   for (const m of ["select", "eq", "order", "in", "neq"]) b[m] = () => b;
+  // Com espera: a resposta é a fotografia do momento da consulta, entregue só quando soltar.
   b.then = (ok: (v: unknown) => unknown) =>
-    Promise.resolve(
-      falha ? { data: null, error: { message: "falha sintética" } } : { data: rows, error: null },
-    ).then(ok);
+    (espera ?? Promise.resolve())
+      .then(() =>
+        falha ? { data: null, error: { message: "falha sintética" } } : { data: rows, error: null },
+      )
+      .then(ok);
   return b;
 }
 vi.mock("@/integrations/supabase/client", () => ({
@@ -173,7 +180,7 @@ function confereZero() {
 }
 
 let executadas = 0;
-const TOTAL = 5;
+const TOTAL = 6;
 const cell = (nome: string, f: () => Promise<void>) =>
   it(nome, async () => {
     executadas++;
@@ -200,6 +207,7 @@ beforeEach(() => {
   h.listarChamadas = 0;
   h.papeisFalham = false;
   h.segurarContratos = null;
+  h.segurarPerfis = null;
 });
 afterEach(cleanup);
 afterAll(() => expect(executadas).toBe(TOTAL));
@@ -336,6 +344,54 @@ describe("tela Usuários real — pendência de contrato acompanha as mudanças 
       expect((within(dlg).getByLabelText("Nome completo") as HTMLInputElement).value).toBe(
         "Diego Teste",
       );
+    },
+  );
+
+  cell(
+    "T6 lista antiga chegando por último não derruba a pendência de quem foi reativado",
+    async () => {
+      montar();
+      await waitFor(() => expect(totalFaixa()).toBe("2 corretores sem data de contrato"));
+      // Desativa Diego: sobra Carla.
+      await desativar("Diego Teste");
+      await waitFor(() => expect(totalFaixa()).toBe("1 corretor sem data de contrato"));
+      fireEvent.click(await screen.findByRole("button", { name: /Mostrar 1 inativo/ }));
+      await cartao("Diego Teste");
+
+      // Desativa Carla, mas a lista dessa recarga fica presa (fotografia: Diego e Carla inativos).
+      let soltarAntiga: () => void = () => {};
+      h.segurarPerfis = new Promise<void>((r) => {
+        soltarAntiga = r;
+      });
+      await desativar("Carla Ficticia");
+      await waitFor(() => expect(h.listarChamadas).toBe(3));
+
+      // Reativa Diego e Carla: as leituras novas assentam com 2 pendentes.
+      fireEvent.click(within(await cartao("Diego Teste")).getByRole("button", { name: "Ativar" }));
+      await waitFor(() => expect(h.listarChamadas).toBe(4));
+      fireEvent.click(
+        within(await cartao("Carla Ficticia")).getByRole("button", { name: "Ativar" }),
+      );
+      await waitFor(() => expect(totalFaixa()).toBe("2 corretores sem data de contrato"));
+      await waitFor(() => expect(completar("Diego Teste")).toBeTruthy());
+      fireEvent.click(screen.getByRole("button", { name: "Ver só os pendentes" }));
+      const antes = await cartao("Diego Teste");
+      expect(within(antes).getByTestId("selo-contrato-pendente")).toBeTruthy();
+
+      // Solta a lista antiga por último: nada muda.
+      await act(async () => {
+        soltarAntiga();
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      expect(totalFaixa()).toBe("2 corretores sem data de contrato");
+      const depois = await cartao("Diego Teste");
+      expect(within(depois).getByTestId("selo-contrato-pendente")).toBeTruthy();
+      expect(completar("Diego Teste")).toBeTruthy();
+      expect(completar("Carla Ficticia")).toBeTruthy();
+      expect(selos()).toHaveLength(2);
+      expect(screen.queryByText("Bruno Modelo")).toBeNull();
+      // Backend: Diego segue ativo.
+      expect(h.perfis.find((p) => p.id === DIEGO)!.ativo).toBe(true);
     },
   );
 });

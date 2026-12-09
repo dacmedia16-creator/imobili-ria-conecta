@@ -121,6 +121,9 @@ type AdminUser = Pick<
   "id" | "nome" | "email" | "telefone" | "cpf" | "creci" | "remax_id" | "ativo" | "avatar_url"
 >;
 
+/** Marca de recarga da lista que ficou velha (outra mais nova já começou). */
+const LISTA_OBSOLETA = Symbol("lista-obsoleta");
+
 export const Route = createFileRoute("/_authenticated/admin/usuarios")({
   head: () => ({ meta: [{ title: "Usuários" }] }),
   beforeLoad: ({ context }) =>
@@ -345,103 +348,129 @@ function AdminUsers() {
   /**
    * Devolve os ids que vieram com perfil E papéis (pré-requisitos para abrir a edição) quando a
    * recarga deu certo; null = falhou. Perfil sem papel não conta (devolução 3 do t_fc156fd5).
+   * Só a recarga mais recente vale (F3 devolução 2): uma lista antiga que chega por último não
+   * sobrescreve perfis/papéis atuais nem derruba uma pendência válida. Quem espera uma recarga
+   * que ficou velha recebe o resultado da mais recente.
    */
-  const load = useCallback(async (): Promise<Set<string> | null> => {
-    const { data: profs, error: profsError } = await supabase
-      .from("profiles")
-      .select("id, nome, email, telefone, ativo, avatar_url, remax_id");
-    // Erro de carga NUNCA vira "Nenhum usuário cadastrado" (item 1 t_8730be75); mantém a lista
-    // que já estava na tela e mostra "Tentar de novo".
-    if (profsError) {
-      console.error("usuarios:", profsError);
-      setCargaUsuarios("erro");
-      return null;
-    }
-    // Papéis de toda a agência pelo servidor: a RLS só deixa admin ler papéis de terceiros, e a tela
-    // de gestor/team leader precisa saber quem é corretor para oferecer as ações certas.
-    let r: { user_id: string; role: string }[] | null = null;
-    try {
-      r = await listAgencyRolesFn();
-    } catch {
-      r = (await supabase.from("user_roles").select("user_id, role")).data;
-    }
-    const { data: teams } = await supabase
-      .from("teams")
-      .select("id, nome, lider_id, parent_team_id");
-    const { data: t } = await supabase.from("team_members").select("membro_id, team_id");
-    const { data: cl } = await supabase.from("team_co_leaders").select("team_id, user_id");
-    // RLS de organization_members: admin/gestor/team leader leem os membros da própria imobiliária.
-    const { data: oms } = await supabase
-      .from("organization_members")
-      .select("user_id, participa_sessenta");
-    setParticipaSessenta(
-      Object.fromEntries((oms ?? []).map((m) => [m.user_id, m.participa_sessenta === true])),
-    );
-    let registrations: Awaited<ReturnType<typeof profileRegistrations>> = [];
-    let registrationOk = true;
-    try {
-      registrations = await profileRegistrations();
-      setRegistrationLoaded(true);
-    } catch {
-      registrationOk = false;
-      setRegistrationLoaded(false);
-      setEditingUserFor(null);
-    }
-    const registrationMap = new Map(registrations.map((row) => [row.user_id, row]));
-    setUsers(
-      (profs ?? []).map((p) => ({
-        ...p,
-        cpf: registrationMap.get(p.id)?.cpf ?? null,
-        creci: registrationMap.get(p.id)?.creci ?? null,
-      })),
-    );
-    setCargaUsuarios("ok");
-    setTeamsRaw(teams ?? []);
-    setTeamMembersRaw(t ?? []);
-    setCoLeadersRaw(cl ?? []);
-    listLastSignInsFn()
-      .then(setLastSignIn)
-      .catch(() => {});
-    const map: Record<string, AppRole[]> = {};
-    (r ?? []).forEach((x) => {
-      if ((ROLES as string[]).includes(x.role)) {
-        (map[x.user_id] ??= []).push(x.role as AppRole);
+  const leituraListaSeq = useRef(0);
+  const leituraListaAtual = useRef<Promise<Set<string> | null | typeof LISTA_OBSOLETA> | null>(
+    null,
+  );
+  const carregarLista = useCallback(
+    async (seq: number): Promise<Set<string> | null | typeof LISTA_OBSOLETA> => {
+      const obsoleta = () => seq !== leituraListaSeq.current;
+      const { data: profs, error: profsError } = await supabase
+        .from("profiles")
+        .select("id, nome, email, telefone, ativo, avatar_url, remax_id");
+      if (obsoleta()) return LISTA_OBSOLETA;
+      // Erro de carga NUNCA vira "Nenhum usuário cadastrado" (item 1 t_8730be75); mantém a lista
+      // que já estava na tela e mostra "Tentar de novo".
+      if (profsError) {
+        console.error("usuarios:", profsError);
+        setCargaUsuarios("erro");
+        return null;
       }
-    });
-    setRolesByUser(map);
+      // Papéis de toda a agência pelo servidor: a RLS só deixa admin ler papéis de terceiros, e a tela
+      // de gestor/team leader precisa saber quem é corretor para oferecer as ações certas.
+      let r: { user_id: string; role: string }[] | null = null;
+      try {
+        r = await listAgencyRolesFn();
+      } catch {
+        r = (await supabase.from("user_roles").select("user_id, role")).data;
+      }
+      const { data: teams } = await supabase
+        .from("teams")
+        .select("id, nome, lider_id, parent_team_id");
+      const { data: t } = await supabase.from("team_members").select("membro_id, team_id");
+      const { data: cl } = await supabase.from("team_co_leaders").select("team_id, user_id");
+      // RLS de organization_members: admin/gestor/team leader leem os membros da própria imobiliária.
+      const { data: oms } = await supabase
+        .from("organization_members")
+        .select("user_id, participa_sessenta");
+      if (obsoleta()) return LISTA_OBSOLETA;
+      setParticipaSessenta(
+        Object.fromEntries((oms ?? []).map((m) => [m.user_id, m.participa_sessenta === true])),
+      );
+      let registrations: Awaited<ReturnType<typeof profileRegistrations>> = [];
+      let registrationOk = true;
+      try {
+        registrations = await profileRegistrations();
+      } catch {
+        registrationOk = false;
+      }
+      if (obsoleta()) return LISTA_OBSOLETA;
+      setRegistrationLoaded(registrationOk);
+      if (!registrationOk) setEditingUserFor(null);
+      const registrationMap = new Map(registrations.map((row) => [row.user_id, row]));
+      setUsers(
+        (profs ?? []).map((p) => ({
+          ...p,
+          cpf: registrationMap.get(p.id)?.cpf ?? null,
+          creci: registrationMap.get(p.id)?.creci ?? null,
+        })),
+      );
+      setCargaUsuarios("ok");
+      setTeamsRaw(teams ?? []);
+      setTeamMembersRaw(t ?? []);
+      setCoLeadersRaw(cl ?? []);
+      listLastSignInsFn()
+        .then((v) => {
+          if (!obsoleta()) setLastSignIn(v);
+        })
+        .catch(() => {});
+      const map: Record<string, AppRole[]> = {};
+      (r ?? []).forEach((x) => {
+        if ((ROLES as string[]).includes(x.role)) {
+          (map[x.user_id] ??= []).push(x.role as AppRole);
+        }
+      });
+      setRolesByUser(map);
 
-    // Líderes de cada membro = líder (+ líder auxiliar) da equipe/sub-equipe + líder (+ auxiliar)
-    // da equipe-mãe (1 nível), igual à hierarquia usada em is_lead_of() — só pra filtrar quem o
-    // gestor/team_leader pode ver aqui.
-    const teamById: Record<
-      string,
-      Pick<TeamRow, "id" | "nome" | "lider_id" | "parent_team_id">
-    > = {};
-    (teams ?? []).forEach((tm) => {
-      teamById[tm.id] = tm;
-    });
-    const coLeadersByTeam: Record<string, string[]> = {};
-    (cl ?? []).forEach((x) => {
-      (coLeadersByTeam[x.team_id] ??= []).push(x.user_id);
-    });
-    const tmap: Record<string, string[]> = {};
-    (t ?? []).forEach((x) => {
-      const team = teamById[x.team_id];
-      if (!team) return;
-      // Equipe sem líder (t_182cb2f2): lider_id null fica de fora.
-      const lideres = [
-        ...(team.lider_id ? [team.lider_id] : []),
-        ...(coLeadersByTeam[team.id] ?? []),
-      ];
-      const parent = team.parent_team_id ? teamById[team.parent_team_id] : null;
-      if (parent?.lider_id) lideres.push(parent.lider_id);
-      if (parent) lideres.push(...(coLeadersByTeam[parent.id] ?? []));
-      (tmap[x.membro_id] ??= []).push(...lideres);
-    });
-    setTeamLeads(tmap);
-    if (!registrationOk) return null;
-    return new Set((profs ?? []).map((p) => p.id).filter((id) => (map[id] ?? []).length > 0));
-  }, [listLastSignInsFn, listAgencyRolesFn]);
+      // Líderes de cada membro = líder (+ líder auxiliar) da equipe/sub-equipe + líder (+ auxiliar)
+      // da equipe-mãe (1 nível), igual à hierarquia usada em is_lead_of() — só pra filtrar quem o
+      // gestor/team_leader pode ver aqui.
+      const teamById: Record<
+        string,
+        Pick<TeamRow, "id" | "nome" | "lider_id" | "parent_team_id">
+      > = {};
+      (teams ?? []).forEach((tm) => {
+        teamById[tm.id] = tm;
+      });
+      const coLeadersByTeam: Record<string, string[]> = {};
+      (cl ?? []).forEach((x) => {
+        (coLeadersByTeam[x.team_id] ??= []).push(x.user_id);
+      });
+      const tmap: Record<string, string[]> = {};
+      (t ?? []).forEach((x) => {
+        const team = teamById[x.team_id];
+        if (!team) return;
+        // Equipe sem líder (t_182cb2f2): lider_id null fica de fora.
+        const lideres = [
+          ...(team.lider_id ? [team.lider_id] : []),
+          ...(coLeadersByTeam[team.id] ?? []),
+        ];
+        const parent = team.parent_team_id ? teamById[team.parent_team_id] : null;
+        if (parent?.lider_id) lideres.push(parent.lider_id);
+        if (parent) lideres.push(...(coLeadersByTeam[parent.id] ?? []));
+        (tmap[x.membro_id] ??= []).push(...lideres);
+      });
+      setTeamLeads(tmap);
+      if (!registrationOk) return null;
+      return new Set((profs ?? []).map((p) => p.id).filter((id) => (map[id] ?? []).length > 0));
+    },
+    [listLastSignInsFn, listAgencyRolesFn],
+  );
+  const load = useCallback(async (): Promise<Set<string> | null> => {
+    const seq = ++leituraListaSeq.current;
+    const minha = carregarLista(seq);
+    leituraListaAtual.current = minha;
+    let resultado = await minha;
+    // Ficou velha: espera a recarga mais recente (que pode, por sua vez, ser trocada por outra).
+    while (resultado === LISTA_OBSOLETA && leituraListaAtual.current) {
+      resultado = await leituraListaAtual.current;
+    }
+    return resultado === LISTA_OBSOLETA ? null : resultado;
+  }, [carregarLista]);
   const recarregarTudo = useCallback(() => {
     void load();
     void carregarContratos();
