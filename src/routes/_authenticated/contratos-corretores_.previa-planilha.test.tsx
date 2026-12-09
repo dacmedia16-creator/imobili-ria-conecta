@@ -3,9 +3,11 @@
  * F4 (t_c4f53925) — tela "Prévia da planilha": guarda da rota por papel, jornada (escolher arquivo → contagens e
  * pendências), erro com "Tentar de novo" e prova de que a tela só chama a prévia (nada de gravação).
  * A server function é simulada aqui (a rota real tem a própria suíte: contrato-planilha.route.test.ts).
- * TOTAL = 15 = 9 (guarda: super_admin vê; admin, staff, gestor, team_leader, corretor, coordenador, erro de
+ * TOTAL = 21 = 9 (guarda: super_admin vê; admin, staff, gestor, team_leader, corretor, coordenador, erro de
  *   papéis e sem login não) + 5 (jornada, troca de aba, erro + Tentar de novo, arquivo inválido, cabeçalho
- *   ausente) + 1 (total).
+ *   ausente) + 6 (corridas e limites: A atrasada em sucesso / em erro depois de B; resposta antiga do
+ *   servidor depois da troca de aba; arquivo grande recusado antes de ler; ambiguidade por várias
+ *   pessoas x por várias linhas na tela; cancelar a escolha limpa) + 1 (total).
  */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +18,15 @@ const estado = vi.hoisted(() => ({
   roles: [] as string[],
   chamadas: [] as unknown[],
   falhas: 0,
+  /** Quando preenchido, cada chamada espera a liberação manual (resposta atrasada). */
+  segurar: false,
+  pendentes: [] as (() => void)[],
+  cadastro: [{ id: "x", nome: "Cadastro Ficticio", creci: "111111", data_contrato: null }] as {
+    id: string;
+    nome: string;
+    creci: string | null;
+    data_contrato: string | null;
+  }[],
 }));
 vi.mock("@/lib/auth", () => ({
   useAuth: () => ({ roles: estado.roles, session: { user: { id: "u" } }, loading: false }),
@@ -34,14 +45,13 @@ vi.mock("@/lib/contrato-planilha.functions", async () => {
   return {
     previaPlanilhaContratos: async ({ data }: { data: { linhas: never[] } }) => {
       estado.chamadas.push(data);
+      if (estado.segurar) await new Promise<void>((ok) => estado.pendentes.push(ok));
       if (estado.falhas > 0) {
         estado.falhas--;
         throw new Error("falha simulada");
       }
       // Cadastro fictício: só o CRECI 111111.
-      return cruzarPlanilha(data.linhas, [
-        { id: "x", nome: "Cadastro Ficticio", creci: "111111", data_contrato: null },
-      ]);
+      return cruzarPlanilha(data.linhas, estado.cadastro);
     },
   };
 });
@@ -105,12 +115,38 @@ async function enviar(f: File) {
 const valor = (rotulo: string) => screen.getByText(rotulo).previousElementSibling?.textContent;
 
 let executados = 0;
-const TOTAL_ESPERADO = 15;
+const TOTAL_ESPERADO = 21;
 afterEach(() => {
   cleanup();
   estado.chamadas = [];
   estado.falhas = 0;
+  estado.segurar = false;
+  estado.pendentes = [];
+  estado.cadastro = [{ id: "x", nome: "Cadastro Ficticio", creci: "111111", data_contrato: null }];
 });
+
+/** Arquivo cuja leitura só termina quando o teste mandar (sucesso ou erro). */
+function arquivoAtrasado(base: File) {
+  let soltar!: () => void;
+  let falhar!: () => void;
+  const f = new File([], "atrasado.xlsx");
+  Object.defineProperty(f, "size", { value: base.size });
+  Object.defineProperty(f, "arrayBuffer", {
+    value: () =>
+      new Promise<ArrayBuffer>((ok, erro) => {
+        soltar = () => {
+          const r = new FileReader();
+          r.onload = () => ok(r.result as ArrayBuffer);
+          r.readAsArrayBuffer(base);
+        };
+        falhar = () => erro(new Error("leitura falhou"));
+      }),
+  });
+  return { f, soltar: () => soltar(), falhar: () => falhar() };
+}
+const UMA = (nome: string, creci: number, aba = "dezembro26") => [
+  { nome: aba, linhas: [[45292, nome, creci]] as [number, string, number][] },
+];
 
 describe("rota /contratos-corretores/previa-planilha", () => {
   const ctx = (roles: string[] | null, erro = false) => ({
@@ -151,7 +187,7 @@ describe("rota /contratos-corretores/previa-planilha", () => {
     expect(valor("Achados pelo CRECI")).toBe("1");
     expect(valor("Sem data válida")).toBe("1");
     expect(valor("CRECI repetido (linhas)")).toBe("2");
-    expect(valor("Não achados")).toBe("2");
+    expect(valor("Não achados no cadastro")).toBe("2");
     expect(valor("Prontos para gravar depois")).toBe("1");
     expect(screen.getByText(/Linha 14: Pessoa Dois/)).toBeTruthy();
     expect(
@@ -210,6 +246,119 @@ describe("rota /contratos-corretores/previa-planilha", () => {
     await enviar(arquivo([{ nome: "dezembro26", cab: false, linhas: [[45292, "Pessoa", 1]] }]));
     await screen.findByText(/Não achei o cabeçalho/);
     expect(estado.chamadas).toHaveLength(0);
+  });
+
+  for (const fim of ["sucesso", "erro"] as const) {
+    it(`corrida: A atrasada termina em ${fim} DEPOIS de B — tela fica com B e A não é enviada`, async () => {
+      executados++;
+      estado.roles = ["super_admin"];
+      render(createElement(opts.component));
+      const a = arquivoAtrasado(
+        arquivo([...UMA("Pessoa A", 111111, "abaA"), ...UMA("Pessoa A2", 1, "abaA2")]),
+      );
+      await enviar(a.f);
+      await enviar(arquivo(UMA("Pessoa B", 222222)));
+      await screen.findByText("Corretores na planilha");
+      await screen.findByText(/Linha 13: Pessoa B/);
+      expect(estado.chamadas).toHaveLength(1);
+      if (fim === "sucesso") a.soltar();
+      else a.falhar();
+      await new Promise((r) => setTimeout(r, 50));
+      // Continua a prévia de B: mesma aba, mesmo resumo, sem aviso de erro, sem novo envio.
+      expect(screen.getByText(/Linha 13: Pessoa B/)).toBeTruthy();
+      expect(screen.queryByText(/Pessoa A/)).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.queryByText("abaA")).toBeNull();
+      expect(valor("Não achados no cadastro")).toBe("1");
+      expect(estado.chamadas).toHaveLength(1);
+      expect((estado.chamadas[0] as { linhas: { nome: string }[] }).linhas[0].nome).toBe(
+        "Pessoa B",
+      );
+    });
+  }
+
+  it("corrida no servidor: resposta antiga (aba anterior) chegando por último não substitui a nova", async () => {
+    executados++;
+    estado.roles = ["super_admin"];
+    estado.segurar = true;
+    render(createElement(opts.component));
+    await enviar(arquivo(PADRAO));
+    await waitFor(() => expect(estado.chamadas).toHaveLength(1));
+    fireEvent.change(screen.getByLabelText("Aba"), { target: { value: "0" } });
+    await waitFor(() => expect(estado.chamadas).toHaveLength(2));
+    estado.pendentes[1](); // nova (novembro26, 1 linha) primeiro
+    await waitFor(() => expect(valor("Corretores na planilha")).toBe("1"));
+    estado.pendentes[0](); // antiga (dezembro26, 3 linhas) por último
+    await new Promise((r) => setTimeout(r, 50));
+    expect(valor("Corretores na planilha")).toBe("1");
+    expect((screen.getByLabelText("Aba") as HTMLSelectElement).value).toBe("0");
+  });
+
+  it("arquivo acima do limite é recusado antes de ser lido (nada lido, nada enviado)", async () => {
+    executados++;
+    estado.roles = ["super_admin"];
+    render(createElement(opts.component));
+    const f = new File([], "grande.xlsx");
+    const ler = vi.fn(() => Promise.resolve(new ArrayBuffer(0)));
+    Object.defineProperty(f, "size", { value: 10 * 1024 * 1024 + 1 });
+    Object.defineProperty(f, "arrayBuffer", { value: ler });
+    await enviar(f);
+    await screen.findByText(/Não consegui ler este arquivo/);
+    expect(ler).not.toHaveBeenCalled();
+    expect(estado.chamadas).toHaveLength(0);
+  });
+
+  it("ambiguidade na tela: várias pessoas x várias linhas; quem foi apontado não aparece como fora da planilha", async () => {
+    executados++;
+    estado.roles = ["super_admin"];
+    estado.cadastro = [
+      { id: "p1", nome: "Cadastro Um", creci: "111111", data_contrato: null },
+      { id: "h1", nome: "Homonimo", creci: null, data_contrato: null },
+      { id: "h2", nome: "Homonimo", creci: null, data_contrato: null },
+      { id: "z", nome: "Fora Mesmo", creci: "999999", data_contrato: null },
+    ];
+    render(createElement(opts.component));
+    await enviar(
+      arquivo([
+        {
+          nome: "dezembro26",
+          linhas: [
+            [45292, "Linha Um", 111111],
+            [45292, "Linha Um Bis", 111111],
+            [45292, "Homonimo", ""],
+          ],
+        },
+      ]),
+    );
+    await screen.findByText("Corretores na planilha");
+    expect(valor("Duas ou mais linhas para a mesma pessoa (conferir)")).toBe("2");
+    expect(valor("Mais de uma pessoa do cadastro (conferir)")).toBe("1");
+    expect(valor("Não achados no cadastro")).toBe("0");
+    expect(valor("No cadastro e fora da planilha")).toBe("1");
+    expect(valor("No cadastro, na planilha, sem linha única (conferir)")).toBe("3");
+    expect(screen.getByText(/Linha 15: Homonimo/).nextElementSibling?.textContent).toBe(
+      MOTIVO_TEXTO.varios_candidatos,
+    );
+    expect(screen.getByText(/Linha 13: Linha Um$/).nextElementSibling?.textContent).toContain(
+      MOTIVO_TEXTO.mesma_pessoa,
+    );
+  });
+
+  it("cancelar a escolha do arquivo limpa a prévia e invalida leitura em andamento", async () => {
+    executados++;
+    estado.roles = ["super_admin"];
+    render(createElement(opts.component));
+    await enviar(arquivo(PADRAO));
+    await screen.findByText("Corretores na planilha");
+    const a = arquivoAtrasado(arquivo(UMA("Pessoa A", 111111)));
+    await enviar(a.f);
+    const input = screen.getByLabelText("Planilha de corretores (.xlsx)") as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [] } });
+    a.soltar();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByText("Corretores na planilha")).toBeNull();
+    expect(screen.queryByText("Montando a prévia…")).toBeNull();
+    expect(estado.chamadas).toHaveLength(1);
   });
 
   it("rodou exatamente o total esperado", () => {

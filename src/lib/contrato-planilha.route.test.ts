@@ -5,14 +5,19 @@
  * /auth/v1/user na rede falsa); supabase-js real; só o fetch é falso. O "banco" falso tem estado por
  * imobiliária e registra cada pedido, para provar que nada foi escrito.
  *
- * TOTAL = 27 = 10 (matriz "Prévia" por papel: super_admin, plataforma em "Entrar como", admin, staff,
- *   gestor, team leader, corretor, coordenador, super_admin de outra imobiliária, sem login)
- *   + 9 (regras F4: não grava nada; CRECI antes do nome; nome sem acento; ambíguo no cadastro; mesma
- *   pessoa em 2 linhas; CRECI/nome repetidos; inativo/outra org/plataforma/estagiário fora; já tem data;
- *   saída só com contagens)
- *   + 4 (falha fechada: leitura do cadastro com erro, papéis com erro, validador recusa lixo, guarda
- *   registrada é a real)
- *   + 3 (leitor da planilha: aba dez/26 com estagiários à direita; ZIP deflate; datas/CRECI do Excel)
+ * TOTAL = 37 = 15 (matriz "Prévia" por papel/escopo: super_admin, plataforma em "Entrar como", admin,
+ *   staff, gestor, team leader, corretor, coordenador, super_admin de outra imobiliária, sem login,
+ *   super_admin com PERFIL desativado (vínculo e papel mantidos), multiunidade com a sessão na unidade
+ *   onde é corretor, multiunidade com a sessão na unidade onde é super_admin, plataforma FORA do
+ *   contexto, plataforma em contexto com o banco discordando da unidade)
+ *   + 10 (regras F4: não grava nada; CRECI antes do nome; nome sem acento; várias pessoas no cadastro;
+ *   mesma pessoa em 2 linhas; CRECI/nome repetidos; inativo/outra org/plataforma/estagiário fora; já tem
+ *   data; saída só com contagens; duas linhas/uma pessoa x uma linha/duas pessoas x ausência real)
+ *   + 7 (falha fechada: banco discordando da unidade (current_org_id nulo/outra), leitura do cadastro com erro, papéis com erro, validador recusa lixo, guarda
+ *   registrada é a real, leitura COMPLETA com teto do PostgREST e 150+ pessoas (alvo e contrato depois da
+ *   1ª página e do 1º lote), falha só numa página posterior = erro sem contagem)
+ *   + 4 (leitor da planilha: aba dez/26 com estagiários à direita; ZIP deflate e bomba recusada;
+ *   datas/CRECI do Excel; fronteiras de serial 0/1904, 59/60/61/1900 até a contagem)
  *   + 1 (conferência do total).
  */
 import { createClient } from "@supabase/supabase-js";
@@ -44,6 +49,8 @@ const U = {
   saiu: id(26), // CRECI 444444, vínculo inativo
   estag: id(27), // papel staff (estagiário não tem papel de contrato), CRECI 555555
   plat_cor: id(28), // admin da plataforma com papel corretor, CRECI 666666
+  super_inativo: id(10), // super_admin de A com PERFIL desativado (vínculo e papel mantidos)
+  multi: id(11), // multiunidade: corretor em A, super_admin em B
   b_cor: id(29), // corretor da OUTRA imobiliária, CRECI 777777
   comData: id(30), // CRECI 888888, já tem data no sistema
   cor3: id(31), // CRECI 999999, casado por duas linhas
@@ -61,6 +68,14 @@ type Db = {
 let db: Db;
 let plataformaCtx = true;
 let falhaTabela: string | null = null;
+/** Falha só a partir desta posição (página posterior). */
+let falhaDesde = 0;
+/** Teto de linhas por resposta (max-rows do PostgREST). */
+let teto = 1000;
+/** Unidade escolhida na sessão (multiunidade). */
+let sessao: Record<string, string> = {};
+/** Força a resposta de current_org_id (banco discordando). undefined = canônico. */
+let canonForcado: string | null | undefined = undefined;
 let pedidos: {
   metodo: string;
   caminho: string;
@@ -104,6 +119,9 @@ function semente(): Db {
       m(U.saiu, A, false),
       m(U.super_b, B),
       m(U.b_cor, B),
+      m(U.super_inativo, A),
+      m(U.multi, A),
+      m(U.multi, B),
     ],
     user_roles: [
       r(U.super_admin, A, "super_admin"),
@@ -126,9 +144,20 @@ function semente(): Db {
       r(U.b_cor, B, "corretor"),
       r(U.comData, A, "corretor"),
       r(U.cor3, A, "corretor"),
+      r(U.super_inativo, A, "super_admin"),
+      r(U.multi, A, "corretor"),
+      r(U.multi, B, "super_admin"),
     ],
     platform_admins: [{ user_id: U.plataforma }, { user_id: U.plat_cor }],
     profiles: [
+      p(U.super_admin, A, "Super Ficticio", null),
+      p(U.admin, A, "Admin Ficticio", null),
+      p(U.staff, A, "Staff Ficticio", null),
+      p(U.coordenador, A, "Coord Ficticio", null),
+      p(U.super_b, B, "Super B Ficticio", null),
+      p(U.plataforma, A, "Plataforma Ator", null),
+      p(U.super_inativo, A, "Super Inativo", null, false),
+      p(U.multi, A, "Multi Ficticio", "101010"),
       p(U.gestor, A, "Gestor Ficticio", null),
       p(U.team_leader, A, "Lider Ficticio", null),
       p(U.corretor, A, "Corretor Logado", null),
@@ -166,7 +195,7 @@ const subDoJwt = (auth: string | null) => {
   }
 };
 function filtrar(url: URL, linhas: Row[]) {
-  let saida = linhas;
+  let saida = [...linhas];
   url.searchParams.forEach((v, k) => {
     if (["select", "order", "limit", "offset"].includes(k)) return;
     const [op, ...resto] = v.split(".");
@@ -180,6 +209,12 @@ function filtrar(url: URL, linhas: Row[]) {
       saida = saida.filter((r) => lista.includes(String(r[k])));
     } else throw new Error(`filtro não suportado: ${k}`);
   });
+  const ordem = url.searchParams.get("order");
+  if (ordem)
+    for (const o of ordem.split(",").reverse()) {
+      const col = o.split(".")[0];
+      saida.sort((a, b) => String(a[col]).localeCompare(String(b[col])));
+    }
   const cols = url.searchParams.get("select");
   if (cols && cols !== "*") {
     const lista = cols.split(",");
@@ -187,10 +222,20 @@ function filtrar(url: URL, linhas: Row[]) {
   }
   return saida;
 }
-const orgDoAtor = (uid: string) => {
-  if (uid === U.plataforma) return plataformaCtx ? A : null;
-  return (db.organization_members.find((m) => m.user_id === uid && m.ativo)?.organization_id ??
-    null) as string | null;
+/** current_org_id() canônico: perfil ATIVO + vínculo ativo em org ativa; multiunidade = unidade da sessão. */
+const orgDoAtor = (uid: string): string | null => {
+  if (canonForcado !== undefined) return canonForcado;
+  if (uid === U.plataforma && plataformaCtx) return A;
+  if (!db.profiles.some((p) => p.id === uid && p.ativo === true)) return null;
+  const orgs = [
+    ...new Set(
+      db.organization_members
+        .filter((m) => m.user_id === uid && m.ativo)
+        .map((m) => String(m.organization_id)),
+    ),
+  ].filter((o) => db.organizations.some((x) => x.id === o && x.status === "ativa"));
+  if (orgs.length === 1) return orgs[0];
+  return orgs.includes(sessao[uid]) ? sessao[uid] : null;
 };
 const fetchFalso = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
   const url = new globalThis.URL(String(input instanceof Request ? input.url : input));
@@ -216,8 +261,19 @@ const fetchFalso = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}
   if (t && t[1] in db) {
     if (chave !== CHAVE_SERVICO) return json({ code: "42501" }, 401);
     if (metodo !== "GET") return json({ code: "proibido_nesta_suite" }, 405);
-    if (falhaTabela === t[1]) return json({ code: "XX000", message: "falha simulada" }, 500);
-    return json(filtrar(url, db[t[1] as keyof Db]));
+    const todas = filtrar(url, db[t[1] as keyof Db]);
+    const ini = Number(url.searchParams.get("offset") ?? 0);
+    if (falhaTabela === t[1] && ini >= falhaDesde)
+      return json({ code: "XX000", message: "falha simulada" }, 500);
+    const lim = Math.min(Number(url.searchParams.get("limit") ?? 1e9), teto);
+    const pagina = todas.slice(ini, ini + lim);
+    const r = json(pagina);
+    if (/count=exact/.test(headers.get("prefer") ?? ""))
+      r.headers.set(
+        "content-range",
+        pagina.length ? `${ini}-${ini + pagina.length - 1}/${todas.length}` : `*/${todas.length}`,
+      );
+    return r;
   }
   return json({ code: "PGRST205" }, 404);
 });
@@ -326,6 +382,8 @@ const MATRIZ: {
   papel: string;
   uid: string | null;
   ctx?: boolean;
+  sessao?: string;
+  canon?: string | null;
   espera: "permite" | "nega" | "so_b";
 }[] = [
   {
@@ -346,8 +404,38 @@ const MATRIZ: {
     espera: "so_b",
   },
   { papel: "sem login", uid: null, espera: "nega" },
+  {
+    papel: "super_admin com PERFIL desativado (vínculo e papel mantidos)",
+    uid: U.super_inativo,
+    espera: "nega",
+  },
+  {
+    papel: "multiunidade com a sessão em A (onde é só corretor)",
+    uid: U.multi,
+    sessao: A,
+    espera: "nega",
+  },
+  {
+    papel: "multiunidade com a sessão em B (onde é super_admin): só o cadastro de B",
+    uid: U.multi,
+    sessao: B,
+    espera: "so_b",
+  },
+  {
+    papel: "plataforma FORA do contexto Entrar como",
+    uid: U.plataforma,
+    ctx: false,
+    espera: "nega",
+  },
+  {
+    papel: "plataforma em contexto A, mas o banco (current_org_id) diz B",
+    uid: U.plataforma,
+    ctx: true,
+    canon: B,
+    espera: "nega",
+  },
 ];
-const TOTAL_ESPERADO = 27;
+const TOTAL_ESPERADO = 37;
 let executados = 0;
 
 const escritas = () =>
@@ -359,6 +447,10 @@ beforeEach(() => {
   db = semente();
   plataformaCtx = true;
   falhaTabela = null;
+  falhaDesde = 0;
+  teto = 1000;
+  sessao = {};
+  canonForcado = undefined;
   pedidos = [];
 });
 
@@ -367,6 +459,8 @@ describe("previaPlanilhaContratos — matriz da spec §6 (Prévia: só super_adm
     it(`${l.espera === "permite" ? "PERMITE" : "NEGA"}: ${l.papel}`, async () => {
       executados++;
       plataformaCtx = l.ctx ?? false;
+      if (l.sessao && l.uid) sessao = { [l.uid]: l.sessao };
+      canonForcado = l.canon;
       loginComo(l.uid);
       const antes = JSON.stringify(db);
       const p = chamar({ data: { linhas: LINHAS } });
@@ -399,8 +493,18 @@ describe("previaPlanilhaContratos — matriz da spec §6 (Prévia: só super_adm
               ? SEM_PERMISSAO_PREVIA
               : SEM_PERMISSAO_PREVIA,
         );
-        // Negado não lê o cadastro: nenhuma leitura de perfis/contratos.
-        expect(pedidos.some((x) => /profiles|corretor_contratos/.test(x.caminho))).toBe(false);
+        // Negado não lê o cadastro: nenhum contrato, nenhum nome/CRECI de perfil, nenhum vínculo da org.
+        expect(pedidos.some((x) => /corretor_contratos/.test(x.caminho))).toBe(false);
+        expect(
+          pedidos.some((x) => x.caminho.endsWith("/profiles") && /nome|creci/.test(x.busca)),
+        ).toBe(false);
+        expect(
+          pedidos.some(
+            (x) =>
+              x.caminho.endsWith("/organization_members") &&
+              x.busca.includes("organization_id=eq."),
+          ),
+        ).toBe(false);
       }
       expect(JSON.stringify(db)).toBe(antes);
       expect(escritas()).toHaveLength(0);
@@ -429,7 +533,7 @@ describe("previaPlanilhaContratos — regras da F4 (§7 e §10)", () => {
           p.caminho !== "/auth/v1/user",
       ),
     ).toHaveLength(0);
-    expect(new Set(rpcs())).toEqual(new Set(["platform_current_org"]));
+    expect(new Set(rpcs())).toEqual(new Set(["platform_current_org", "current_org_id"]));
     expect(Object.fromEntries(Object.entries(db).map(([k, v]) => [k, v.length]))).toEqual(contagem);
     expect(JSON.stringify(db)).toBe(antes);
   });
@@ -448,25 +552,26 @@ describe("previaPlanilhaContratos — regras da F4 (§7 e §10)", () => {
     expect(r.pendencias.some((x) => x.linha === 14)).toBe(false);
   });
 
-  it("nome com duas pessoas no cadastro é ambíguo (team leader + corretor homônimos)", async () => {
+  it("nome com duas pessoas no cadastro = várias pessoas (team leader + corretor homônimos)", async () => {
     executados++;
     const r = await previa();
-    expect(r.pendencias.find((x) => x.linha === 16)?.motivos).toEqual(["ambiguo"]);
+    expect(r.pendencias.find((x) => x.linha === 16)?.motivos).toEqual(["varios_candidatos"]);
+    expect(r.varios_candidatos).toBe(1);
   });
 
-  it("mesma pessoa do cadastro em duas linhas: as duas ficam ambíguas, nenhuma pronta", async () => {
+  it("mesma pessoa do cadastro em duas linhas: as duas ficam 'mesma pessoa', nenhuma pronta", async () => {
     executados++;
     const r = await previa();
     expect(r.pendencias.find((x) => x.linha === 23)?.motivos).toEqual([
       "creci_repetido",
-      "ambiguo",
+      "mesma_pessoa",
     ]);
     expect(r.pendencias.find((x) => x.linha === 24)?.motivos).toEqual([
       "sem_data_valida",
       "creci_repetido",
-      "ambiguo",
+      "mesma_pessoa",
     ]);
-    expect(r.ambiguo).toBe(3);
+    expect(r.mesma_pessoa).toBe(2);
   });
 
   it("CRECI e nome repetidos na planilha são sinalizados (contagem de valores e linhas)", async () => {
@@ -482,8 +587,9 @@ describe("previaPlanilhaContratos — regras da F4 (§7 e §10)", () => {
     const r = await previa();
     for (const linha of [17, 18, 19, 20, 21])
       expect(r.pendencias.find((x) => x.linha === linha)?.motivos).toEqual(["sem_par"]);
-    // Cadastro considerado: cor1, cor2, ges1, tl1, tl2, comData, cor3 + gestor, TL e corretor logados = 10.
-    expect(r.adm_total).toBe(10);
+    // Cadastro considerado: cor1, cor2, ges1, tl1, tl2, comData, cor3 + gestor, TL e corretor logados
+    // + multi (corretor em A) = 11.
+    expect(r.adm_total).toBe(11);
   });
 
   it("quem já tem data no sistema não entra como pronto (F5 não sobrescreve)", async () => {
@@ -492,6 +598,9 @@ describe("previaPlanilhaContratos — regras da F4 (§7 e §10)", () => {
     expect(r.ja_tem_data).toBe(1);
     expect(r.prontas).toBe(3); // linhas 13, 14 e 15
     expect(r.sem_par).toBe(7);
+    // tl1/tl2 (homônimas) e cor3 (2 linhas) foram apontadas, mas sem linha única: não estão "fora".
+    expect(r.adm_sem_vinculo_unico).toBe(3);
+    expect(r.adm_sem_linha).toBe(4); // gestor, TL e corretor logados + multi
     expect(r.com_data_valida + r.sem_data_valida).toBe(LINHAS.length);
   });
 
@@ -509,7 +618,146 @@ describe("previaPlanilhaContratos — regras da F4 (§7 e §10)", () => {
   });
 });
 
+describe("cruzamento — ambiguidade x ausência (função pura, mesma da rota)", () => {
+  it("duas linhas/uma pessoa, uma linha/duas pessoas e ausência real dão contagens distintas", () => {
+    executados++;
+    const P = (id: string, nome: string, creci: string | null) => ({
+      id,
+      nome,
+      creci,
+      data_contrato: null,
+    });
+    // a) duas linhas apontando para a ÚNICA pessoa do cadastro
+    const a = planilha.cruzarPlanilha(
+      [L(2, "Linha Um", "111111"), L(3, "Linha Dois", "111111")],
+      [P("p1", "Pessoa", "111111")],
+    );
+    expect(a).toMatchObject({
+      adm_total: 1,
+      mesma_pessoa: 2,
+      varios_candidatos: 0,
+      sem_par: 0,
+      adm_sem_linha: 0,
+      adm_sem_vinculo_unico: 1,
+      prontas: 0,
+    });
+    expect(a.pendencias.map((x) => x.motivos.at(-1))).toEqual(["mesma_pessoa", "mesma_pessoa"]);
+    // b) uma linha com duas pessoas possíveis
+    const b = planilha.cruzarPlanilha(
+      [L(2, "Homonimo", null)],
+      [P("h1", "Homonimo", null), P("h2", "HOMÔNIMO", null)],
+    );
+    expect(b).toMatchObject({
+      varios_candidatos: 1,
+      mesma_pessoa: 0,
+      sem_par: 0,
+      adm_sem_linha: 0,
+      adm_sem_vinculo_unico: 2,
+    });
+    expect(b.pendencias[0].motivos).toEqual(["varios_candidatos"]);
+    // c) ausência real: ninguém com o CRECI/nome; a pessoa do cadastro fica de fato fora da planilha
+    const c = planilha.cruzarPlanilha([L(2, "Outra", "222222")], [P("p1", "Pessoa", "111111")]);
+    expect(c).toMatchObject({
+      sem_par: 1,
+      varios_candidatos: 0,
+      mesma_pessoa: 0,
+      adm_sem_linha: 1,
+      adm_sem_vinculo_unico: 0,
+    });
+    expect(c.pendencias[0].motivos).toEqual(["sem_par"]);
+    expect(planilha.MOTIVO_TEXTO.mesma_pessoa).not.toBe(planilha.MOTIVO_TEXTO.varios_candidatos);
+  });
+});
+
 describe("previaPlanilhaContratos — falha fechada", () => {
+  it("leitura COMPLETA: teto de 2 linhas por resposta e 150 pessoas a mais = mesmo resultado; alvo e contrato depois da 1ª página e do 1º lote", async () => {
+    executados++;
+    loginComo(U.super_admin);
+    plataformaCtx = false;
+    const extra = Array.from({ length: 150 }, (_, i) => id(1000 + i));
+    for (const [i, u] of extra.entries()) {
+      db.organization_members.push({ user_id: u, organization_id: A, ativo: true });
+      db.user_roles.push({ user_id: u, organization_id: A, role: "corretor" });
+      db.profiles.push({
+        id: u,
+        organization_id: A,
+        nome: `Extra ${i}`,
+        creci: String(500000 + i),
+        ativo: true,
+      });
+    }
+    const ultimo = extra[extra.length - 1];
+    // Mais contratos antes dele (pessoas fora da planilha), para o dele cair numa página posterior.
+    for (const u of extra.slice(0, 4))
+      db.corretor_contratos.push({
+        organization_id: A,
+        user_id: u,
+        data_contrato: "2021-01-01",
+        prazo_meses: 12,
+      });
+    db.corretor_contratos.push({
+      organization_id: A,
+      user_id: ultimo,
+      data_contrato: "2022-02-02",
+      prazo_meses: 12,
+    });
+    const linhas = [...LINHAS, L(40, "Extra 149", "500149"), L(41, "Extra 148", "500148")];
+    const cheio = await chamar({ data: { linhas } });
+    teto = 2;
+    pedidos = [];
+    const paginado = await chamar({ data: { linhas } });
+    expect(paginado).toEqual(cheio);
+    expect(paginado.adm_total).toBe(161);
+    expect(paginado.ja_tem_data).toBe(2); // comData + o último extra (contrato no fim da tabela)
+    expect(paginado.pendencias.some((x) => x.linha === 40 || x.linha === 41)).toBe(false);
+    expect(paginado.prontas).toBe(4); // 13, 14, 15 e 41
+    // Houve páginas posteriores e mais de um lote de perfis.
+    const perfis = pedidos.filter((x) => x.caminho.endsWith("/profiles") && /nome/.test(x.busca));
+    expect(perfis.some((x) => /offset=[1-9]/.test(x.busca))).toBe(true);
+    expect(new Set(perfis.map((x) => new URLSearchParams(x.busca).get("id"))).size).toBe(2);
+    expect(
+      pedidos.some((x) => x.caminho.endsWith("/corretor_contratos") && /offset=2/.test(x.busca)),
+    ).toBe(true);
+    expect(escritas()).toHaveLength(0);
+  });
+
+  it("banco discordando: current_org_id nulo ou de outra unidade para super_admin ativo de unidade única = nega sem ler o cadastro", async () => {
+    executados++;
+    loginComo(U.super_admin);
+    plataformaCtx = false;
+    for (const canon of [null, B]) {
+      canonForcado = canon;
+      pedidos = [];
+      await expect(chamar({ data: { linhas: LINHAS } })).rejects.toThrow(SEM_PERMISSAO_PREVIA);
+      expect(pedidos.some((x) => /corretor_contratos/.test(x.caminho))).toBe(false);
+    }
+    // Segunda barreira: mesmo se o banco devolvesse A, perfil desativado não passa.
+    loginComo(U.super_inativo);
+    canonForcado = A;
+    pedidos = [];
+    await expect(chamar({ data: { linhas: LINHAS } })).rejects.toThrow(SEM_PERMISSAO_PREVIA);
+    expect(pedidos.some((x) => /corretor_contratos/.test(x.caminho))).toBe(false);
+    expect(escritas()).toHaveLength(0);
+  });
+
+  it("falha só numa página POSTERIOR (cadastro, perfis ou contratos) = erro, nunca contagem parcial", async () => {
+    executados++;
+    loginComo(U.super_admin);
+    plataformaCtx = false;
+    teto = 2;
+    for (const tabela of ["corretor_contratos", "organization_members", "user_roles", "profiles"]) {
+      falhaTabela = tabela;
+      falhaDesde = 2;
+      if (tabela === "corretor_contratos")
+        db.corretor_contratos.push(
+          { organization_id: A, user_id: U.cor1, data_contrato: "2020-01-01", prazo_meses: 12 },
+          { organization_id: A, user_id: U.cor2, data_contrato: "2020-01-01", prazo_meses: 12 },
+        );
+      await expect(chamar({ data: { linhas: LINHAS } })).rejects.toThrow(ERRO_LEITURA_PREVIA);
+    }
+    expect(escritas()).toHaveLength(0);
+  });
+
   it("erro ao ler o cadastro vira erro (nunca 'ninguém no cadastro')", async () => {
     executados++;
     loginComo(U.super_admin);
@@ -527,7 +775,10 @@ describe("previaPlanilhaContratos — falha fechada", () => {
     plataformaCtx = false;
     falhaTabela = "user_roles";
     await expect(chamar({ data: { linhas: LINHAS } })).rejects.toThrow();
-    expect(pedidos.some((x) => /profiles|corretor_contratos/.test(x.caminho))).toBe(false);
+    expect(pedidos.some((x) => /corretor_contratos/.test(x.caminho))).toBe(false);
+    expect(pedidos.some((x) => x.caminho.endsWith("/profiles") && /nome|creci/.test(x.busca))).toBe(
+      false,
+    );
   });
 
   it("validador real recusa entrada fora do formato, sem tocar o banco", async () => {
@@ -592,7 +843,7 @@ function xlsx(
   ];
 }
 /** Mesmo ZIP, mas com as partes comprimidas (deflate), como o Excel grava. */
-async function zipDeflate(arqs: { nome: string; dados: Uint8Array }[]) {
+async function zipDeflate(arqs: { nome: string; dados: Uint8Array }[], declarado?: number) {
   const base = zipStore(arqs);
   // Recomprime cada entrada e remonta o ZIP com método 8 (diretório central recalculado).
   const partes: Uint8Array[] = [];
@@ -609,13 +860,13 @@ async function zipDeflate(arqs: { nome: string; dados: Uint8Array }[]) {
     loc.setUint32(0, 0x04034b50, true);
     loc.setUint16(8, 8, true);
     loc.setUint32(18, comp.length, true);
-    loc.setUint32(22, a.dados.length, true);
+    loc.setUint32(22, declarado ?? a.dados.length, true);
     loc.setUint16(26, nome.length, true);
     const cen = new DataView(new ArrayBuffer(46));
     cen.setUint32(0, 0x02014b50, true);
     cen.setUint16(10, 8, true);
     cen.setUint32(20, comp.length, true);
-    cen.setUint32(24, a.dados.length, true);
+    cen.setUint32(24, declarado ?? a.dados.length, true);
     cen.setUint16(28, nome.length, true);
     cen.setUint32(42, off, true);
     partes.push(new Uint8Array(loc.buffer), nome, comp);
@@ -682,6 +933,16 @@ describe("leitor da planilha (.xlsx sem dependência nova)", () => {
     await expect(planilha.lerXlsx(enc.encode("nao sou zip".repeat(5)))).rejects.toBeInstanceOf(
       planilha.PlanilhaInvalida,
     );
+    // Bomba de ZIP: parte que descompacta em 8 MB declarando 1 KB é recusada (para no 1º excesso).
+    const bomba = await zipDeflate(
+      [
+        ...xlsx([DEZ]).slice(0, 3),
+        { nome: "xl/worksheets/sheet1.xml", dados: new Uint8Array(8 << 20) },
+      ],
+      1024,
+    );
+    expect(bomba.length).toBeLessThan(100_000);
+    await expect(planilha.lerXlsx(bomba)).rejects.toBeInstanceOf(planilha.PlanilhaInvalida);
   });
 
   it("datas do Excel (1900 e 1904), CRECI numérico '123456.0' e texto com sufixo", () => {
@@ -690,12 +951,46 @@ describe("leitor da planilha (.xlsx sem dependência nova)", () => {
     expect(planilha.dataDaCelula(num("43831"), false)).toBe("2020-01-01");
     expect(planilha.dataDaCelula(num("46281"), false)).toBe("2026-09-16");
     expect(planilha.dataDaCelula(num("0"), false)).toBeNull();
+    expect(planilha.dataDaCelula(num("1"), false)).toBe("1900-01-01");
+    expect(planilha.dataDaCelula(num("59"), false)).toBe("1900-02-28");
+    expect(planilha.dataDaCelula(num("60"), false)).toBeNull(); // falso 29/02/1900 do Excel
+    expect(planilha.dataDaCelula(num("61"), false)).toBe("1900-03-01");
+    expect(planilha.dataDaCelula(num("0"), true)).toBe("1904-01-01");
+    expect(planilha.dataDaCelula(num("-1"), true)).toBeNull();
+    expect(planilha.dataDaCelula(num("45657.99"), false)).toBe("2024-12-31");
     expect(planilha.dataDaCelula(num("42369"), true)).toBe("2020-01-01");
     expect(planilha.dataDaCelula({ tipo: "texto", valor: "29/02/2023" }, false)).toBeNull();
     expect(planilha.normalizarCreci("123456.0")).toBe("123456");
     expect(planilha.normalizarCreci(" 123456-F")).toBe("123456");
     expect(planilha.normalizarCreci("000")).toBeNull();
     expect(planilha.normalizarNome("  JOÃO  da Sílva ")).toBe("joao da silva");
+  });
+});
+
+describe("leitor — fronteiras de data até a contagem", () => {
+  it("serial 60/1900 vira 'sem data válida' e 0/1904 vira data válida na contagem da prévia", async () => {
+    executados++;
+    const aba = (a: number) => ({
+      nome: "dezembro26",
+      linhas: {
+        12: { A: "DATA DE ENTRADA", B: "NOME", C: "CRECI" },
+        13: { A: a, B: "Pessoa Serial", C: 111111 },
+        14: { A: 61, B: "Pessoa Controle", C: 222222 },
+      } as Record<number, Record<string, Cel>>,
+    });
+    const p1900 = await planilha.lerXlsx(zipStore(xlsx([aba(60)], false)));
+    const l1900 = planilha.extrairCorretores(p1900.abas[0], p1900.data1904);
+    expect(l1900.map((l) => l.data)).toEqual([null, "1900-03-01"]);
+    const r1900 = planilha.cruzarPlanilha(l1900, []);
+    expect([r1900.sem_data_valida, r1900.com_data_valida]).toEqual([1, 1]);
+    expect(r1900.pendencias.find((x) => x.linha === 13)?.motivos).toContain("sem_data_valida");
+
+    const p1904 = await planilha.lerXlsx(zipStore(xlsx([aba(0)], true)));
+    expect(p1904.data1904).toBe(true);
+    const l1904 = planilha.extrairCorretores(p1904.abas[0], p1904.data1904);
+    expect(l1904.map((l) => l.data)).toEqual(["1904-01-01", "1904-03-02"]);
+    const r1904 = planilha.cruzarPlanilha(l1904, []);
+    expect([r1904.sem_data_valida, r1904.com_data_valida]).toEqual([0, 2]);
   });
 });
 

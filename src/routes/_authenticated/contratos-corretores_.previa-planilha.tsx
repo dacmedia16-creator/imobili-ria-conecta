@@ -5,7 +5,9 @@ import { useAuth } from "@/lib/auth";
 import { anyOf, requireRoles } from "@/lib/route-access";
 import { Button } from "@/components/ui/button";
 import {
+  ERRO_ARQUIVO,
   extrairCorretores,
+  LIMITE_ARQUIVO,
   lerXlsx,
   PlanilhaInvalida,
   type LinhaPlanilha,
@@ -38,11 +40,10 @@ function bytesDoArquivo(arquivo: File): Promise<Uint8Array> {
   return new Promise((ok, falha) => {
     const leitor = new FileReader();
     leitor.onload = () => ok(new Uint8Array(leitor.result as ArrayBuffer));
-    leitor.onerror = () => falha(new PlanilhaInvalida(ERRO_ARQUIVO_TELA));
+    leitor.onerror = () => falha(new PlanilhaInvalida(ERRO_ARQUIVO));
     leitor.readAsArrayBuffer(arquivo);
   });
 }
-const ERRO_ARQUIVO_TELA = "Não consegui ler este arquivo. Escolha a planilha .xlsx original.";
 
 function abaPadrao(p: Pasta): number {
   const i = p.abas.findIndex((a) => /^dezembro\s*26$/i.test(a.nome.trim()));
@@ -62,8 +63,13 @@ function PreviaPlanilha() {
   const seq = useRef(0);
   const permitido = !!session && !loading && podeVer(roles);
 
-  async function cruzar(ls: LinhaPlanilha[]) {
-    const minha = ++seq.current;
+  // Geração da tela: cada escolha de arquivo, troca de aba ou nova tentativa abre uma geração nova.
+  // Toda etapa assíncrona (ler o arquivo, descompactar, cruzar) confere a geração ao voltar: se já
+  // houver outra mais recente, o resultado (sucesso OU erro) é descartado e nada é enviado ao servidor.
+  const nova = () => ++seq.current;
+  const vigente = (g: number) => g === seq.current;
+
+  async function cruzar(ls: LinhaPlanilha[], g: number) {
     setOcupado(true);
     setErroServidor(false);
     setPrevia(null);
@@ -71,15 +77,16 @@ function PreviaPlanilha() {
       const r = await chamar({
         data: { linhas: ls.map(({ linha, nome, creci, data }) => ({ linha, nome, creci, data })) },
       });
-      if (minha === seq.current) setPrevia(r);
+      if (vigente(g)) setPrevia(r);
     } catch {
-      if (minha === seq.current) setErroServidor(true);
+      if (vigente(g)) setErroServidor(true);
     } finally {
-      if (minha === seq.current) setOcupado(false);
+      if (vigente(g)) setOcupado(false);
     }
   }
 
-  function usarAba(p: Pasta, i: number) {
+  function usarAba(p: Pasta, i: number, g: number) {
+    if (!vigente(g)) return;
     setAba(i);
     setPrevia(null);
     setErroServidor(false);
@@ -88,9 +95,8 @@ function PreviaPlanilha() {
       if (ls.length === 0) throw new PlanilhaInvalida("Esta aba não tem nenhum corretor com nome.");
       setErroArquivo(null);
       setLinhas(ls);
-      void cruzar(ls);
+      void cruzar(ls, g);
     } catch (e) {
-      seq.current++;
       setOcupado(false);
       setLinhas(null);
       setErroArquivo(e instanceof PlanilhaInvalida ? e.message : ERRO_GERAL);
@@ -98,20 +104,33 @@ function PreviaPlanilha() {
   }
 
   async function escolher(arquivo: File | undefined) {
-    if (!arquivo) return;
-    seq.current++;
+    const g = nova();
     setPasta(null);
     setLinhas(null);
     setPrevia(null);
     setErroServidor(false);
     setErroArquivo(null);
+    if (!arquivo) {
+      setOcupado(false);
+      return;
+    }
+    if (arquivo.size > LIMITE_ARQUIVO) {
+      // Recusa antes de carregar o arquivo na memória.
+      setOcupado(false);
+      setErroArquivo(ERRO_ARQUIVO);
+      return;
+    }
     setOcupado(true);
     try {
-      const p = await lerXlsx(await bytesDoArquivo(arquivo));
+      const bytes = await bytesDoArquivo(arquivo);
+      if (!vigente(g)) return;
+      const p = await lerXlsx(bytes);
+      if (!vigente(g)) return;
       setPasta(p);
       setOcupado(false);
-      usarAba(p, abaPadrao(p));
+      usarAba(p, abaPadrao(p), g);
     } catch (e) {
+      if (!vigente(g)) return;
       setOcupado(false);
       setErroArquivo(e instanceof PlanilhaInvalida ? e.message : ERRO_GERAL);
     }
@@ -152,7 +171,7 @@ function PreviaPlanilha() {
             aria-label="Aba"
             className="mt-1 block min-h-12 w-full rounded-lg border bg-white px-3 text-base"
             value={aba}
-            onChange={(e) => usarAba(pasta, Number(e.target.value))}
+            onChange={(e) => usarAba(pasta, Number(e.target.value), nova())}
           >
             {pasta.abas.map((a, i) => (
               <option key={`${a.nome}-${i}`} value={i}>
@@ -179,7 +198,7 @@ function PreviaPlanilha() {
           <Button
             type="button"
             className="min-h-12 w-full sm:w-auto"
-            onClick={() => void cruzar(linhas)}
+            onClick={() => void cruzar(linhas, nova())}
           >
             Tentar de novo
           </Button>
@@ -194,8 +213,17 @@ function PreviaPlanilha() {
             <Numero rotulo="Sem data válida" valor={previa.sem_data_valida} destaque />
             <Numero rotulo="Achados pelo CRECI" valor={previa.casa_creci} />
             <Numero rotulo="Achados pelo nome" valor={previa.casa_nome} />
-            <Numero rotulo="Não achados" valor={previa.sem_par} destaque />
-            <Numero rotulo="Mais de uma pessoa possível" valor={previa.ambiguo} destaque />
+            <Numero rotulo="Não achados no cadastro" valor={previa.sem_par} destaque />
+            <Numero
+              rotulo="Mais de uma pessoa do cadastro (conferir)"
+              valor={previa.varios_candidatos}
+              destaque
+            />
+            <Numero
+              rotulo="Duas ou mais linhas para a mesma pessoa (conferir)"
+              valor={previa.mesma_pessoa}
+              destaque
+            />
             <Numero
               rotulo="CRECI repetido (linhas)"
               valor={previa.creci_repetido.linhas}
@@ -205,6 +233,10 @@ function PreviaPlanilha() {
             <Numero rotulo="Já têm data no sistema" valor={previa.ja_tem_data} />
             <Numero rotulo="Prontos para gravar depois" valor={previa.prontas} />
             <Numero rotulo="No cadastro e fora da planilha" valor={previa.adm_sem_linha} />
+            <Numero
+              rotulo="No cadastro, na planilha, sem linha única (conferir)"
+              valor={previa.adm_sem_vinculo_unico}
+            />
           </section>
           <section aria-label="Pendências" className="space-y-2">
             <h2 className="text-lg font-semibold">Pendências ({previa.pendencias.length})</h2>

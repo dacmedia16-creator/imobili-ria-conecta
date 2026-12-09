@@ -11,18 +11,34 @@
  */
 
 // ------------------------------------------------------------------------------------------------ ZIP
-const LIMITE_ARQUIVO = 10 * 1024 * 1024;
+export const LIMITE_ARQUIVO = 10 * 1024 * 1024;
 const LIMITE_DESCOMPACTADO = 40 * 1024 * 1024;
 
 export class PlanilhaInvalida extends Error {}
-const ERRO_ARQUIVO = "Não consegui ler este arquivo. Escolha a planilha .xlsx original.";
+export const ERRO_ARQUIVO = "Não consegui ler este arquivo. Escolha a planilha .xlsx original.";
 
 async function inflar(dados: Uint8Array, tamanho: number): Promise<Uint8Array> {
-  const stream = new Blob([dados as BlobPart])
+  // Descompacta por pedaços e para assim que passar do tamanho declarado (bomba de ZIP não chega a
+  // ocupar a memória inteira).
+  const leitor = new Blob([dados as BlobPart])
     .stream()
-    .pipeThrough(new DecompressionStream("deflate-raw"));
-  const saida = new Uint8Array(await new Response(stream).arrayBuffer());
-  if (saida.length !== tamanho) throw new PlanilhaInvalida(ERRO_ARQUIVO);
+    .pipeThrough(new DecompressionStream("deflate-raw"))
+    .getReader();
+  const saida = new Uint8Array(tamanho);
+  let n = 0;
+  try {
+    for (;;) {
+      const { done, value } = await leitor.read();
+      if (done) break;
+      if (n + value.length > tamanho) throw new PlanilhaInvalida(ERRO_ARQUIVO);
+      saida.set(value, n);
+      n += value.length;
+    }
+  } catch (e) {
+    void leitor.cancel().catch(() => undefined);
+    throw e instanceof PlanilhaInvalida ? e : new PlanilhaInvalida(ERRO_ARQUIVO);
+  }
+  if (n !== tamanho) throw new PlanilhaInvalida(ERRO_ARQUIVO);
   return saida;
 }
 
@@ -189,16 +205,29 @@ export function isoValido(v: string | null | undefined): v is string {
   const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v && +m[1] >= 1900;
 }
-/** Data de entrada → ISO, ou null se não for uma data válida. Número = serial do Excel. */
+/**
+ * Data de entrada → ISO, ou null se não for uma data válida. Número = serial do Excel.
+ * Base 1904: serial 0 = 01/01/1904. Base 1900: serial 1 = 01/01/1900; o serial 60 é o falso
+ * 29/02/1900 do Excel (data que não existe) e fica inválido; do 61 em diante conta-se a partir de
+ * 30/12/1899. Conta feita em UTC, sem depender do fuso do aparelho.
+ */
 export function dataDaCelula(c: Celula | undefined, data1904: boolean): string | null {
   if (!c) return null;
   if (c.tipo === "numero") {
     const n = Number(c.valor);
-    if (!Number.isFinite(n) || n < 1 || n >= 2958466) return null;
+    if (!Number.isFinite(n)) return null;
     const dias = Math.floor(n);
-    // 1900: dia 1 = 01/01/1900 com o falso 29/02/1900 do Excel (só afeta seriais < 61).
-    const base = data1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, dias < 61 ? 31 : 30);
-    const iso = new Date(base + dias * 86_400_000).toISOString().slice(0, 10);
+    let base: number;
+    if (data1904) {
+      if (dias < 0) return null;
+      base = Date.UTC(1904, 0, 1);
+    } else {
+      if (dias < 1 || dias === 60) return null;
+      base = dias < 60 ? Date.UTC(1899, 11, 31) : Date.UTC(1899, 11, 30);
+    }
+    const ms = base + dias * 86_400_000;
+    if (ms > Date.UTC(9999, 11, 31)) return null;
+    const iso = new Date(ms).toISOString().slice(0, 10);
     return isoValido(iso) ? iso : null;
   }
   const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(c.valor.trim());
@@ -257,16 +286,31 @@ export type PessoaAdm = {
   creci: string | null;
   data_contrato: string | null;
 };
-export type Motivo = "sem_data_valida" | "creci_repetido" | "nome_repetido" | "ambiguo" | "sem_par";
+export type Motivo =
+  | "sem_data_valida"
+  | "creci_repetido"
+  | "nome_repetido"
+  | "varios_candidatos"
+  | "mesma_pessoa"
+  | "sem_par";
 /** Texto de cada pendência na tela. */
 export const MOTIVO_TEXTO: Record<Motivo, string> = {
   sem_data_valida: "Sem data de entrada válida",
   creci_repetido: "CRECI repetido na planilha",
   nome_repetido: "Nome repetido na planilha",
-  ambiguo: "Mais de uma pessoa possível no cadastro",
-  sem_par: "Não achei no cadastro",
+  varios_candidatos: "Mais de uma pessoa do cadastro com este CRECI/nome",
+  mesma_pessoa: "Outra linha aponta para a mesma pessoa do cadastro",
+  sem_par: "Ninguém do cadastro com este CRECI/nome",
 };
-export type Situacao = "casa_creci" | "casa_nome" | "ambiguo" | "sem_par";
+/**
+ * Situação de cada linha:
+ * - casa_creci / casa_nome: uma só pessoa do cadastro, e nenhuma outra linha aponta para ela;
+ * - varios_candidatos: o CRECI (ou o nome) bate com mais de uma pessoa do cadastro;
+ * - mesma_pessoa: bate com uma só pessoa, mas outra linha também aponta para ela;
+ * - sem_par: ninguém do cadastro com aquele CRECI/nome.
+ */
+export type Situacao =
+  "casa_creci" | "casa_nome" | "varios_candidatos" | "mesma_pessoa" | "sem_par";
 export type Previa = {
   linhas_com_nome: number;
   com_data_valida: number;
@@ -274,14 +318,18 @@ export type Previa = {
   com_creci: number;
   casa_creci: number;
   casa_nome: number;
-  ambiguo: number;
+  varios_candidatos: number;
+  mesma_pessoa: number;
   sem_par: number;
   creci_repetido: { valores: number; linhas: number };
   nome_repetido: { valores: number; linhas: number };
   ja_tem_data: number;
   prontas: number;
   adm_total: number;
+  /** Pessoas do cadastro que nenhuma linha da planilha aponta (de fato fora da planilha). */
   adm_sem_linha: number;
+  /** Pessoas do cadastro apontadas pela planilha, mas sem uma linha única (ficam para conferir). */
+  adm_sem_vinculo_unico: number;
   /** Só número da linha da planilha e códigos; a tela junta o nome que ela mesma leu. */
   pendencias: { linha: number; motivos: Motivo[] }[];
 };
@@ -311,7 +359,7 @@ export function cruzarPlanilha(linhas: LinhaPlanilha[], pessoas: PessoaAdm[]): P
     if (porC.length > 0) return { via: "creci" as const, cand: porC };
     return { via: "nome" as const, cand: porNome.get(normalizarNome(l.nome)) ?? [] };
   });
-  // Mesma pessoa do ADM casada por mais de uma linha = ambígua nas duas.
+  // Pessoa do cadastro que é candidata única de mais de uma linha = "mesma pessoa" nessas linhas.
   const usos = new Map<string, number>();
   for (const x of casou)
     if (x.cand.length === 1) usos.set(x.cand[0].id, (usos.get(x.cand[0].id) ?? 0) + 1);
@@ -323,7 +371,8 @@ export function cruzarPlanilha(linhas: LinhaPlanilha[], pessoas: PessoaAdm[]): P
     com_creci: 0,
     casa_creci: 0,
     casa_nome: 0,
-    ambiguo: 0,
+    varios_candidatos: 0,
+    mesma_pessoa: 0,
     sem_par: 0,
     creci_repetido: { valores: creciRep.size, linhas: 0 },
     nome_repetido: { valores: nomeRep.size, linhas: 0 },
@@ -331,9 +380,11 @@ export function cruzarPlanilha(linhas: LinhaPlanilha[], pessoas: PessoaAdm[]): P
     prontas: 0,
     adm_total: pessoas.length,
     adm_sem_linha: 0,
+    adm_sem_vinculo_unico: 0,
     pendencias: [],
   };
   const casados = new Set<string>();
+  const apontados = new Set<string>();
   linhas.forEach((l, i) => {
     const motivos: Motivo[] = [];
     const dataOk = isoValido(l.data);
@@ -353,12 +404,15 @@ export function cruzarPlanilha(linhas: LinhaPlanilha[], pessoas: PessoaAdm[]): P
       motivos.push("nome_repetido");
     }
     const { via, cand } = casou[i];
+    for (const p of cand) apontados.add(p.id);
     let sit: Situacao;
     if (cand.length === 0) sit = "sem_par";
-    else if (cand.length > 1 || (usos.get(cand[0].id) ?? 0) > 1) sit = "ambiguo";
+    else if (cand.length > 1) sit = "varios_candidatos";
+    else if ((usos.get(cand[0].id) ?? 0) > 1) sit = "mesma_pessoa";
     else sit = via === "creci" ? "casa_creci" : "casa_nome";
     r[sit]++;
-    if (sit === "ambiguo" || sit === "sem_par") motivos.push(sit);
+    if (sit === "varios_candidatos" || sit === "mesma_pessoa" || sit === "sem_par")
+      motivos.push(sit);
     if (sit === "casa_creci" || sit === "casa_nome") {
       const p = cand[0];
       casados.add(p.id);
@@ -367,6 +421,9 @@ export function cruzarPlanilha(linhas: LinhaPlanilha[], pessoas: PessoaAdm[]): P
     }
     if (motivos.length > 0) r.pendencias.push({ linha: l.linha, motivos });
   });
-  r.adm_sem_linha = pessoas.filter((p) => !casados.has(p.id)).length;
+  for (const p of pessoas) {
+    if (!apontados.has(p.id)) r.adm_sem_linha++;
+    else if (!casados.has(p.id)) r.adm_sem_vinculo_unico++;
+  }
   return r;
 }
