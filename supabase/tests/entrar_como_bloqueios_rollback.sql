@@ -1,4 +1,4 @@
--- Prova do rollback da F2 (t_08e59420), parte 2: depois de aplicar a 20270331120000 e o rollback, o estado
+-- Prova do rollback da F2 (t_08e59420), parte 2: depois de aplicar a 20270402120000 e o rollback, o estado
 -- é IGUAL ao fotografado em entrar_como_bloqueios_estado_antes.sql. Rodado sem e com população (sessões
 -- legadas + sessão de líder ativa + escrita auditada com changed_columns). TOTAL = 4.
 CREATE TEMP TABLE r(ok bool, msg text);

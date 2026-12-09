@@ -1,4 +1,4 @@
--- Rollback de 20270331120000_entrar_como_bloqueios (cartão t_08e59420, F2). Volta ao estado anterior:
+-- Rollback de 20270402120000_entrar_como_bloqueios (cartão t_08e59420, F2). Volta ao estado anterior:
 --   - auditoria: definição de produção/homologação (md5 13942cbc630fc947873a916114fe358d), literal;
 --   - hook do Auth: definição de 20261012170000 (md5 a8d08c7ebe586b9cbfc7c615f5462041), literal;
 --   - gatilhos de bloqueio (auth.users, profiles, user_roles) e suas funções removidos;
@@ -23,7 +23,7 @@ BEGIN
     SELECT t.tgrelid::regclass AS tabela
       FROM pg_trigger t
      WHERE t.tgname = 'audit_operational_impersonation' AND NOT t.tgisinternal
-       AND obj_description(t.oid, 'pg_trigger') = 'entrar_como_bloqueios 20270331120000'
+       AND obj_description(t.oid, 'pg_trigger') = 'entrar_como_bloqueios 20270402120000'
   LOOP
     EXECUTE format('DROP TRIGGER audit_operational_impersonation ON %s', r.tabela);
   END LOOP;

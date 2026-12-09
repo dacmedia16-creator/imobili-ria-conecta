@@ -1,4 +1,4 @@
--- Suíte da 20270331120000_entrar_como_bloqueios (cartão t_08e59420, F2 da SPEC t_00bd5f3c §9).
+-- Suíte da 20270402120000_entrar_como_bloqueios (cartão t_08e59420, F2 da SPEC t_00bd5f3c §9).
 -- Rodar SEMPRE pelo runner (transação desfeita): bash supabase/tests/run-entrar-como-bloqueios.sh
 -- Ordem no runner: guarda -> montagem (F1) -> F1 -> F2 -> rollback F2 -> F2 -> ESTA suíte.
 -- TOTAL = 25 = 8 auth.users + 2 ended/expired + 3 profiles + 3 user_roles + 9 auditoria/hook/cobertura/RLS.

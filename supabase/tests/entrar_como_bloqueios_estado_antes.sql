@@ -1,4 +1,4 @@
--- Prova do rollback da F2 (t_08e59420), parte 1: fotografa o estado ANTES da 20270331120000.
+-- Prova do rollback da F2 (t_08e59420), parte 1: fotografa o estado ANTES da 20270402120000.
 -- Só metadados, contagens e md5 (nenhuma linha de dado pessoal). Ordem no runner:
 --   guarda -> [montagem -> legado] -> F1 -> ESTE arquivo -> F2 -> [atividade] -> rollback F2 -> comparação.
 -- As linhas de auditoria gravadas DEPOIS da fotografia (atividade com a F2) ficam fora do md5: o rollback
