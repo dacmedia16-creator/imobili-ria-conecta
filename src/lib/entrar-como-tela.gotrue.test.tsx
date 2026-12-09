@@ -7,6 +7,7 @@
 // Saída: só nomes de teste e booleanos; nenhum token, e-mail ou nome.
 import { createHash, createHmac } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import * as workerThreads from "node:worker_threads";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const ENV = {
@@ -140,11 +141,24 @@ vi.mock("@tanstack/react-start", () => ({
 vi.mock("@tanstack/react-start/server", () => ({
   getRequest: () => req,
   getCookie: (n: string) => cookies.get(n),
+  getCookies: () => Object.fromEntries(cookies),
   setCookie: (name: string, value: string, opts: { maxAge?: number }) => {
     if (opts.maxAge === 0) cookies.delete(name);
     else cookies.set(name, value);
   },
 }));
+
+// Web Locks REAL (implementação do Node), no navigator do jsdom.
+const locksReais = (workerThreads as unknown as { locks?: unknown }).locks;
+Object.defineProperty(window.navigator, "locks", { value: locksReais, configurable: true });
+
+/** Todas as chaves de localStorage e sessionStorage (inclusive `sb-*` do SDK). */
+function armazenamentoTodo(): string {
+  const out: string[] = [];
+  for (const s of [window.localStorage, window.sessionStorage])
+    for (let i = 0; i < s.length; i++) out.push(`${s.key(i)}=${s.getItem(s.key(i)!)}`);
+  return out.join("\n");
+}
 
 type Fn = (a: { data: unknown }) => Promise<unknown>;
 let route: typeof import("@/lib/user-impersonation.functions");
@@ -239,6 +253,9 @@ describe.skipIf(!LIGADO)("F3c — tela com GoTrue/PostgREST reais (fora do TOTAL
     expect(
       [s.access_token, s.refresh_token, segredo, "@example.test"].some((x) => meta.includes(x)),
     ).toBe(false);
+    // SDK real: nenhuma chave do navegador (inclusive `sb-*`) tem token do corretor nem a prova.
+    const tudo = armazenamentoTodo();
+    expect([s.access_token, s.refresh_token, segredo].some((x) => tudo.includes(x))).toBe(false);
     // Volta pela credencial de retorno: o navegador volta para o gestor; sessão da entrada apagada.
     const v = await tela.voltarDaEntradaLiderNaTela(
       { auditId: linha[0], actorUserId: md5("ges") },
@@ -325,6 +342,58 @@ describe.skipIf(!LIGADO)("F3c — tela com GoTrue/PostgREST reais (fora do TOTAL
     sql(`DELETE FROM auth.sessions WHERE id = '${sidNormal}'`); // limpeza só da sessão criada aqui
   });
 
+  it("recarga no meio da troca (depois do setSession real, antes dos metadados): aba volta ao líder sem senha; inicialização fecha pela credencial HttpOnly; sessão Auth da entrada apagada", async () => {
+    await loginNavegador("tl");
+    // A aba "morre" logo depois que o GoTrue real aceitou a sessão do corretor.
+    let instalou = false;
+    const original = navegador.auth.setSession.bind(navegador.auth);
+    const spy = vi.spyOn(navegador.auth, "setSession").mockImplementation(async (x) => {
+      await original(x);
+      instalou = true;
+      return new Promise(() => undefined);
+    });
+    void tela.entrarComoLiderNaTela({ id: COR_T, nome: null }, deps());
+    await vi.waitFor(() => expect(instalou).toBe(true), { timeout: 15000 });
+    const s = (await noNavegador())!;
+    expect(s.user.id).toBe(COR_T);
+    const sid = sidDe(s.access_token);
+    const audit = sql(
+      `SELECT id FROM public.operational_impersonation_sessions WHERE auth_session_id = '${sid}' AND status = 'active'`,
+    );
+    expect(audit).toMatch(/^[0-9a-f-]{36}$/);
+    expect(window.localStorage.getItem(CHAVE_META)).toBeNull();
+    expect(armazenamentoTodo().includes(s.refresh_token)).toBe(false);
+    spy.mockRestore();
+    // Recarga: módulos e memória da aba recomeçam; travas Web Locks da aba são soltas.
+    const { soltarEntradaViva } = await import("@/lib/sessao-lider-memoria");
+    soltarEntradaViva(audit);
+    vi.resetModules();
+    route = await import("@/lib/user-impersonation.functions");
+    tela = await import("@/lib/entrar-como-tela");
+    navegador = (await import("@/integrations/supabase/client")).supabase;
+    expect((await noNavegador())!.user.id).toBe(md5("tl")); // sem senha: sessão do líder intacta
+    const avisos: string[] = [];
+    trilha = [];
+    const r = await tela.recuperarEntradaLiderInterrompida({
+      encerrar: route.encerrarEntradasInterrompidas as unknown as Fn,
+      avisar: (m) => avisos.push(m),
+    });
+    const trilhaRecuperar = trilha;
+    expect(r).toBe("troca");
+    expect(avisos).toEqual(["Não foi possível entrar agora. Tente de novo."]);
+    expect(
+      sql(`SELECT status FROM public.operational_impersonation_sessions WHERE id = '${audit}'`),
+    ).toBe("ended");
+    expect(sql(`SELECT count(*) FROM auth.sessions WHERE id = '${sid}'`)).toBe("0");
+    expect(cookies.has(route.cookieRetorno(audit))).toBe(false);
+    // Fechamento sem /verify (nenhum link consumido) e sem escrita direta na auditoria (finalize).
+    expect(trilhaRecuperar.filter((p) => p.path.startsWith("/auth/v1/verify"))).toEqual([]);
+    expect(trilhaRecuperar.filter((p) => p.path.startsWith("/rest/v1/operational_"))).toEqual([]);
+    // O GoTrue real recusa o refresh da sessão da entrada (fechada).
+    const { error } = await navegador.auth.refreshSession({ refresh_token: s.refresh_token });
+    expect(error).not.toBeNull();
+  });
+
   it("chave OFF: líder não entra; nenhuma linha nova e nenhuma sessão Auth nova do alvo", async () => {
     process.env.ENTRAR_COMO_LIDERES = "off";
     await loginNavegador("tl");
@@ -332,7 +401,7 @@ describe.skipIf(!LIGADO)("F3c — tela com GoTrue/PostgREST reais (fora do TOTAL
       `SELECT (SELECT count(*) FROM public.operational_impersonation_sessions) || '|' || (SELECT count(*) FROM auth.sessions WHERE user_id = '${COR_T}')`,
     );
     const r = await tela.entrarComoLiderNaTela({ id: COR_T, nome: null }, deps());
-    expect(r).toEqual({ ok: false, mensagem: route.MSG_LIDER.desligado });
+    expect(r).toEqual({ ok: false, mensagem: "Não foi possível entrar agora. Tente de novo." });
     expect((await noNavegador())!.user.id).toBe(md5("tl"));
     expect(
       sql(
