@@ -10,6 +10,8 @@ import {
   BOTAO_DATA_ERRADA,
   BOTAO_ENVIAR_GESTOR,
   CONFIRMA_DATA_ERRADA,
+  PREVIA_GESTOR_AGUARDA,
+  PREVIA_GESTOR_APROVA,
   TEXTO_CONTRATO_MUDOU,
   mensagensAuto,
   type TelaAuto,
@@ -24,7 +26,16 @@ import type { LeituraMostrada } from "@/lib/captacao-auto-db";
  * "A data está errada" fixa o contrato e a versão da leitura MOSTRADOS no primeiro toque; se a leitura mudar com a
  * confirmação aberta, a confirmação é cancelada (e o banco confere de novo os dois).
  * Fora de `valendo` não desenha nada (a tela continua a de hoje).
+ * Fatia 2 da SPEC t_1877a57d (§4 item 2): frase fixa logo acima de "Enviar para o gestor" dizendo, ANTES do toque,
+ * se a captação será aprovada com selo ou vai ficar aguardando o gestor (bloqueio a–d, sem leitura, data contestada).
  */
+export function PreviaGestor({ aguarda }: { aguarda: boolean }) {
+  return (
+    <p data-testid="auto-previa-gestor" className="text-sm text-muted-foreground">
+      {aguarda ? PREVIA_GESTOR_AGUARDA : PREVIA_GESTOR_APROVA}
+    </p>
+  );
+}
 export function EnvioAutoManual({
   tela,
   busy,
@@ -169,6 +180,7 @@ export function EnvioAutoManual({
           </Button>
         )
       )}
+      <PreviaGestor aguarda={m.bloqueios.length > 0} />
       <Button
         className={grande}
         variant="outline"

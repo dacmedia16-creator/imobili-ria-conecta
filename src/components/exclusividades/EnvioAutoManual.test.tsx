@@ -4,11 +4,138 @@
  * t_e37cca2b; decisão B de Denis 08/12: só a–d bloqueiam, o resto aprova com selo).
  * Executa o componente real (EnvioAutoManual) e as chamadas reais de captacao-auto-db com o cliente simulado.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { createElement, type ReactNode } from "react";
 
-vi.mock("@/integrations/supabase/client", () => ({ supabase: { rpc: vi.fn() } }));
+// ---------------------------------------------------------------- Fatia 2 (t_ea1d49ed): rede falsa (kit modelo-rota-real)
+// O cliente do app (@/integrations/supabase/client) é o supabase-js REAL; só o `fetch` é falso e registra cada chamada
+// com o `sub` do JWT de quem age. Os testes antigos deste arquivo passam o próprio cliente e não usam este.
+type Resp = { status: number; body: unknown };
+type ChamadaRede = { url: string; metodo: string; corpo: unknown; sub: string | null };
+const R = vi.hoisted(() => {
+  const r = {
+    URL: "https://exemplo-teste.supabase.co",
+    uid: null as string | null,
+    chamadas: [] as ChamadaRede[],
+    fora: 0,
+    toasts: [] as string[],
+    avisos: [] as unknown[],
+    banco: (() => ({ status: 404, body: {} })) as (
+      url: string,
+      metodo: string,
+      sub: string | null,
+      corpo: unknown,
+      objeto: boolean,
+    ) => Resp,
+    fetchFalso: null as unknown as (i: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
+  };
+  r.fetchFalso = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (!url.startsWith(r.URL)) {
+      r.fora++;
+      return new Response("{}", { status: 599 });
+    }
+    const h = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+    const meio = (h.get("authorization") ?? "").replace(/^Bearer\s+/i, "").split(".")[1] ?? "";
+    const sub = meio.startsWith("u-") ? meio.slice(2) : null;
+    let corpo: unknown = null;
+    try {
+      corpo = typeof init?.body === "string" ? JSON.parse(init.body) : null;
+    } catch {
+      corpo = null;
+    }
+    const caminho = url.slice(r.URL.length);
+    const metodo = init?.method ?? "GET";
+    r.chamadas.push({ url: caminho, metodo, corpo, sub });
+    const objeto = (h.get("accept") ?? "").includes("vnd.pgrst.object");
+    const x = r.banco(caminho, metodo, sub, corpo, objeto);
+    return new Response(JSON.stringify(x.body), {
+      status: x.status,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  return r;
+});
+vi.mock("@/integrations/supabase/client", async () => {
+  const { createClient } = await import("@supabase/supabase-js");
+  const clientes = new Map<string, object>();
+  const atual = () => {
+    const uid = R.uid ?? "";
+    if (!clientes.has(uid))
+      clientes.set(
+        uid,
+        createClient(R.URL, "sb_publishable_teste_ficticio", {
+          auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+          global: {
+            fetch: R.fetchFalso as unknown as typeof fetch,
+            ...(uid ? { headers: { Authorization: `Bearer cabecalho.u-${uid}.assinatura` } } : {}),
+          },
+        }),
+      );
+    return clientes.get(uid)!;
+  };
+  return {
+    supabase: new Proxy(
+      {},
+      {
+        get: (_, p) => {
+          const c = atual();
+          const v = Reflect.get(c, p);
+          return typeof v === "function" ? v.bind(c) : v;
+        },
+      },
+    ),
+  };
+});
+vi.mock("@tanstack/react-router", () => ({
+  createFileRoute: () => (opts: Record<string, unknown>) => ({
+    options: opts,
+    useParams: () => ({ id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee" }),
+  }),
+  Link: ({ children }: { children: ReactNode }) => createElement("a", null, children),
+  Outlet: () => null,
+  useNavigate: () => () => Promise.resolve(),
+  useRouter: () => ({}),
+  useRouterState: () => ({}),
+  redirect: (o: unknown) => o,
+}));
+vi.mock("@tanstack/react-start", () => ({
+  useServerFn: (fn: unknown) => fn,
+  createMiddleware: () => ({ server: (f: unknown) => f }),
+  createServerFn: () => {
+    const b = {
+      middleware: () => b,
+      validator: () => b,
+      inputValidator: () => b,
+      handler: () => async () => {
+        throw new Error("server function fora do escopo do teste");
+      },
+    };
+    return b;
+  },
+}));
+vi.mock("sonner", () => {
+  const t = (m: unknown) => void R.toasts.push(String(m));
+  return { toast: Object.assign(t, { success: t, error: t, info: t, warning: t }) };
+});
+vi.mock("@/lib/exclusive-captures-ai.functions", () => ({
+  extractCaptureDocument: () => Promise.resolve({ ok: false }),
+  extractSignedContract: () => Promise.resolve({ ok: true, values: {} }),
+}));
+vi.mock("@/lib/captacao-remover-documento.functions", () => ({
+  limparArquivoSubstituido: () => Promise.resolve(null),
+  removerDocumentoCaptacao: () => Promise.resolve(null),
+  removerProprietarioCaptacao: () => Promise.resolve(null),
+}));
+// Aviso pós-transição (avisarTransicao): registra o evento pedido; "enviada" = aprovada=false.
+vi.mock("@/lib/captacao-notifications.functions", () => ({
+  notifyCaptureTransition: (input: unknown) => {
+    R.avisos.push(input);
+    return Promise.resolve({ notified: 0, sent: 0 });
+  },
+}));
 
 import { EnvioAutoManual } from "./EnvioAutoManual";
 import {
@@ -429,3 +556,707 @@ describe("mensagensAuto (regra pura)", () => {
     expect(m.tudoCerto).not.toBeNull();
   });
 });
+
+// =====================================================================================================
+// Fatia 2 da SPEC t_1877a57d (cartão t_ea1d49ed): confirmação do Enviar (P2), frase prévia acima de "Enviar para o
+// gestor", "A data está errada" que nunca aprova e leitura já contestada (P1). Molde do kit
+// (modelo-rota-real.test.ts): ROTA REAL /exclusividades/$id montada, supabase-js REAL e SÓ o `fetch` falso (R acima),
+// com o banco respondendo pelo JWT de quem age. Dados 100% fictícios.
+// TOTAL esperado = 23 = 20 positivos (V1–V16, com V8 em 5 linhas) + 3 negativos de papel (V17–V19), conferido no
+// afterAll (it.skip, filtro ou teste a menos derrubam a suíte).
+// =====================================================================================================
+import { AuthContextParaTeste } from "@/lib/auth";
+import { Route as RotaCaptacao } from "@/routes/_authenticated/exclusividades.$id";
+import { Route as RotaAutenticada } from "@/routes/_authenticated/route";
+import {
+  TEXTO_APROVADA,
+  TEXTO_ENVIADO_GESTOR,
+  TEXTO_ENVIADO_GESTOR_AGUARDA,
+  TEXTO_ERRO_TELA_AUTO_VALENDO,
+  TEXTO_TUDO_CERTO,
+} from "@/lib/captacao-auto-textos";
+
+// Textos da §4 copiados LITERALMENTE da SPEC (não das constantes): o teste falha se a tela divergir da spec.
+const SPEC_CONFIRMA =
+  "Você conferiu os dados lidos do contrato e a data de assinatura? Ao enviar, a captação é aprovada na hora e passa a contar no mês da assinatura.";
+const SPEC_CONFIRMA_SELO =
+  "Você conferiu os dados lidos do contrato e a data de assinatura? Ao enviar, a captação é aprovada na hora com um selo e o gestor confere depois. Ela passa a contar no mês da assinatura.";
+const SPEC_PREVIA_APROVA =
+  "Ao tocar aqui, a captação será aprovada com selo e o gestor revisa depois.";
+const SPEC_PREVIA_AGUARDA =
+  "Ao tocar aqui, a captação vai ficar aguardando o gestor. Ela não é aprovada antes disso.";
+const SPEC_CONFIRMA_DATA_ERRADA =
+  "Vou mandar só esta captação para o gestor corrigir a data. Ela fica aguardando o gestor e não é aprovada antes disso. Pode ser?";
+const SPEC_CONTESTADA =
+  "A data deste contrato foi marcada como errada. O gestor precisa corrigir antes. Toque em Enviar para o gestor.";
+// Confirmação do caminho de hoje (so_registrar), que não pode mudar.
+const CONFIRMA_LEGADO =
+  "Você conferiu os dados lidos do contrato assinado e a data de assinatura? Ao enviar, a captação é aprovada na hora e passa a contar no mês da assinatura.";
+
+const TOTAL_FATIA2 = 23;
+let executadosFatia2 = 0;
+
+const ORG = "11111111-1111-4111-8111-111111111111";
+const CAP_ID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+const CAPTADOR = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const GESTOR_LIDER = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const OUTRO_CORRETOR = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+const DOC_ID = "99999999-9999-4999-8999-000000000001";
+const LEITURA_EM = "2026-11-30T12:00:01+00:00";
+type Linha = Record<string, unknown>;
+const B = {
+  capture: {} as Linha,
+  docs: [] as Linha[],
+  tela: null as unknown,
+  telaFalha: false,
+  modo: "valendo",
+  aoEnviar: null as null | ((rpc: string, corpo: Linha) => Linha),
+};
+// Quem vê a captação (exclusive_can_view): o captador e o gestor líder dele. Outro corretor e anon não.
+const ve = (sub: string | null) => sub === CAPTADOR || sub === GESTOR_LIDER;
+const erroPg = (status: number, code: string, message: string): Resp => ({
+  status,
+  body: { code, message, details: null, hint: null },
+});
+function bancoFatia2(
+  url: string,
+  metodo: string,
+  sub: string | null,
+  corpo: unknown,
+  objeto: boolean,
+) {
+  const [caminho] = url.split("?");
+  const c = (corpo ?? {}) as Linha;
+  if (caminho.startsWith("/storage/v1/object/"))
+    return { status: 200, body: { Key: caminho, Id: "arquivo-ficticio" } };
+  if (caminho === "/rest/v1/exclusive_captures")
+    return ve(sub)
+      ? { status: 200, body: objeto ? B.capture : [B.capture] }
+      : objeto
+        ? erroPg(406, "PGRST116", "JSON object requested, multiple (or no) rows returned")
+        : { status: 200, body: [] };
+  if (caminho === "/rest/v1/exclusive_documents")
+    return { status: 200, body: ve(sub) ? B.docs : [] };
+  if (!caminho.startsWith("/rest/v1/rpc/"))
+    return objeto ? erroPg(406, "PGRST116", "sem linha") : { status: 200, body: [] };
+  const rpc = caminho.slice("/rest/v1/rpc/".length);
+  if (!sub) return erroPg(401, "42501", "permission denied");
+  switch (rpc) {
+    case "current_org_id":
+      return { status: 200, body: ORG };
+    case "exclusive_auto_modo":
+      return { status: 200, body: B.modo };
+    case "exclusive_auto_tela":
+      if (!ve(sub)) return erroPg(400, "P0001", "Captação não disponível");
+      return B.telaFalha ? erroPg(500, "XX000", "falha simulada") : { status: 200, body: B.tela };
+    case "exclusive_save":
+      B.capture.form_data = c._form;
+      return { status: 200, body: null };
+    case "exclusive_register_document":
+      B.docs = B.docs.filter((d) => d.kind !== c._kind);
+      B.docs.push({
+        id: `99999999-9999-4999-8999-00000000000${B.docs.length + 2}`,
+        capture_id: CAP_ID,
+        kind: c._kind,
+        owner_index: c._owner,
+        storage_path: c._path,
+        file_name: c._file_name,
+        created_at: new Date().toISOString(),
+      });
+      return { status: 200, body: null };
+    case "exclusive_auto_enviar":
+    case "exclusive_auto_enviar_gestor": {
+      // Mesma guarda da função: só o captador (captor_id = auth.uid()) envia.
+      if (sub !== B.capture.captor_id) return erroPg(400, "P0001", "Ação não permitida");
+      const r = B.aoEnviar?.(rpc, c) ?? { status: "aprovada", destino: "auto" };
+      B.capture.status = r.status;
+      return { status: 200, body: r };
+    }
+    case "exclusive_transition":
+      if (sub !== B.capture.captor_id) return erroPg(400, "P0001", "Ação não permitida");
+      B.capture.status = "aprovada";
+      return { status: 200, body: null };
+    case "exclusive_history_view":
+    case "exclusive_address_conflicts":
+      return { status: 200, body: [] };
+    default:
+      return { status: 200, body: null };
+  }
+}
+
+const avF = (p: Partial<AvaliacaoAuto> = {}): AvaliacaoAuto => ({
+  bloqueios: [],
+  avisos: [],
+  motivos_gestor: [],
+  destino: "auto",
+  tem_leitura: true,
+  data_base: "2026-11-28",
+  data_fonte: "registro",
+  vence_em: "2027-05-27",
+  ...p,
+});
+const telaF = (a: AvaliacaoAuto | null, doc: string | null = DOC_ID) => ({
+  modo: "valendo",
+  manual: true,
+  data_travada: !!a?.data_base,
+  avaliacao: a,
+  document_id: doc,
+  leitura_em: doc ? LEITURA_EM : null,
+});
+function preparaF(o: { tela?: unknown; comContrato?: boolean; modo?: string } = {}) {
+  B.capture = {
+    id: CAP_ID,
+    organization_id: ORG,
+    unit_id: null,
+    captor_id: CAPTADOR,
+    created_by: CAPTADOR,
+    broker_name: "Corretor Ficticio",
+    broker_cpf: "",
+    broker_creci: "",
+    status: "rascunho",
+    manual: true,
+    signed_on: null,
+    archived_at: null,
+    discarded_at: null,
+    finalizada_at: null,
+    created_at: "2026-11-30T12:00:00Z",
+    updated_at: "2026-11-30T12:00:00Z",
+    form_data: {
+      dossie: [],
+      data_assinatura: "2026-11-20",
+      imovel: { endereco: "Rua Ficticia 1", municipio: "Cidade Ficticia" },
+      condicoes: { prazo_dias_numero: "180", comissao_percentual_numero: "6" },
+      proprietario_1: { nome_completo: "Proprietario Ficticio" },
+    },
+  };
+  B.docs =
+    (o.comContrato ?? true)
+      ? [
+          {
+            id: DOC_ID,
+            capture_id: CAP_ID,
+            kind: "assinado",
+            owner_index: 0,
+            storage_path: `${ORG}/${CAP_ID}/contrato.pdf`,
+            file_name: "contrato.pdf",
+            created_at: "2026-11-30T12:00:00Z",
+          },
+        ]
+      : [];
+  B.tela = o.tela ?? telaF(avF());
+  B.telaFalha = false;
+  B.modo = o.modo ?? (o.tela as { modo?: string } | undefined)?.modo ?? "valendo";
+  B.aoEnviar = null;
+}
+function montaRota(uid: string | null, roles: string[] = ["corretor"]) {
+  R.uid = uid;
+  const Pagina = (RotaCaptacao as unknown as { options: { component: () => ReactNode } }).options
+    .component;
+  const auth = {
+    session: null,
+    user: uid ? { id: uid } : null,
+    roles,
+    loading: false,
+    hasRole: (r: string) => roles.includes(r),
+    hasAny: (rs: string[]) => rs.some((r) => roles.includes(r)),
+    platformAdmin: false,
+    platformContext: null,
+    platformReady: true,
+  } as never;
+  return render(
+    createElement(AuthContextParaTeste.Provider, { value: auth }, createElement(Pagina)),
+  );
+}
+const rpcs = (nome: string) =>
+  R.chamadas.filter((c) => c.url === `/rest/v1/rpc/${nome}`).map((c) => c.corpo);
+const ESCRITAS = [
+  "exclusive_auto_enviar",
+  "exclusive_auto_enviar_gestor",
+  "exclusive_auto_informar_data",
+  "exclusive_transition",
+  "exclusive_set_signed_on",
+  "exclusive_confirmar_data_assinatura",
+];
+const escritasF = () =>
+  R.chamadas.map((c) => c.url.replace("/rest/v1/rpc/", "")).filter((n) => ESCRITAS.includes(n));
+async function abrirEnvio() {
+  await waitFor(() => expect(rpcs("exclusive_auto_tela").length).toBeGreaterThan(0));
+  fireEvent.click(await screen.findByRole("button", { name: /Envio e aprovação/ }));
+  return screen.findByTestId("envio-auto");
+}
+/** A frase prévia vem ANTES (acima, numa coluna) do botão "Enviar para o gestor". */
+const acimaDe = (a: Element, b: Element) =>
+  !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+let confirmarF: ReturnType<typeof vi.fn>;
+
+describe("Fatia 2 — confirmação do Enviar, frase prévia e 'A data está errada' (rota real, t_ea1d49ed)", () => {
+  beforeEach(() => {
+    R.chamadas = [];
+    R.fora = 0;
+    R.toasts = [];
+    R.avisos = [];
+    R.banco = bancoFatia2;
+    vi.stubGlobal("fetch", R.fetchFalso); // qualquer fetch fora do cliente também é contado
+    confirmarF = vi.fn(() => true);
+    window.confirm = confirmarF as unknown as typeof window.confirm;
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    expect(R.fora).toBe(0);
+  });
+  afterAll(() => {
+    expect(executadosFatia2).toBe(TOTAL_FATIA2);
+  });
+
+  it("V1: Enviar abre a confirmação e NENHUMA RPC de envio sai antes do Sim", async () => {
+    executadosFatia2++;
+    preparaF();
+    let escritasNaHora = -1;
+    confirmarF.mockImplementation(() => {
+      escritasNaHora = escritasF().length;
+      return false;
+    });
+    montaRota(CAPTADOR);
+    const caixa = await abrirEnvio();
+    fireEvent.click(within(caixa).getByTestId("auto-enviar"));
+    expect(confirmarF).toHaveBeenCalledTimes(1);
+    expect(escritasNaHora).toBe(0);
+  });
+
+  it("V2: Cancelar/Voltar na confirmação: nenhuma RPC, nenhum toast, nenhum aviso", async () => {
+    executadosFatia2++;
+    preparaF();
+    confirmarF.mockReturnValue(false);
+    montaRota(CAPTADOR);
+    const caixa = await abrirEnvio();
+    R.chamadas = [];
+    fireEvent.click(within(caixa).getByTestId("auto-enviar"));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(R.chamadas.filter((c) => c.url.startsWith("/rest/v1/rpc/"))).toEqual([]);
+    expect(R.toasts).toEqual([]);
+    expect(R.avisos).toEqual([]);
+    expect(B.capture.status).toBe("rascunho");
+  });
+
+  it("V3: Sim = exatamente 1 chamada exclusive_auto_enviar, payload só com o id e o JWT do captador", async () => {
+    executadosFatia2++;
+    preparaF();
+    montaRota(CAPTADOR);
+    const caixa = await abrirEnvio();
+    fireEvent.click(within(caixa).getByTestId("auto-enviar"));
+    await waitFor(() => expect(R.toasts).toContain(TEXTO_APROVADA));
+    expect(rpcs("exclusive_auto_enviar")).toEqual([{ _id: CAP_ID }]);
+    expect(escritasF()).toEqual(["exclusive_auto_enviar"]);
+    expect(R.chamadas.find((c) => c.url === "/rest/v1/rpc/exclusive_auto_enviar")?.sub).toBe(
+      CAPTADOR,
+    );
+  });
+
+  it("V4: texto da confirmação SEM aviso nem motivo, exato da §4", async () => {
+    executadosFatia2++;
+    preparaF();
+    confirmarF.mockReturnValue(false);
+    montaRota(CAPTADOR);
+    const caixa = await abrirEnvio();
+    fireEvent.click(within(caixa).getByTestId("auto-enviar"));
+    expect(confirmarF).toHaveBeenCalledWith(SPEC_CONFIRMA);
+  });
+
+  it("V5: texto da confirmação COM aviso (e–h) ou motivo G, exato da §4", async () => {
+    executadosFatia2++;
+    for (const a of [
+      avF({ avisos: ["e"], destino: "selo" }),
+      avF({ avisos: ["h"], destino: "selo" }),
+      avF({ motivos_gestor: ["G3"], destino: "selo" }),
+    ]) {
+      preparaF({ tela: telaF(a) });
+      confirmarF.mockClear();
+      confirmarF.mockReturnValue(false);
+      montaRota(CAPTADOR);
+      const caixa = await abrirEnvio();
+      fireEvent.click(within(caixa).getByTestId("auto-enviar"));
+      expect(confirmarF).toHaveBeenCalledWith(SPEC_CONFIRMA_SELO);
+      cleanup();
+    }
+    expect(escritasF()).toEqual([]);
+  });
+
+  it("V6: bloqueio a–d: o Enviar continua desligado (regressão) e não abre confirmação", async () => {
+    executadosFatia2++;
+    for (const b of ["a", "b", "c", "d"]) {
+      preparaF({
+        tela: telaF(
+          avF({ bloqueios: [b], destino: "bloqueado", ...(b === "a" ? { data_base: null } : {}) }),
+        ),
+      });
+      montaRota(CAPTADOR);
+      const caixa = await abrirEnvio();
+      const enviar = within(caixa).getByTestId("auto-enviar") as HTMLButtonElement;
+      expect(enviar.disabled).toBe(true);
+      fireEvent.click(enviar);
+      cleanup();
+    }
+    expect(confirmarF).not.toHaveBeenCalled();
+    expect(escritasF()).toEqual([]);
+  });
+
+  it("V7: frase prévia sem bloqueio = 'será aprovada com selo', acima de 'Enviar para o gestor' (sem confirmação, P3)", async () => {
+    executadosFatia2++;
+    preparaF();
+    B.aoEnviar = () => ({ status: "aprovada", destino: "auto" });
+    montaRota(CAPTADOR);
+    const caixa = await abrirEnvio();
+    const previa = within(caixa).getByTestId("auto-previa-gestor");
+    expect(previa.textContent).toBe(SPEC_PREVIA_APROVA);
+    const gestor = within(caixa).getByTestId("auto-enviar-gestor");
+    expect(acimaDe(previa, gestor)).toBe(true);
+    fireEvent.click(gestor);
+    await waitFor(() => expect(R.toasts).toContain(TEXTO_ENVIADO_GESTOR));
+    expect(confirmarF).not.toHaveBeenCalled(); // P3: a frase prévia basta
+  });
+
+  const AGUARDA: [string, AvaliacaoAuto][] = [
+    ["a", avF({ bloqueios: ["a"], data_base: null, data_fonte: null, destino: "bloqueado" })],
+    ["b", avF({ bloqueios: ["b"], destino: "bloqueado" })],
+    ["c", avF({ bloqueios: ["c"], vence_em: "2026-01-10", destino: "bloqueado" })],
+    ["d", avF({ bloqueios: ["d"], destino: "bloqueado" })],
+    [
+      "sem_leitura",
+      avF({ tem_leitura: false, bloqueios: ["a"], data_base: null, data_fonte: null }),
+    ],
+  ];
+  for (const [nome, a] of AGUARDA)
+    it(`V8 [${nome}]: frase prévia "vai ficar aguardando o gestor", acima do botão`, async () => {
+      executadosFatia2++;
+      preparaF({ tela: telaF(a) });
+      montaRota(CAPTADOR);
+      const caixa = await abrirEnvio();
+      const previa = within(caixa).getByTestId("auto-previa-gestor");
+      expect(previa.textContent).toBe(SPEC_PREVIA_AGUARDA);
+      expect(within(caixa).queryByText(SPEC_PREVIA_APROVA)).toBeNull();
+      expect(acimaDe(previa, within(caixa).getByTestId("auto-enviar-gestor"))).toBe(true);
+    });
+
+  it("V9: erro de conferência (erro_valendo): frase 'aguardando' acima da saída para o gestor", async () => {
+    executadosFatia2++;
+    preparaF();
+    B.telaFalha = true;
+    B.aoEnviar = () => ({ status: "enviada", destino: "erro" });
+    montaRota(CAPTADOR);
+    fireEvent.click(await screen.findByRole("button", { name: /Envio e aprovação/ }));
+    const erro = await screen.findByTestId("auto-erro");
+    expect(within(erro).getByText(TEXTO_ERRO_TELA_AUTO_VALENDO)).toBeTruthy();
+    const previa = within(erro).getByTestId("auto-previa-gestor");
+    expect(previa.textContent).toBe(SPEC_PREVIA_AGUARDA);
+    expect(acimaDe(previa, within(erro).getByTestId("auto-erro-enviar-gestor"))).toBe(true);
+  });
+
+  it("V10: 'A data está errada' abre a confirmação NOVA, com o texto exato da §4", async () => {
+    executadosFatia2++;
+    preparaF();
+    montaRota(CAPTADOR);
+    const caixa = await abrirEnvio();
+    fireEvent.click(within(caixa).getByRole("button", { name: BOTAO_DATA_ERRADA }));
+    const grupo = within(caixa).getByTestId("auto-confirma-data");
+    expect(within(grupo).getByText(SPEC_CONFIRMA_DATA_ERRADA)).toBeTruthy();
+    expect(within(grupo).getByRole("button", { name: "Sim, enviar" })).toBeTruthy();
+    expect(within(grupo).getByRole("button", { name: "Voltar" })).toBeTruthy();
+    expect(escritasF()).toEqual([]);
+  });
+
+  it("V11: 'Sim, enviar' da data errada: _data_errada=true, _document_id e _leitura_em mostrados, SEM data", async () => {
+    executadosFatia2++;
+    preparaF();
+    B.aoEnviar = () => ({ status: "enviada", destino: "auto" });
+    montaRota(CAPTADOR);
+    const caixa = await abrirEnvio();
+    fireEvent.click(within(caixa).getByRole("button", { name: BOTAO_DATA_ERRADA }));
+    fireEvent.click(within(caixa).getByRole("button", { name: BOTAO_CONFIRMA_SIM }));
+    await waitFor(() => expect(rpcs("exclusive_auto_enviar_gestor")).toHaveLength(1));
+    const corpo = rpcs("exclusive_auto_enviar_gestor")[0] as Linha;
+    expect(corpo).toEqual({
+      _id: CAP_ID,
+      _data_errada: true,
+      _document_id: DOC_ID,
+      _leitura_em: LEITURA_EM,
+      _so_encaminhar: false,
+    });
+    expect(Object.keys(corpo)).not.toContain("_date");
+    expect(JSON.stringify(corpo).replace(LEITURA_EM, "")).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+    expect(escritasF()).toEqual(["exclusive_auto_enviar_gestor"]);
+    expect(confirmarF).not.toHaveBeenCalled(); // a confirmação desta ação é a da própria tela
+  });
+
+  it("V12: banco devolve 'enviada' → 'Enviado! O gestor foi avisado.' e aviso com aprovada=false", async () => {
+    executadosFatia2++;
+    preparaF();
+    B.aoEnviar = () => ({ status: "enviada", destino: "auto" });
+    montaRota(CAPTADOR);
+    const caixa = await abrirEnvio();
+    fireEvent.click(within(caixa).getByRole("button", { name: BOTAO_DATA_ERRADA }));
+    fireEvent.click(within(caixa).getByRole("button", { name: BOTAO_CONFIRMA_SIM }));
+    await waitFor(() => expect(R.toasts).toContain(TEXTO_ENVIADO_GESTOR_AGUARDA));
+    expect(TEXTO_ENVIADO_GESTOR_AGUARDA).toBe("Enviado! O gestor foi avisado.");
+    expect(R.toasts).not.toContain(TEXTO_APROVADA);
+    expect(R.toasts).not.toContain(TEXTO_ENVIADO_GESTOR);
+    // avisarTransicao("enviar", id, notify, false) → evento "enviada" (nunca "aprovada_manual").
+    await waitFor(() =>
+      expect(R.avisos).toEqual([{ data: { captureId: CAP_ID, evento: "enviada" } }]),
+    );
+    expect(B.capture.status).toBe("enviada");
+  });
+
+  it("V13: leitura já contestada (G6): Enviar desligado, frase da §4, prévia 'aguardando' e só 'Enviar para o gestor' ativo", async () => {
+    executadosFatia2++;
+    preparaF({ tela: telaF(avF({ motivos_gestor: ["G6"], destino: "selo" })) });
+    B.capture.status = "devolvida";
+    B.aoEnviar = () => ({ status: "enviada", destino: "selo" });
+    montaRota(CAPTADOR);
+    const caixa = await abrirEnvio();
+    expect(within(caixa).getByText(SPEC_CONTESTADA)).toBeTruthy();
+    expect((within(caixa).getByTestId("auto-enviar") as HTMLButtonElement).disabled).toBe(true);
+    expect(within(caixa).queryByRole("button", { name: BOTAO_DATA_ERRADA })).toBeNull();
+    expect(within(caixa).queryByText(TEXTO_MOTIVO_GESTOR)).toBeNull(); // "aprovada com selo" seria falso
+    expect(within(caixa).getByTestId("auto-previa-gestor").textContent).toBe(SPEC_PREVIA_AGUARDA);
+    const gestor = within(caixa).getByTestId("auto-enviar-gestor") as HTMLButtonElement;
+    expect(gestor.disabled).toBe(false);
+    fireEvent.click(within(caixa).getByTestId("auto-enviar"));
+    expect(confirmarF).not.toHaveBeenCalled();
+    fireEvent.click(gestor);
+    await waitFor(() => expect(R.toasts).toContain(TEXTO_ENVIADO_GESTOR_AGUARDA));
+    expect(escritasF()).toEqual(["exclusive_auto_enviar_gestor"]);
+  });
+
+  it("V14: so_registrar = tela de hoje (mesmo cartão do banco sem a F2; sem frase prévia; confirmação antiga)", async () => {
+    executadosFatia2++;
+    const cartao = async () => {
+      await waitFor(() => expect(rpcs("exclusive_auto_tela").length).toBeGreaterThan(0));
+      await screen.findByLabelText("Enviar Contrato assinado (PDF ou foto)");
+      fireEvent.click(await screen.findByRole("button", { name: /Envio e aprovação/ }));
+      return (await screen.findByTestId("texto-envio-manual")).closest(
+        "div.space-y-3",
+      ) as HTMLElement;
+    };
+    preparaF({
+      tela: { modo: "so_registrar", manual: true, data_travada: false, avaliacao: null },
+    });
+    montaRota(CAPTADOR);
+    const html1 = (await cartao()).innerHTML;
+    cleanup();
+    // Controle: banco SEM a F2 (função ausente); o modo confirmado é so_registrar.
+    preparaF({ modo: "so_registrar" });
+    R.banco = (url, m, sub, corpo, objeto) =>
+      url.startsWith("/rest/v1/rpc/exclusive_auto_tela")
+        ? erroPg(404, "PGRST202", "Could not find the function")
+        : bancoFatia2(url, m, sub, corpo, objeto);
+    montaRota(CAPTADOR);
+    const c = await cartao();
+    expect(c.innerHTML).toBe(html1);
+    expect(screen.queryByTestId("auto-previa-gestor")).toBeNull();
+    expect(screen.queryByTestId("envio-auto")).toBeNull();
+    fireEvent.click(within(c).getByRole("button", { name: /Enviar e aprovar/ }));
+    await waitFor(() => expect(rpcs("exclusive_transition")).toHaveLength(1));
+    expect(confirmarF.mock.calls).toEqual([[CONFIRMA_LEGADO]]);
+    expect(escritasF()).toEqual(["exclusive_transition"]);
+  });
+
+  it("V15: jornada do celular no caminho feliz = 3 toques (arquivo, Enviar, Sim)", async () => {
+    executadosFatia2++;
+    preparaF({
+      comContrato: false,
+      tela: telaF(
+        avF({ tem_leitura: false, bloqueios: ["a"], data_base: null, data_fonte: null }),
+        null,
+      ),
+    });
+    let toques = 0;
+    confirmarF.mockImplementation(() => {
+      toques++; // toque 3: "OK"/"Sim" na confirmação
+      return true;
+    });
+    montaRota(CAPTADOR);
+    const input = await screen.findByLabelText("Enviar Contrato assinado (PDF ou foto)");
+    B.tela = telaF(avF());
+    toques++; // toque 1: escolher o arquivo/foto
+    fireEvent.change(input, {
+      target: { files: [new File(["%PDF-1.4"], "contrato.pdf", { type: "application/pdf" })] },
+    });
+    const caixa = await screen.findByTestId("envio-auto", {}, { timeout: 4000 });
+    await within(caixa).findByText(TEXTO_TUDO_CERTO("28/11/2026"));
+    toques++; // toque 2: Enviar
+    fireEvent.click(within(caixa).getByTestId("auto-enviar"));
+    await waitFor(() => expect(R.toasts).toContain(TEXTO_APROVADA));
+    expect(toques).toBe(3);
+    expect(rpcs("exclusive_auto_enviar")).toEqual([{ _id: CAP_ID }]);
+    expect(escritasF()).toEqual(["exclusive_auto_enviar"]);
+  });
+
+  it("V16: Chrome 390 px: botões ≥ 48 px, frase prévia acima do botão, sem rolagem horizontal", async () => {
+    executadosFatia2++;
+    const m = await medirEnvioNoChrome390();
+    console.log("V16 medida Chrome 390px (dados fictícios):", JSON.stringify(m));
+    expect(m.viewport).toBe(390);
+    expect(m.rolagemHorizontal).toBe(false);
+    expect(Object.keys(m.botoes).sort()).toEqual([
+      "auto-data-errada",
+      "auto-enviar",
+      "auto-enviar-gestor",
+    ]);
+    for (const b of Object.values(m.botoes)) {
+      expect(b.altura).toBeGreaterThanOrEqual(48);
+      expect(b.direita).toBeLessThanOrEqual(390);
+    }
+    expect(m.previaFundo).toBeGreaterThan(0);
+    expect(m.previaFundo).toBeLessThanOrEqual(m.botoes["auto-enviar-gestor"].topo);
+  });
+
+  it("V17 (neg.): gestor líder abre a captação do corretor → bloco de envio automático NÃO aparece", async () => {
+    executadosFatia2++;
+    preparaF();
+    montaRota(GESTOR_LIDER, ["gestor"]);
+    await waitFor(() => expect(rpcs("exclusive_auto_tela").length).toBeGreaterThan(0));
+    fireEvent.click(await screen.findByRole("button", { name: /Envio e aprovação/ }));
+    await screen.findByTestId("texto-envio-manual"); // o passo abriu (o gestor vê a captação)
+    expect(screen.queryByTestId("envio-auto")).toBeNull();
+    expect(screen.queryByTestId("auto-previa-gestor")).toBeNull();
+    expect(screen.queryByTestId("auto-enviar")).toBeNull();
+    expect(screen.queryByRole("button", { name: BOTAO_ENVIAR_GESTOR })).toBeNull();
+    expect(escritasF()).toEqual([]);
+    expect(confirmarF).not.toHaveBeenCalled();
+  });
+
+  it("V18 (neg.): outro corretor da mesma imobiliária → captação indisponível, sem bloco de envio", async () => {
+    executadosFatia2++;
+    preparaF();
+    montaRota(OUTRO_CORRETOR);
+    expect(await screen.findByText("Captação não encontrada ou sem acesso.")).toBeTruthy();
+    expect(screen.queryByTestId("envio-auto")).toBeNull();
+    expect(screen.queryByTestId("auto-previa-gestor")).toBeNull();
+    expect(rpcs("exclusive_auto_tela")).toEqual([]);
+    expect(escritasF()).toEqual([]);
+    expect(R.chamadas.every((c) => c.sub === OUTRO_CORRETOR)).toBe(true);
+  });
+
+  it("V19 (neg.): sem login → a rota redireciona para /auth e nenhuma RPC é chamada", async () => {
+    executadosFatia2++;
+    preparaF();
+    R.uid = null;
+    const beforeLoad = (
+      RotaAutenticada as unknown as {
+        options: { beforeLoad: (a: { location: { pathname: string } }) => Promise<void> };
+      }
+    ).options.beforeLoad;
+    await expect(
+      beforeLoad({ location: { pathname: `/exclusividades/${CAP_ID}` } }),
+    ).rejects.toEqual({ to: "/auth" });
+    expect(R.chamadas.filter((c) => c.url.startsWith("/rest/v1/"))).toEqual([]);
+    expect(escritasF()).toEqual([]);
+  });
+});
+
+/**
+ * V16: renderiza o componente REAL (EnvioAutoManual, renderToStaticMarkup) dentro do mesmo cartão da rota
+ * (Card/CardContent), com o CSS REAL do projeto (src/styles.css compilado pelo tailwindcss do repo, só com as classes
+ * usadas), e abre no Google Chrome headless num iframe de 390 px. Mede getBoundingClientRect dos três botões e da
+ * frase prévia. Sem Chrome = o teste FALHA (não pula). CHROME=<caminho> troca o binário. Dados fictícios.
+ */
+async function medirEnvioNoChrome390(): Promise<{
+  viewport: number;
+  rolagemHorizontal: boolean;
+  previaFundo: number;
+  botoes: Record<string, { altura: number; topo: number; direita: number }>;
+}> {
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { compile } = await import("tailwindcss");
+  const { Card, CardContent } = await import("@/components/ui/card");
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { execFileSync } = await import("node:child_process");
+  const raiz = process.cwd();
+  const nm = (p: string) => path.join(raiz, "node_modules", p);
+  // Pior caso de texto: um aviso longo + a frase da data; botões com o rótulo mais longo ("Salvar, enviar e aprovar").
+  const html = renderToStaticMarkup(
+    createElement(
+      Card,
+      null,
+      createElement(
+        CardContent,
+        { className: "space-y-3" },
+        createElement(EnvioAutoManual, {
+          tela: tela(av({ avisos: ["e"], destino: "selo" })),
+          busy: false,
+          rotuloEnviar: "Salvar, enviar e aprovar",
+          pendencias: 0,
+          hoje: "2026-12-09",
+          onEnviar: () => {},
+          onInformarData: () => {},
+          onEnviarGestor: () => {},
+        }),
+      ),
+    ),
+  );
+  const classes = new Set<string>();
+  for (const m of html.matchAll(/class="([^"]*)"/g))
+    for (const c of m[1].split(/\s+/)) classes.add(c);
+  const estilos = path.join(raiz, "src/styles.css");
+  const compilado = await compile(fs.readFileSync(estilos, "utf8"), {
+    base: path.dirname(estilos),
+    from: estilos,
+    loadStylesheet: async (id: string, base: string) => {
+      const arq =
+        id === "tailwindcss"
+          ? nm("tailwindcss/index.css")
+          : id === "tw-animate-css"
+            ? nm("tw-animate-css/dist/tw-animate.css")
+            : path.resolve(base, id);
+      return { path: arq, base: path.dirname(arq), content: fs.readFileSync(arq, "utf8") };
+    },
+  });
+  const css = compilado.build([...classes]);
+  const tela390 = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head>
+<body class="bg-background text-foreground"><main class="p-4">${html}</main></body></html>`;
+  const pagina = `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0}</style></head>
+<body><iframe id="cel" style="width:390px;height:844px;border:0"></iframe>
+<script>
+document.getElementById('cel').srcdoc=${JSON.stringify(tela390).replace(/</g, "\\u003c")};
+document.getElementById('cel').addEventListener('load',()=>{
+const w=document.getElementById('cel').contentWindow,d=w.document;
+const botoes={};
+for(const id of ['auto-enviar','auto-data-errada','auto-enviar-gestor']){const e=d.querySelector('[data-testid="'+id+'"]');
+  if(e){const r=e.getBoundingClientRect();botoes[id]={altura:r.height,topo:r.top,direita:r.right};}}
+const p=d.querySelector('[data-testid="auto-previa-gestor"]');
+const out=document.createElement('pre');out.id='medida';
+out.textContent=JSON.stringify({viewport:w.innerWidth,rolagemHorizontal:d.documentElement.scrollWidth>w.innerWidth,
+  previaFundo:p?p.getBoundingClientRect().bottom:0,botoes});
+document.body.appendChild(out);});
+</script></body></html>`;
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), "v16-envio-"));
+  try {
+    const arq = path.join(pasta, "v16.html");
+    fs.writeFileSync(arq, pagina);
+    const saida = execFileSync(
+      process.env.CHROME || "google-chrome",
+      [
+        "--headless=new",
+        "--no-sandbox",
+        "--disable-gpu",
+        "--hide-scrollbars",
+        "--no-first-run",
+        `--user-data-dir=${path.join(pasta, "perfil")}`,
+        "--window-size=390,844",
+        "--force-device-scale-factor=1",
+        "--dump-dom",
+        `file://${arq}`,
+      ],
+      { encoding: "utf8", timeout: 45000, stdio: ["ignore", "pipe", "ignore"] },
+    );
+    const m = saida.match(/<pre id="medida">([^<]*)<\/pre>/);
+    if (!m) throw new Error("Chrome não devolveu a medição");
+    return JSON.parse(m[1].replace(/&quot;/g, '"'));
+  } finally {
+    fs.rmSync(pasta, { recursive: true, force: true });
+  }
+}
