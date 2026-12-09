@@ -136,6 +136,8 @@ export const Route = createFileRoute("/_authenticated/vendas/")({
 });
 
 const PAGE_SIZE = 10;
+/** Dica da busca com 1 letra (spec t_1877a57d item 5): o nome do corretor só entra com 2 letras ou mais. */
+export const DICA_BUSCA_UMA_LETRA = "Para buscar pelo nome do corretor, digite 2 letras ou mais.";
 /** Ordenação escolhida na tabela (sem escolha = ordem padrão da consulta). */
 type Ordem = { campo: "valor" | "dias"; dir: "asc" | "desc" };
 /** Espera depois da última troca de filtro/tecla antes de consultar o banco. */
@@ -231,6 +233,8 @@ function SalesList() {
   const [dataDe, setDataDe] = useState(savedListState?.dataDe ?? periodoInicialRef.current.de);
   const [dataAte, setDataAte] = useState(savedListState?.dataAte ?? periodoInicialRef.current.ate);
   const [q, setQ] = useState(savedListState?.q ?? "");
+  // Spec t_1877a57d item 5: espaços não contam ("a " = 1 letra).
+  const buscaComUmaLetra = q.trim().length === 1;
   const [loading, setLoading] = useState(true);
   const [teamIds, setTeamIds] = useState<Set<string>>(new Set());
   const [toDelete, setToDelete] = useState<SalesListRow | null>(null);
@@ -1025,7 +1029,9 @@ function SalesList() {
           {/* Celular: a busca ocupa a linha inteira (o texto D4 cabe sem corte a 390 px) e os botões
               "Sua vez"/"Filtros" descem para a linha de baixo. Computador: tudo numa linha só, com o
               campo até 28rem para o texto D4 do computador (391 px a 14 px) caber inteiro. */}
-          <div className="flex flex-wrap items-center gap-2 md:flex-nowrap">
+          <div
+            className={`flex flex-wrap items-center gap-2 ${buscaComUmaLetra ? "" : "md:flex-nowrap"}`}
+          >
             <Input
               aria-label="Buscar por código, imóvel, endereço, bairro, cliente ou corretor"
               placeholder={
@@ -1038,6 +1044,17 @@ function SalesList() {
               data-testid="vendas-busca"
               className="basis-full md:max-w-md md:flex-1 md:basis-auto"
             />
+            {buscaComUmaLetra && (
+              // Spec t_1877a57d item 5: com 1 letra a busca não olha o nome do corretor (regra de 2
+              // letras do banco, que não muda); a linha avisa em vez de ignorar em silêncio.
+              <p
+                data-testid="vendas-busca-dica"
+                role="status"
+                className="basis-full text-sm text-muted-foreground md:order-last"
+              >
+                {DICA_BUSCA_UMA_LETRA}
+              </p>
+            )}
             {podeTerFila && (
               <Button
                 type="button"
@@ -1381,6 +1398,7 @@ function SalesList() {
               >
                 Nenhuma venda encontrada para “{q.trim()}”. Confira o que foi digitado ou limpe a
                 busca para ver todas as vendas.
+                {buscaComUmaLetra && <span className="mt-1 block">{DICA_BUSCA_UMA_LETRA}</span>}
               </EmptyState>
             </div>
           )}
@@ -1446,6 +1464,7 @@ function SalesList() {
                 <LegendaVezDeAgir />
               </div>
               <ListaVendas
+                mostrarAvisoDistrato
                 vendas={displayedSales}
                 profileName={profileName}
                 liderIdByCorretor={liderIdByCorretor}

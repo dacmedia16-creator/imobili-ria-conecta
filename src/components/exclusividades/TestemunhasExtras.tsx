@@ -18,6 +18,20 @@ import {
 type Passo = "fechado" | "escolher" | "sistema" | "digitar";
 
 /**
+ * Confirmação antes de remover uma testemunha extra (SPEC t_1877a57d §4, item 4; decisão P4: confirmar,
+ * sem "Desfazer"). Mesmo texto na tela e no teste. A digitada avisa que, para voltar, é preciso digitar
+ * de novo (o e-mail não fica guardado na tela).
+ */
+export const TEXTO_REMOVER_TESTEMUNHA_CADASTRADA = (nome: string) =>
+  `Remover ${nome} da lista de quem vai assinar?`;
+export const TEXTO_REMOVER_TESTEMUNHA_DIGITADA = (nome: string) =>
+  `Remover ${nome} da lista de quem vai assinar? Para voltar, será preciso digitar o nome e o e-mail de novo.`;
+export const textoConfirmarRemoverTestemunha = (x: { nome: string; origem: string }) =>
+  x.origem === "usuario"
+    ? TEXTO_REMOVER_TESTEMUNHA_CADASTRADA(x.nome)
+    : TEXTO_REMOVER_TESTEMUNHA_DIGITADA(x.nome);
+
+/**
  * "Mais testemunhas" da captação (t_e0053841): além das testemunhas 1 e 2, quem gere pode pôr mais
  * gente — pessoa do sistema (sem digitar nada) ou digitada na hora (só nome completo + e-mail). Elas
  * assinam pela Clicksign e não saem no PDF. A tela nunca mostra o e-mail delas depois de salvar.
@@ -91,10 +105,12 @@ export function TestemunhasExtras({
     }
   };
 
-  const remover = async (id: string) => {
+  const remover = async (x: { id: string; nome: string; origem: string }) => {
+    // Voltar/Cancelar na confirmação: nada muda e nada é chamado.
+    if (!window.confirm(textoConfirmarRemoverTestemunha(x))) return;
     setBusy(true);
     try {
-      onChange(await removerTestemunhaExtra(db, captureId, id));
+      onChange(await removerTestemunhaExtra(db, captureId, x.id));
       toast.success("Testemunha removida.");
     } catch (e) {
       toast.error(errorMessage(e, "Não foi possível remover a testemunha"));
@@ -137,7 +153,7 @@ export function TestemunhasExtras({
                   className="min-h-11"
                   disabled={busy}
                   aria-label={`Remover ${x.nome}`}
-                  onClick={() => void remover(x.id)}
+                  onClick={() => void remover(x)}
                 >
                   Remover
                 </Button>
