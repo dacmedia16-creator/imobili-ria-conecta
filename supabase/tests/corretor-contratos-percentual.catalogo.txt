@@ -1,7 +1,8 @@
 # Catálogo exato da suíte supabase/tests/corretor_contratos_percentual.sql (kit v3; migration 20270415120000, t_7729fdfd).
-# TOTAL = 85 = 10 listar + 13 salvar percentual + 2 auditoria + 8 acesso direto + 11 valores (função)
-#   + 5 valores (tabela) + 10 aviso (função) + 7 aviso na lista + 6 pendência + 6 compatibilidade v1
-#   + 3 apagar (legado) + 2 multiorg + 2 fuso. Um rótulo por linha.
+# TOTAL = 96 = 10 listar + 13 salvar percentual + 2 auditoria + 8 acesso direto + 11 valores (função)
+#   + 8 valores (tabela) + 10 aviso (função) + 7 aviso na lista + 6 pendência + 3 estagiário
+#   + 6 compatibilidade v1 + 3 apagar (legado) + 2 multiorg + 2 fuso (sessão) + 5 fuso (instante fixo).
+#   Um rótulo por linha.
 listar ve: super_admin (percentual e prazo da propria org)
 listar ve: admin (percentual e prazo da propria org)
 listar ve: staff (so leitura)
@@ -51,6 +52,9 @@ tabela: 40 com prazo final recusado
 tabela: prazo final antes do inicio recusado
 tabela: linha sem nenhum dado recusada
 tabela: data sem prazo em meses recusada
+tabela: linha v1 sem percentual com prazo final recusada 23514 sem alteracao
+tabela: mesma linha v1 com 60 e prazo final aceita (controle)
+tabela: c8 de volta ao estado da montagem
 aviso: 61 dias antes = sem aviso
 aviso: 60 dias antes = 1o aviso
 aviso: 31 dias antes = 1o aviso
@@ -74,6 +78,9 @@ pendencia: sem data de inicio
 pendencia: contagens da A (3 sem percentual, 1 sem prazo, 5 sem inicio)
 pendencia: perfil inativo e vinculo inativo fora da lista e das contagens
 pendencia: outra org conta so a propria
+estagiario: ativo fora da lista (admin, super_admin, staff)
+estagiario: fora das contagens (avisos, pendencias, total)
+estagiario: gravacao recusada 42501 sem efeito (admin e super_admin)
 v1: chaves antigas mantidas + novas (sem email/telefone/cpf)
 v1: pendente = sem data (linha so com percentual continua pendente)
 v1: renovacao em meses segue igual
@@ -87,3 +94,8 @@ multiorg leitura: cada admin ve so o percentual da propria org
 multiorg alteracao: admin A muda so a linha da A, B preservada
 fuso: hoje da lista = dia SP com sessao em UTC+14 e UTC-12
 fuso: aviso padrao conta a partir do dia SP (30 dias = 2o aviso)
+fuso fixo: 01h30 UTC (22h30 SP) lista hoje = 09/12 (dia SP, nao o UTC)
+fuso fixo: 01h30 UTC aviso padrao vence hoje = 2o aviso e 31 dias = 1o aviso
+fuso fixo: 01h30 UTC lista prazo de 09/12 ainda nao vencido
+fuso fixo controle: 03h30 UTC (00h30 SP) hoje = 10/12, vencido e 30 dias = 2o aviso
+fuso fixo controle: 03h30 UTC lista prazo de 09/12 vencido

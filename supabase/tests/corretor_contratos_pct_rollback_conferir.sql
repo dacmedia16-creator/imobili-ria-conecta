@@ -7,7 +7,9 @@ DECLARE _c rb_controle;
 BEGIN
   SELECT * INTO _c FROM rb_controle;
   IF to_regprocedure('public.contrato_corretor_percentual_salvar(uuid,smallint,date)') IS NOT NULL
-     OR to_regprocedure('public.contrato_aviso_prazo(smallint,date,date)') IS NOT NULL THEN
+     OR to_regprocedure('public.contrato_aviso_prazo(smallint,date,date)') IS NOT NULL
+     OR to_regprocedure('public.contrato_hoje_sp(timestamptz)') IS NOT NULL
+     OR to_regprocedure('public.contrato_agora()') IS NOT NULL THEN
     RAISE EXCEPTION 'rollback: funcao nova ficou' USING ERRCODE = 'P0001';
   END IF;
   IF md5(pg_get_functiondef('public.contratos_corretores_listar(date,date,uuid,boolean)'::regprocedure)) <> _c.fn_listar

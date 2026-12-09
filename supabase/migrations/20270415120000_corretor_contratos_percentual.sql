@@ -37,7 +37,8 @@ ALTER TABLE public.corretor_contratos ADD CONSTRAINT corretor_contratos_percentu
   CHECK (percentual IS NULL OR percentual IN (40, 45, 60, 70));
 ALTER TABLE public.corretor_contratos DROP CONSTRAINT IF EXISTS corretor_contratos_prazo_final_so_60_70;
 ALTER TABLE public.corretor_contratos ADD CONSTRAINT corretor_contratos_prazo_final_so_60_70
-  CHECK (prazo_final IS NULL OR percentual IN (60, 70));
+  -- coalesce: com percentual NULL, "percentual IN (60, 70)" é NULL e o CHECK aceitaria (revisão t_7729fdfd).
+  CHECK (prazo_final IS NULL OR coalesce(percentual IN (60, 70), false));
 ALTER TABLE public.corretor_contratos DROP CONSTRAINT IF EXISTS corretor_contratos_prazo_final_finito;
 ALTER TABLE public.corretor_contratos ADD CONSTRAINT corretor_contratos_prazo_final_finito
   CHECK (prazo_final IS NULL OR isfinite(prazo_final));
@@ -53,11 +54,26 @@ COMMENT ON TABLE public.corretor_contratos IS
   '(só 60/70). Sem data = contrato pendente. Sem acesso direto: só contratos_corretores_listar, '
   'contrato_corretor_salvar, contrato_corretor_percentual_salvar e o servidor (service_role).';
 
--- 2) Aviso de vencimento do prazo final ---------------------------------------------------------------------
+-- 2) "Hoje" = dia de São Paulo, de uma única fonte -----------------------------------------------------------
+-- contrato_agora(): o relógio (now()). Único ponto de leitura do relógio na lista e no aviso padrão; a suíte o
+-- congela num instante fixo (dentro da transação desfeita) para provar a virada UTC x SP.
+-- contrato_hoje_sp(instante): converte o instante para o dia civil de São Paulo.
+CREATE OR REPLACE FUNCTION public.contrato_agora()
+RETURNS timestamptz LANGUAGE sql STABLE SET search_path TO '' AS $$ SELECT now() $$;
+CREATE OR REPLACE FUNCTION public.contrato_hoje_sp(_instante timestamptz DEFAULT public.contrato_agora())
+RETURNS date LANGUAGE sql STABLE SET search_path TO '' AS $$
+  SELECT (_instante AT TIME ZONE 'America/Sao_Paulo')::date
+$$;
+REVOKE ALL ON FUNCTION public.contrato_agora() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.contrato_hoje_sp(timestamptz) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.contrato_agora() TO authenticated;
+GRANT EXECUTE ON FUNCTION public.contrato_hoje_sp(timestamptz) TO authenticated;
+
+-- 2b) Aviso de vencimento do prazo final --------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.contrato_aviso_prazo(
   _percentual smallint,
   _prazo_final date,
-  _hoje date DEFAULT ((now() AT TIME ZONE 'America/Sao_Paulo'))::date
+  _hoje date DEFAULT public.contrato_hoje_sp(public.contrato_agora())
 ) RETURNS text
 LANGUAGE sql IMMUTABLE SECURITY DEFINER SET search_path TO '' AS $$
   SELECT CASE
@@ -83,7 +99,7 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO '' AS $$
 DECLARE
   _uid uuid := auth.uid();
   _org uuid := public.current_org_id();
-  _hoje date := (now() AT TIME ZONE 'America/Sao_Paulo')::date;
+  _hoje date := public.contrato_hoje_sp(public.contrato_agora());
 BEGIN
   IF _uid IS NULL OR _org IS NULL
      OR NOT public.has_any_role(_uid, ARRAY['staff', 'admin', 'super_admin']::public.app_role[]) THEN

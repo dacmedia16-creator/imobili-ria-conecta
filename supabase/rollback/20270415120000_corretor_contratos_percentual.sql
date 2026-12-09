@@ -10,6 +10,8 @@
 -- supabase/tests/run-corretor-contratos-percentual.sh com linhas da v1 e da v2 (md5 antes/depois).
 DROP FUNCTION IF EXISTS public.contrato_corretor_percentual_salvar(uuid, smallint, date);
 DROP FUNCTION IF EXISTS public.contrato_aviso_prazo(smallint, date, date);
+DROP FUNCTION IF EXISTS public.contrato_hoje_sp(timestamptz);
+DROP FUNCTION IF EXISTS public.contrato_agora();
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM information_schema.columns
               WHERE table_schema = 'public' AND table_name = 'corretor_contratos' AND column_name = 'percentual') THEN
