@@ -12,8 +12,9 @@
 --   O papel gravado (diretoria/gestor/tl) é decidido AQUI no servidor, nunca vem do cliente.
 -- Tabelas: RLS ligado, nenhum GRANT a anon/authenticated (só service_role). Acesso só pelas 3 funções.
 --
--- Rollback: supabase/rollback/20270401120000_metas_corretor_x_imobiliaria.sql (drop das 3 funções e 2 tabelas).
--- Testes:   supabase/tests/metas_quadro.sql (44) e metas_quadro_rollback.sql (ensaio), pelo kit runner-sql.sh v3.
+-- Rollback: supabase/rollback/20270403120000_metas_corretor_x_imobiliaria.sql (drop das 3 funções e 2 tabelas).
+-- Testes:   supabase/tests/metas_quadro.sql (52) e metas_quadro_rollback.sql (ensaio), pelo kit runner-sql.sh v3;
+--           metas_quadro_concorrencia.py (4, duas conexões reais).
 BEGIN;
 
 -- 1) Ajuste: uma linha por imobiliária + ano + corretor. Coluna NULL = sem ajuste (vale o original). -------------------
@@ -27,6 +28,9 @@ CREATE TABLE IF NOT EXISTS public.metas_quadro_ajuste (
   ticket numeric(14,2) CHECK (ticket >= 0 AND ticket <= 1e10),
   vgv numeric(16,2) CHECK (vgv >= 0 AND vgv < 1e14),
   vgc numeric(14,2) CHECK (vgc >= 0 AND vgc < 1e12),
+  -- true = o valor da coluna veio do recálculo (pode ser refeito/limpo pela regra); false = digitado à mão (fica).
+  vgv_recalculado boolean NOT NULL DEFAULT false,
+  vgc_recalculado boolean NOT NULL DEFAULT false,
   updated_by uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
   updated_por_papel text NOT NULL CHECK (updated_por_papel IN ('diretoria', 'gestor', 'tl')),
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -102,6 +106,7 @@ DECLARE
   _antes numeric;
   _a public.metas_quadro_ajuste%ROWTYPE;
   _tr_orig numeric; _vgc_orig numeric; _tk_orig numeric; _tr numeric; _tk numeric; _vgv numeric; _vgc numeric;
+  _vgv_rec boolean; _vgc_rec boolean; _agora timestamptz;
 BEGIN
   -- Permissão primeiro (nada é validado nem revelado a quem não pode). Alvo tem de estar no escopo de quem chama:
   -- diretoria = qualquer colaborador de venda desta imobiliária; gestor/TL = só a própria equipe.
@@ -137,6 +142,13 @@ BEGIN
     END IF;
   END IF;
 
+  -- Serializa TODAS as gravações do mesmo corretor/ano/imobiliária, inclusive a primeira (quando ainda não existe linha
+  -- para FOR UPDATE travar). Só depois disso lê o valor anterior e decide se mudou (revisão 1: NULL→100, 100→200).
+  PERFORM pg_advisory_xact_lock(hashtextextended('metas_quadro_ajuste:' || _org::text || ':' || _ano::text || ':'
+                                                 || _corretor::text, 0));
+  -- Hora real da gravação (depois da espera), não a do início da transação: último autor/data seguem a ordem efetiva.
+  _agora := clock_timestamp();
+
   SELECT * INTO _a FROM public.metas_quadro_ajuste
    WHERE organization_id = _org AND ano = _ano AND user_id = _corretor FOR UPDATE;
   IF FOUND THEN
@@ -146,28 +158,37 @@ BEGIN
 
   -- Mesmo valor (inclusive apagar o que já está vazio): não grava nada nem histórico.
   IF _antes IS DISTINCT FROM _novo THEN
+    -- Digitado à mão = 'manual' (vgv_recalculado/vgc_recalculado = false). Apagar também volta a false.
     INSERT INTO public.metas_quadro_ajuste AS q (organization_id, ano, user_id, captacoes, transacoes, ticket, vgv, vgc,
-                                                 updated_by, updated_por_papel, updated_at)
+                                                 updated_by, updated_por_papel, created_at, updated_at)
     VALUES (_org, _ano, _corretor,
             CASE WHEN _campo = 'captacoes' THEN _novo END, CASE WHEN _campo = 'transacoes' THEN _novo END,
             CASE WHEN _campo = 'ticket' THEN _novo END, CASE WHEN _campo = 'vgv' THEN _novo END,
-            CASE WHEN _campo = 'vgc' THEN _novo END, _me, _papel, now())
+            CASE WHEN _campo = 'vgc' THEN _novo END, _me, _papel, _agora, _agora)
     ON CONFLICT (organization_id, ano, user_id) DO UPDATE SET
       captacoes = CASE WHEN _campo = 'captacoes' THEN _novo ELSE q.captacoes END,
       transacoes = CASE WHEN _campo = 'transacoes' THEN _novo ELSE q.transacoes END,
       ticket = CASE WHEN _campo = 'ticket' THEN _novo ELSE q.ticket END,
       vgv = CASE WHEN _campo = 'vgv' THEN _novo ELSE q.vgv END,
       vgc = CASE WHEN _campo = 'vgc' THEN _novo ELSE q.vgc END,
-      updated_by = _me, updated_por_papel = _papel, updated_at = now();
+      vgv_recalculado = CASE WHEN _campo = 'vgv' THEN false ELSE q.vgv_recalculado END,
+      vgc_recalculado = CASE WHEN _campo = 'vgc' THEN false ELSE q.vgc_recalculado END,
+      updated_by = _me, updated_por_papel = _papel, updated_at = _agora;
     INSERT INTO public.metas_quadro_historico (organization_id, ano, user_id, campo, valor_antes, valor_depois, por, por_papel,
-                                               origem)
-    VALUES (_org, _ano, _corretor, _campo, _antes, _novo, _me, _papel, 'manual');
+                                               origem, em)
+    VALUES (_org, _ano, _corretor, _campo, _antes, _novo, _me, _papel, 'manual', _agora);
 
     -- Recálculo automático (Denis 09/12, substitui R5): mesma regra do Meu Plano (regras.ts metaOficialDoPlano):
-    --   VGV = (transações ÷ 2) × ticket (só com ticket > 0);  VGC = transações × (VGC original ÷ transações original).
+    --   VGV = (transações ÷ 2) × ticket;  VGC = transações × (VGC original ÷ transações original).
     -- Mexeu em TRANSAÇÕES: recalcula VGV e VGC. Mexeu em TICKET: recalcula VGV. Valor efetivo = ajuste ou original.
-    -- Original = meta oficial gravada (meta_vendas, meta_comissao) e ticket das respostas (m.ticket; d.ticket > 0).
-    -- Sem ajuste de transações e de ticket = volta a herdar o original (NULL). Conta impossível = coluna intocada.
+    -- ORIGINAL só existe com meta oficial gravada (R7: sem meta oficial o original é "—"). Aí: transações = meta_vendas,
+    --   VGC = meta_comissao e ticket = m.ticket (ou d.ticket > 0) das respostas. Plano parcial NÃO dá ticket original.
+    -- Regras:
+    --   * conta possível (transações e ticket efetivos conhecidos): VGV = conta (ticket 0 => R$ 0). Se transações e
+    --     ticket voltaram ao original (os 2 ajustes vazios), o VGV volta a herdar o original (NULL).
+    --   * conta impossível: VGV que era recalculado fica obsoleto e volta ao original (NULL); VGV digitado à mão fica.
+    --   * VGC (só ao mexer em transações): com base oficial, conta (ou herda o original se transações voltou ao
+    --     original); sem base, VGC recalculado obsoleto volta ao original e VGC digitado à mão fica.
     -- VGV/VGC seguem editáveis à mão depois (vale o último digitado). Histórico marca origem 'recalculado'.
     IF _campo IN ('transacoes', 'ticket') THEN
       SELECT * INTO _a FROM public.metas_quadro_ajuste WHERE organization_id = _org AND ano = _ano AND user_id = _corretor;
@@ -176,36 +197,50 @@ BEGIN
                       CASE WHEN public.metas_num(cp.respostas -> 'd.ticket') > 0
                            THEN public.metas_num(cp.respostas -> 'd.ticket') END)
         INTO _tr_orig, _vgc_orig, _tk_orig
-        FROM public.carreira_plano cp WHERE cp.organization_id = _org AND cp.user_id = _corretor AND cp.ano = _ano;
+        FROM public.carreira_plano cp
+       WHERE cp.organization_id = _org AND cp.user_id = _corretor AND cp.ano = _ano
+         AND jsonb_typeof(cp.meta_oficial) = 'object' AND public.metas_num(cp.meta_oficial -> 'meta_vendas') IS NOT NULL;
+      IF NOT FOUND THEN _tr_orig := NULL; _vgc_orig := NULL; _tk_orig := NULL; END IF;
       _tr := coalesce(_a.transacoes, _tr_orig);
       _tk := coalesce(_a.ticket, _tk_orig);
-      _vgv := _a.vgv; _vgc := _a.vgc;
+      _vgv := _a.vgv; _vgv_rec := _a.vgv_recalculado;
+      _vgc := _a.vgc; _vgc_rec := _a.vgc_recalculado;
       IF _a.transacoes IS NULL AND _a.ticket IS NULL THEN
-        _vgv := NULL;
-      ELSIF _tr IS NOT NULL AND _tk > 0 THEN
-        _vgv := round((_tr / 2) * _tk, 2);
+        IF _tr_orig IS NOT NULL OR _vgv_rec THEN _vgv := NULL; _vgv_rec := false; END IF;
+      ELSIF _tr IS NOT NULL AND _tk IS NOT NULL THEN
+        _vgv := round((_tr / 2) * _tk, 2); _vgv_rec := true;
+      ELSIF _vgv_rec THEN
+        _vgv := NULL; _vgv_rec := false;
       END IF;
       IF _campo = 'transacoes' THEN
-        IF _a.transacoes IS NULL THEN
-          _vgc := NULL;
-        ELSIF _tr_orig > 0 AND _vgc_orig IS NOT NULL THEN
-          _vgc := round(_tr * (_vgc_orig / _tr_orig), 2);
+        IF _tr_orig > 0 AND _vgc_orig IS NOT NULL THEN
+          IF _a.transacoes IS NULL THEN
+            _vgc := NULL; _vgc_rec := false;
+          ELSE
+            _vgc := round(_tr * (_vgc_orig / _tr_orig), 2); _vgc_rec := true;
+          END IF;
+        ELSIF _vgc_rec THEN
+          _vgc := NULL; _vgc_rec := false;
         END IF;
       END IF;
       IF _vgv >= 1e14 OR _vgc >= 1e12 THEN
         RAISE EXCEPTION 'Valor recalculado acima do limite' USING ERRCODE = '22023';
       END IF;
+      IF _vgv IS DISTINCT FROM _a.vgv OR _vgv_rec IS DISTINCT FROM _a.vgv_recalculado THEN
+        UPDATE public.metas_quadro_ajuste SET vgv = _vgv, vgv_recalculado = _vgv_rec WHERE id = _a.id;
+      END IF;
       IF _vgv IS DISTINCT FROM _a.vgv THEN
-        UPDATE public.metas_quadro_ajuste SET vgv = _vgv WHERE id = _a.id;
         INSERT INTO public.metas_quadro_historico (organization_id, ano, user_id, campo, valor_antes, valor_depois, por,
-                                                   por_papel, origem)
-        VALUES (_org, _ano, _corretor, 'vgv', _a.vgv, _vgv, _me, _papel, 'recalculado');
+                                                   por_papel, origem, em)
+        VALUES (_org, _ano, _corretor, 'vgv', _a.vgv, _vgv, _me, _papel, 'recalculado', _agora);
+      END IF;
+      IF _vgc IS DISTINCT FROM _a.vgc OR _vgc_rec IS DISTINCT FROM _a.vgc_recalculado THEN
+        UPDATE public.metas_quadro_ajuste SET vgc = _vgc, vgc_recalculado = _vgc_rec WHERE id = _a.id;
       END IF;
       IF _vgc IS DISTINCT FROM _a.vgc THEN
-        UPDATE public.metas_quadro_ajuste SET vgc = _vgc WHERE id = _a.id;
         INSERT INTO public.metas_quadro_historico (organization_id, ano, user_id, campo, valor_antes, valor_depois, por,
-                                                   por_papel, origem)
-        VALUES (_org, _ano, _corretor, 'vgc', _a.vgc, _vgc, _me, _papel, 'recalculado');
+                                                   por_papel, origem, em)
+        VALUES (_org, _ano, _corretor, 'vgc', _a.vgc, _vgc, _me, _papel, 'recalculado', _agora);
       END IF;
     END IF;
   END IF;

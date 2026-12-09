@@ -1,4 +1,4 @@
-# Catálogo do ensaio supabase/tests/metas_quadro_rollback.sql (kit v3; migration 20270401120000, t_9c25788e).
+# Catálogo do ensaio supabase/tests/metas_quadro_rollback.sql (kit v3; migration 20270403120000, t_9c25788e).
 # TOTAL = 6 = população 1 + remove tabelas 1 + remove funções 1 + md5 dados 1 + md5 catálogo 1 + reaplica 1.
 rollback_populado_3_ajustes_6_historicos
 rollback_remove_as_2_tabelas

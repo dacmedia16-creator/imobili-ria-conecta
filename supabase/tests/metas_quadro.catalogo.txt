@@ -1,6 +1,6 @@
-# Catálogo da suíte supabase/tests/metas_quadro.sql (kit v3; migration 20270401120000, t_9c25788e).
-# TOTAL = 48 = 9 papéis × 3 ações (ler, historico, ajustar) 27 + efeitos de leitura 3 + nada gravado 1 + regras 13
-#   + recálculo 4 (decisão de Denis 09/12, substitui R5).
+# Catálogo da suíte supabase/tests/metas_quadro.sql (kit v3; migration 20270403120000, t_9c25788e).
+# TOTAL = 52 = 9 papéis × 3 ações (ler, historico, ajustar) 27 + efeitos de leitura 3 + nada gravado 1 + regras 13
+#   + recálculo 4 (decisão de Denis 09/12, substitui R5) + revisão 1: 4 (ACL/RLS, ticket zero, sem meta oficial, parcial).
 ler: diretoria
 ler: gestor_equipe
 ler: tl_equipe
@@ -49,3 +49,7 @@ editar_transacoes_recalcula_vgv_vgc
 editar_ticket_recalcula_vgv
 vgc_manual_depois_do_recalculo_prevalece
 historico_marca_recalculado
+acl_sem_grant_e_rls_restritiva_por_org
+ticket_zero_recalcula_vgv_sem_manter_obsoleto
+sem_meta_oficial_limpar_transacoes_preserva_vgc_manual
+plano_parcial_nao_usa_ticket_das_respostas

@@ -1,9 +1,11 @@
--- Suíte SQL da migration 20270401120000 — Metas 2027 — Corretor × Imobiliária, F1 (t_9c25788e; spec t_5dadbee1 §11 F1).
+-- Suíte SQL da migration 20270403120000 — Metas 2027 — Corretor × Imobiliária, F1 (t_9c25788e; spec t_5dadbee1 §11 F1).
 -- Rode SEMPRE pelo kit (fabrica/kit-testes/runner-sql.sh v3), numa transação desfeita, em banco descartável:
---   PSQL=... bash runner-sql.sh supabase/tests/metas_quadro.sql 48 supabase/tests/metas_quadro.catalogo.txt \
---     supabase/tests/metas_quadro_fixture.sql supabase/migrations/20270401120000_metas_corretor_x_imobiliaria.sql
--- TOTAL = 48 = 9 papéis × 3 ações (ler, histórico, ajustar) 27 + efeitos de leitura 3 + nada gravado 1 + regras 13
---   + recálculo 4 (decisão de Denis 09/12: editar transações/ticket recalcula VGV/VGC; substitui R5).
+--   PSQL=... bash runner-sql.sh supabase/tests/metas_quadro.sql 52 supabase/tests/metas_quadro.catalogo.txt \
+--     supabase/tests/metas_quadro_fixture.sql supabase/migrations/20270403120000_metas_corretor_x_imobiliaria.sql
+-- TOTAL = 52 = 9 papéis × 3 ações (ler, histórico, ajustar) 27 + efeitos de leitura 3 + nada gravado 1 + regras 13
+--   + recálculo 4 (decisão de Denis 09/12: editar transações/ticket recalcula VGV/VGC; substitui R5)
+--   + revisão 1: ACL/RLS 1 + ticket zero 1 + sem meta oficial 1 + plano parcial 1. Concorrência (2 conexões) fica em
+--   metas_quadro_concorrencia.py (TOTAL 4), porque precisa de transações reais commitadas.
 -- A suíte só produz rótulo, ok/FALHA e contagens. Nunca linha de tabela, nome ou e-mail (os rótulos das pessoas vêm
 -- da tabela temporária "pessoas" do fixture, nunca do banco).
 
@@ -115,13 +117,15 @@ DO $$ DECLARE l record; e text; h0 bigint; BEGIN
     PERFORM pg_temp.as_user(l.uid, l.role);
     e := pg_temp.err(format('SELECT public.metas_quadro_ajustar(%L::uuid, 2027, %L, %s)', l.alvo, l.campo, l.valor));
     RESET ROLE;
+    -- Mesmo caso: valor PERSISTIDO na coluna editada + autor/papel da linha + 1 linha de histórico NULL -> valor.
     PERFORM pg_temp.ok(e IS NULL
       AND (SELECT count(*) FROM public.metas_quadro_historico) = h0 + 1
       AND EXISTS (SELECT 1 FROM public.metas_quadro_historico h
                    WHERE h.user_id = l.alvo AND h.campo = l.campo AND h.valor_antes IS NULL
                      AND h.valor_depois = l.valor AND h.por = l.uid AND h.por_papel = l.ajustar)
       AND EXISTS (SELECT 1 FROM public.metas_quadro_ajuste a
-                   WHERE a.user_id = l.alvo AND a.ano = 2027 AND a.updated_by = l.uid AND a.updated_por_papel = l.ajustar),
+                   WHERE a.user_id = l.alvo AND a.ano = 2027 AND a.updated_by = l.uid AND a.updated_por_papel = l.ajustar
+                     AND (to_jsonb(a) ->> l.campo)::numeric = l.valor),
       'ajustar: ' || l.papel);
   END LOOP; END $$;
 
@@ -279,26 +283,73 @@ DO $$ DECLARE f text := pg_temp.foto(); e1 text; e2 text; BEGIN
   PERFORM pg_temp.ok(e1 IS NULL AND e2 IS NULL AND pg_temp.foto() = f, 'mesmo_valor_nao_duplica_historico');
 END $$;
 -- Ninguém lê nem grava direto nas tabelas: nem a diretoria (authenticated), nem anon.
-DO $$ DECLARE e1 text; e2 text; e3 text; BEGIN
-  PERFORM pg_temp.as_user(pg_temp.id('adm'));
-  e1 := pg_temp.err('SELECT 1 FROM public.metas_quadro_ajuste LIMIT 1');
-  e2 := pg_temp.err('SELECT 1 FROM public.metas_quadro_historico LIMIT 1');
-  PERFORM pg_temp.as_user(NULL, 'anon');
-  e3 := pg_temp.err('SELECT 1 FROM public.metas_quadro_ajuste LIMIT 1');
-  RESET ROLE;
-  PERFORM pg_temp.ok(e1 = '42501' AND e2 = '42501' AND e3 = '42501', 'authenticated_sem_select_direto');
+-- SELECT direto nas DUAS tabelas: diretoria (authenticated), corretor (authenticated) e anon = 42501.
+DO $$ DECLARE e text[] := '{}'; u record; t text; BEGIN
+  FOR u IN SELECT * FROM (VALUES (pg_temp.id('adm'), 'authenticated'), (pg_temp.id('c_a1'), 'authenticated'),
+                                 (NULL::uuid, 'anon')) x(uid, role) LOOP
+    FOREACH t IN ARRAY ARRAY['metas_quadro_ajuste', 'metas_quadro_historico'] LOOP
+      PERFORM pg_temp.as_user(u.uid, u.role);
+      e := e || pg_temp.err(format('SELECT 1 FROM public.%I LIMIT 1', t));
+      RESET ROLE;
+    END LOOP;
+  END LOOP;
+  PERFORM pg_temp.ok(e = array_fill('42501'::text, ARRAY[6]), 'authenticated_sem_select_direto');
 END $$;
-DO $$ DECLARE f text := pg_temp.foto(); e1 text; e2 text; e3 text; e4 text; BEGIN
-  PERFORM pg_temp.as_user(pg_temp.id('adm'));
-  e1 := pg_temp.err(format('INSERT INTO public.metas_quadro_ajuste (organization_id, ano, user_id, vgc, updated_por_papel)'
-                           ' VALUES (%L, 2027, %L, 1, ''diretoria'')', pg_temp.id('org_a'), pg_temp.id('c_a2')));
-  e2 := pg_temp.err(format('INSERT INTO public.metas_quadro_historico (organization_id, ano, user_id, campo, por_papel)'
-                           ' VALUES (%L, 2027, %L, ''vgc'', ''diretoria'')', pg_temp.id('org_a'), pg_temp.id('c_a2')));
-  e3 := pg_temp.err('UPDATE public.metas_quadro_ajuste SET vgc = 1');
-  e4 := pg_temp.err('DELETE FROM public.metas_quadro_historico');
-  RESET ROLE;
-  PERFORM pg_temp.ok(e1 = '42501' AND e2 = '42501' AND e3 = '42501' AND e4 = '42501' AND pg_temp.foto() = f,
-                     'authenticated_sem_insert_direto');
+-- INSERT/UPDATE/DELETE direto nas DUAS tabelas, por diretoria (authenticated) e anon = 42501 e nada gravado.
+DO $$ DECLARE f text := pg_temp.foto(); e text[] := '{}'; u record; BEGIN
+  FOR u IN SELECT * FROM (VALUES (pg_temp.id('adm'), 'authenticated'), (NULL::uuid, 'anon')) x(uid, role) LOOP
+    PERFORM pg_temp.as_user(u.uid, u.role);
+    e := e || pg_temp.err(format('INSERT INTO public.metas_quadro_ajuste (organization_id, ano, user_id, vgc, updated_por_papel)'
+                                 ' VALUES (%L, 2027, %L, 1, ''diretoria'')', pg_temp.id('org_a'), pg_temp.id('c_a2')));
+    e := e || pg_temp.err(format('INSERT INTO public.metas_quadro_historico (organization_id, ano, user_id, campo, por_papel)'
+                                 ' VALUES (%L, 2027, %L, ''vgc'', ''diretoria'')', pg_temp.id('org_a'), pg_temp.id('c_a2')));
+    e := e || pg_temp.err('UPDATE public.metas_quadro_ajuste SET vgc = 1');
+    e := e || pg_temp.err('UPDATE public.metas_quadro_historico SET valor_depois = 1');
+    e := e || pg_temp.err('DELETE FROM public.metas_quadro_ajuste');
+    e := e || pg_temp.err('DELETE FROM public.metas_quadro_historico');
+    RESET ROLE;
+  END LOOP;
+  PERFORM pg_temp.ok(e = array_fill('42501'::text, ARRAY[12]) AND pg_temp.foto() = f, 'authenticated_sem_insert_direto');
+END $$;
+-- Duas camadas, cada uma provada sozinha nas DUAS tabelas:
+--  (1) ACL: anon/authenticated sem NENHUM privilégio de tabela (catálogo);
+--  (2) RLS ligada + policy RESTRICTIVE por organização: mesmo se alguém der GRANT por engano e abrir uma policy
+--      permissiva, cada imobiliária só enxerga as próprias linhas. Ensaio feito num bloco desfeito (nada fica).
+DO $$ DECLARE acl bool; pol bool; va text := ''; vb text := ''; BEGIN
+  SELECT bool_and(NOT has_table_privilege(r, 'public.' || t, p)) INTO acl
+    FROM unnest(ARRAY['anon', 'authenticated']) r, unnest(ARRAY['metas_quadro_ajuste', 'metas_quadro_historico']) t,
+         unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) p;
+  SELECT count(*) = 2 AND bool_and(c.relrowsecurity) INTO pol
+    FROM pg_class c WHERE c.oid IN ('public.metas_quadro_ajuste'::regclass, 'public.metas_quadro_historico'::regclass);
+  pol := pol AND (SELECT count(*) = 2 AND bool_and(pl.permissive = 'RESTRICTIVE' AND pl.cmd = 'ALL'
+                         AND pl.roles = '{authenticated}' AND pl.qual LIKE '%organization_id = ( SELECT current_org_id()%'
+                         AND pl.with_check LIKE '%organization_id = ( SELECT current_org_id()%')
+                    FROM pg_policies pl WHERE pl.schemaname = 'public'
+                     AND pl.tablename IN ('metas_quadro_ajuste', 'metas_quadro_historico'))
+             AND NOT EXISTS (SELECT 1 FROM pg_policies pl WHERE pl.schemaname = 'public' AND pl.permissive = 'PERMISSIVE'
+                              AND pl.tablename IN ('metas_quadro_ajuste', 'metas_quadro_historico'));
+  BEGIN
+    GRANT SELECT ON public.metas_quadro_ajuste, public.metas_quadro_historico TO authenticated;
+    CREATE POLICY mq_teste_aberta ON public.metas_quadro_ajuste FOR SELECT TO authenticated USING (true);
+    CREATE POLICY mq_teste_aberta ON public.metas_quadro_historico FOR SELECT TO authenticated USING (true);
+    PERFORM pg_temp.as_user(pg_temp.id('adm'));
+    va := (SELECT string_agg(DISTINCT o.rotulo, ',' ORDER BY o.rotulo) FROM public.metas_quadro_ajuste a
+             JOIN ids o ON o.uid = a.organization_id)
+       || '|' || (SELECT string_agg(DISTINCT o.rotulo, ',' ORDER BY o.rotulo) FROM public.metas_quadro_historico h
+             JOIN ids o ON o.uid = h.organization_id);
+    PERFORM pg_temp.as_user(pg_temp.id('adm_b'));
+    vb := (SELECT string_agg(DISTINCT o.rotulo, ',' ORDER BY o.rotulo) FROM public.metas_quadro_ajuste a
+             JOIN ids o ON o.uid = a.organization_id)
+       || '|' || (SELECT string_agg(DISTINCT o.rotulo, ',' ORDER BY o.rotulo) FROM public.metas_quadro_historico h
+             JOIN ids o ON o.uid = h.organization_id);
+    RESET ROLE;
+    RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'desfaz';
+  EXCEPTION WHEN raise_exception THEN NULL;
+  END;
+  PERFORM pg_temp.ok(acl AND pol AND va = 'org_a|org_a' AND vb = 'org_b|org_b'
+                     AND NOT has_table_privilege('authenticated', 'public.metas_quadro_ajuste', 'SELECT')
+                     AND NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'mq_teste_aberta'),
+                     'acl_sem_grant_e_rls_restritiva_por_org');
 END $$;
 
 -- RECÁLCULO AUTOMÁTICO (4; decisão de Denis 09/12, substitui R5). Corretor c_a3 da equipe A com meta oficial
@@ -306,7 +357,7 @@ END $$;
 -- que o vitest src/lib/metas-2027/metas-quadro-recalculo.test.ts também lê e confere com regras.ts
 -- (metaOficialDoPlano): a fórmula do banco tem de bater com a do Meu Plano.
 CREATE TEMP TABLE recalc AS SELECT
-  '{"transacoes": 30, "vgv_t": 6000000, "vgc_t": 150000, "ticket": 500000, "vgv_k": 7500000, "vgc_manual": 160000, "ticket2": 450000, "vgv_k2": 6750000}'::jsonb AS c; -- RECALC_CASOS
+  '{"transacoes": 30, "vgv_t": 6000000, "vgc_t": 150000, "ticket": 500000, "vgv_k": 7500000, "vgc_manual": 160000, "ticket2": 450000, "vgv_k2": 6750000, "ticket_zero": 0, "vgv_zero": 0}'::jsonb AS c; -- RECALC_CASOS
 CREATE FUNCTION pg_temp.rc(_k text) RETURNS numeric LANGUAGE sql AS $$ SELECT (c ->> _k)::numeric FROM recalc $$;
 GRANT SELECT ON recalc TO authenticated, anon;
 GRANT EXECUTE ON FUNCTION pg_temp.rc(text) TO authenticated, anon;
@@ -360,6 +411,76 @@ DO $$ DECLARE j jsonb; BEGIN
     AND (SELECT count(*) FROM jsonb_array_elements(j -> 'itens') x WHERE x ->> 'origem' = 'recalculado') = 4
     AND j -> 'itens' -> 0 ->> 'campo' = 'vgv' AND j -> 'itens' -> 0 ->> 'origem' = 'recalculado',
     'historico_marca_recalculado');
+END $$;
+-- (revisão 1, item 2a) Ticket ZERO com 30 transações: o VGV recalculado anterior não pode ficar (era 6.750.000).
+-- Conta = (30 ÷ 2) × 0 = R$ 0, origem 'recalculado'; o VGC digitado à mão continua.
+DO $$ DECLARE e text; BEGIN
+  PERFORM pg_temp.as_user(pg_temp.id('adm'));
+  e := pg_temp.err(format('SELECT public.metas_quadro_ajustar(%L::uuid, 2027, ''ticket'', %s)',
+                          pg_temp.id('c_a3'), pg_temp.rc('ticket_zero')));
+  RESET ROLE;
+  PERFORM pg_temp.ok(e IS NULL AND pg_temp.aj('ticket') = 0 AND pg_temp.aj('vgv') = pg_temp.rc('vgv_zero')
+    AND pg_temp.aj('vgc') = pg_temp.rc('vgc_manual')
+    AND (SELECT h.valor_antes = pg_temp.rc('vgv_k2') AND h.valor_depois = pg_temp.rc('vgv_zero') AND h.origem = 'recalculado'
+           FROM public.metas_quadro_historico h WHERE h.user_id = pg_temp.id('c_a3') AND h.campo = 'vgv'
+          ORDER BY h.id DESC LIMIT 1),
+    'ticket_zero_recalcula_vgv_sem_manter_obsoleto');
+END $$;
+-- (2b) SEM meta oficial (c_a2 não tem plano): ticket + transações recalculam o VGV (conta possível só com os ajustes);
+-- VGC não tem base. VGC digitado à mão depois; limpar transações: VGV recalculado obsoleto volta ao original (NULL),
+-- VGC manual FICA (não há base para recalculá-lo). Histórico distingue manual × recalculado.
+DO $$ DECLARE e text[]; h0 bigint; BEGIN
+  SELECT coalesce(max(id), 0) INTO h0 FROM public.metas_quadro_historico;
+  PERFORM pg_temp.as_user(pg_temp.id('gest_a'));
+  e := ARRAY[
+    pg_temp.err(format('SELECT public.metas_quadro_ajustar(%L::uuid, 2027, ''ticket'', 300000)', pg_temp.id('c_a2'))),
+    pg_temp.err(format('SELECT public.metas_quadro_ajustar(%L::uuid, 2027, ''transacoes'', 10)', pg_temp.id('c_a2'))),
+    pg_temp.err(format('SELECT public.metas_quadro_ajustar(%L::uuid, 2027, ''vgc'', 30000)', pg_temp.id('c_a2'))),
+    pg_temp.err(format('SELECT public.metas_quadro_ajustar(%L::uuid, 2027, ''transacoes'', NULL)', pg_temp.id('c_a2')))];
+  RESET ROLE;
+  PERFORM pg_temp.ok(e = ARRAY[NULL, NULL, NULL, NULL]::text[]
+    AND EXISTS (SELECT 1 FROM public.metas_quadro_ajuste a WHERE a.user_id = pg_temp.id('c_a2')
+                  AND a.transacoes IS NULL AND a.ticket = 300000 AND a.vgv IS NULL AND a.vgc = 30000
+                  AND NOT a.vgc_recalculado AND NOT a.vgv_recalculado)
+    AND (SELECT string_agg(h.campo || ':' || coalesce(h.valor_antes::text, '-') || '>' || coalesce(h.valor_depois::text, '-')
+                           || ':' || h.origem, ',' ORDER BY h.id)
+           FROM public.metas_quadro_historico h WHERE h.user_id = pg_temp.id('c_a2') AND h.id > h0)
+      -- c_a2 já tinha transações 9 (positivo do TL acima): o ticket já fecha a conta (9 ÷ 2 × 300.000).
+      = 'ticket:->300000.00:manual,vgv:->1350000.00:recalculado,transacoes:9>10:manual,'
+        'vgv:1350000.00>1500000.00:recalculado,vgc:->30000.00:manual,transacoes:10>-:manual,vgv:1500000.00>-:recalculado',
+    'sem_meta_oficial_limpar_transacoes_preserva_vgc_manual');
+END $$;
+-- (2c) Plano PARCIAL (c_a4: mesmas respostas do c_a3, ticket 400.000 nas respostas, mas SEM meta oficial) × meta
+-- oficial (c_a3), com os MESMOS ajustes (transações 30, ticket limpo). Pela R7 o original do parcial é "—": o ticket
+-- das respostas NÃO vira base. c_a3 (oficial): VGV = (30 ÷ 2) × 400.000 do original. c_a4 (parcial): nada recalcula.
+-- Depois, ticket 500.000 no parcial recalcula; limpar o ticket devolve o VGV derivado ao original (NULL), nunca
+-- 6.000.000 vindo do plano parcial. Nada é escrito no Meu Plano (carreira_plano intacto).
+DO $$ DECLARE e text[]; cp0 text; v_a3 numeric; v_a4_1 numeric; v_a4_2 numeric; BEGIN
+  SELECT md5(string_agg(c::text, '|' ORDER BY c.user_id)) INTO cp0 FROM public.carreira_plano c
+   WHERE c.user_id IN (pg_temp.id('c_a3'), pg_temp.id('c_a4'));
+  PERFORM pg_temp.as_user(pg_temp.id('adm'));
+  e := ARRAY[
+    pg_temp.err(format('SELECT public.metas_quadro_ajustar(%L::uuid, 2027, ''ticket'', NULL)', pg_temp.id('c_a3'))),
+    pg_temp.err(format('SELECT public.metas_quadro_ajustar(%L::uuid, 2027, ''transacoes'', %s)', pg_temp.id('c_a4'),
+                       pg_temp.rc('transacoes')))];
+  RESET ROLE;
+  v_a3 := pg_temp.aj('vgv');
+  SELECT vgv INTO v_a4_1 FROM public.metas_quadro_ajuste WHERE user_id = pg_temp.id('c_a4');
+  PERFORM pg_temp.as_user(pg_temp.id('adm'));
+  e := e || pg_temp.err(format('SELECT public.metas_quadro_ajustar(%L::uuid, 2027, ''ticket'', %s)', pg_temp.id('c_a4'),
+                               pg_temp.rc('ticket')));
+  RESET ROLE;
+  SELECT vgv INTO v_a4_2 FROM public.metas_quadro_ajuste WHERE user_id = pg_temp.id('c_a4');
+  PERFORM pg_temp.as_user(pg_temp.id('adm'));
+  e := e || pg_temp.err(format('SELECT public.metas_quadro_ajustar(%L::uuid, 2027, ''ticket'', NULL)', pg_temp.id('c_a4')));
+  RESET ROLE;
+  PERFORM pg_temp.ok(e = ARRAY[NULL, NULL, NULL, NULL]::text[]
+    AND v_a3 = pg_temp.rc('vgv_t') AND v_a4_1 IS NULL AND v_a4_2 = pg_temp.rc('vgv_k')
+    AND EXISTS (SELECT 1 FROM public.metas_quadro_ajuste a WHERE a.user_id = pg_temp.id('c_a4')
+                  AND a.transacoes = pg_temp.rc('transacoes') AND a.ticket IS NULL AND a.vgv IS NULL AND a.vgc IS NULL)
+    AND (SELECT md5(string_agg(c::text, '|' ORDER BY c.user_id)) FROM public.carreira_plano c
+          WHERE c.user_id IN (pg_temp.id('c_a3'), pg_temp.id('c_a4'))) = cp0,
+    'plano_parcial_nao_usa_ticket_das_respostas');
 END $$;
 
 -- Relatório (não mude): só nome, ok/FALHA e contagem.
