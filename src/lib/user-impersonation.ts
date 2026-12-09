@@ -11,6 +11,9 @@ export type OperationalImpersonation = {
   targetName: string;
   targetEmail: string;
   startedAt: string;
+  /** "lider" = entrada de gestor/TL (F3c): a volta é só pela credencial de retorno (cookie HttpOnly).
+   *  Ausente = plataforma (fluxo anterior, JSON idêntico ao de antes). */
+  modo?: "lider";
 };
 
 function parseState(raw: string | null): OperationalImpersonation | null {
@@ -26,6 +29,7 @@ function parseState(raw: string | null): OperationalImpersonation | null {
       targetName: value.targetName ?? "",
       targetEmail: value.targetEmail ?? "",
       startedAt: value.startedAt ?? "",
+      ...(value.modo === "lider" ? { modo: "lider" as const } : {}),
     };
   } catch {
     return null;
@@ -58,6 +62,7 @@ export function writeOperationalImpersonation(value: OperationalImpersonation | 
         targetName: value.targetName,
         targetEmail: value.targetEmail,
         startedAt: value.startedAt,
+        ...(value.modo === "lider" ? { modo: "lider" as const } : {}),
       } satisfies OperationalImpersonation),
     );
   } else window.localStorage.removeItem(IMPERSONATION_STORAGE_KEY);
