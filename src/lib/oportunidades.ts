@@ -417,9 +417,11 @@ const QUARTOS_RE = new RegExp(
 /** "até 3 quartos" / "no máximo 2 dorm" é teto, não mínimo: não barra ninguém. */
 const TETO_QUARTOS = /(?:\bate|\bmaximo|\bmax\.?)\s*(?:de\s*)?$/;
 const qtd = (s: string) => NUM_EXTENSO[s] ?? Number(s);
-/** Rótulo de outro campo colado antes do número ("bloco 8/2 quartos" → o 8 é do bloco). */
-const ROTULO_CAMPO =
-  /\b(?:bloco|bl|torre|andar|lote|quadra|qd|unidade|apto|ap|n|no|numero|vagas?)\.?\s*$/;
+/**
+ * Rótulo de outro campo colado antes do número ("bloco 8/2 quartos" → o 8 é do bloco).
+ * "Apto"/"Ap" ficam de fora: no grupo são o TIPO do imóvel ("Apto 2 quartos" = 2 quartos).
+ */
+const ROTULO_CAMPO = /\b(?:bloco|bl|torre|andar|lote|quadra|qd|unidade|n|no|numero|vagas?)\.?\s*$/;
 
 /**
  * Mínimo de quartos pedido no texto da procura ("3 dormitórios", "2 ou 3 quartos" = 2,

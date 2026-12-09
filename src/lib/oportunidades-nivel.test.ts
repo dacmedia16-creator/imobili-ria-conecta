@@ -147,6 +147,31 @@ describe("encaixe com oferta do grupo × quartos (§3.2)", () => {
     expect(
       quartosOfertados(anuncio("Casa no Campolim, Bloco 8/2 quartos, R$ 850 mil.").texto),
     ).toBe(2);
+    // Revisão 3: "Apto"/"Ap" é o tipo do imóvel, não rótulo de campo — o número é de quartos.
+    const apto = {
+      ...anuncio("Vendo Apto 2 quartos no Parque Campolim, R$ 850 mil."),
+      bairro: "Parque Campolim",
+    };
+    expect(apto.kind).toBe("oferta");
+    expect(quartosOfertados(apto.texto)).toBe(2);
+    const pede3Ap = {
+      ...anuncio(
+        "Procuro apartamento para compra no Parque Campolim, 3 quartos, até R$ 900 mil.",
+        "p1",
+      ),
+      bairro: "Parque Campolim",
+      corretor: "Ana Fictícia",
+      author_profile_id: "uAna",
+    };
+    expect(pede3Ap.kind).toBe("procura");
+    const aptoAp = { ...apto, tipo: pede3Ap.tipo };
+    expect(paresGrupo([pede3Ap, aptoAp], new Set(), NOW).size).toBe(0);
+    expect(casaGrupo(pede3Ap, aptoAp)).toBe(false);
+    const pede2Ap = { ...pede3Ap, texto: pede3Ap.texto.replace("3 quartos", "2 quartos") };
+    expect(paresGrupo([pede2Ap, aptoAp], new Set(), NOW).get("p1")?.length).toBe(1);
+    expect(quartosOfertados(anuncio("Vendo Apartamento 2 quartos no Campolim").texto)).toBe(2);
+    expect(quartosOfertados(anuncio("Vendo Ap 2 quartos no Campolim").texto)).toBe(2);
+    expect(quartosOfertados(anuncio("Vendo Apto 3 ou 2 quartos no Campolim").texto)).toBe(3);
   });
   it("10: oferta '2/3 dorms' × procura de 3 passa", () => {
     executados++;
