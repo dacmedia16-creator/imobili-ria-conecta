@@ -1,0 +1,75 @@
+# Catálogo exato da suíte supabase/tests/corretor_contratos.sql (kit v3; migration 20270408120000, t_61daf1dc).
+# TOTAL = 72 = 10 listar + 9 pendência + 7 filtros + 5 saída + 11 salvar + 2 apagar + 2 auditoria
+#   + 8 acesso direto + 8 valores + 10 renovação. Um rótulo por linha, igual ao 2º argumento de pg_temp.ok.
+listar ve: super_admin (so a propria org)
+listar ve: admin (so a propria org)
+listar ve: staff (so a propria org)
+listar nega 42501: gestor
+listar nega 42501: team_leader
+listar nega 42501: coordenador
+listar nega 42501: corretor (com contrato proprio)
+listar nega 42501: corretor de outra org
+listar admin de outra org nao ve a org A
+listar nega 42501: anon (sem login)
+pendente: corretor ativo sem linha
+pendente: corretor com linha nao fica pendente
+pendente: gestor sem linha (resposta 1 de Denis)
+pendente: team_leader sem linha (resposta 1 de Denis)
+pendente: super_admin/admin/staff/coordenador/juridico fora
+pendente: corretor com perfil inativo fora
+pendente: corretor com vinculo inativo na org fora
+pendente: dono da plataforma fora
+pendente: total_pendentes = 3 (sem outra org, sem filtros)
+filtro de: so contrato a partir da data
+filtro ate: so contrato ate a data
+filtro equipe: lider e membro
+filtro equipe: co-lider e membros
+filtro equipe de outra org: nada
+filtro so pendentes
+filtro: 2 equipes aparece uma vez
+saida: tempo de casa em meses
+saida: contrato futuro sem tempo de casa e renovacao = data + prazo
+saida: pendente sem data, prazo e renovacao
+saida: so as colunas do relatorio (sem email/telefone/cpf)
+saida: hoje = dia de Sao Paulo
+salvar nega 42501 sem efeito: staff
+salvar nega 42501 sem efeito: gestor
+salvar nega 42501 sem efeito: team_leader
+salvar nega 42501 sem efeito: coordenador
+salvar nega 42501 sem efeito: corretor (o proprio)
+salvar nega 42501 sem efeito: corretor de outra org
+salvar nega 42501 sem efeito: admin de outra org
+salvar nega 42501 sem efeito: anon (sem login)
+salvar nega 42501 sem efeito: alvo de outra org
+salvar pode: super_admin grava a linha
+salvar pode: admin altera a linha
+apagar nega 42501: admin e linha mantida
+apagar pode: super_admin volta a pendente
+auditoria: salvar registrado sem a data
+auditoria: apagar registrado e negados nao gravam
+direto SELECT nega: corretor
+direto SELECT nega: gestor
+direto SELECT nega: staff
+direto SELECT nega: admin
+direto SELECT nega: anon
+direto INSERT nega: admin
+direto UPDATE nega: admin
+direto DELETE nega: admin
+valores funcao: prazo 0 recusado
+valores funcao: prazo 121 recusado
+valores funcao: data sem prazo recusada
+valores funcao: prazo sem data recusado
+valores tabela: prazo 0 recusado
+valores tabela: prazo 121 recusado
+valores tabela: data sem prazo recusada
+valores tabela: prazo sem data recusado
+renovacao: 15/03/2026 + 12 = 15/03/2027
+renovacao: 1a ja passou vai para a 2a da serie
+renovacao: hoje e o dia da renovacao = hoje
+renovacao: contrato futuro = data + prazo
+renovacao: 31/01 + 1 mes = 28/02
+renovacao: serie conta da data original (31/01 + 2 meses = 31/03)
+renovacao: prazo 6
+renovacao: prazo 36
+renovacao: prazo 1 mes a mes
+renovacao: hoje padrao = dia de Sao Paulo
