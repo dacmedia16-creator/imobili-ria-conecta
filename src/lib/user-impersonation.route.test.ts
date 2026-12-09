@@ -508,6 +508,8 @@ describe("F3 — rota real, TOTAL=33", () => {
           G,
         ),
         ...lista("agency-profile.functions.ts", ["uploadAgencyLogo"], G),
+        // F4 (t_49e02a31): quais linhas mostram o botão do líder; só lê a regra única do banco.
+        ...lista("user-impersonation.functions.ts", ["alvosEntrarComoLider"], G),
         ...lista(
           "org-invites.functions.ts",
           ["listOrgInvites", "createOrgInvite", "resendOrgInvite", "cancelOrgInvite"],

@@ -385,6 +385,10 @@ export async function entrarComoPlataformaNaTela(
   }
 }
 
+/** Texto da confirmação do líder (SPEC §7, maquete): o aviso é ao líder, nunca ao corretor. */
+export const textoConfirmarLider = (nome: string | null | undefined) =>
+  `Você vai usar o sistema como ${nome || "esta pessoa"} por até 30 minutos. O que você fizer fica registrado.`;
+
 /** Alvo como a página conhece (linha da lista de usuários). */
 export type AlvoPagina = {
   id: string;
@@ -426,9 +430,7 @@ export async function dispararEntrarComo(
   }
   let ok = false;
   try {
-    const confirmed = p.confirmar(
-      `Você vai usar o sistema como ${target.nome || "esta pessoa"} por até 30 minutos. O que você fizer fica registrado.`,
-    );
+    const confirmed = p.confirmar(textoConfirmarLider(target.nome));
     if (!confirmed) return;
     p.setEnteringAs(target.id);
     ok = (await entrarComoLiderNaTela({ id: target.id, nome: target.nome }, p.lider)).ok;

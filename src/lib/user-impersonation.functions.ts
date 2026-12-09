@@ -1,4 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
+import { assertNotImpersonating } from "@/lib/impersonation-guard";
+import { entrarComoLideresLigado } from "@/lib/user-management-policy";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -739,4 +741,48 @@ export const encerrarEntradasInterrompidas = createServerFn({ method: "POST" })
     // `pendentes` > 0 = recuperação INCOMPLETA (a tela mantém os gatilhos). `restantes` = credenciais que
     // continuam neste navegador (entradas vivas, pendentes ou além do teto); 0 = nada mais a fechar aqui.
     return { encerradas: fechadas.length, fechadas, pendentes, restantes: restam };
+  });
+
+/**
+ * F4 (SPEC t_00bd5f3c §7): em QUAIS linhas da lista o líder vê o botão "Entrar como". A tela só esconde; a
+ * decisão é a MESMA regra única do banco (`impersonation_pode_entrar`, D4), perguntada aqui para cada id que a
+ * tela já carregou (o servidor não lista ninguém além disso). Chave ENTRAR_COMO_LIDERES desligada: lista vazia
+ * sem tocar no banco (a plataforma segue pelo botão anterior). Unidade ativa diferente da validada pelo banco,
+ * erro de leitura ou qualquer falha: lista vazia (falha fechada; o botão some, nada é revelado).
+ */
+const alvosSchema = z.object({ ids: z.array(z.string().uuid()).max(500) });
+export const ALVOS_LOTE = 10;
+export const alvosEntrarComoLider = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((input: unknown) => alvosSchema.parse(input))
+  .handler(async ({ data, context }) => {
+    await assertNotImpersonating(context);
+    const vazio = { alvos: [] as string[] };
+    if (!entrarComoLideresLigado(process.env.ENTRAR_COMO_LIDERES)) return vazio;
+    const { supabase, userId: ator } = context;
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const service = supabaseAdmin as unknown as OrgAdminClient;
+    // A plataforma entra pelo caminho anterior (botão próprio); aqui nunca (falha fechada na leitura).
+    const { isPlatformAdminUser, impersonationPodeEntrar } =
+      await import("@/lib/user-management.server");
+    if (await isPlatformAdminUser(service, ator)) return vazio;
+    // Mesma unidade que a entrada exige (iniciarEntradaLider): senão o botão levaria sempre a uma recusa.
+    const { data: orgValidada, error: orgError } = await service.rpc(
+      "user_org" as never,
+      { _user: ator } as never,
+    );
+    if (orgError || typeof orgValidada !== "string") return vazio;
+    const { resolveActiveOrg } = await import("@/lib/org-scope");
+    const orgAtiva = await resolveActiveOrg(service, ator, supabase).catch(() => null);
+    if (orgAtiva !== orgValidada) return vazio;
+    const ids = [...new Set(data.ids)].filter((id) => id !== ator);
+    const alvos: string[] = [];
+    for (let i = 0; i < ids.length; i += ALVOS_LOTE) {
+      const lote = ids.slice(i, i + ALVOS_LOTE);
+      const pode = await Promise.all(
+        lote.map((id) => impersonationPodeEntrar(service, ator, id).catch(() => false)),
+      );
+      lote.forEach((id, k) => pode[k] === true && alvos.push(id));
+    }
+    return { alvos };
   });
