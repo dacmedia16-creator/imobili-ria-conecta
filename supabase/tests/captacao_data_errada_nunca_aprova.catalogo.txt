@@ -1,0 +1,25 @@
+# Catálogo da suíte captacao_data_errada_nunca_aprova.sql (kit v3, t_3bf69511).
+# TOTAL = 23 = 8 papéis × 1 ação (matriz §6 da SPEC t_1877a57d) + 15 regras (R1–R15).
+enviar_data_errada: captador
+enviar_data_errada: outro corretor
+enviar_data_errada: gestor
+enviar_data_errada: admin
+enviar_data_errada: super_admin
+enviar_data_errada: locacao
+enviar_data_errada: outra org
+enviar_data_errada: anon
+R1 data errada sem bloqueio: enviada, nao aprovada
+R2 data errada com bloqueio: enviada
+R3 data errada com avaliacao falhando: enviada
+R4 data errada: data_contestada=true e signed_on inalterado
+R5 historico: 1 enviar com data errada e nenhuma aprovacao
+R6 efeitos da aprovacao nao disparam com data errada
+R7 registro: por escolha, decisao_final nula, destino previsto gravado
+R8 enviar ao gestor sem data errada e sem bloqueio: aprovada com selo
+R9 enviar ao gestor com bloqueio: enviada
+R10 leitura contestada e devolvida: Enviar recusa e fica devolvida
+R11 so_encaminhar continua enviada
+R12 data errada junto com so_encaminhar: recusa
+R13 so_registrar ou desligado com data errada: recusa, nada marcado
+R14 documento ou leitura desatualizados: recusa, nada marcado
+R15 atributos = producao + so a condicao nova; rollback = md5 da 20270327120000
