@@ -5,7 +5,7 @@
  * /auth/v1/user na rede falsa); supabase-js real; só o fetch é falso. O "banco" falso tem estado por
  * imobiliária e registra cada pedido, para provar que nada foi escrito.
  *
- * TOTAL = 37 = 15 (matriz "Prévia" por papel/escopo: super_admin, plataforma em "Entrar como", admin,
+ * TOTAL = 39 = 15 (matriz "Prévia" por papel/escopo: super_admin, plataforma em "Entrar como", admin,
  *   staff, gestor, team leader, corretor, coordenador, super_admin de outra imobiliária, sem login,
  *   super_admin com PERFIL desativado (vínculo e papel mantidos), multiunidade com a sessão na unidade
  *   onde é corretor, multiunidade com a sessão na unidade onde é super_admin, plataforma FORA do
@@ -13,9 +13,11 @@
  *   + 10 (regras F4: não grava nada; CRECI antes do nome; nome sem acento; várias pessoas no cadastro;
  *   mesma pessoa em 2 linhas; CRECI/nome repetidos; inativo/outra org/plataforma/estagiário fora; já tem
  *   data; saída só com contagens; duas linhas/uma pessoa x uma linha/duas pessoas x ausência real)
- *   + 7 (falha fechada: banco discordando da unidade (current_org_id nulo/outra), leitura do cadastro com erro, papéis com erro, validador recusa lixo, guarda
- *   registrada é a real, leitura COMPLETA com teto do PostgREST e 150+ pessoas (alvo e contrato depois da
- *   1ª página e do 1º lote), falha só numa página posterior = erro sem contagem)
+ *   + 9 (falha fechada: banco discordando da unidade (current_org_id nulo/outra), leitura do cadastro com erro, papéis com erro, validador recusa lixo, guarda
+ *   registrada é a real, leitura COMPLETA por cursor com teto do PostgREST e 150+ pessoas (alvo e contrato
+ *   depois da 1ª página e do 1º lote), falha só numa página posterior = erro sem contagem, cadastro que
+ *   muda no meio da leitura com total igual = erro (perfis, vínculos e contratos), cadastro estável lido
+ *   duas vezes = mesmo resultado)
  *   + 4 (leitor da planilha: aba dez/26 com estagiários à direita; ZIP deflate e bomba recusada;
  *   datas/CRECI do Excel; fronteiras de serial 0/1904, 59/60/61/1900 até a contagem)
  *   + 1 (conferência do total).
@@ -68,8 +70,16 @@ type Db = {
 let db: Db;
 let plataformaCtx = true;
 let falhaTabela: string | null = null;
-/** Falha só a partir desta posição (página posterior). */
+/** 0 = falha em todo pedido à tabela; 1 = só em página POSTERIOR (com cursor `gt.`) do cadastro. */
 let falhaDesde = 0;
+/** Quem está logado (os pedidos da guarda filtram por ele e nunca recebem a falha de página posterior). */
+let logado: string | null = null;
+/** Servidor que devolve cada página FORA de ordem (ignora o order): o cursor anda errado e repete chave. */
+let desordenar = false;
+/** Pedidos já feitos por tabela (para falhaDesde e para mudar o cadastro no meio da leitura). */
+let porTabela: Record<string, number> = {};
+/** Chamado antes de responder a cada pedido de tabela: muda o cadastro NO MEIO da leitura. */
+let antesDoPedido: ((tabela: string, url: URL) => void) | null = null;
 /** Teto de linhas por resposta (max-rows do PostgREST). */
 let teto = 1000;
 /** Unidade escolhida na sessão (multiunidade). */
@@ -86,7 +96,13 @@ let pedidos: {
 
 function semente(): Db {
   const m = (u: string, org: string, ativo = true) => ({ user_id: u, organization_id: org, ativo });
-  const r = (u: string, org: string, role: string) => ({ user_id: u, organization_id: org, role });
+  let papelN = 0;
+  const r = (u: string, org: string, role: string) => ({
+    id: `e0000000-0000-4000-8000-${String(++papelN).padStart(12, "0")}`,
+    user_id: u,
+    organization_id: org,
+    role,
+  });
   const p = (u: string, org: string, nome: string, creci: string | null, ativo = true) => ({
     id: u,
     organization_id: org,
@@ -201,6 +217,7 @@ function filtrar(url: URL, linhas: Row[]) {
     const [op, ...resto] = v.split(".");
     const val = resto.join(".");
     if (op === "eq") saida = saida.filter((r) => String(r[k]) === val);
+    else if (op === "gt") saida = saida.filter((r) => String(r[k]) > val);
     else if (op === "in") {
       const lista = val
         .replace(/^\(|\)$/g, "")
@@ -261,12 +278,17 @@ const fetchFalso = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}
   if (t && t[1] in db) {
     if (chave !== CHAVE_SERVICO) return json({ code: "42501" }, 401);
     if (metodo !== "GET") return json({ code: "proibido_nesta_suite" }, 405);
+    porTabela[t[1]] = (porTabela[t[1]] ?? 0) + 1;
+    antesDoPedido?.(t[1], url);
     const todas = filtrar(url, db[t[1] as keyof Db]);
     const ini = Number(url.searchParams.get("offset") ?? 0);
-    if (falhaTabela === t[1] && ini >= falhaDesde)
+    const valores = [...url.searchParams.values()];
+    const posterior = valores.some((v) => v.startsWith("gt.")) && !valores.includes(`eq.${logado}`);
+    if (falhaTabela === t[1] && (falhaDesde === 0 || posterior))
       return json({ code: "XX000", message: "falha simulada" }, 500);
     const lim = Math.min(Number(url.searchParams.get("limit") ?? 1e9), teto);
     const pagina = todas.slice(ini, ini + lim);
+    if (desordenar && lim > 1) pagina.reverse();
     const r = json(pagina);
     if (/count=exact/.test(headers.get("prefer") ?? ""))
       r.headers.set(
@@ -328,6 +350,7 @@ vi.mock("@/integrations/supabase/client.server", async () => {
 void createClient;
 
 function loginComo(userId: string | null) {
+  logado = userId;
   const headers = new Headers();
   if (userId) {
     const payload = {
@@ -435,7 +458,7 @@ const MATRIZ: {
     espera: "nega",
   },
 ];
-const TOTAL_ESPERADO = 37;
+const TOTAL_ESPERADO = 39;
 let executados = 0;
 
 const escritas = () =>
@@ -448,6 +471,9 @@ beforeEach(() => {
   plataformaCtx = true;
   falhaTabela = null;
   falhaDesde = 0;
+  porTabela = {};
+  antesDoPedido = null;
+  desordenar = false;
   teto = 1000;
   sessao = {};
   canonForcado = undefined;
@@ -677,7 +703,12 @@ describe("previaPlanilhaContratos — falha fechada", () => {
     const extra = Array.from({ length: 150 }, (_, i) => id(1000 + i));
     for (const [i, u] of extra.entries()) {
       db.organization_members.push({ user_id: u, organization_id: A, ativo: true });
-      db.user_roles.push({ user_id: u, organization_id: A, role: "corretor" });
+      db.user_roles.push({
+        id: `e1000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+        user_id: u,
+        organization_id: A,
+        role: "corretor",
+      });
       db.profiles.push({
         id: u,
         organization_id: A,
@@ -713,10 +744,17 @@ describe("previaPlanilhaContratos — falha fechada", () => {
     expect(paginado.prontas).toBe(4); // 13, 14, 15 e 41
     // Houve páginas posteriores e mais de um lote de perfis.
     const perfis = pedidos.filter((x) => x.caminho.endsWith("/profiles") && /nome/.test(x.busca));
-    expect(perfis.some((x) => /offset=[1-9]/.test(x.busca))).toBe(true);
-    expect(new Set(perfis.map((x) => new URLSearchParams(x.busca).get("id"))).size).toBe(2);
+    // Páginas posteriores por CURSOR (chave > última lida), nunca por posição (offset).
+    expect(pedidos.some((x) => /offset=/.test(x.busca))).toBe(false);
+    expect(perfis.some((x) => /id=gt\./.test(x.busca))).toBe(true);
+    const lotes = new Set(
+      perfis.map((x) => new URLSearchParams(x.busca).getAll("id").find((v) => v.startsWith("in."))),
+    );
+    expect(lotes.size).toBe(2);
     expect(
-      pedidos.some((x) => x.caminho.endsWith("/corretor_contratos") && /offset=2/.test(x.busca)),
+      pedidos.some(
+        (x) => x.caminho.endsWith("/corretor_contratos") && /user_id=gt\./.test(x.busca),
+      ),
     ).toBe(true);
     expect(escritas()).toHaveLength(0);
   });
@@ -740,6 +778,87 @@ describe("previaPlanilhaContratos — falha fechada", () => {
     expect(escritas()).toHaveLength(0);
   });
 
+  it("cadastro que MUDA no meio da leitura com o total igual (troca de ativos entre páginas) = erro com 'Tentar de novo', nunca resumo errado; depois de estável, o terceiro intacto casa", async () => {
+    executados++;
+    loginComo(U.super_admin);
+    plataformaCtx = false;
+    teto = 2;
+    // Regressão da revisão 2 (comentário 3471): o "Corretor Logado" nunca muda e casa pelo nome.
+    const dado = { data: { linhas: [L(2, "Corretor Logado", null)] } };
+    const antes = await chamar(dado);
+    expect(antes).toMatchObject({ casa_nome: 1, sem_par: 0 });
+    const cenarios: [string, (t: string, u: URL) => boolean, () => void][] = [
+      [
+        "perfis: um antes do corte desativa e um depois ativa (total igual)",
+        (t, u) => t === "profiles" && /nome/.test(u.search) && /gt\./.test(u.search),
+        () => {
+          db.profiles.find((p) => p.id === U.gestor)!.ativo = false;
+          db.profiles.find((p) => p.id === U.inativo)!.ativo = true;
+        },
+      ],
+      [
+        "vínculos: um sai e outro volta entre páginas (total igual)",
+        (t, u) => t === "organization_members" && /gt\./.test(u.search),
+        () => {
+          db.organization_members.find((m) => m.user_id === U.admin)!.ativo = false;
+          db.organization_members.find((m) => m.user_id === U.saiu)!.ativo = true;
+        },
+      ],
+      [
+        "contratos: alguém ganha data entre a 1ª e a 2ª leitura",
+        (t) => t === "corretor_contratos" && porTabela.corretor_contratos > 2,
+        () => {
+          db.corretor_contratos.push({
+            organization_id: A,
+            user_id: U.corretor,
+            data_contrato: "2025-01-01",
+            prazo_meses: 12,
+          });
+        },
+      ],
+    ];
+    for (const [nome, quando, mudar] of cenarios) {
+      db = semente();
+      porTabela = {};
+      let mudou = false;
+      antesDoPedido = (t, u) => {
+        if (!mudou && quando(t, u)) {
+          mudou = true;
+          mudar();
+        }
+      };
+      pedidos = [];
+      await expect(chamar(dado), nome).rejects.toThrow(ERRO_LEITURA_PREVIA);
+      expect(mudou, nome).toBe(true);
+      expect(escritas(), nome).toHaveLength(0);
+    }
+    // Cadastro estável de novo: "Tentar de novo" dá o resultado certo (o intacto casa pelo nome).
+    antesDoPedido = null;
+    db = semente();
+    db.profiles.find((p) => p.id === U.gestor)!.ativo = false;
+    db.profiles.find((p) => p.id === U.inativo)!.ativo = true;
+    const depois = await chamar(dado);
+    expect(depois).toMatchObject({ casa_nome: 1, sem_par: 0, adm_total: antes.adm_total });
+  });
+
+  it("cadastro estável com teto de 2 por página: lê duas vezes, as leituras batem e o resultado é o mesmo da leitura sem teto", async () => {
+    executados++;
+    loginComo(U.super_admin);
+    plataformaCtx = false;
+    const cheio = await chamar({ data: { linhas: LINHAS } });
+    teto = 2;
+    porTabela = {};
+    pedidos = [];
+    const paginado = await chamar({ data: { linhas: LINHAS } });
+    expect(paginado).toEqual(cheio);
+    // Cada tabela do cadastro foi lida por inteiro duas vezes (leitura + conferência), por cursor.
+    const leituraInicial = (t: string) =>
+      pedidos.filter((x) => x.caminho.endsWith(`/${t}`) && !/gt\./.test(x.busca)).length;
+    expect(leituraInicial("corretor_contratos")).toBe(2);
+    expect(leituraInicial("platform_admins")).toBe(2);
+    expect(escritas()).toHaveLength(0);
+  });
+
   it("falha só numa página POSTERIOR (cadastro, perfis ou contratos) = erro, nunca contagem parcial", async () => {
     executados++;
     loginComo(U.super_admin);
@@ -747,14 +866,24 @@ describe("previaPlanilhaContratos — falha fechada", () => {
     teto = 2;
     for (const tabela of ["corretor_contratos", "organization_members", "user_roles", "profiles"]) {
       falhaTabela = tabela;
-      falhaDesde = 2;
+      falhaDesde = 1;
+      pedidos = [];
       if (tabela === "corretor_contratos")
         db.corretor_contratos.push(
           { organization_id: A, user_id: U.cor1, data_contrato: "2020-01-01", prazo_meses: 12 },
           { organization_id: A, user_id: U.cor2, data_contrato: "2020-01-01", prazo_meses: 12 },
         );
       await expect(chamar({ data: { linhas: LINHAS } })).rejects.toThrow(ERRO_LEITURA_PREVIA);
+      // A 1ª página da tabela foi lida com sucesso; a falha veio numa página posterior (cursor).
+      const daTabela = pedidos.filter((x) => x.caminho.endsWith(`/${tabela}`));
+      expect(daTabela.some((x) => !/gt\./.test(x.busca))).toBe(true);
+      expect(daTabela.some((x) => /gt\./.test(x.busca))).toBe(true);
     }
+    // Servidor que ignora a ordem: chave repetida/fora de ordem entre páginas = erro, nunca soma.
+    falhaTabela = null;
+    db = semente();
+    desordenar = true;
+    await expect(chamar({ data: { linhas: LINHAS } })).rejects.toThrow(ERRO_LEITURA_PREVIA);
     expect(escritas()).toHaveLength(0);
   });
 
