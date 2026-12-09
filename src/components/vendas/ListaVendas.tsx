@@ -13,7 +13,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { StatusBadge } from "@/components/StatusBadge";
-import { useTiposEncerramento } from "@/hooks/use-tipos-encerramento";
+import { useTiposEncerramentoEstado } from "@/hooks/use-tipos-encerramento";
 import { AgingBadge } from "@/components/AgingBadge";
 import { FinanciadaBadge } from "@/components/FinanciadaBadge";
 import {
@@ -96,9 +96,32 @@ export function ListaVendas<T extends LinhaListaVendas>({
   acao?: (s: T, tela: "celular" | "computador") => ReactNode;
 }) {
   const datas = (s: T) => datasDaVendaNaLista(s, assinadaNoHistorico(s));
-  const tiposEncerramento = useTiposEncerramento(vendas);
+  const {
+    tipos: tiposEncerramento,
+    erro: erroDistrato,
+    tentarDeNovo,
+  } = useTiposEncerramentoEstado(vendas);
   return (
     <>
+      {erroDistrato && (
+        <div
+          data-testid="distrato-erro"
+          role="alert"
+          className="mb-3 flex flex-col gap-2 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+        >
+          <span>
+            Não consegui conferir quais cancelamentos são distratos. As vendas canceladas aparecem
+            como Cancelada por enquanto.
+          </span>
+          <button
+            type="button"
+            className="min-h-11 shrink-0 rounded-md border px-3 font-medium"
+            onClick={tentarDeNovo}
+          >
+            Tentar de novo
+          </button>
+        </div>
+      )}
       {/* Mobile: cards empilhados — a tabela força colunas largas demais e corta o texto
           do status numa tela estreita. A partir de md, volta pra tabela (mais densa, melhor
           pra comparar várias vendas de uma vez, o que faz sentido numa tela maior). */}
