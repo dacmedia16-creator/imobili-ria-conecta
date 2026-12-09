@@ -6,6 +6,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth, ROLE_LABEL, type AppRole } from "@/lib/auth";
 import {
   createUser,
+  listUserContracts,
+  type ContratoUsuarioLinha,
   listAgencyRoles,
   listLastSignIns,
   resetUserPassword,
@@ -106,6 +108,13 @@ import { infoNascimentoDoUsuario, salvarDataNascimentoDoUsuario } from "@/lib/da
 import { ComemoraAniversarioCampo } from "@/components/ComemoraAniversarioCampo";
 import { Pagination, PaginationContent, PaginationItem } from "@/components/ui/pagination";
 import { CRECI_SO_ZEROS_AVISO, creciReal, creciSoZeros } from "@/lib/exclusive-captures-ocr";
+import {
+  ContratoUsuarioCampos,
+  dataContratoIso,
+  dataContratoPt,
+  erroContrato,
+} from "@/components/ContratoUsuarioCampos";
+import { CONTRACT_ROLES } from "@/lib/user-management-policy";
 
 type AdminUser = Pick<
   ProfileRow,
@@ -178,6 +187,11 @@ function AdminUsers() {
     return m.trim();
   };
   const [users, setUsers] = useState<AdminUser[]>([]);
+  const podeLerContratos = hasAny(["admin", "super_admin"]);
+  const [contratos, setContratos] = useState<Record<string, ContratoUsuarioLinha>>({});
+  const [contratosStatus, setContratosStatus] = useState<"carregando" | "ok" | "erro">(
+    "carregando",
+  );
   const [cargaUsuarios, setCargaUsuarios] = useState<"carregando" | "ok" | "erro">("carregando");
   const [registrationLoaded, setRegistrationLoaded] = useState(false);
   const [rolesByUser, setRolesByUser] = useState<Record<string, AppRole[]>>({});
@@ -222,6 +236,7 @@ function AdminUsers() {
   /** "Participa do 60 Dias MAX" por usuário (organization_members.participa_sessenta). */
   const [participaSessenta, setParticipaSessenta] = useState<Record<string, boolean>>({});
   const createUserFn = useServerFn(createUser);
+  const listUserContractsFn = useServerFn(listUserContracts);
   const listLastSignInsFn = useServerFn(listLastSignIns);
   const listAgencyRolesFn = useServerFn(listAgencyRoles);
   const resetPasswordFn = useServerFn(resetUserPassword);
@@ -293,6 +308,16 @@ function AdminUsers() {
   };
 
   const load = useCallback(async () => {
+    if (podeLerContratos) {
+      try {
+        const linhas = await listUserContractsFn();
+        setContratos(Object.fromEntries(linhas.map((c) => [c.user_id, c])));
+        setContratosStatus("ok");
+      } catch {
+        setContratos({});
+        setContratosStatus("erro");
+      }
+    }
     const { data: profs, error: profsError } = await supabase
       .from("profiles")
       .select("id, nome, email, telefone, ativo, avatar_url, remax_id");
@@ -383,7 +408,7 @@ function AdminUsers() {
       (tmap[x.membro_id] ??= []).push(...lideres);
     });
     setTeamLeads(tmap);
-  }, [listLastSignInsFn, listAgencyRolesFn]);
+  }, [listLastSignInsFn, listAgencyRolesFn, listUserContractsFn, podeLerContratos]);
   useEffect(() => {
     load();
   }, [load]);
@@ -604,7 +629,14 @@ function AdminUsers() {
     const canEditThis = dRoles.allowed;
     // Login só com Google (t_93e80346): "Redefinir senha" saiu da tela (o servidor também recusa).
     const canResetPassword = !LOGIN_SO_GOOGLE && dReset.allowed;
-    const canEditData = dEdit.allowed && registrationLoaded;
+    const canEditData =
+      dEdit.allowed &&
+      registrationLoaded &&
+      (!podeLerContratos ||
+        contratosStatus === "ok" ||
+        !userRoles.some((r) => CONTRACT_ROLES.includes(r)));
+    const podeEditarContrato =
+      podeLerContratos && userRoles.some((r) => CONTRACT_ROLES.includes(r));
     const canToggleActive = dActive.allowed;
     const unavailable = isSelf
       ? []
@@ -679,6 +711,7 @@ function AdminUsers() {
                     remax_id: u.remax_id ?? null,
                     emailLocked: !dEmail.allowed,
                     participa_sessenta: participaSessenta[u.id] === true,
+                    ...(podeEditarContrato ? { contrato: contratos[u.id] ?? null } : {}),
                   })
                 }
               >
@@ -835,6 +868,7 @@ function AdminUsers() {
                     load();
                   }}
                   createUserFn={createUserFn}
+                  podePularContrato={isPlatformInOrg || hasRole("super_admin")}
                 />
               </Dialog>
             )}
@@ -842,6 +876,11 @@ function AdminUsers() {
         }
       />
 
+      {podeLerContratos && contratosStatus === "erro" && (
+        <ErrorState onRetry={() => void load()}>
+          Não foi possível carregar os contratos. Tente de novo antes de editar.
+        </ErrorState>
+      )}
       <Card className="rounded-xl shadow-sm">
         <CardHeader className="gap-3">
           <CardTitle className="text-base">Lista de usuários</CardTitle>
@@ -1108,6 +1147,7 @@ function AdminUsers() {
               load();
             }}
             updateFn={updateUserFn}
+            podeLimparContrato={isPlatformInOrg || hasRole("super_admin")}
             requireReason={inPlatform}
           />
         )}
@@ -1217,9 +1257,11 @@ function EditUserDialog({
   target,
   onDone,
   updateFn,
+  podeLimparContrato = false,
   requireReason = false,
 }: {
   requireReason?: boolean;
+  podeLimparContrato?: boolean;
   target: {
     id: string;
     email: string;
@@ -1230,6 +1272,7 @@ function EditUserDialog({
     remax_id: string | null;
     emailLocked?: boolean;
     participa_sessenta?: boolean;
+    contrato?: ContratoUsuarioLinha | null;
   };
   onDone: () => void;
   updateFn: (args: {
@@ -1242,6 +1285,8 @@ function EditUserDialog({
       creci: string | null;
       remax_id: string | null;
       participa_sessenta?: boolean;
+      dataContrato?: string | null;
+      prazoMeses?: number | null;
       motivo?: string | null;
     };
   }) => Promise<unknown>;
@@ -1254,6 +1299,14 @@ function EditUserDialog({
   const [cpf, setCpf] = useState(target.cpf ?? "");
   const [creci, setCreci] = useState(target.creci ?? "");
   const [remaxId, setRemaxId] = useState(target.remax_id ?? "");
+  const [contratoData, setContratoData] = useState(dataContratoPt(target.contrato?.data_contrato));
+  const [contratoPrazo, setContratoPrazo] = useState<number | null>(
+    target.contrato?.prazo_meses ?? null,
+  );
+  const contratoErro =
+    target.contrato !== undefined
+      ? erroContrato(contratoData, contratoPrazo, !podeLimparContrato)
+      : null;
   const [loading, setLoading] = useState(false);
   // Data de nascimento (t_dff88e75): lida e gravada por RPC de UMA pessoa; o banco confere org e
   // papel. Se a leitura for recusada (sem permissão), o campo nem aparece.
@@ -1290,8 +1343,8 @@ function EditUserDialog({
       toast.error("Digite o nome completo (nome e sobrenome).");
       return;
     }
-    if (nascErro) {
-      toast.error(nascErro);
+    if (nascErro || contratoErro) {
+      toast.error(nascErro ?? contratoErro);
       return;
     }
     setLoading(true);
@@ -1306,6 +1359,12 @@ function EditUserDialog({
           creci: creciReal(creci), // só zeros = sem CRECI (t_77132312)
           remax_id: remaxId || null,
           participa_sessenta: participa,
+          ...(target.contrato !== undefined
+            ? {
+                dataContrato: dataContratoIso(contratoData),
+                prazoMeses: contratoPrazo,
+              }
+            : {}),
           motivo: requireReason ? motivo.trim() : null,
         },
       });
@@ -1326,7 +1385,7 @@ function EditUserDialog({
   };
 
   return (
-    <DialogContent className="sm:max-w-md">
+    <DialogContent className="max-h-[90dvh] w-[calc(100vw-1rem)] overflow-y-auto sm:max-w-md">
       <DialogHeader>
         <DialogTitle>Editar dados do usuário</DialogTitle>
       </DialogHeader>
@@ -1456,9 +1515,26 @@ function EditUserDialog({
           </div>
           <Switch id="eu-sessenta" checked={participa} onCheckedChange={setParticipa} />
         </div>
+        {target.contrato !== undefined && (
+          <ContratoUsuarioCampos
+            id="eu"
+            data={contratoData}
+            onData={setContratoData}
+            prazo={contratoPrazo}
+            onPrazo={setContratoPrazo}
+            obrigatorio={!podeLimparContrato}
+            podeLimpar={podeLimparContrato}
+            editar
+          />
+        )}
         {requireReason && <ReasonField id="eu-motivo" value={motivo} onChange={setMotivo} />}
         <DialogFooter>
-          <Button type="submit" disabled={loading || (requireReason && motivo.trim().length < 5)}>
+          <Button
+            type="submit"
+            disabled={
+              loading || Boolean(contratoErro) || (requireReason && motivo.trim().length < 5)
+            }
+          >
             {loading ? "Salvando…" : "Salvar"}
           </Button>
         </DialogFooter>
@@ -1502,15 +1578,24 @@ function NewUserDialog({
   teamOptions = [],
   onDone,
   createUserFn,
+  podePularContrato = false,
 }: {
   allowedRoles: AppRole[];
+  podePularContrato?: boolean;
   /** Gestor/team leader: papel fixo de corretor e equipe definida pelo servidor (só exibida). */
   fixedTeamLabel?: string | null;
   /** Admin/super admin: equipes e subequipes ("Mãe → Sub") para escolher já no cadastro. */
   teamOptions?: { id: string; label: string }[];
   onDone: () => void;
   createUserFn: (args: {
-    data: { nome: string; email: string; telefone: string; role: AppRole };
+    data: {
+      nome: string;
+      email: string;
+      telefone: string;
+      role: AppRole;
+      dataContrato?: string | null;
+      prazoMeses?: number | null;
+    };
   }) => Promise<unknown>;
 }) {
   const [nome, setNome] = useState("");
@@ -1520,6 +1605,12 @@ function NewUserDialog({
   const [comemora, setComemora] = useState(COMEMORA_PADRAO);
   const nascErro = erroCampoDataNascimento(nasc, false);
   const [role, setRole] = useState<AppRole>(allowedRoles[0]);
+  const [contratoData, setContratoData] = useState("");
+  const [contratoPrazo, setContratoPrazo] = useState<number | null>(null);
+  const pedeContrato = CONTRACT_ROLES.includes(role);
+  const contratoErro = pedeContrato
+    ? erroContrato(contratoData, contratoPrazo, !podePularContrato)
+    : null;
   const [teamId, setTeamId] = useState<string>(SEM_EQUIPE);
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
@@ -1542,14 +1633,25 @@ function NewUserDialog({
       return;
     }
     // Valida a data ANTES de criar o login (senão a conta nasceria e só a data falharia).
-    if (nascErro) {
-      toast.error(nascErro);
+    if (nascErro || contratoErro) {
+      toast.error(nascErro ?? contratoErro);
       return;
     }
     setLoading(true);
     try {
-      const created = (await createUserFn({ data: { nome, email, telefone, role } })) as {
+      const created = (await createUserFn({
+        data: {
+          nome,
+          email,
+          telefone,
+          role,
+          ...(pedeContrato
+            ? { dataContrato: dataContratoIso(contratoData), prazoMeses: contratoPrazo }
+            : {}),
+        },
+      })) as {
         id?: string;
+        contratoNaoSalvo?: boolean;
       } | null;
       if (nasc.trim() && created?.id) {
         try {
@@ -1573,6 +1675,11 @@ function NewUserDialog({
         action: { label: "Copiar", onClick: copyCreds },
         duration: 10000,
       });
+      if (created?.contratoNaoSalvo) {
+        toast.warning("Usuário criado, mas o contrato não foi salvo — complete na lista.", {
+          duration: 15000,
+        });
+      }
       // Depois do sucesso, para o aviso ficar na frente da pilha de toasts.
       if (equipeFalhou) {
         toast.warning(
@@ -1592,7 +1699,7 @@ function NewUserDialog({
   };
 
   return (
-    <DialogContent className="sm:max-w-md">
+    <DialogContent className="max-h-[90dvh] w-[calc(100vw-1rem)] overflow-y-auto sm:max-w-md">
       <DialogHeader>
         <DialogTitle>Novo usuário</DialogTitle>
       </DialogHeader>
@@ -1724,8 +1831,18 @@ function NewUserDialog({
             </Select>
           </div>
         )}
+        {pedeContrato && (
+          <ContratoUsuarioCampos
+            id="nu"
+            data={contratoData}
+            onData={setContratoData}
+            prazo={contratoPrazo}
+            onPrazo={setContratoPrazo}
+            obrigatorio={!podePularContrato}
+          />
+        )}
         <DialogFooter>
-          <Button type="submit" disabled={loading}>
+          <Button type="submit" disabled={loading || Boolean(contratoErro)}>
             {loading ? "Criando…" : "Criar usuário"}
           </Button>
         </DialogFooter>

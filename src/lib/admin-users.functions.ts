@@ -2,7 +2,13 @@ import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { z } from "zod";
 import type { CallerRpcClient, OrgAdminClient } from "@/lib/org-scope";
-import { ALL_MANAGED_ROLES, type ManagedRole } from "@/lib/user-management-policy";
+import {
+  ALL_MANAGED_ROLES,
+  CONTRACT_ROLES,
+  decideContratoNaCriacao,
+  isAdminLevel,
+  type ManagedRole,
+} from "@/lib/user-management-policy";
 import { LOGIN_SO_GOOGLE, SENHA_DESATIVADA } from "@/lib/login-so-google";
 import { creciReal } from "@/lib/exclusive-captures-ocr";
 
@@ -97,11 +103,17 @@ const fullName = z
     "Digite o nome completo (nome e sobrenome).",
   );
 
+const contratoSchema = {
+  dataContrato: z.string().nullable().optional(),
+  prazoMeses: z.number().int().nullable().optional(),
+};
+
 const schema = z.object({
   nome: fullName,
   email: z.string().trim().email().max(255),
   telefone: z.string().trim().min(10, "Telefone inválido.").max(20),
   role: z.enum(ROLES),
+  ...contratoSchema,
 });
 
 const motivo = z.string().trim().max(300).nullable().optional();
@@ -129,6 +141,7 @@ const updateUserSchema = z.object({
   telefone: z.string().trim().min(10, "Telefone inválido.").max(20),
   /** "Participa do 60 Dias MAX" (t_2ea96382). Ausente = não mexe. */
   participa_sessenta: z.boolean().optional(),
+  ...contratoSchema,
   motivo,
 });
 
@@ -237,6 +250,23 @@ export const updateUser = createServerFn({ method: "POST" })
       data.motivo,
     );
     await policy.assertUserActionAllowed(admin, actor, "edit_user", data.userId);
+    const contratoPedido = data.dataContrato !== undefined || data.prazoMeses !== undefined;
+    if (contratoPedido) {
+      if (!isAdminLevel(actor.roles)) throw new Error("Só administradores editam o contrato.");
+      const decisao = decideContratoNaCriacao(actor.roles, "corretor", data);
+      if (!decisao.allowed) throw new Error(decisao.reason);
+      // JWT de quem edita: a RPC da F1 verifica papel, alvo e imobiliária da sessão.
+      const { error: contratoErro } = await (
+        context.supabase as {
+          rpc: (name: string, params: object) => PromiseLike<{ error: { message: string } | null }>;
+        }
+      ).rpc("contrato_corretor_salvar", {
+        _user: data.userId,
+        _data: data.dataContrato ?? null,
+        _prazo: data.prazoMeses ?? null,
+      });
+      if (contratoErro) throw new Error("Não foi possível salvar o contrato. Tente de novo.");
+    }
 
     const { data: existing, error: getErr } = await supabaseAdmin.auth.admin.getUserById(
       data.userId,
@@ -383,6 +413,36 @@ export const setUserRole = createServerFn({ method: "POST" })
       data.motivo,
     );
     return res;
+  });
+
+export type ContratoUsuarioLinha = {
+  user_id: string;
+  data_contrato: string | null;
+  prazo_meses: number | null;
+  pendente: boolean;
+};
+
+/** Leitura só da diretoria; gestor/TL não chama nem recebe o resultado. */
+export const listUserContracts = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }): Promise<ContratoUsuarioLinha[]> => {
+    const { actor } = await callerContext(context.userId, context.supabase, "read");
+    if (!isAdminLevel(actor.roles)) throw new Error("Sem permissão para ler contratos.");
+    const { data, error } = await (
+      context.supabase as {
+        rpc: (
+          name: string,
+        ) => PromiseLike<{ data: { corretores: ContratoUsuarioLinha[] } | null; error: unknown }>;
+      }
+    ).rpc("contratos_corretores_listar");
+    if (error || !data || !Array.isArray(data.corretores))
+      throw new Error("Não foi possível carregar os contratos. Tente de novo.");
+    return data.corretores.map(({ user_id, data_contrato, prazo_meses, pendente }) => ({
+      user_id,
+      data_contrato,
+      prazo_meses,
+      pendente,
+    }));
   });
 
 /** Papéis dos usuários da própria agência, para a tela decidir o que mostrar a gestor/team leader
