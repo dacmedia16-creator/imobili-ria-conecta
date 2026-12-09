@@ -6,6 +6,8 @@
 --            + 1 uma sessão por alvo + 8 RPC de auditoria + 2 grants.
 -- Rodada 2 (revisão 1): o legado da plataforma fica intacto (sem validade, nunca 'expired'); a cadeia é
 -- recusada também na ativação pending -> active; a auditoria devolve as ações (tabela/operação/registro).
+-- Rodada 3 (revisão 2): D9 vale para toda sessão nova (plataforma também); exceção só para linhas legado=true;
+-- corte de idade de 30 min para sessão sem validade. Rótulos: entrar_como_politica.catalogo.txt (kit v3).
 -- Concorrência com duas transações: run-entrar-como-concorrencia.sh (banco descartável).
 -- Saída: só nome, ok/FALHA.
 
@@ -195,8 +197,32 @@ SELECT pg_temp.ok((SELECT public.impersonation_pode_entrar(pg_temp.u('tl'), pg_t
   AND pg_temp.sessao('tl', 'aux_t') = '42501' AND pg_temp.qtd('aux_t') = 0
   AND (SELECT e_ativar FROM cadeia) = '42501' AND (SELECT st_depois FROM cadeia) = 'pending',
   'sem cadeia: TL ja como outro nao inicia nem ativa outra (42501, nada muda)');
-SELECT pg_temp.ok(pg_temp.sessao('ges', 'cor_g') = '23505' AND pg_temp.qtd('cor_g') = 1,
-  'uma sessao por alvo: segunda no mesmo alvo 23505');
+-- Uma sessão por alvo vale para TODA sessão nova (líder e plataforma): 23505 e nada gravado. Corte de idade:
+-- uma sessão esquecida (legado marcado pela migration, active há 3 h, sem validade) não bloqueia o líder.
+DO $$ BEGIN
+  ALTER TABLE public.operational_impersonation_sessions DISABLE TRIGGER trg_02_impersonation_validade;
+  INSERT INTO public.operational_impersonation_sessions
+    (id, organization_id, actor_user_id, target_user_id, status, requested_at, started_at, legado)
+  SELECT md5('ecp-sess-esquecida')::uuid, p.organization_id, pg_temp.u('plat_g'), p.id, 'active',
+         now() - interval '3 hours', now() - interval '3 hours', true
+    FROM public.profiles p WHERE p.id = pg_temp.u('sub_g');
+  ALTER TABLE public.operational_impersonation_sessions ENABLE TRIGGER trg_02_impersonation_validade;
+END $$;
+CREATE TEMP TABLE alvo(k text, v text);
+INSERT INTO alvo VALUES ('e_lider', pg_temp.sessao('ges', 'cor_g'));
+INSERT INTO alvo VALUES ('e_plat', pg_temp.sessao('plat_t', 'cor_g'));
+INSERT INTO alvo VALUES ('n_cor_g', pg_temp.qtd('cor_g')::text);
+INSERT INTO alvo VALUES ('e_esquecida', pg_temp.sessao('tl2', 'sub_g'));
+INSERT INTO alvo SELECT 'nova_tl2', count(*)::text FROM public.operational_impersonation_sessions
+  WHERE actor_user_id = pg_temp.u('tl2') AND target_user_id = pg_temp.u('sub_g') AND status = 'pending'
+    AND NOT legado AND expires_at IS NOT NULL;
+INSERT INTO alvo SELECT 'esquecida', status || '|' || legado::text FROM public.operational_impersonation_sessions
+  WHERE id = md5('ecp-sess-esquecida')::uuid;
+SELECT pg_temp.ok((SELECT v FROM alvo WHERE k = 'e_lider') = '23505' AND (SELECT v FROM alvo WHERE k = 'e_plat') = '23505'
+  AND (SELECT v FROM alvo WHERE k = 'n_cor_g') = '1'
+  AND (SELECT v FROM alvo WHERE k = 'e_esquecida') IS NULL AND (SELECT v FROM alvo WHERE k = 'nova_tl2') = '1'
+  AND (SELECT v FROM alvo WHERE k = 'esquecida') = 'active|true',
+  'uma sessao por alvo: lider e plataforma 23505 sem gravar; sessao esquecida (3 h) nao bloqueia');
 
 -- ===================== 8 RPC de auditoria =====================
 -- Sessão de líder na org B e ações auditadas nas duas orgs (só tabela/operação/registro; sem valores).

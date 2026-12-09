@@ -17,6 +17,15 @@
 --   - impersonation_expirar() só toca linhas com expires_at preenchido.
 --   A F3 (que faz o restore aceitar 'expired') decide se a plataforma passa a ter validade.
 --   Assim, aplicar e desfazer esta migration não altera nenhuma linha de sessão nem de auth.sessions.
+-- D9 (revisão 2 do PR #550):
+--   - coluna legado: as sessões que JÁ existem ficam legado = true (ADD COLUMN com padrão constante: só
+--     catálogo, nenhuma linha reescrita, nenhum gatilho disparado); toda sessão nova nasce legado = false e
+--     ninguém muda essa marca. A exceção do legado é só esta: a linha legada não é revalidada nas próprias
+--     transições (o restore/finalize de hoje continua funcionando mesmo com o alvo duplicado de produção);
+--   - toda sessão NOVA (líder ou plataforma) passa pela regra: 1 sessão aberta por alvo (23505) e sem
+--     cadeia (42501), na inserção e na ativação, com trava por pessoa;
+--   - corte de idade: "aberta" = pending/active e, com validade, expires_at no futuro; sem validade
+--     (plataforma ou legado), pedida há menos de 30 min. Sessão esquecida não bloqueia ninguém para sempre.
 -- Rollback: supabase/rollback/20270329120000_entrar_como_politica.sql (testado com sessões legadas).
 -- NÃO aplicar em produção sem o "sim" de Denis. Sem BEGIN/COMMIT próprios.
 
@@ -30,6 +39,9 @@ ALTER TABLE public.operational_impersonation_sessions
 -- 2) Validade (nula = sessão da plataforma/legada, como hoje). O padrão requested_at + 30 min é posto pelo
 --    gatilho da seção 5 (um DEFAULT de coluna não pode citar outra coluna). CHECK impede mais de 30 min.
 ALTER TABLE public.operational_impersonation_sessions ADD COLUMN IF NOT EXISTS expires_at timestamptz;
+-- Marca do legado (D9): linhas existentes = true (padrão constante, sem reescrita); novas = false.
+ALTER TABLE public.operational_impersonation_sessions ADD COLUMN IF NOT EXISTS legado boolean NOT NULL DEFAULT true;
+ALTER TABLE public.operational_impersonation_sessions ALTER COLUMN legado SET DEFAULT false;
 ALTER TABLE public.operational_impersonation_sessions
   DROP CONSTRAINT IF EXISTS operational_impersonation_sessions_validade_check;
 ALTER TABLE public.operational_impersonation_sessions
@@ -126,36 +138,41 @@ CREATE TRIGGER trg_01_impersonation_actor_plataforma
   FOR EACH ROW EXECUTE FUNCTION public.impersonation_actor_plataforma();
 
 -- 5) Validade + D9 (uma sessão aberta por alvo, sem cadeia). Roda depois do gatilho do ator (trg_02).
---    "Aberta" = pending/active e ainda no prazo (expires_at nulo ou futuro).
---    "Sessão de líder" = expires_at preenchido (o gatilho preenche sempre que o ator não é plataforma).
---    A regra vale quando a sessão nova/ativada OU a sessão já aberta é de líder; entre sessões da plataforma
---    nada muda (hoje produção tem alvos com 2 sessões da plataforma abertas, ver PR).
---    Vale no INSERT e em toda volta a pending/active (ativação pending -> active), com trava por pessoa
---    (pg_advisory_xact_lock no ator e no alvo, em ordem fixa): duas transações que dividem uma pessoa
---    passam uma de cada vez, e a segunda já enxerga a primeira.
+--    "Aberta" (pode bloquear) = pending/active E no prazo: com validade, expires_at > agora; sem validade
+--    (plataforma ou legado), requested_at há menos de 30 min (corte de idade: esquecida não bloqueia).
+--    Vale para TODA sessão nova (líder ou plataforma), no INSERT e em toda volta a pending/active
+--    (ativação pending -> active), com trava por pessoa (pg_advisory_xact_lock no ator e no alvo, em
+--    ordem fixa): duas transações que dividem uma pessoa passam uma de cada vez e a segunda enxerga a 1ª.
+--    Linha legada (legado = true, só as que existiam na migration) não é revalidada nas próprias transições.
 --    Mensagens: impersonacao_em_cadeia (42501), impersonacao_alvo_ocupado (23505),
---    impersonacao_reabrir (42501, voltar de ended/failed/expired), impersonacao_validade (42501).
+--    impersonacao_reabrir (42501, voltar de ended/failed/expired), impersonacao_validade (42501),
+--    impersonacao_legado (42501, mudar a marca), impersonacao_expirada (42501, ativar vencida).
 CREATE OR REPLACE FUNCTION public.impersonation_sessao_validade()
  RETURNS trigger
  LANGUAGE plpgsql
  SECURITY DEFINER
  SET search_path = public
 AS $function$
-DECLARE _lider boolean; _a bigint; _b bigint;
+DECLARE _a bigint; _b bigint;
 BEGIN
   IF TG_OP = 'INSERT' THEN
+    NEW.legado := false;   -- só a migration marca legado
     IF NOT EXISTS (SELECT 1 FROM public.platform_admins WHERE user_id = NEW.actor_user_id) THEN
       NEW.expires_at := coalesce(NEW.expires_at, NEW.requested_at + interval '30 minutes');
     END IF;
   ELSE
+    IF NEW.legado IS DISTINCT FROM OLD.legado THEN
+      RAISE EXCEPTION 'impersonacao_legado' USING ERRCODE = '42501';
+    END IF;
     IF OLD.expires_at IS NOT NULL AND NEW.expires_at IS DISTINCT FROM OLD.expires_at THEN
       RAISE EXCEPTION 'impersonacao_validade' USING ERRCODE = '42501';
     END IF;
     IF OLD.status IN ('ended', 'failed', 'expired') AND NEW.status IN ('pending', 'active') THEN
       RAISE EXCEPTION 'impersonacao_reabrir' USING ERRCODE = '42501';
     END IF;
-    -- Só revalida quando a linha passa a ficar aberta (ativação) ou muda de pessoa.
-    IF NEW.status NOT IN ('pending', 'active')
+    -- Só revalida quando a linha passa a ficar aberta (ativação) ou muda de pessoa; legado não.
+    IF OLD.legado
+       OR NEW.status NOT IN ('pending', 'active')
        OR (NEW.status IS NOT DISTINCT FROM OLD.status
            AND NEW.actor_user_id IS NOT DISTINCT FROM OLD.actor_user_id
            AND NEW.target_user_id IS NOT DISTINCT FROM OLD.target_user_id) THEN
@@ -166,9 +183,8 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  _lider := NEW.expires_at IS NOT NULL;
-  -- Ativar (ou reabrir por mudança de pessoa) uma sessão de líder já vencida: recusado.
-  IF TG_OP = 'UPDATE' AND _lider AND NEW.expires_at <= now() THEN
+  -- Ativar (ou reabrir por mudança de pessoa) uma sessão com validade já vencida: recusado.
+  IF TG_OP = 'UPDATE' AND NEW.expires_at IS NOT NULL AND NEW.expires_at <= now() THEN
     RAISE EXCEPTION 'impersonacao_expirada' USING ERRCODE = '42501';
   END IF;
   _a := hashtextextended('impersonation:' || NEW.actor_user_id::text, 0);
@@ -179,15 +195,15 @@ BEGIN
   -- 1º alvo ocupado (dois cliques no mesmo alvo = 23505), depois cadeia entre pessoas diferentes.
   IF EXISTS (SELECT 1 FROM public.operational_impersonation_sessions s
               WHERE s.id <> NEW.id AND s.status IN ('pending', 'active')
-                AND (s.expires_at IS NULL OR s.expires_at > now())
-                AND (_lider OR s.expires_at IS NOT NULL)
+                AND CASE WHEN s.expires_at IS NOT NULL THEN s.expires_at > now()
+                         ELSE s.requested_at > now() - interval '30 minutes' END
                 AND s.target_user_id = NEW.target_user_id) THEN
     RAISE EXCEPTION 'impersonacao_alvo_ocupado' USING ERRCODE = '23505';
   END IF;
   IF EXISTS (SELECT 1 FROM public.operational_impersonation_sessions s
               WHERE s.id <> NEW.id AND s.status IN ('pending', 'active')
-                AND (s.expires_at IS NULL OR s.expires_at > now())
-                AND (_lider OR s.expires_at IS NOT NULL)
+                AND CASE WHEN s.expires_at IS NOT NULL THEN s.expires_at > now()
+                         ELSE s.requested_at > now() - interval '30 minutes' END
                 AND (s.actor_user_id = NEW.actor_user_id
                      OR s.target_user_id = NEW.actor_user_id
                      OR s.actor_user_id = NEW.target_user_id)) THEN
@@ -200,7 +216,7 @@ REVOKE ALL ON FUNCTION public.impersonation_sessao_validade() FROM PUBLIC, anon,
 
 DROP TRIGGER IF EXISTS trg_02_impersonation_validade ON public.operational_impersonation_sessions;
 CREATE TRIGGER trg_02_impersonation_validade
-  BEFORE INSERT OR UPDATE OF status, actor_user_id, target_user_id, expires_at
+  BEFORE INSERT OR UPDATE OF status, actor_user_id, target_user_id, expires_at, legado
   ON public.operational_impersonation_sessions
   FOR EACH ROW EXECUTE FUNCTION public.impersonation_sessao_validade();
 
@@ -232,11 +248,13 @@ ALTER FUNCTION public.impersonation_expirar() OWNER TO postgres;
 REVOKE ALL ON FUNCTION public.impersonation_expirar() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.impersonation_expirar() TO service_role;
 
--- 7) Uma sessão de líder pending/active por alvo também no índice (D9: dois cliques -> 23505). As sessões
---    antigas da plataforma (expires_at nulo) ficam fora do índice, então criá-lo não depende de limpar nada.
+-- 7) Reforço do D9 no índice para as sessões NOVAS com validade (as que o cron garante fechar). A regra
+--    completa (inclusive plataforma) é a do gatilho da seção 5, com trava por pessoa. Um índice parcial não
+--    aceita corte por hora (now() não é imutável): pôr nele sessões sem validade faria uma sessão esquecida
+--    bloquear o alvo para sempre. Legado fora: criar o índice não depende de limpar nada.
 CREATE UNIQUE INDEX IF NOT EXISTS operational_impersonation_um_alvo_idx
   ON public.operational_impersonation_sessions (target_user_id)
-  WHERE status IN ('pending', 'active') AND expires_at IS NOT NULL;
+  WHERE status IN ('pending', 'active') AND expires_at IS NOT NULL AND NOT legado;
 
 -- 8) Auditoria (D12): admin/super_admin da organização atual (só a dela) e plataforma (todas).
 --    Gestor, TL, corretor e sem login: 42501. Devolve ids, status, datas e as AÇÕES da sessão

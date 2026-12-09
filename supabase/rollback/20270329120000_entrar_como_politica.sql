@@ -48,6 +48,7 @@ DROP FUNCTION IF EXISTS public.impersonation_pode_entrar(uuid, uuid);
 ALTER TABLE public.operational_impersonation_sessions
   DROP CONSTRAINT IF EXISTS operational_impersonation_sessions_validade_check;
 ALTER TABLE public.operational_impersonation_sessions DROP COLUMN IF EXISTS expires_at;
+ALTER TABLE public.operational_impersonation_sessions DROP COLUMN IF EXISTS legado;
 
 UPDATE public.operational_impersonation_sessions
    SET status = 'ended', ended_at = coalesce(ended_at, now())
