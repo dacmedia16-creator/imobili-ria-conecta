@@ -1,0 +1,133 @@
+import { useState } from "react";
+import {
+  ORDEM_NIVEL,
+  faixaTexto,
+  type EncaixeCaptacao,
+  type Nivel,
+  type OpportunityPost,
+} from "@/lib/oportunidades";
+import { Button } from "@/components/ui/button";
+
+// Selos do mural (SPEC t_041fa6ab §4): 🤝 amarelo, ⭐ verde, 💡 azul-claro (parcial sem valor).
+// No celular cada selo/botão tem pelo menos 44 px de altura (regra "Hub pensado para o corretor").
+const SELO = "inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold";
+/** Alvo de toque no celular (≥ 44 px); no computador volta ao tamanho do selo. */
+const ALVO = "min-h-11 md:min-h-0";
+export const SELO_GRUPO = `${SELO} border-[#f1c86b] bg-[#fff1d6] text-[#8a5a00]`;
+export const SELO_EQUIPE = `${SELO} border-emerald-300 bg-emerald-50 text-emerald-800`;
+export const SELO_SEM_VALOR = `${SELO} border-sky-300 bg-sky-50 text-sky-800`;
+export const ROTULO_SEM_VALOR = "Pode servir — sem faixa de valor";
+
+export type ParGrupoTela = { post: OpportunityPost; nivel: Nivel };
+export type ParEquipeTela = EncaixeCaptacao & { nivel: Nivel };
+
+/** Uma linha da lista aberta, já na ordem do cartão. */
+type Linha = { key: string; texto: string; onNao: () => void };
+
+const valorCaptacao = (c: EncaixeCaptacao) =>
+  c.valor
+    ? ` · ${faixaTexto({ kind: "oferta", valor: c.valor, valor_min: null, valor_max: null })}`
+    : "";
+
+/**
+ * Conteúdo do slot de encaixes do cartão: selos + lista com "não encaixa".
+ * Ordem da lista (§3.4): completo → sem valor; dentro do nível, os do grupo pela postagem mais
+ * recente (o servidor já manda assim) e depois as captações da equipe.
+ */
+export function Encaixes({
+  post,
+  grupo,
+  equipe,
+  onNaoEncaixa,
+}: {
+  post: OpportunityPost;
+  grupo: ParGrupoTela[];
+  equipe: ParEquipeTela[];
+  onNaoEncaixa: (post: OpportunityPost, targetId: string) => void;
+}) {
+  const [aberto, setAberto] = useState(false);
+  if (grupo.length === 0 && equipe.length === 0) return null;
+  const procura = post.kind === "procura";
+  const completosGrupo = grupo.filter((g) => g.nivel === "completo");
+  const completosEquipe = equipe.filter((c) => c.nivel === "completo");
+  const semValor = grupo.length + equipe.length - completosGrupo.length - completosEquipe.length;
+  const alterna = () => setAberto((x) => !x);
+
+  const linhas: (Linha & { ordem: number })[] = [
+    ...grupo.map((g, i) => ({
+      ordem: ORDEM_NIVEL[g.nivel] * 10_000 + i,
+      key: g.post.id,
+      texto:
+        g.nivel === "sem_valor"
+          ? `💡 ${g.post.kind === "oferta" ? "Oferta" : "Procura"} de ${g.post.corretor} · ${g.post.bairro ?? "—"} · ${faixaTexto(g.post)} · sem faixa de valor`
+          : `🤝 ${g.post.kind === "oferta" ? "Oferta" : "Procura"} de ${g.post.corretor} · ${g.post.bairro ?? "—"} · ${faixaTexto(g.post)}`,
+      // O par é sempre gravado como procura → alvo, para valer nos dois cartões.
+      onNao: () => (procura ? onNaoEncaixa(post, g.post.id) : onNaoEncaixa(g.post, post.id)),
+    })),
+    ...equipe.map((c, i) => ({
+      ordem: ORDEM_NIVEL[c.nivel] * 10_000 + 5_000 + i,
+      key: c.id,
+      texto:
+        c.nivel === "sem_valor"
+          ? `💡 Captação de ${c.captor_nome} · ${c.bairro ?? c.municipio ?? "—"}${valorCaptacao(c)} · sem faixa de valor`
+          : `⭐ Captação de ${c.captor_nome} · ${c.bairro ?? c.municipio ?? "—"}${valorCaptacao(c)}`,
+      onNao: () => onNaoEncaixa(post, c.id),
+    })),
+  ].sort((a, b) => a.ordem - b.ordem);
+
+  return (
+    <>
+      <div className="flex flex-wrap gap-1.5 pt-1">
+        {completosGrupo.length > 0 && (
+          <button type="button" onClick={alterna} className={`${SELO_GRUPO} ${ALVO}`}>
+            🤝 possível encaixe ({completosGrupo.length})
+          </button>
+        )}
+        {completosEquipe.length > 0 && (
+          <button type="button" onClick={alterna} className={`${SELO_EQUIPE} ${ALVO}`}>
+            ⭐ encaixe com captação da equipe ({completosEquipe.length})
+          </button>
+        )}
+        {semValor > 0 && (
+          <button type="button" onClick={alterna} className={`${SELO_SEM_VALOR} ${ALVO}`}>
+            💡 {ROTULO_SEM_VALOR} ({semValor})
+          </button>
+        )}
+      </div>
+      {grupo.length > 0 && !aberto && (
+        <div className="text-xs text-muted-foreground">
+          ↳{" "}
+          {grupo
+            .map(
+              ({ post: g }) =>
+                `${g.corretor} (${g.bairro ?? "—"}${g.valor ? `, ${faixaTexto(g)}` : ""})`,
+            )
+            .join("; ")}
+        </div>
+      )}
+      {aberto && (
+        <ul className="space-y-1 border-t pt-2 text-xs" data-testid="lista-encaixes">
+          {linhas.map((l) => (
+            <Par key={l.key} texto={l.texto} onNao={l.onNao} />
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function Par({ texto, onNao }: { texto: string; onNao: () => void }) {
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-x-2">
+      <span className="min-w-0 break-words">{texto}</span>
+      <Button
+        size="sm"
+        variant="ghost"
+        className="min-h-11 px-2 text-[11px] text-muted-foreground md:h-6 md:min-h-0"
+        onClick={onNao}
+      >
+        🚫 Não encaixa
+      </Button>
+    </li>
+  );
+}

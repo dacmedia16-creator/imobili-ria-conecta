@@ -404,6 +404,28 @@ export function quartosPedidos(texto: string | null | undefined): number | null 
   return quartos ?? suites;
 }
 
+/**
+ * Quartos que a OFERTA do grupo tem (F1, t_628585d9, SPEC t_041fa6ab §3.2):
+ * - só dormitório/quarto conta ("dorm*", "quarto(s)", "qto(s)"); suíte sozinha não (1 suíte pode
+ *   estar numa casa de 4 quartos → sem número = passa);
+ * - "até 3 quartos" é teto: ignora;
+ * - "2/3 dorms", "2 ou 3 quartos" = o imóvel tem opções de 2 e de 3 → usa o MAIOR (decisão D1);
+ * - várias menções → a maior. null = não informado.
+ * Contraste: a procura (quartosPedidos) usa o MÍNIMO.
+ */
+export function quartosOfertados(texto: string | null | undefined): number | null {
+  let quartos: number | null = null;
+  const t = sem(texto ?? "");
+  for (const m of t.matchAll(QUARTOS_RE)) {
+    if (m[2].startsWith("suite")) continue;
+    if (TETO_QUARTOS.test(t.slice(Math.max(0, m.index - 15), m.index))) continue;
+    const n = Math.max(...m[1].split(/\s+(?:a|ou|e)\s+|\s*[/,-]\s*/).map(qtd));
+    if (!(n >= 1 && n <= 10)) continue;
+    quartos = Math.max(quartos ?? 0, n);
+  }
+  return quartos;
+}
+
 /** Quartos da ficha da captação ("3", "02"); vazio, 0 ou valor absurdo (> 20) = não informado. */
 export function quartosCaptacao(
   ficha: string | null | undefined,
@@ -440,16 +462,38 @@ type Ofertavel = {
   bairro: string | null;
   municipio?: string | null;
   valor: number | null;
-  /** Só captações trazem quartos; ofertas do grupo não são barradas por quartos. */
+  /** Captação: quartos da ficha. Oferta do grupo: quartosOfertados(texto). null = não barra. */
   quartos?: number | null;
 };
 
+/**
+ * Nível do encaixe (SPEC t_041fa6ab §3.1):
+ * - "completo": tipo, finalidade, bairro, quartos e valor casam (regras de sempre) → 🤝/⭐, e só
+ *   ele pode virar alerta de WhatsApp;
+ * - "sem_valor": a procura NÃO tem teto (valor_max), mas tipo, finalidade, bairro ESPECÍFICO
+ *   (não vale sem bairro, "Qualquer região" nem só a cidade — D2) e quartos casam → 💡 só no mural.
+ * Procura com teto cuja oferta fica fora da faixa continua sem encaixe (não vira parcial).
+ */
+export type Nivel = "completo" | "sem_valor";
+
+/** Ordem dentro do cartão: completo antes de sem valor (§3.4). */
+export const ORDEM_NIVEL: Record<Nivel, number> = { completo: 0, sem_valor: 1 };
+
+export function encaixeNivel(procura: OpportunityPost, oferta: Ofertavel): Nivel | null {
+  if (procura.kind !== "procura" || !procura.tipo || procura.tipo !== oferta.tipo) return null;
+  if (!procura.finalidade || procura.finalidade !== oferta.finalidade) return null;
+  if (!bairroCasa(procura.bairro, oferta.bairro, oferta.municipio)) return null;
+  if (!quartosCasa(quartosPedidos(procura.texto), oferta.quartos)) return null;
+  if (procura.valor_max) return valorCasa(procura, oferta.valor) ? "completo" : null;
+  return isWildcard(procura.bairro) ? null : "sem_valor";
+}
+
+/**
+ * Encaixe COMPLETO (decisão D-A): é o único que os alertas usam (captureMatches/planAlerts).
+ * Por isso o parcial "sem_valor" nunca gera WhatsApp.
+ */
 export function encaixa(procura: OpportunityPost, oferta: Ofertavel): boolean {
-  if (procura.kind !== "procura" || !procura.tipo || procura.tipo !== oferta.tipo) return false;
-  if (!procura.finalidade || procura.finalidade !== oferta.finalidade) return false;
-  if (!bairroCasa(procura.bairro, oferta.bairro, oferta.municipio)) return false;
-  if (!quartosCasa(quartosPedidos(procura.texto), oferta.quartos)) return false;
-  return valorCasa(procura, oferta.valor);
+  return encaixeNivel(procura, oferta) === "completo";
 }
 
 const mesmoNome = (a: string, b: string) => {
@@ -486,15 +530,26 @@ export function mesmaProcura(
 const mesmoAutor = (a: string | null | undefined, b: string | null | undefined) =>
   Boolean(a) && a === b;
 
-/** Procura × oferta do grupo (autores diferentes), sem os pares marcados como "não encaixa". */
-export function groupMatches(
+/** Par do grupo com o nível do encaixe. */
+export type ParGrupo = { post: OpportunityPost; nivel: Nivel };
+
+/** Completo antes de sem valor; empate: postagem mais recente primeiro (§3.4). */
+const porNivelEData = (a: ParGrupo, b: ParGrupo) =>
+  ORDEM_NIVEL[a.nivel] - ORDEM_NIVEL[b.nivel] || b.post.posted_at.localeCompare(a.post.posted_at);
+
+/**
+ * Procura × oferta do grupo (autores diferentes, sem vencidos, sem pares "não encaixa"), com o
+ * nível de cada par, já na ordem do cartão. A oferta é lida com os quartos do texto
+ * (quartosOfertados, §3.2). Só para o mural: ofertas do grupo nunca geram alerta.
+ */
+export function paresGrupo(
   posts: OpportunityPost[],
   hidden: Set<string>,
   now = new Date(),
-): Map<string, OpportunityPost[]> {
+): Map<string, ParGrupo[]> {
   const vivos = posts.filter((p) => !isExpired(p.posted_at, now));
-  const out = new Map<string, OpportunityPost[]>();
-  const add = (k: string, p: OpportunityPost) => out.set(k, [...(out.get(k) ?? []), p]);
+  const out = new Map<string, ParGrupo[]>();
+  const add = (k: string, p: ParGrupo) => out.set(k, [...(out.get(k) ?? []), p]);
   for (const pr of vivos.filter((p) => p.kind === "procura"))
     for (const of of vivos.filter(
       (p) =>
@@ -502,10 +557,27 @@ export function groupMatches(
         p.corretor !== pr.corretor &&
         !mesmoAutor(p.author_profile_id, pr.author_profile_id),
     )) {
-      if (hidden.has(pairKey(pr.id, of.id)) || !encaixa(pr, of)) continue;
-      add(pr.id, of);
-      add(of.id, pr);
+      if (hidden.has(pairKey(pr.id, of.id))) continue;
+      const nivel = encaixeNivel(pr, { ...of, quartos: quartosOfertados(of.texto) });
+      if (!nivel) continue;
+      add(pr.id, { post: of, nivel });
+      add(of.id, { post: pr, nivel });
     }
+  for (const lista of out.values()) lista.sort(porNivelEData);
+  return out;
+}
+
+/** Procura × oferta do grupo só com encaixe COMPLETO (🤝). */
+export function groupMatches(
+  posts: OpportunityPost[],
+  hidden: Set<string>,
+  now = new Date(),
+): Map<string, OpportunityPost[]> {
+  const out = new Map<string, OpportunityPost[]>();
+  for (const [id, pares] of paresGrupo(posts, hidden, now)) {
+    const completos = pares.filter((p) => p.nivel === "completo").map((p) => p.post);
+    if (completos.length) out.set(id, completos);
+  }
   return out;
 }
 
@@ -531,6 +603,32 @@ export function captureMatches(
 }
 
 /**
+ * Igual a captureMatches, mas também com o parcial "sem_valor" e o nível de cada par.
+ * SÓ PARA O MURAL: os alertas usam captureMatches (só completo), nunca esta função.
+ */
+export function paresCaptacao(
+  posts: OpportunityPost[],
+  captures: CaptureCandidate[],
+  hidden: Set<string>,
+  now = new Date(),
+): { post: OpportunityPost; capture: CaptureCandidate; nivel: Nivel }[] {
+  const out: { post: OpportunityPost; capture: CaptureCandidate; nivel: Nivel }[] = [];
+  for (const pr of posts)
+    if (pr.kind === "procura" && !isExpired(pr.posted_at, now))
+      for (const c of captures) {
+        if (
+          hidden.has(pairKey(pr.id, c.id)) ||
+          mesmoNome(pr.corretor, c.captor_nome) ||
+          mesmoAutor(pr.author_profile_id, c.captor_id)
+        )
+          continue;
+        const nivel = encaixeNivel(pr, c);
+        if (nivel) out.push({ post: pr, capture: c, nivel });
+      }
+  return out;
+}
+
+/**
  * Quem está olhando o mural. Staff = gestor, administrador, administrador principal, staff,
  * team leader ou coordenador (decidido no banco por opportunity_is_staff).
  */
@@ -542,10 +640,13 @@ export type EncaixeCaptacao = Pick<
   "id" | "captor_nome" | "bairro" | "municipio" | "valor"
 >;
 
-/** Encaixes que ESTE usuário pode ver, por id de post (serializável: vai do servidor para a tela). */
+/**
+ * Encaixes que ESTE usuário pode ver, por id de post (serializável: vai do servidor para a tela).
+ * Cada lista já vem na ordem do cartão: completo → sem valor; empate pela postagem mais recente.
+ */
 export type EncaixesVisiveis = {
-  grupo: Record<string, string[]>;
-  equipe: Record<string, EncaixeCaptacao[]>;
+  grupo: Record<string, { id: string; nivel: Nivel }[]>;
+  equipe: Record<string, (EncaixeCaptacao & { nivel: Nivel })[]>;
 };
 
 /**
@@ -564,16 +665,16 @@ export function encaixesVisiveis(
 ): EncaixesVisiveis {
   const meu = (p: OpportunityPost) =>
     Boolean(viewer.userId) && p.author_profile_id === viewer.userId;
-  const grupo: Record<string, string[]> = {};
-  for (const [id, pares] of groupMatches(posts, hidden, now)) {
+  const grupo: EncaixesVisiveis["grupo"] = {};
+  for (const [id, pares] of paresGrupo(posts, hidden, now)) {
     const post = posts.find((p) => p.id === id);
-    const ids = pares
-      .filter((o) => viewer.isStaff || (post && (meu(post) || meu(o))))
-      .map((o) => o.id);
-    if (ids.length) grupo[id] = ids;
+    const lista = pares
+      .filter((o) => viewer.isStaff || (post && (meu(post) || meu(o.post))))
+      .map((o) => ({ id: o.post.id, nivel: o.nivel }));
+    if (lista.length) grupo[id] = lista;
   }
-  const equipe: Record<string, EncaixeCaptacao[]> = {};
-  for (const { post, capture: c } of captureMatches(posts, captures, hidden, now)) {
+  const equipe: EncaixesVisiveis["equipe"] = {};
+  for (const { post, capture: c, nivel } of paresCaptacao(posts, captures, hidden, now)) {
     if (!viewer.isStaff && !meu(post) && c.captor_id !== viewer.userId) continue;
     (equipe[post.id] ??= []).push({
       id: c.id,
@@ -581,8 +682,12 @@ export function encaixesVisiveis(
       bairro: c.bairro,
       municipio: c.municipio,
       valor: c.valor,
+      nivel,
     });
   }
+  // Captação não tem data de postagem: completo antes de sem valor, mantendo a ordem de chegada.
+  for (const lista of Object.values(equipe))
+    lista.sort((a, b) => ORDEM_NIVEL[a.nivel] - ORDEM_NIVEL[b.nivel]);
   return { grupo, equipe };
 }
 
