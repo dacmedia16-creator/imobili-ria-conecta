@@ -10,11 +10,11 @@ bind recusa: lider perdeu a equipe -> sem_permissao, nada gravado
 bind recusa: org da linha diferente da org validada (user_org do lider) -> org_divergente, nada gravado
 bind recusa: chamada por authenticated/anon (vincular, reservar, cancelar, consumir, ler provas) -> 42501, nada gravado
 reserva: D9 arbitrado pelo banco (alvo ocupado, cadeia), plataforma e outra org recusadas, nada gravado
-cancelar: so a propria reserva pending (failed + sessao Auth dela), a ativa concorrente intacta, nova tentativa livre
+cancelar: so reserva do proprio lider vira failed; auth.sessions intacta; alheia/ativa/plataforma/vencida pelo cron recusadas sem escrita; nova tentativa livre
 retorno: hash errado (outra prova, tamanho errado, prova de outra sessao) -> recusado, nada consumido
 retorno: consome ok (devolve so o ator, linha ended, sessao Auth do alvo apagada, login normal intocado)
 retorno: replay da mesma prova -> ja_usada, nada muda
-retorno: fora da janela de 24 h -> fora_da_janela, nada consumido
+retorno: janela 24 h: inicio+24h exato -> fora_da_janela; 1 us antes -> ok; inicio/prazo editados -> prova_invalida; recusas sem escrita
 retorno: funciona depois de auth.sessions apagada (linha ended, prova consumida)
 legado: pending/expired/failed sem sid nunca habilitam retorno (sem_prova), nada muda
 restore x expirar: um so vence, estado final coerente nas duas ordens (expired ou ended), prova usada uma vez

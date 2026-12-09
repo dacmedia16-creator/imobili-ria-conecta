@@ -52,5 +52,7 @@ SELECT 'linhas:auth.users', md5(coalesce(string_agg(id::text || '|' || coalesce(
          ',' ORDER BY id), '')) FROM auth.users
 $$;
 CREATE TEMP TABLE ecv_estado_antes AS SELECT * FROM pg_temp.ecv_estado();
--- Quantas sessões a população (se houver) cria com a F2b e em quais estados terminam (sem população: 0).
-CREATE TEMP TABLE ecv_pop_n AS SELECT 0::bigint AS n, '{}'::text[] AS estados;
+-- Sessões Auth que já existiam (legado/plataforma da montagem): o rollback não pode tocá-las.
+CREATE TEMP TABLE ecv_auth_antes AS SELECT a.id, md5(a::text) AS m FROM auth.sessions a;
+-- O que a população (se houver) cria com a F2b e o estado final esperado depois do rollback (sem população: vazio).
+CREATE TEMP TABLE ecv_pop (sessao_id uuid, status_final text, auth_id uuid, auth_existe boolean);

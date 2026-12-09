@@ -5,26 +5,37 @@
 --
 --   1) impersonation_reservar(ator, alvo): cria a linha 'pending' ANTES do generateLink. Só líder (ator que
 --      não é plataforma). Org = user_org(ator) (a mesma que a política valida). O banco arbitra D9 (gatilhos
---      da F1). Prazo = requested_at + 30 min (F1), expires_at imutável (F1), vencida em expires_at <= now().
---   2) impersonation_vincular(sessão, sid, alvo, prova): sob FOR UPDATE exige pending sem sid, prazo
---      estritamente futuro, auth.sessions(id = sid, user_id = alvo) criada depois do pedido, sid nunca usado,
---      revalida impersonation_pode_entrar e org da linha = user_org(ator). Grava auth_session_id,
---      status 'active', started_at e a prova de retorno (só hash). Recusa = código fixo, nada gravado.
---   3) impersonation_cancelar_reserva(sessão, ator, sid?): falha de emissão/consumo/bind. Encerra SÓ a reserva
---      própria ainda pending sem sid ('failed') e, se vier o sid, apaga só auth.sessions(id = sid, user_id =
---      alvo da linha). Não toca sessão concorrente; o alvo fica livre para nova tentativa.
---   4) impersonation_retorno_consumir(sessão, prova): valida hash + vínculo (sessão+sid+ator+alvo), janela
---      de 24 h após o início (não estende os 30 min), consome uma vez (sem replay), funciona com
---      auth.sessions já apagada, deixa a linha em estado terminal ('ended', ou mantém 'expired' se o cron
---      venceu antes) e apaga auth.sessions(sid, alvo). NÃO reavalia acesso ao alvo: devolve só o ator.
+--      da F1, trava por pessoa). Prazo = requested_at + 30 min (F1), expires_at imutável (F1), vencida em
+--      expires_at <= now().
+--   2) impersonation_vincular(sessão, sid, alvo, prova): sob FOR UPDATE na linha exige pending sem sid, prazo
+--      estritamente futuro, sid nunca usado e auth.sessions(id = sid, user_id = alvo) existente, TRAVADA com
+--      FOR KEY SHARE até o commit (uma exclusão concorrente da sessão Auth espera o vínculo terminar, ou, se
+--      vier antes, o vínculo vê a sessão sumida e recusa). Revalida impersonation_pode_entrar e org da linha =
+--      user_org(ator). Grava auth_session_id, status 'active', started_at e a prova de retorno (só hash).
+--      Recusa = código fixo, nada gravado. O sid vem EXCLUSIVAMENTE do verifyOtp feito pelo servidor (F3),
+--      nunca do navegador; não há conferência de created_at (relógios do GoTrue e do banco podem divergir) e
+--      nada é associado só por target_user_id: o login normal do corretor no intervalo nunca recebe marca.
+--   3) impersonation_cancelar_reserva(sessão, ator): falha de emissão/consumo/bind. Encerra SÓ a reserva de
+--      LÍDER do próprio ator ainda pending sem sid ('failed'), com a mesma trava por pessoa do D9 (a nova
+--      tentativa logo depois espera o cancelamento e passa). NUNCA toca auth.sessions: a revogação da sessão
+--      emitida e não vinculada é do servidor, pelo logout no GoTrue com o PRÓPRIO token devolvido pelo seu
+--      verifyOtp (o único vínculo verificável com a tentativa). Vale também quando o cron venceu a reserva
+--      antes (aqui a resposta é 'ja_encerrada', nada gravado). Plataforma, legado e reserva alheia: recusa.
+--   4) impersonation_retorno_consumir(sessão, prova): valida hash + vínculo (sessão+sid+ator+alvo+início),
+--      janela canônica = início + 24 h (fronteira inclusiva: início + 24 h <= now() = fora; não estende os
+--      30 min), consome uma vez (sem replay), funciona com auth.sessions já apagada, deixa a linha em estado
+--      terminal ('ended', ou mantém 'expired' se o cron venceu antes) e apaga auth.sessions(sid, alvo).
+--      NÃO reavalia acesso ao alvo: devolve só o ator.
 -- Prova de retorno: o SEGREDO (32 bytes aleatórios do servidor, cookie __Host-) nunca chega ao banco. O
--- servidor manda _prova = sha256(segredo) (32 bytes); o banco guarda sha256(_prova || vínculo). Nenhuma
--- função grava segredo, prova ou hash em auditoria/log; as respostas são só códigos fixos.
--- Plataforma e linhas legadas: nada muda. Reservar/vincular recusam a plataforma ('so_lider') e linhas sem
--- validade ('sem_validade'); o fluxo atual da plataforma (INSERT/UPDATE direto do servidor) segue igual.
+-- servidor manda _prova = sha256(segredo) (32 bytes, tratado como credencial: nunca em log); o banco guarda
+-- sha256(_prova || vínculo), com o início da sessão no vínculo (o prazo de 24 h sai dele e não pode ser
+-- editado sem invalidar a prova). Nenhuma função grava segredo, prova ou hash em auditoria/log.
+-- Plataforma e linhas legadas: nada muda. Reservar/vincular/cancelar recusam a plataforma e linhas sem
+-- validade; o fluxo atual da plataforma (INSERT/UPDATE direto do servidor) segue igual.
 -- Nenhuma função da F1/F2 é redefinida. Linha pending/expired SEM sid nunca tem prova => retorno recusado
 -- ('sem_prova'); a volta é o login Google normal.
--- Rollback: supabase/rollback/20270413120000_entrar_como_vinculo.sql (testado com e sem população).
+-- Rollback: supabase/rollback/20270413120000_entrar_como_vinculo.sql (encerra e revoga os vínculos F2b ainda
+-- abertos antes de apagar as provas; testado com e sem população).
 -- NÃO aplicar em produção sem o "sim" de Denis. Sem BEGIN/COMMIT próprios.
 
 -- 1) Prova de retorno (só hash). Fechada para todos os papéis; acesso só pelas funções abaixo.
@@ -35,11 +46,11 @@ CREATE TABLE IF NOT EXISTS public.operational_impersonation_retorno (
   target_user_id   uuid NOT NULL,
   auth_session_id  uuid NOT NULL UNIQUE,
   prova_hash       bytea NOT NULL CHECK (octet_length(prova_hash) = 32),
-  criado_em        timestamptz NOT NULL DEFAULT now(),
+  iniciado_em      timestamptz NOT NULL,
   recuperavel_ate  timestamptz NOT NULL,
   consumido_em     timestamptz,
   CONSTRAINT operational_impersonation_retorno_janela_check
-    CHECK (recuperavel_ate <= criado_em + interval '24 hours'),
+    CHECK (recuperavel_ate = iniciado_em + interval '24 hours'),
   CONSTRAINT operational_impersonation_retorno_sessao_fk
     FOREIGN KEY (sessao_id, organization_id)
     REFERENCES public.operational_impersonation_sessions (id, organization_id)
@@ -49,19 +60,23 @@ ALTER TABLE public.operational_impersonation_retorno OWNER TO postgres;
 ALTER TABLE public.operational_impersonation_retorno ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.operational_impersonation_retorno FROM PUBLIC, anon, authenticated, service_role;
 
--- 2) Hash do vínculo (interno: só o dono executa).
-CREATE OR REPLACE FUNCTION public.impersonation_retorno_hash(_prova bytea, _sessao uuid, _sid uuid, _ator uuid, _alvo uuid)
+-- 2) Hash do vínculo (interno: só o dono executa). O início entra como época em microssegundos (texto
+--    estável, independe de DateStyle/fuso); a janela de 24 h é constante e sai do início.
+CREATE OR REPLACE FUNCTION public.impersonation_retorno_hash(_prova bytea, _sessao uuid, _sid uuid, _ator uuid,
+                                                            _alvo uuid, _inicio timestamptz)
  RETURNS bytea
  LANGUAGE sql
  IMMUTABLE
  SET search_path TO ''
 AS $function$
   SELECT pg_catalog.sha256(_prova || pg_catalog.convert_to(
-           'entrar_como_retorno|' || _sessao::text || '|' || _sid::text || '|' || _ator::text || '|' || _alvo::text,
+           'entrar_como_retorno|v2|' || _sessao::text || '|' || _sid::text || '|' || _ator::text || '|'
+           || _alvo::text || '|' || EXTRACT(epoch FROM _inicio)::text || '|janela=86400',
            'UTF8'))
 $function$;
-ALTER FUNCTION public.impersonation_retorno_hash(bytea, uuid, uuid, uuid, uuid) OWNER TO postgres;
-REVOKE ALL ON FUNCTION public.impersonation_retorno_hash(bytea, uuid, uuid, uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
+ALTER FUNCTION public.impersonation_retorno_hash(bytea, uuid, uuid, uuid, uuid, timestamptz) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.impersonation_retorno_hash(bytea, uuid, uuid, uuid, uuid, timestamptz)
+  FROM PUBLIC, anon, authenticated, service_role;
 
 -- 3) Reserva (antes do generateLink). Respostas: {ok, motivo, sessao_id}.
 --    motivo: ok | parametros | so_lider | sem_permissao | alvo_ocupado | em_cadeia
@@ -103,13 +118,14 @@ GRANT EXECUTE ON FUNCTION public.impersonation_reservar(uuid, uuid) TO service_r
 -- 4) Vínculo (bind). Respostas: {ok, motivo}.
 --    motivo: ok | parametros | prova_invalida | sessao_inexistente | alvo_divergente | status_invalido |
 --            sem_validade | prazo_vencido | sid_invalido | sid_em_uso | so_lider | sem_permissao | org_divergente
+--            | alvo_ocupado | em_cadeia
 CREATE OR REPLACE FUNCTION public.impersonation_vincular(_sessao uuid, _sid uuid, _alvo uuid, _prova bytea)
  RETURNS jsonb
  LANGUAGE plpgsql
  SECURITY DEFINER
  SET search_path TO 'public'
 AS $function$
-DECLARE _s public.operational_impersonation_sessions%rowtype;
+DECLARE _s public.operational_impersonation_sessions%rowtype; _ini timestamptz := now();
 BEGIN
   IF _sessao IS NULL OR _sid IS NULL OR _alvo IS NULL OR _prova IS NULL THEN
     RETURN jsonb_build_object('ok', false, 'motivo', 'parametros');
@@ -138,9 +154,10 @@ BEGIN
      OR EXISTS (SELECT 1 FROM public.operational_impersonation_retorno t WHERE t.auth_session_id = _sid) THEN
     RETURN jsonb_build_object('ok', false, 'motivo', 'sid_em_uso');
   END IF;
-  -- A sessão Auth tem de existir e ser DESTE alvo (id E user_id). O sid vem do verifyOtp feito pelo
-  -- servidor, nunca do navegador; nada é associado só por target_user_id.
-  IF NOT EXISTS (SELECT 1 FROM auth.sessions a WHERE a.id = _sid AND a.user_id = _s.target_user_id) THEN
+  -- A sessão Auth tem de existir e ser DESTE alvo (id E user_id), e fica TRAVADA (FOR KEY SHARE) até o commit:
+  -- um DELETE concorrente (logout, expiração do GoTrue) espera; se ele veio antes, a linha não é vista.
+  PERFORM 1 FROM auth.sessions a WHERE a.id = _sid AND a.user_id = _s.target_user_id FOR KEY SHARE;
+  IF NOT FOUND THEN
     RETURN jsonb_build_object('ok', false, 'motivo', 'sid_invalido');
   END IF;
   IF EXISTS (SELECT 1 FROM public.platform_admins WHERE user_id = _s.actor_user_id) THEN
@@ -159,14 +176,15 @@ BEGIN
   -- gravado (o bloco desfaz o UPDATE e o INSERT juntos).
   BEGIN
     UPDATE public.operational_impersonation_sessions
-       SET auth_session_id = _sid, status = 'active', started_at = now()
+       SET auth_session_id = _sid, status = 'active', started_at = _ini
      WHERE id = _s.id;
     INSERT INTO public.operational_impersonation_retorno
-      (sessao_id, organization_id, actor_user_id, target_user_id, auth_session_id, prova_hash, criado_em, recuperavel_ate)
+      (sessao_id, organization_id, actor_user_id, target_user_id, auth_session_id, prova_hash, iniciado_em,
+       recuperavel_ate)
     VALUES
       (_s.id, _s.organization_id, _s.actor_user_id, _s.target_user_id, _sid,
-       public.impersonation_retorno_hash(_prova, _s.id, _sid, _s.actor_user_id, _s.target_user_id),
-       now(), now() + interval '24 hours');
+       public.impersonation_retorno_hash(_prova, _s.id, _sid, _s.actor_user_id, _s.target_user_id, _ini),
+       _ini, _ini + interval '24 hours');
   EXCEPTION
     WHEN unique_violation THEN
       RETURN jsonb_build_object('ok', false, 'motivo',
@@ -183,15 +201,16 @@ ALTER FUNCTION public.impersonation_vincular(uuid, uuid, uuid, bytea) OWNER TO p
 REVOKE ALL ON FUNCTION public.impersonation_vincular(uuid, uuid, uuid, bytea) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.impersonation_vincular(uuid, uuid, uuid, bytea) TO service_role;
 
--- 5) Cancelar a PRÓPRIA reserva (falha de emissão/consumo/bind). Respostas: {ok, motivo}.
---    motivo: ok | parametros | sessao_inexistente | nao_e_sua | status_invalido
-CREATE OR REPLACE FUNCTION public.impersonation_cancelar_reserva(_sessao uuid, _ator uuid, _sid uuid DEFAULT NULL)
+-- 5) Cancelar a PRÓPRIA reserva de líder (falha de emissão/consumo/bind). Respostas: {ok, motivo}.
+--    motivo: ok | parametros | sessao_inexistente | nao_e_sua | so_lider | ja_encerrada | status_invalido
+--    Nunca toca auth.sessions (ver cabeçalho: a revogação é do servidor, pelo logout com o próprio token).
+CREATE OR REPLACE FUNCTION public.impersonation_cancelar_reserva(_sessao uuid, _ator uuid)
  RETURNS jsonb
  LANGUAGE plpgsql
  SECURITY DEFINER
  SET search_path TO 'public'
 AS $function$
-DECLARE _s public.operational_impersonation_sessions%rowtype;
+DECLARE _s public.operational_impersonation_sessions%rowtype; _a bigint; _b bigint;
 BEGIN
   IF _sessao IS NULL OR _ator IS NULL THEN
     RETURN jsonb_build_object('ok', false, 'motivo', 'parametros');
@@ -203,24 +222,31 @@ BEGIN
   IF _s.actor_user_id <> _ator THEN
     RETURN jsonb_build_object('ok', false, 'motivo', 'nao_e_sua');
   END IF;
-  IF _s.status <> 'pending' OR _s.auth_session_id IS NOT NULL OR _s.legado THEN
+  -- Só reserva de líder (com validade, não legada, ator que não é plataforma).
+  IF _s.legado OR _s.expires_at IS NULL
+     OR EXISTS (SELECT 1 FROM public.platform_admins WHERE user_id = _s.actor_user_id) THEN
+    RETURN jsonb_build_object('ok', false, 'motivo', 'so_lider');
+  END IF;
+  IF _s.auth_session_id IS NULL AND _s.status IN ('failed', 'expired', 'ended') THEN
+    RETURN jsonb_build_object('ok', false, 'motivo', 'ja_encerrada');
+  END IF;
+  IF _s.status <> 'pending' OR _s.auth_session_id IS NOT NULL THEN
     RETURN jsonb_build_object('ok', false, 'motivo', 'status_invalido');
   END IF;
+  -- Mesma trava por pessoa do D9 (F1): uma nova reserva concorrente do mesmo alvo/ator espera este
+  -- cancelamento e, depois do commit, enxerga o alvo livre.
+  _a := hashtextextended('impersonation:' || _s.actor_user_id::text, 0);
+  _b := hashtextextended('impersonation:' || _s.target_user_id::text, 0);
+  PERFORM pg_advisory_xact_lock(least(_a, _b));
+  PERFORM pg_advisory_xact_lock(greatest(_a, _b));
   UPDATE public.operational_impersonation_sessions
      SET status = 'failed', ended_at = now()
    WHERE id = _s.id;
-  -- Sessão Auth recém-criada que não chegou a ser vinculada: só a deste sid E deste alvo, e só se não for
-  -- marca de outra linha.
-  IF _sid IS NOT NULL THEN
-    DELETE FROM auth.sessions a
-     WHERE a.id = _sid AND a.user_id = _s.target_user_id
-       AND NOT EXISTS (SELECT 1 FROM public.operational_impersonation_sessions o WHERE o.auth_session_id = _sid);
-  END IF;
   RETURN jsonb_build_object('ok', true, 'motivo', 'ok');
 END $function$;
-ALTER FUNCTION public.impersonation_cancelar_reserva(uuid, uuid, uuid) OWNER TO postgres;
-REVOKE ALL ON FUNCTION public.impersonation_cancelar_reserva(uuid, uuid, uuid) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.impersonation_cancelar_reserva(uuid, uuid, uuid) TO service_role;
+ALTER FUNCTION public.impersonation_cancelar_reserva(uuid, uuid) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.impersonation_cancelar_reserva(uuid, uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.impersonation_cancelar_reserva(uuid, uuid) TO service_role;
 
 -- 6) Consumo da prova de retorno (one-shot). Respostas: {ok, motivo, ator}.
 --    motivo: ok | parametros | sem_prova | prova_invalida | ja_usada | fora_da_janela
@@ -232,37 +258,42 @@ CREATE OR REPLACE FUNCTION public.impersonation_retorno_consumir(_sessao uuid, _
  SECURITY DEFINER
  SET search_path TO 'public'
 AS $function$
-DECLARE _t public.operational_impersonation_retorno%rowtype; _st text;
+DECLARE _t public.operational_impersonation_retorno%rowtype; _s public.operational_impersonation_sessions%rowtype;
 BEGIN
   IF _sessao IS NULL OR _prova IS NULL THEN
     RETURN jsonb_build_object('ok', false, 'motivo', 'parametros');
   END IF;
   -- Trava a linha da sessão PRIMEIRO (mesma ordem do expirar, que trava só a sessão): sem impasse.
-  SELECT s.status INTO _st FROM public.operational_impersonation_sessions s WHERE s.id = _sessao FOR UPDATE;
+  SELECT * INTO _s FROM public.operational_impersonation_sessions s WHERE s.id = _sessao FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'motivo', 'sem_prova');
+  END IF;
   SELECT * INTO _t FROM public.operational_impersonation_retorno WHERE sessao_id = _sessao FOR UPDATE;
   IF NOT FOUND THEN
     RETURN jsonb_build_object('ok', false, 'motivo', 'sem_prova');
   END IF;
+  -- Hash com o vínculo inteiro, inclusive o início (de onde sai o prazo): mexer no início/prazo invalida.
   IF octet_length(_prova) <> 32
      OR _t.prova_hash <> public.impersonation_retorno_hash(_prova, _t.sessao_id, _t.auth_session_id,
-                                                           _t.actor_user_id, _t.target_user_id) THEN
+                                                           _t.actor_user_id, _t.target_user_id, _t.iniciado_em)
+     OR _t.recuperavel_ate IS DISTINCT FROM _t.iniciado_em + interval '24 hours'
+     -- O vínculo da prova tem de ser o da linha (sid, ator, alvo, início).
+     OR _s.auth_session_id IS DISTINCT FROM _t.auth_session_id
+     OR _s.actor_user_id IS DISTINCT FROM _t.actor_user_id
+     OR _s.target_user_id IS DISTINCT FROM _t.target_user_id
+     OR _s.started_at IS DISTINCT FROM _t.iniciado_em THEN
     RETURN jsonb_build_object('ok', false, 'motivo', 'prova_invalida');
   END IF;
   IF _t.consumido_em IS NOT NULL THEN
     RETURN jsonb_build_object('ok', false, 'motivo', 'ja_usada');
   END IF;
-  IF _t.recuperavel_ate <= now() THEN
+  -- Janela canônica: início + 24 h (fronteira inclusiva).
+  IF _t.iniciado_em + interval '24 hours' <= now() THEN
     RETURN jsonb_build_object('ok', false, 'motivo', 'fora_da_janela');
-  END IF;
-  -- O vínculo da prova tem de ser o da linha (sid, ator, alvo).
-  IF NOT EXISTS (SELECT 1 FROM public.operational_impersonation_sessions s
-                  WHERE s.id = _t.sessao_id AND s.auth_session_id = _t.auth_session_id
-                    AND s.actor_user_id = _t.actor_user_id AND s.target_user_id = _t.target_user_id) THEN
-    RETURN jsonb_build_object('ok', false, 'motivo', 'prova_invalida');
   END IF;
 
   UPDATE public.operational_impersonation_retorno SET consumido_em = now() WHERE sessao_id = _t.sessao_id;
-  IF _st IN ('pending', 'active') THEN
+  IF _s.status IN ('pending', 'active') THEN
     UPDATE public.operational_impersonation_sessions
        SET status = 'ended', ended_at = coalesce(ended_at, now())
      WHERE id = _t.sessao_id;
