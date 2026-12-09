@@ -23,7 +23,12 @@ só como PARÂMETRO do protocolo estendido (psql \\bind, pelo stdin), nunca no t
 saída; a sessão ainda zera log_parameter_max_length(_on_error). Um marcador sintético é enviado do mesmo jeito
 numa chamada que dá certo e numa que dá ERRO (o Postgres ensaiado tem log_min_error_statement=error); no fim, os
 logs do Postgres e do GoTrue (docker logs), tudo o que os clientes devolveram e a própria saída são varridos:
-nem marcador, nem prova, nem segredo podem aparecer.
+nem marcador, nem prova, nem segredo, nem os TOKENS Auth realmente usados (JWT de serviço, access/refresh
+tokens e hashed_token devolvidos pelo GoTrue, bearer e refresh enviados) podem aparecer — conferido só em memória.
+Coleta de logs (revisão 3): `docker logs` dos DOIS containers tem de sair com código 0, senão o ensaio para
+com mensagem fixa e a evidência de privacidade NÃO é publicada; e cada log precisa provar que é o log certo:
+no Postgres, o statement do erro provocado; no GoTrue, uma rota-sonda aleatória chamada por este processo.
+Negativos isolados destes dois pontos: teste-privacidade-ensaio-gotrue.py.
 Saída: só passos, códigos HTTP e booleanos. TOTAL = 21.
 """
 import base64
@@ -58,6 +63,61 @@ SAIDA = []        # cópia do que este processo imprimiu
 
 class Pare(Exception):
     pass
+
+
+def guardar(*vals):
+    """Registra em memória credenciais que nunca podem aparecer em log/saída (strings curtas são ignoradas)."""
+    for v in vals:
+        if isinstance(v, str) and len(v) >= 8 and v not in CREDENCIAIS:
+            CREDENCIAIS.append(v)
+
+
+def guardar_resposta(x):
+    """Tokens enviados/devolvidos ao GoTrue (em qualquer nível do JSON) entram na lista de credenciais."""
+    if isinstance(x, dict):
+        for k, v in x.items():
+            if k in ("access_token", "refresh_token", "hashed_token", "provider_token", "provider_refresh_token",
+                     "action_link", "email_otp", "token_hash"):
+                guardar(v)
+            guardar_resposta(v)
+    elif isinstance(x, list):
+        for v in x:
+            guardar_resposta(v)
+
+
+def ler_logs(cont, executar):
+    """`docker logs` com código 0 obrigatório; qualquer falha = mensagem fixa (nada do diagnóstico é usado)."""
+    try:
+        lg = executar(["docker", "logs", cont], capture_output=True, text=True, check=False)
+    except (OSError, ValueError):
+        pare("coleta de logs falhou")
+    if getattr(lg, "returncode", 1) != 0:
+        pare("coleta de logs falhou")
+    return (lg.stdout or "") + (lg.stderr or "")
+
+
+def avaliar_logs(pg, gotrue, sonda_gotrue, executar=subprocess.run):
+    """Devolve (statement_do_erro_no_log_pg, sonda_no_log_gotrue, ocorrencias_de_credencial). Nada é impresso."""
+    log_pg = ler_logs(pg, executar)
+    log_gt = ler_logs(gotrue, executar)
+    erro_logado = "impersonation_retorno_consumir($1::uuid" in log_pg
+    sonda_ok = bool(sonda_gotrue) and sonda_gotrue in log_gt
+    vazou = sum(any(c_ in bloco for c_ in CREDENCIAIS) for bloco in [log_pg, log_gt] + TRANSCRITO + SAIDA)
+    del log_pg, log_gt
+    return erro_logado, sonda_ok, vazou
+
+
+PASSO_PRIVACIDADE = ("credencial fora dos logs: marcador/prova/segredo/tokens Auth ausentes nos logs do Postgres "
+                     "e do GoTrue e na saida")
+
+
+def privacidade(pg, gotrue, sonda, chamada_ok, chamada_erro, executar=subprocess.run):
+    """Último passo do ensaio. Devolve (ok, detalhe só com booleanos/contagens). Falha de coleta = Pare."""
+    erro_logado, sonda_ok, vazou = avaliar_logs(pg, gotrue, sonda, executar)
+    ok = bool(chamada_ok and chamada_erro and erro_logado and sonda_ok and vazou == 0)
+    return ok, (f"chamada_ok={bool(chamada_ok)} chamada_erro={bool(chamada_erro)} "
+                f"statement_do_erro_no_log={erro_logado} sonda_no_log_gotrue={sonda_ok} "
+                f"credenciais_conferidas={len(CREDENCIAIS)} ocorrencias={vazou}")
 
 
 def pare(motivo) -> NoReturn:
@@ -192,6 +252,7 @@ def main():
     h = b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
     p = b64(json.dumps({"role": "service_role", "iss": "ensaio", "exp": int(time.time()) + 900}).encode())
     svc_jwt = f"{h}.{p}." + b64(hmac.new(segredo_jwt.encode(), f"{h}.{p}".encode(), hashlib.sha256).digest())
+    guardar(svc_jwt, segredo_jwt)
 
     def chamar(metodo, caminho, corpo=None, admin=False, bearer=None):
         if not caminho.startswith("/") or "//" in caminho or "@" in caminho:
@@ -203,7 +264,10 @@ def main():
         if admin:
             req.add_header("Authorization", "Bearer " + svc_jwt)
         elif bearer:
+            guardar(bearer)
             req.add_header("Authorization", "Bearer " + bearer)
+        if isinstance(corpo, dict):
+            guardar_resposta(corpo)   # refresh_token / token_hash enviados também são credenciais
         try:
             with ABRIDOR.open(req, timeout=20) as r:
                 if r.geturl() != url + caminho:
@@ -216,9 +280,11 @@ def main():
         if 300 <= st < 400:
             pare("GoTrue tentou redirecionar")
         try:
-            return st, json.loads(raw or b"{}")
+            x = json.loads(raw or b"{}")
         except ValueError:
             return st, {}
+        guardar_resposta(x)
+        return st, x
 
     if chamar("GET", "/health")[0] != 200:
         pare("GoTrue sem /health")
@@ -425,29 +491,28 @@ def main():
                ("00000000-0000-4000-8000-0000000000ee", marcador.hex()))
     rc_err, _ = sql("SELECT public.impersonation_retorno_consumir($1::uuid, decode($2, 'hex'));",
                     ("0-0", marcador.hex()), erro_ok=True)
-    logs = []
-    for cont in (pg, gotrue):
-        lg = subprocess.run(["docker", "logs", cont], capture_output=True, text=True, check=False)
-        logs.append(lg.stdout + lg.stderr)
-    erro_logado = "impersonation_retorno_consumir($1::uuid" in logs[0]
-    vazou = sum(any(c_ in bloco for c_ in CREDENCIAIS) for bloco in logs + TRANSCRITO + SAIDA)
-    del logs
-    passo("credencial fora dos logs: marcador/prova/segredo ausentes nos logs do Postgres e do GoTrue e na saida",
-          ok_m["motivo"] == "sem_prova" and rc_err != 0 and erro_logado and vazou == 0,
-          f"chamada_ok={ok_m['motivo'] == 'sem_prova'} chamada_erro={rc_err != 0} "
-          f"statement_do_erro_no_log={erro_logado} ocorrencias={vazou}")
+    # Sonda do log do GoTrue: rota aleatória (404) chamada por este processo tem de aparecer no log coletado,
+    # senão o texto coletado não é o log deste GoTrue.
+    sonda = "/ensaio-sonda-" + secrets.token_hex(8)
+    chamar("GET", sonda)
+    time.sleep(1)  # o GoTrue grava o log da requisição de forma assíncrona
+    passo(PASSO_PRIVACIDADE, *privacidade(pg, gotrue, sonda, ok_m["motivo"] == "sem_prova", rc_err != 0))
 
     diga(f"TOTAL={len(res)} ok={sum(res)} falhas={len(res) - sum(res)}")
     return 0 if all(res) and len(res) == TOTAL else 1
 
 
-if __name__ == "__main__":
+def executar(fn=None):
+    """Roda `fn` (padrão: main) com saída fixa em qualquer falha. Devolve o código de saída."""
     try:
-        RC = main()
+        return (fn or main)()
     except Pare as e:
         print(f"RESULTADO: FALHOU ({e})")
-        RC = 1
+        return 1
     except BaseException:  # noqa: BLE001 - nada de traceback: só mensagem fixa
         print("RESULTADO: FALHOU (erro interno, detalhe omitido)")
-        RC = 1
-    sys.exit(RC)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(executar())
