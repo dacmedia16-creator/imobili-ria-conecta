@@ -166,17 +166,35 @@ function Par({
   );
 }
 
-/** Abre o link numa aba nova; se o navegador barrar (comum no celular), abre na mesma aba. */
-function abrirWhatsApp(url: string) {
-  const w = window.open(url, "_blank");
-  if (w) w.opener = null;
-  else window.location.assign(url);
+/**
+ * Abre a aba NOVA já no toque (antes da resposta do servidor), porque o navegador do celular só
+ * deixa abrir aba dentro do gesto; depois da espera da rede ele bloquearia. A aba nasce em branco
+ * e sem ligação com o mural (opener = null); quando a URL chega, ela vai para o wa.me. O mural
+ * nunca é trocado de página. null = o navegador barrou até no toque.
+ */
+function abrirAbaEmBranco(): Window | null {
+  try {
+    const w = window.open("", "_blank");
+    if (w) w.opener = null;
+    return w;
+  } catch {
+    return null;
+  }
+}
+function fecharAba(w: Window | null) {
+  try {
+    w?.close();
+  } catch {
+    /* já fechada */
+  }
 }
 
 /**
  * Botão "💬 Falar com {nome}" (F2, SPEC §3.6/§4): só aparece nos pares de que a pessoa é parte
  * (o servidor manda `contatos` só para esses). O telefone é buscado NO CLIQUE; a tela nunca o
- * guarda: recebe a URL pronta do wa.me e abre. Estados: normal / abrindo / sem telefone / erro.
+ * guarda: recebe a URL pronta do wa.me e abre na aba aberta no toque.
+ * Estados: normal / abrindo / sem telefone / erro (toast) / bloqueado (link "Abrir WhatsApp",
+ * que abre em nova aba no toque seguinte, sem tirar a pessoa do mural).
  */
 function FalarCom({
   contato,
@@ -191,21 +209,40 @@ function FalarCom({
   const [estado, setEstado] = useState<"normal" | "abrindo" | "sem_telefone">(
     contato.status === "grupo" ? "sem_telefone" : "normal",
   );
+  const [linkBloqueado, setLinkBloqueado] = useState<string | null>(null);
   if (estado === "sem_telefone")
     return (
       <span className="px-2 text-xs text-muted-foreground" role="status">
         {AVISO_SEM_TELEFONE}
       </span>
     );
+  if (linkBloqueado)
+    return (
+      <a
+        href={linkBloqueado}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={() => setLinkBloqueado(null)}
+        className="inline-flex min-h-11 items-center rounded-md border border-emerald-300 px-3 text-xs font-semibold text-emerald-800 md:min-h-7 md:text-[11px]"
+      >
+        💬 Abrir WhatsApp com {contato.nome}
+      </a>
+    );
   async function falar() {
+    const aba = abrirAbaEmBranco();
     setEstado("abrindo");
     try {
       const r = await buscar({ data: { postId, targetId } });
       if (r.status === "ok") {
-        abrirWhatsApp(r.url);
+        if (aba && !aba.closed) aba.location.href = r.url;
+        else setLinkBloqueado(r.url);
         setEstado("normal");
-      } else setEstado("sem_telefone");
+      } else {
+        fecharAba(aba); // sem aba órfã
+        setEstado("sem_telefone");
+      }
     } catch {
+      fecharAba(aba); // sem aba órfã
       toast.error(ERRO_ABRIR_WHATSAPP);
       setEstado("normal");
     }

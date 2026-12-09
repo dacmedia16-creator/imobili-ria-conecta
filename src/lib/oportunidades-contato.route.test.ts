@@ -136,6 +136,8 @@ const U = {
   autorSemTeto: "a0000000-0000-4000-8000-00000000000a",
   captorInativo: "a0000000-0000-4000-8000-00000000000b",
   foneInvalido: "a0000000-0000-4000-8000-00000000000c",
+  autorSujo: "a0000000-0000-4000-8000-00000000000d",
+  captorSujo: "a0000000-0000-4000-8000-00000000000e",
   outraImob: "b0000000-0000-4000-8000-000000000001",
   outraImobOferta: "b0000000-0000-4000-8000-000000000002",
 };
@@ -148,6 +150,8 @@ const VIEWER: Record<string, { org_id: string; is_staff: boolean }> = {
   [U.contratos]: { org_id: ORG_A, is_staff: false },
   [U.vistoria]: { org_id: ORG_A, is_staff: false },
   [U.autorSemTeto]: { org_id: ORG_A, is_staff: false },
+  [U.autorSujo]: { org_id: ORG_A, is_staff: false },
+  [U.captorSujo]: { org_id: ORG_A, is_staff: false },
   [U.outraImob]: { org_id: ORG_B, is_staff: false },
 };
 const FONE = {
@@ -165,6 +169,13 @@ const OH = "c0000000-0000-4000-8000-000000000015"; // oferta marcada "não encai
 const OV = "c0000000-0000-4000-8000-000000000016"; // oferta vencida (8 dias)
 const C = "d0000000-0000-4000-8000-000000000001"; // captação (donoCaptacao)
 const C2 = "d0000000-0000-4000-8000-000000000002"; // captação de perfil inativo
+// Par só de apartamento com localização SUJA nos dois lados (privacidade D8, campos derivados):
+const PX = "c0000000-0000-4000-8000-000000000003"; // procura cujo bairro extraído traz cliente e telefone
+const C3 = "d0000000-0000-4000-8000-000000000003"; // captação cujo bairro do formulário traz endereço
+const BAIRRO_SUJO_PROCURA = "Mangal, cliente João Fictício (15) 98888-7777";
+const BAIRRO_SUJO_CAPTACAO = "Mangal Rua das Flores 123 ap 45";
+/** Telefone do perfil foneInvalido (o teste de dados troca para cada caso). */
+let foneDoInvalido = "123";
 const PB = "e0000000-0000-4000-8000-000000000001";
 const OB = "e0000000-0000-4000-8000-000000000002";
 const TEXTO_PROCURA =
@@ -213,6 +224,17 @@ const linhas = (): Record<string, Record<string, unknown>[]> => ({
       posted_at: horasAtras(8 * 24),
       author_profile_id: U.autorOferta,
     }),
+    casa({
+      id: PX,
+      kind: "procura",
+      tipo: "Apartamento",
+      bairro: BAIRRO_SUJO_PROCURA,
+      valor_max: "1000000",
+      corretor: "Gui Fictício",
+      texto:
+        "Procuro apartamento no Mangal até 1 milhão para cliente João Fictício, Rua das Flores 123",
+      author_profile_id: U.autorSujo,
+    }),
     // Org B: par próprio (controle: o usuário de B só enxerga a B).
     casa({
       organization_id: ORG_B,
@@ -254,6 +276,17 @@ const linhas = (): Record<string, Record<string, unknown>[]> => ({
       valor_imovel: "920.000,00",
       quartos: "3",
     },
+    {
+      organization_id: ORG_A,
+      id: C3,
+      captor_id: U.captorSujo,
+      broker_name: "Xis Fictício",
+      tipo_imovel: "Apartamento",
+      bairro: BAIRRO_SUJO_CAPTACAO,
+      municipio: "Sorocaba",
+      valor_imovel: "900.000,00",
+      quartos: "3",
+    },
   ],
   opportunity_hidden_pairs: [{ organization_id: ORG_A, post_id: P, target_id: OH }],
   profiles: [
@@ -262,7 +295,9 @@ const linhas = (): Record<string, Record<string, unknown>[]> => ({
     { organization_id: ORG_A, id: U.donoCaptacao, telefone: FONE.donoCaptacao, ativo: true },
     { organization_id: ORG_A, id: U.autorSemTeto, telefone: FONE.autorSemTeto, ativo: true },
     { organization_id: ORG_A, id: U.captorInativo, telefone: "(15) 99999-0005", ativo: false },
-    { organization_id: ORG_A, id: U.foneInvalido, telefone: "123", ativo: true },
+    { organization_id: ORG_A, id: U.foneInvalido, telefone: foneDoInvalido, ativo: true },
+    { organization_id: ORG_A, id: U.autorSujo, telefone: "(15) 99999-0010", ativo: true },
+    { organization_id: ORG_A, id: U.captorSujo, telefone: "(15) 99999-0011", ativo: true },
     { organization_id: ORG_B, id: U.outraImobOferta, telefone: "(15) 99999-0009", ativo: true },
   ],
 });
@@ -307,50 +342,76 @@ beforeEach(() => {
 
 // ---------------------------------------------------------------- positivos (4)
 describe("contatoDoEncaixe — quem é PARTE do par recebe a URL do outro lado", () => {
-  const POS: { papel: string; uid: string; post: string; alvo: string; fone: string }[] = [
+  // Grupo: o mesmo par aparece nos DOIS cartões (aba Procurando: cartão P, linha O; aba
+  // Oferecendo: cartão O, linha P). Cada ponta recebe o telefone do COLEGA nas duas projeções,
+  // nunca o próprio. Captação: uma projeção só (cartão P, linha C).
+  const POS: {
+    papel: string;
+    uid: string;
+    projecoes: [string, string][];
+    fone: string;
+    proprio: string;
+    outroId: string;
+  }[] = [
     {
-      papel: "autor da procura → autor da oferta",
+      papel: "autor da procura → autor da oferta (abas Procurando e Oferecendo)",
       uid: U.autorProcura,
-      post: P,
-      alvo: O,
+      projecoes: [
+        [P, O],
+        [O, P],
+      ],
       fone: "5515999990002",
+      proprio: "15999990001",
+      outroId: U.autorOferta,
     },
     {
-      papel: "autor da oferta → autor da procura",
+      papel: "autor da oferta → autor da procura (abas Oferecendo e Procurando)",
       uid: U.autorOferta,
-      post: O,
-      alvo: P,
+      projecoes: [
+        [O, P],
+        [P, O],
+      ],
       fone: "5515999990001",
+      proprio: "15999990002",
+      outroId: U.autorProcura,
     },
     {
       papel: "dono da captação → autor da procura",
       uid: U.donoCaptacao,
-      post: P,
-      alvo: C,
+      projecoes: [[P, C]],
       fone: "5515999990001",
+      proprio: "15999990003",
+      outroId: U.autorProcura,
     },
     {
       papel: "autor da procura → dono da captação",
       uid: U.autorProcura,
-      post: P,
-      alvo: C,
+      projecoes: [[P, C]],
       fone: "5515999990003",
+      proprio: "15999990001",
+      outroId: U.donoCaptacao,
     },
   ];
   for (const t of POS)
     it(`VÊ: ${t.papel}`, async () => {
       executados++;
       loginComo(t.uid);
-      const r = await contato(t.post, t.alvo);
-      expect(r.status).toBe("ok");
-      const url = (r as { url: string }).url;
-      expect(url.startsWith(`https://wa.me/${t.fone}?text=`)).toBe(true);
-      // O viewer foi decidido pelo JWT de QUEM CLICA; a busca do telefone foi da MESMA org.
-      const v = chamadas.find((c) => c.url.startsWith("/rest/v1/rpc/opportunity_viewer"));
-      expect(subDoJwt(v?.auth ?? null)).toBe(t.uid);
-      const perfis = chamadas.filter((c) => c.url.startsWith("/rest/v1/profiles"));
-      expect(perfis).toHaveLength(1);
-      expect(perfis[0].url).toContain(`organization_id=eq.${ORG_A}`);
+      for (const [post, alvo] of t.projecoes) {
+        chamadas = [];
+        const r = await contato(post, alvo);
+        expect(r.status).toBe("ok");
+        const url = (r as { url: string }).url;
+        expect(url.startsWith(`https://wa.me/${t.fone}?text=`)).toBe(true);
+        expect(url).not.toContain(t.proprio); // nunca o próprio telefone
+        // O viewer foi decidido pelo JWT de QUEM CLICA; a busca do telefone foi do COLEGA, na
+        // MESMA org, e uma vez só.
+        const v = chamadas.find((c) => c.url.startsWith("/rest/v1/rpc/opportunity_viewer"));
+        expect(subDoJwt(v?.auth ?? null)).toBe(t.uid);
+        const perfis = chamadas.filter((c) => c.url.startsWith("/rest/v1/profiles"));
+        expect(perfis).toHaveLength(1);
+        expect(perfis[0].url).toContain(`organization_id=eq.${ORG_A}`);
+        expect(perfis[0].url).toContain(`id=eq.${t.outroId}`);
+      }
     });
 });
 
@@ -406,14 +467,24 @@ describe("contatoDoEncaixe — NÃO VÊ: erro e efeito ausente (telefone nem é 
     it(`NÃO VÊ: ${t.papel}`, async () => {
       executados++;
       loginComo(t.uid);
-      let devolvido: unknown = "nada";
-      await expect(
-        contato(t.post, t.alvo).then((r) => {
-          devolvido = r;
-          return r;
-        }),
-      ).rejects.toThrow(t.erro);
-      expect(devolvido).toBe("nada"); // nenhuma URL nem status devolvido
+      // Terceiros são recusados nas DUAS projeções do par do grupo (cartão da procura e da oferta).
+      const projecoes: [string, string][] =
+        t.alvo === O && t.post === P
+          ? [
+              [P, O],
+              [O, P],
+            ]
+          : [[t.post, t.alvo]];
+      for (const [post, alvo] of projecoes) {
+        let devolvido: unknown = "nada";
+        await expect(
+          contato(post, alvo).then((r) => {
+            devolvido = r;
+            return r;
+          }),
+        ).rejects.toThrow(t.erro);
+        expect(devolvido).toBe("nada"); // nenhuma URL nem status devolvido
+      }
       expect(leuTelefone()).toBe(false); // efeito ausente: profiles.telefone nem foi consultado
       if (t.uid === null) {
         const { requireSupabaseAuth } = await import("@/integrations/supabase/auth-middleware");
@@ -442,10 +513,41 @@ describe("contatoDoEncaixe — sem telefone utilizável → 'chame pelo grupo'",
     expect(await contato(P, C2)).toEqual({ status: "sem_telefone" });
     expect(leuTelefone()).toBe(true); // leu e recusou por estar inativo
   });
-  it("telefone inválido no cadastro → sem_telefone", async () => {
+  it("telefone de formato impossível (mesmo com comprimento certo) → sem_telefone; com e sem DDI → ok", async () => {
     executados++;
     loginComo(U.autorProcura);
-    expect(await contato(P, O4)).toEqual({ status: "sem_telefone" });
+    const impossiveis = [
+      "123", // curto
+      "(00) 99999-0001", // DDD 00 não existe — 11 dígitos
+      "(20) 99999-0001", // DDD 20 não existe — 11 dígitos
+      "(10) 3333-0001", // DDD 10 não existe — 10 dígitos
+      "(15) 89999-0001", // celular de 9 dígitos que não começa com 9
+      "(15) 1999-0001", // fixo começando com 1
+      "+55 (20) 99999-0001", // com DDI, DDD impossível — 13 dígitos
+      "+1 (415) 555-0100", // outro país — 11 dígitos
+      "(15) 99999-9999", // repetido
+    ];
+    try {
+      for (const f of impossiveis) {
+        foneDoInvalido = f;
+        expect(await contato(P, O4), f).toEqual({ status: "sem_telefone" });
+      }
+      // Controles positivos do mesmo perfil: sem DDI, com DDI, com 0 de longa distância e fixo.
+      const validos: [string, string][] = [
+        ["(15) 99999-0012", "5515999990012"],
+        ["+55 15 99999-0012", "5515999990012"],
+        ["015 99999-0012", "5515999990012"],
+        ["(15) 3333-0012", "551533330012"],
+      ];
+      for (const [f, esperado] of validos) {
+        foneDoInvalido = f;
+        const r = await contato(P, O4);
+        expect(r.status, f).toBe("ok");
+        expect((r as { url: string }).url.startsWith(`https://wa.me/${esperado}?text=`)).toBe(true);
+      }
+    } finally {
+      foneDoInvalido = "123";
+    }
   });
 });
 
@@ -456,7 +558,7 @@ describe("encaixesDoMural — telefone NUNCA vai no pacote do mural", () => {
     const digitos = [...Object.values(FONE), "(15) 99999-0005", "(15) 99999-0009"].map((f) =>
       f.replace(/\D/g, "").slice(-8),
     );
-    for (const uid of [U.autorProcura, U.donoCaptacao, U.gestor]) {
+    for (const uid of [U.autorProcura, U.autorOferta, U.donoCaptacao, U.gestor]) {
       loginComo(uid);
       const r = await mural();
       const json = JSON.stringify(r);
@@ -474,7 +576,23 @@ describe("encaixesDoMural — telefone NUNCA vai no pacote do mural", () => {
         expect(contatos[P][C]).toEqual({ status: "falar", nome: "Caio" });
         expect(contatos[P][OH]).toBeUndefined(); // par oculto
         expect(contatos[P][OV]).toBeUndefined(); // vencido
-      } else if (uid === U.donoCaptacao)
+        // Aba Oferecendo: no cartão da oferta O, a linha P (a própria procura) fala com o COLEGA.
+        expect(contatos[O]).toEqual({ [P]: { status: "falar", nome: "Bruno" } });
+        // Cartão da oferta de autor sem cadastro: aviso "chame pelo grupo" também lá.
+        expect(contatos[O3]).toEqual({ [P]: { status: "grupo", nome: "Davi" } });
+      } else if (uid === U.autorOferta)
+        // As duas pontas do par O×P e O×PS, nos dois cartões; nunca consigo mesmo (OH oculto só
+        // com P; OV vencido).
+        expect(contatos).toEqual({
+          [P]: { [O]: { status: "falar", nome: "Ana" } },
+          [O]: {
+            [P]: { status: "falar", nome: "Ana" },
+            [PS]: { status: "falar", nome: "Lia" },
+          },
+          [PS]: { [O]: { status: "falar", nome: "Lia" }, [OH]: { status: "falar", nome: "Lia" } },
+          [OH]: { [PS]: { status: "falar", nome: "Lia" } },
+        });
+      else if (uid === U.donoCaptacao)
         // Só os pares DELE: a captação C com P (completo) e com PS (sem valor).
         expect(contatos).toEqual({
           [P]: { [C]: { status: "falar", nome: "Ana" } },
@@ -549,16 +667,50 @@ describe("mensagem pronta (D8)", () => {
         "Tenho um casa em Jardim Europa que pode servir. Quer que eu te passe os detalhes?",
     );
   });
-  it("não leva texto da procura, cliente nem endereço; vai URL-encoded em wa.me/55…", async () => {
+  it("não leva texto da procura, cliente, endereço nem telefone — nem pelos campos derivados (bairro); vai URL-encoded em wa.me/55…", async () => {
     executados++;
+    const proibidos = [
+      "João",
+      "Joao",
+      "Fictício (",
+      "cliente João",
+      "Rua",
+      "Flores",
+      "123",
+      "ap 45",
+      "98888",
+      "7777",
+      "Procuro",
+    ];
+    const conferir = (url: string, fone: string) => {
+      expect(url).toMatch(/^https:\/\/wa\.me\/55\d{10,11}\?text=[^\s]+$/);
+      const texto = textoDaUrl(url);
+      expect(url).toBe(`https://wa.me/${fone}?text=${encodeURIComponent(texto)}`);
+      expect(texto).not.toContain(TEXTO_PROCURA);
+      for (const p of proibidos) {
+        expect(texto).not.toContain(p);
+        expect(url).not.toContain(encodeURIComponent(p));
+      }
+      return texto;
+    };
+    // Controle com dados válidos: o texto D8 continua com o bairro.
     loginComo(U.donoCaptacao);
-    const r = (await contato(P, C)) as { url: string };
-    expect(r.url).toMatch(/^https:\/\/wa\.me\/55\d{10,11}\?text=[^\s]+$/);
-    const texto = textoDaUrl(r.url);
-    expect(r.url).toBe(`https://wa.me/5515999990001?text=${encodeURIComponent(texto)}`);
-    expect(texto).not.toContain(TEXTO_PROCURA);
-    for (const proibido of ["João", "Rua", "Flores", "123", "cliente João", "Procuro"])
-      expect(texto).not.toContain(proibido);
-    expect(texto.startsWith("Oi, Ana! Vi seu pedido de casa em Mangal até R$ 1 mi")).toBe(true);
+    const ok = conferir(((await contato(P, C)) as { url: string }).url, "5515999990001");
+    expect(ok.startsWith("Oi, Ana! Vi seu pedido de casa em Mangal até R$ 1 mi")).toBe(true);
+    expect(ok).toContain("Tenho um casa em Mangal (R$ 950 mil) que pode servir.");
+    // Bairro da procura extraído de texto livre com cliente e telefone; bairro da captação com
+    // endereço. Os dois sentidos: o trecho "em {bairro}" some, o resto da mensagem D8 fica.
+    loginComo(U.captorSujo);
+    const t1 = conferir(((await contato(PX, C3)) as { url: string }).url, "5515999990010");
+    expect(t1).toBe(
+      "Oi, Gui! Vi seu pedido de apartamento até R$ 1 mi no mural de Oportunidades. Tenho um " +
+        "apartamento (R$ 900 mil) que pode servir. Quer que eu te passe os detalhes?",
+    );
+    loginComo(U.autorSujo);
+    const t2 = conferir(((await contato(PX, C3)) as { url: string }).url, "5515999990011");
+    expect(t2).toBe(
+      "Oi, Xis! Vi seu apartamento (R$ 900 mil) no mural de Oportunidades. Tenho um cliente " +
+        "procurando apartamento para venda até R$ 1 mi. Ainda está disponível? Posso te passar mais detalhes.",
+    );
   });
 });

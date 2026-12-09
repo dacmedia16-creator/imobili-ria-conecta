@@ -18,11 +18,32 @@ export function validarEntradaContato(input: unknown): { postId: string; targetI
   return { postId: o.postId, targetId: o.targetId };
 }
 
-/** Telefone que o WhatsApp aceita: 10 a 13 dígitos (com ou sem 55). Senão, "chame pelo grupo". */
-function telefoneValido(raw: string | null | undefined): string | null {
-  const d = (raw ?? "").replace(/\D/g, "");
-  if (d.length < 10 || d.length > 13) return null;
-  if (d.length > 11 && !d.startsWith("55")) return null;
+/** DDDs que existem no Brasil (Anatel). */
+const DDDS = new Set(
+  [
+    "11 12 13 14 15 16 17 18 19 21 22 24 27 28 31 32 33 34 35 37 38",
+    "41 42 43 44 45 46 47 48 49 51 53 54 55 61 62 63 64 65 66 67 68 69",
+    "71 73 74 75 77 79 81 82 83 84 85 86 87 88 89 91 92 93 94 95 96 97 98 99",
+  ]
+    .join(" ")
+    .split(" "),
+);
+
+/**
+ * Formato nacional brasileiro, com ou sem o DDI 55 (e com ou sem o 0 de longa distância):
+ * DDD que existe + celular (9 dígitos começando com 9) ou fixo (8 dígitos começando com 2 a 5).
+ * Devolve só os dígitos nacionais (DDD + número) ou null → "chame pelo grupo".
+ * Conferir o formato NÃO garante que o número tem WhatsApp; isso só o próprio WhatsApp sabe.
+ */
+export function telefoneNacional(raw: string | null | undefined): string | null {
+  let d = (raw ?? "").replace(/\D/g, "");
+  if (d.length >= 12 && d.startsWith("55")) d = d.slice(2);
+  else if (d.length >= 11 && d.startsWith("0")) d = d.slice(1);
+  if (d.length !== 10 && d.length !== 11) return null;
+  if (!DDDS.has(d.slice(0, 2))) return null;
+  const numero = d.slice(2);
+  if (numero.length === 9 ? numero[0] !== "9" : !/^[2-5]/.test(numero)) return null;
+  if (/^(\d)\1+$/.test(numero)) return null; // 99999-9999, 0000-0000…
   return d;
 }
 
@@ -66,7 +87,7 @@ export const contatoDoEncaixe = createServerFn({ method: "POST" })
       .maybeSingle();
     if (pErr) throw new Error("Não foi possível buscar o contato.");
     const p = perfil as { telefone: string | null; ativo: boolean | null } | null;
-    const fone = p && p.ativo !== false ? telefoneValido(p.telefone) : null;
+    const fone = p && p.ativo !== false ? telefoneNacional(p.telefone) : null;
     if (!fone) return { status: "sem_telefone" };
 
     const texto = mensagemContato({

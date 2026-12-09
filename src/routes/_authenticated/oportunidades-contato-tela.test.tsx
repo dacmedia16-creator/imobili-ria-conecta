@@ -107,6 +107,9 @@ const { Route } = await import("./oportunidades");
 const Pagina = (Route as unknown as { options: { component: () => ReactNode } }).options.component;
 
 const URL_WA = "https://wa.me/5515999990002?text=Oi%2C%20Bruno!";
+/** Aba falsa devolvida por window.open: guarda para onde foi e se foi fechada. */
+type AbaFalsa = { opener: unknown; closed: boolean; location: { href: string }; close: () => void };
+let abas: AbaFalsa[] = [];
 let abrir: ReturnType<typeof vi.spyOn>;
 let executados = 0;
 afterAll(() => expect(executados).toBe(5));
@@ -120,54 +123,121 @@ beforeEach(() => {
   rede.motor = doMotor;
   rede.contato.mockReset();
   toastErro.mockReset();
-  abrir = vi.spyOn(window, "open").mockImplementation(() => ({ opener: {} }) as Window);
+  abas = [];
+  abrir = vi.spyOn(window, "open").mockImplementation(() => {
+    const a: AbaFalsa = {
+      opener: {},
+      closed: false,
+      location: { href: "" },
+      close: () => void (a.closed = true),
+    };
+    abas.push(a);
+    return a as unknown as Window;
+  });
 });
 
-/** Abre a lista do cartão da procura p1 e devolve a lista. */
-async function abrirLista() {
+/** Na aba pedida, abre a lista do cartão de `autor` e devolve a lista. */
+async function abrirLista(aba: RegExp = /Procurando/, autor = "Ana Fictícia") {
   render(createElement(Pagina));
-  const selo = await screen.findByRole("button", { name: /possível encaixe \(2\)/ });
-  fireEvent.click(selo);
-  return screen.findByTestId("lista-encaixes");
+  fireEvent.click(await screen.findByRole("button", { name: aba }));
+  const selos = await screen.findAllByRole("button", { name: /possível encaixe/ });
+  const selo = selos.find((s) => s.closest("[data-tom]")?.textContent?.includes(`👤 ${autor}`));
+  expect(selo, `selo do cartão de ${autor}`).toBeTruthy();
+  fireEvent.click(selo!);
+  return within(selo!.closest("[data-tom]") as HTMLElement).findByTestId("lista-encaixes");
 }
 const linhaDe = (lista: HTMLElement, nome: RegExp) =>
   within(lista)
     .getAllByRole("listitem")
     .find((li) => nome.test(li.textContent ?? "")) as HTMLElement;
+/** Promessa que a gente resolve quando quiser (resposta lenta do servidor). */
+function atrasada<T>() {
+  let soltar!: (v: T) => void;
+  let falhar!: (e: unknown) => void;
+  const p = new Promise<T>((ok, erro) => ((soltar = ok), (falhar = erro)));
+  return { p, soltar, falhar };
+}
 
 describe("mural — botão 'Falar com o corretor' (F2)", () => {
-  it("T1: aparece só quando a rota autoriza (parte do par); gestor que não é parte vê o selo, não o botão", async () => {
+  it("T1: aparece só para quem é parte, nas DUAS abas e sempre para o colega; gestor que não é parte não vê", async () => {
     executados++;
-    const lista = await abrirLista();
+    // Aba Procurando, cartão da procura de Ana: fala com Bruno; Davi (sem cadastro) = aviso.
+    let lista = await abrirLista(/Procurando/, "Ana Fictícia");
     const botao = within(linhaDe(lista, /Bruno/)).getByRole("button", {
       name: "💬 Falar com Bruno",
     });
     expect(botao.className).toContain("min-h-11"); // alvo ≥ 44 px no celular
+    expect(within(linhaDe(lista, /Davi/)).getByRole("status").textContent).toMatch(
+      /chame pelo grupo/,
+    );
     cleanup();
+    // Aba Oferecendo, cartão da oferta de Bruno: a linha é a procura da própria Ana, e o botão
+    // fala com o COLEGA (Bruno), nunca "Falar com Ana".
+    lista = await abrirLista(/Oferecendo/, "Bruno Fictício");
+    expect(
+      within(linhaDe(lista, /Ana/)).getByRole("button", { name: "💬 Falar com Bruno" }),
+    ).toBeTruthy();
+    expect(within(lista).queryByRole("button", { name: /Falar com Ana/ })).toBeNull();
+    cleanup();
+    lista = await abrirLista(/Oferecendo/, "Davi Fictício");
+    expect(within(linhaDe(lista, /Ana/)).queryByRole("button", { name: /Falar com/ })).toBeNull();
+    expect(within(linhaDe(lista, /Ana/)).getByRole("status").textContent).toMatch(
+      /chame pelo grupo/,
+    );
+    cleanup();
+    // Gestor (staff) não é parte: vê os pares nas duas abas, sem botão nem aviso.
     rede.quem = "uGestor";
     rede.staff = true;
-    const listaGestor = await abrirLista();
-    expect(within(listaGestor).getAllByRole("listitem")).toHaveLength(2); // vê os pares
-    expect(within(listaGestor).queryByRole("button", { name: /Falar com/ })).toBeNull();
+    lista = await abrirLista(/Procurando/, "Ana Fictícia");
+    expect(within(lista).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(lista).queryByRole("button", { name: /Falar com/ })).toBeNull();
+    expect(within(lista).queryByRole("status")).toBeNull();
+    cleanup();
+    lista = await abrirLista(/Oferecendo/, "Bruno Fictício");
+    expect(within(lista).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(lista).queryByRole("button", { name: /Falar com/ })).toBeNull();
     expect(rede.contato).not.toHaveBeenCalled();
+    expect(abrir).not.toHaveBeenCalled();
   });
 
-  it("T2: um toque abre o WhatsApp em nova aba, uma vez, com a URL que o servidor devolveu", async () => {
+  it("T2: um toque abre a nova aba JÁ no toque; com resposta lenta a aba recebe o wa.me e o mural fica; pop-up barrado vira link de nova aba", async () => {
     executados++;
-    rede.contato.mockResolvedValue({ status: "ok", url: URL_WA });
+    const mural = window.location.href;
+    const lenta = atrasada<{ status: "ok"; url: string }>();
+    rede.contato.mockReturnValueOnce(lenta.p);
     const lista = await abrirLista();
     fireEvent.click(
       within(linhaDe(lista, /Bruno/)).getByRole("button", { name: /Falar com Bruno/ }),
     );
-    await waitFor(() => expect(abrir).toHaveBeenCalledTimes(1));
-    expect(abrir).toHaveBeenCalledWith(URL_WA, "_blank");
-    expect(rede.contato).toHaveBeenCalledTimes(1);
+    // Ainda sem resposta: a aba já foi aberta (dentro do gesto), em branco e sem opener.
+    expect(abrir).toHaveBeenCalledTimes(1);
+    expect(abrir).toHaveBeenCalledWith("", "_blank");
+    expect(abas[0].opener).toBeNull();
+    expect(abas[0].location.href).toBe("");
+    expect(within(linhaDe(lista, /Bruno/)).getByRole("button", { name: "Abrindo…" })).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 30)); // a rede demora
+    lenta.soltar({ status: "ok", url: URL_WA });
+    await waitFor(() => expect(abas[0].location.href).toBe(URL_WA));
+    expect(abrir).toHaveBeenCalledTimes(1);
+    expect(abas[0].closed).toBe(false);
     expect(rede.contato).toHaveBeenCalledWith({ data: { postId: "p1", targetId: "o1" } });
-    await waitFor(() =>
-      expect(
-        within(linhaDe(lista, /Bruno/)).getByRole("button", { name: /Falar com Bruno/ }),
-      ).toBeTruthy(),
-    );
+    expect(window.location.href).toBe(mural); // o mural não saiu do lugar
+    const denovo = await within(linhaDe(lista, /Bruno/)).findByRole("button", {
+      name: /Falar com Bruno/,
+    });
+    // Navegador barrou até no toque (open devolve null): nada de trocar o mural; aparece um link
+    // que abre o wa.me em NOVA aba no próximo toque.
+    abrir.mockImplementationOnce(() => null);
+    rede.contato.mockResolvedValueOnce({ status: "ok", url: URL_WA });
+    fireEvent.click(denovo);
+    const link = await within(linhaDe(lista, /Bruno/)).findByRole("link", {
+      name: /Abrir WhatsApp com Bruno/,
+    });
+    expect(link.getAttribute("href")).toBe(URL_WA);
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toContain("noopener");
+    expect(link.className).toContain("min-h-11");
+    expect(window.location.href).toBe(mural);
   });
 
   it("T3: nenhum window.open nem busca de telefone antes do clique", async () => {
@@ -181,26 +251,31 @@ describe("mural — botão 'Falar com o corretor' (F2)", () => {
     expect(document.body.textContent).not.toMatch(/99999|wa\.me/);
   });
 
-  it("T4: erro na busca mostra o toast em português e o botão volta para tentar de novo", async () => {
+  it("T4: erro (mesmo lento) fecha a aba aberta no toque, mostra o toast e o botão tenta de novo", async () => {
     executados++;
-    rede.contato.mockRejectedValueOnce(new Error("falha de rede"));
+    const lenta = atrasada<never>();
+    rede.contato.mockReturnValueOnce(lenta.p);
     const lista = await abrirLista();
     fireEvent.click(
       within(linhaDe(lista, /Bruno/)).getByRole("button", { name: /Falar com Bruno/ }),
     );
+    expect(abas).toHaveLength(1);
+    lenta.falhar(new Error("falha de rede"));
     await waitFor(() =>
       expect(toastErro).toHaveBeenCalledWith("Não foi possível abrir o WhatsApp. Tente de novo."),
     );
-    expect(abrir).not.toHaveBeenCalled();
+    expect(abas[0].closed).toBe(true); // sem aba órfã
+    expect(abas[0].location.href).toBe("");
     const denovo = await within(linhaDe(lista, /Bruno/)).findByRole("button", {
       name: /Falar com Bruno/,
     });
     rede.contato.mockResolvedValueOnce({ status: "ok", url: URL_WA });
     fireEvent.click(denovo);
-    await waitFor(() => expect(abrir).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(abas[1]?.location.href).toBe(URL_WA));
+    expect(abrir).toHaveBeenCalledTimes(2);
   });
 
-  it("T5: 'sem telefone' mostra o aviso 'chame pelo grupo' sem abrir nada (do servidor e do autor sem cadastro)", async () => {
+  it("T5: 'sem telefone' mostra o aviso 'chame pelo grupo', fecha a aba e não abre nada (do servidor e do autor sem cadastro)", async () => {
     executados++;
     rede.contato.mockResolvedValue({ status: "sem_telefone" });
     const lista = await abrirLista();
@@ -216,6 +291,8 @@ describe("mural — botão 'Falar com o corretor' (F2)", () => {
     );
     expect(await within(linhaDe(lista, /Bruno/)).findByText(/chame pelo grupo/)).toBeTruthy();
     expect(within(linhaDe(lista, /Bruno/)).queryByRole("button", { name: /Falar com/ })).toBeNull();
-    expect(abrir).not.toHaveBeenCalled();
+    expect(abas).toHaveLength(1);
+    expect(abas[0].closed).toBe(true); // sem aba órfã
+    expect(abas[0].location.href).toBe(""); // nada foi aberto
   });
 });
