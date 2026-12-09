@@ -133,15 +133,14 @@ describe("busca de Vendas pelo nome do corretor (migration 20270328120000)", () 
     expect(tela).not.toContain("pessoa envolvida");
   });
 
-  // A intenção de T7: a versão é única e a definição destas 3 funções é a desta migration (nenhuma posterior as
-  // redefine). "Ser a maior do repositório" quebrava com qualquer migration nova sem relação (t_3bf69511).
-  it("T7. a versão 20270328120000 é única e nenhuma migration posterior redefine as 3 funções", () => {
+  // A versão deve ser única; migrations de outras áreas podem vir depois, mas não redefinir estas funções.
+  it("T7. versão única e nenhuma migration posterior redefine as 3 funções de Vendas", () => {
     const arquivos = readdirSync(new URL("supabase/migrations/", raiz)).filter((a) =>
       /^\d{14}_/.test(a),
     );
     expect(arquivos.filter((a) => a.startsWith("20270328120000"))).toHaveLength(1);
     const funcoes =
-      /FUNCTION\s+public\.(list_vendas_comerciais_paginadas(_fila)?|vendas_busca_corretor_ids)\s*\(/i;
+      /\b(?:create\s+(?:or\s+replace\s+)?|alter\s+|drop\s+)function\s+public\.(?:list_vendas_comerciais_paginadas(?:_fila)?|vendas_busca_corretor_ids)\s*\(/i;
     const posteriores = arquivos.filter((a) => a.slice(0, 14) > "20270328120000");
     expect(posteriores.filter((a) => funcoes.test(ler(`supabase/migrations/${a}`)))).toEqual([]);
   });
