@@ -219,6 +219,11 @@ describe.skipIf(!LIGADO)("F3c — tela com GoTrue/PostgREST reais (fora do TOTAL
     process.env.ENTRAR_COMO_LIDERES = "on";
     cookies.clear();
     window.localStorage.clear();
+    window.sessionStorage.clear();
+    for (const c of document.cookie.split(";")) {
+      const n = c.split("=")[0].trim();
+      if (n) document.cookie = `${n}=; Path=/; Max-Age=0`;
+    }
     await navegador.auth.signOut({ scope: "local" }).catch(() => undefined);
     window.localStorage.clear();
     // Isola: encerra SÓ as linhas abertas destas fixtures (alvos f3e-* × atores ecp-ges/ecp-tl).
@@ -342,7 +347,7 @@ describe.skipIf(!LIGADO)("F3c — tela com GoTrue/PostgREST reais (fora do TOTAL
     sql(`DELETE FROM auth.sessions WHERE id = '${sidNormal}'`); // limpeza só da sessão criada aqui
   });
 
-  it("recarga no meio da troca (depois do setSession real, antes dos metadados): aba volta ao líder sem senha; inicialização fecha pela credencial HttpOnly; sessão Auth da entrada apagada", async () => {
+  it("aba FECHADA no meio da troca (depois do setSession real, antes dos metadados) e Hub aberto em aba nova sem sessionStorage: líder sem senha; a aba nova fecha pela credencial HttpOnly; sessão Auth da entrada apagada", async () => {
     await loginNavegador("tl");
     // A aba "morre" logo depois que o GoTrue real aceitou a sessão do corretor.
     let instalou = false;
@@ -364,9 +369,11 @@ describe.skipIf(!LIGADO)("F3c — tela com GoTrue/PostgREST reais (fora do TOTAL
     expect(window.localStorage.getItem(CHAVE_META)).toBeNull();
     expect(armazenamentoTodo().includes(s.refresh_token)).toBe(false);
     spy.mockRestore();
-    // Recarga: módulos e memória da aba recomeçam; travas Web Locks da aba são soltas.
+    // Aba FECHADA e aba NOVA: módulos e memória recomeçam; travas Web Locks da aba fechada são soltas;
+    // sessionStorage é o da aba nova (vazio). Ficam localStorage (sessão do líder) e cookies.
     const { soltarEntradaViva } = await import("@/lib/sessao-lider-memoria");
     soltarEntradaViva(audit);
+    window.sessionStorage.clear();
     vi.resetModules();
     route = await import("@/lib/user-impersonation.functions");
     tela = await import("@/lib/entrar-como-tela");

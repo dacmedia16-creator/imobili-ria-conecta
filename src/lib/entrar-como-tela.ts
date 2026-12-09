@@ -51,32 +51,46 @@ export const MSG_ENTRAR_FALHA = MSG_LIDER.falha;
 const FALHA: Resultado = { ok: false, mensagem: MSG_ENTRAR_FALHA };
 
 /**
- * Marca POR ABA (sessionStorage) de que uma troca de líder está em curso. Só "1": nenhum id, nome, token ou
- * prova. Serve apenas para a inicialização saber que deve pedir ao servidor o fechamento pela credencial.
+ * AVISO do NAVEGADOR (cookie comum, valor fixo "1": nenhum id, nome, token ou prova) de que este navegador
+ * recebeu uma credencial de retorno de líder que ainda pode estar aberta. Diferente do sessionStorage, vale
+ * para TODAS as abas e sobrevive ao fechamento da aba: uma aba nova sabe que deve pedir ao servidor o
+ * fechamento pela credencial HttpOnly. Gravado só depois que o servidor devolveu um auditId (o cookie
+ * HttpOnly já existe); apagado só quando o servidor confirma que não resta credencial a fechar.
+ * Não fica no localStorage (lá só metadados, e só após sucesso).
  */
-export const MARCA_TROCA = "adm-max:entrar-como:troca-em-curso";
-function aba(): Storage | null {
-  try {
-    return typeof window === "undefined" ? null : window.sessionStorage;
-  } catch {
-    return null;
-  }
+export const AVISO_TROCA = "adm-max-entrar-como-aviso";
+const AVISO_MAX_S = 24 * 60 * 60; // mesma janela da credencial de retorno
+function gravarAviso(valor: "1" | null) {
+  if (typeof document === "undefined") return;
+  const seguro =
+    typeof location !== "undefined" && location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `${AVISO_TROCA}=${valor ?? ""}; Path=/; SameSite=Strict; Max-Age=${valor ? AVISO_MAX_S : 0}${seguro}`;
 }
-const marcarTroca = () => aba()?.setItem(MARCA_TROCA, "1");
-const limparTroca = () => {
+const marcarTroca = () => gravarAviso("1");
+const limparAviso = () => {
   try {
-    aba()?.removeItem(MARCA_TROCA);
+    gravarAviso(null);
   } catch {
-    /* sem armazenamento: nada a limpar */
+    /* sem cookies: nada a limpar */
   }
 };
-const temTroca = () => {
+export const temAvisoTroca = () => {
   try {
-    return aba()?.getItem(MARCA_TROCA) === "1";
+    return (
+      typeof document !== "undefined" &&
+      document.cookie.split(";").some((c) => c.trim() === `${AVISO_TROCA}=1`)
+    );
   } catch {
     return false;
   }
 };
+/** Apaga o aviso só se nada mais deste navegador pode precisar dele (outra entrada viva ou metadados). */
+async function limparAvisoSeSozinho(auditId: string) {
+  const vivas = await entradasVivas();
+  if (!vivas || vivas.some((x) => x !== auditId)) return;
+  if (readOperationalImpersonation()) return;
+  limparAviso();
+}
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -140,11 +154,11 @@ export async function entrarComoLiderNaTela(
     if (typeof id === "string" && UUID_RE.test(id)) {
       auditId = id;
       marcarEntradaViva(id); // trava desta aba: outra aba não fecha esta entrada enquanto ela viver
+      marcarTroca(); // aviso do navegador: sobrevive se esta aba fechar no meio da troca
     }
     const v = respostaVinculada(r, alvo.id);
     if (!v) throw new Error("resposta sem vínculo"); // nenhum token entra no navegador
 
-    marcarTroca();
     await ligarSessaoEmMemoria(d.supabase.auth);
     const { data, error } = await d.supabase.auth.setSession({
       access_token: v.session.access_token,
@@ -175,14 +189,13 @@ export async function entrarComoLiderNaTela(
     if (auditId) {
       soltarEntradaViva(auditId);
       const fechou = await fecharPelaCredencial(auditId, d).catch(() => false);
-      // Sem confirmação do fechamento, a marca da aba fica: a próxima carga tenta de novo pelo cookie.
-      if (fechou) limparTroca();
-    } else limparTroca();
+      // Sem confirmação do fechamento, o aviso fica: a próxima carga (qualquer aba) tenta de novo.
+      if (fechou) await limparAvisoSeSozinho(auditId).catch(() => undefined);
+    }
     return FALHA;
   }
   // Entrada concluída (sessão instalada e metadados gravados): daqui em diante nada a desfaz.
   await liberarAvisos(); // só agora o app passa a ver a identidade do corretor
-  limparTroca();
   try {
     d.irPara("/dashboard");
   } catch {
@@ -228,6 +241,7 @@ export async function voltarDaEntradaLiderNaTela(
       if (error || data.session?.user.id !== entrada.actorUserId) throw new Error("x");
     }
     writeOperationalImpersonation(null);
+    await limparAvisoSeSozinho(entrada.auditId).catch(() => undefined);
     return { ok: true };
   } catch {
     return { ok: false, mensagem: MSG_LIDER.voltar };
@@ -235,40 +249,62 @@ export async function voltarDaEntradaLiderNaTela(
 }
 
 /**
- * Inicialização do app (uma vez por carga de página). Só age se ESTA aba tinha uma troca de líder em curso
- * (marca sem ids) ou se há metadados de entrada de líder: sem isso, nenhuma chamada de rede (login normal e
- * plataforma não mudam). Nesta carga a memória da aba está vazia, então o navegador já é o líder; o servidor
- * fecha pela credencial HttpOnly as entradas deste navegador que não estão vivas em outra aba.
- * Devolve "troca" quando uma entrada foi interrompida no meio (a tela mostra a mensagem fixa).
+ * Inicialização do app (uma vez por carga de página, em QUALQUER aba). Só age se o navegador tem o aviso
+ * de troca (cookie sem dados) ou metadados de uma entrada de líder que não está viva em nenhuma aba: sem
+ * isso, nenhuma chamada de rede (login normal e plataforma não mudam). Nesta carga a memória da aba está
+ * vazia, então ela já é o líder; o SERVIDOR identifica as entradas só pelas credenciais HttpOnly deste
+ * navegador e fecha as que não estão vivas em outra aba (Web Locks).
+ *  - falha transitória (rede/RPC sem resposta: `pendentes`) = recuperação INCOMPLETA: aviso e metadados
+ *    ficam e a próxima carga tenta de novo;
+ *  - encerramento confirmado de uma troca interrompida (entrada que não é a dos metadados) → "troca" e a
+ *    mensagem fixa; aviso sem credencial nenhuma e sem metadados (troca interrompida cuja credencial não
+ *    existe mais) → "troca" e a mensagem fixa, nada a fechar (o banco vence a entrada, adendo #3344);
+ *  - só a entrada dos metadados fechada → "entrada".
  */
 export async function recuperarEntradaLiderInterrompida(d: {
   encerrar: ServerFn<{ manter: string[] }, unknown>;
   avisar?: (mensagem: string) => void;
-}): Promise<"nada" | "troca" | "entrada"> {
+}): Promise<"nada" | "pendente" | "troca" | "entrada"> {
   if (typeof window === "undefined" || sessaoEmMemoriaLigada()) return "nada";
-  const troca = temTroca();
+  const aviso = temAvisoTroca();
   const meta = readOperationalImpersonation();
   const lider = meta?.modo === "lider" ? meta : null;
-  if (!troca && !lider) return "nada";
+  if (!aviso && !lider) return "nada";
   const vivas = await entradasVivas();
   if (!vivas) return "nada"; // sem como saber o que está vivo: o banco vence a entrada (≤ 30 min)
   const metaMorta = !!lider && !vivas.includes(lider.auditId);
-  if (!troca && !metaMorta) return "nada";
+  if (!aviso && !metaMorta) return "nada";
+  let r: { fechadas: string[]; pendentes: number; restantes: number };
   try {
-    const manter = vivas.filter((x) => UUID_RE.test(x)).slice(0, 20);
-    const r = (await d.encerrar({ data: { manter } })) as { encerradas?: unknown } | null;
-    if (typeof r?.encerradas !== "number") throw new Error("x");
+    const x = (await d.encerrar({
+      data: { manter: vivas.filter((v) => UUID_RE.test(v)).slice(0, 20) },
+    })) as {
+      fechadas?: unknown;
+      pendentes?: unknown;
+      restantes?: unknown;
+    } | null;
+    if (
+      !Array.isArray(x?.fechadas) ||
+      typeof x?.pendentes !== "number" ||
+      typeof x?.restantes !== "number"
+    )
+      throw new Error("x");
+    r = { fechadas: x.fechadas.map(String), pendentes: x.pendentes, restantes: x.restantes };
   } catch {
-    return "nada"; // tenta de novo na próxima carga (a marca e os metadados ficam)
+    return "pendente"; // sem resposta: nada é apagado, a próxima carga tenta de novo
   }
-  limparTroca();
+  // Recuperação incompleta: nenhum gatilho é apagado (o servidor manteve a credencial).
+  if (r.pendentes > 0) return "pendente";
   if (metaMorta && readOperationalImpersonation()?.auditId === lider!.auditId)
     writeOperationalImpersonation(null);
-  if (troca) {
+  if (r.restantes === 0) limparAviso();
+  const trocaFechada = r.fechadas.some((id) => id !== lider?.auditId);
+  const trocaSemCredencial = aviso && !lider && r.fechadas.length === 0 && r.restantes === 0;
+  if (trocaFechada || trocaSemCredencial) {
     d.avisar?.(MSG_ENTRAR_FALHA);
     return "troca";
   }
-  return "entrada";
+  return r.fechadas.length ? "entrada" : "nada";
 }
 
 export type DepsPlataforma = {

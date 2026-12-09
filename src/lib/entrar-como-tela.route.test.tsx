@@ -331,6 +331,10 @@ beforeEach(() => {
   falharUmaVez.clear();
   window.localStorage.clear();
   window.sessionStorage.clear();
+  for (const c of document.cookie.split(";")) {
+    const n = c.split("=")[0].trim();
+    if (n) document.cookie = `${n}=; Path=/; Max-Age=0`;
+  }
   travas.clear();
   process.env.ENTRAR_COMO_LIDERES = "on";
 });
@@ -484,7 +488,7 @@ describe("F3c — tela do líder (rota real + supabase-js do navegador), TOTAL=1
       expect(l.status).toBe("ended");
       expect(o.st.authSessions.has(l.auth_session_id!)).toBe(false);
       expect(cookies.has(route.cookieRetorno(l.id))).toBe(false);
-      expect(window.sessionStorage.getItem(tela.MARCA_TROCA)).toBeNull();
+      expect(tela.temAvisoTroca()).toBe(false); // fechamento confirmado: nada a recuperar
       vi.mocked(Storage.prototype.setItem).mockRestore();
 
       // (d) exceção LOCAL antes de qualquer rede (leitura da sessão lança): espera encerrada, frase fixa.
@@ -815,7 +819,7 @@ describe("F3c — tela do líder (rota real + supabase-js do navegador), TOTAL=1
       expect(l2.status).toBe("ended");
       expect(o.st.authSessions.has(l2.auth_session_id!)).toBe(false);
       expect(cookies.has(route.cookieRetorno(l2.id))).toBe(false);
-      expect(window.sessionStorage.getItem(tela.MARCA_TROCA)).toBeNull();
+      expect(tela.temAvisoTroca()).toBe(false);
       expect(trilha.filter((p) => p.path === "/auth/v1/verify")).toEqual([]); // sem link/verifyOtp
       expect(
         trilha.filter(
@@ -841,8 +845,8 @@ describe("F3c — tela do líder (rota real + supabase-js do navegador), TOTAL=1
       expect(metadados()).toBeNull();
       expect(l3.status).toBe("active"); // o banco vence (≤ 30 min); nada no navegador a segura
 
-      // (d) entrada VIVA em outra aba não é encerrada; quando aquela aba fecha, a reabertura fecha a
-      //     entrada pela credencial e limpa os metadados.
+      // (d) entrada VIVA em outra aba não é encerrada (o servidor só fecha o que não está em `manter`);
+      //     quando aquela aba fecha, a reabertura fecha a entrada pela credencial e limpa os metadados.
       await loginNavegador(U.TL2);
       expect((await tela.entrarComoLiderNaTela({ id: U.C3, nome: null }, depsLider())).ok).toBe(
         true,
@@ -850,16 +854,81 @@ describe("F3c — tela do líder (rota real + supabase-js do navegador), TOTAL=1
       const l4 = o.st.linhas.find((x) => x.actor_user_id === U.TL2 && x.status === "active")!;
       const abaDaEntrada = abaAtual;
       await abrirAba(false); // nova aba ao lado (a da entrada continua aberta)
-      trilha = [];
-      expect((await recuperar()).r).toBe("nada");
-      expect(trilha).toEqual([]);
+      expect(await recuperar()).toEqual({ r: "nada", avisos: [] });
       expect(l4.status).toBe("active");
+      expect(cookies.has(route.cookieRetorno(l4.id))).toBe(true);
       for (const [n, a] of travas) if (a === abaDaEntrada) travas.delete(n); // a aba da entrada fechou
       expect((await recuperar()).r).toBe("entrada");
       expect(l4.status).toBe("ended");
       expect(o.st.authSessions.has(l4.auth_session_id!)).toBe(false);
       expect(metadados()).toBeNull();
       expect(await usuarioNoNavegador()).toBe(U.TL2);
+      expect(tela.temAvisoTroca()).toBe(false);
+
+      // (e) FECHAR (não recarregar) no meio da troca e abrir o Hub numa aba NOVA, sem o sessionStorage da
+      //     aba fechada e sem metadados dessa troca, enquanto OUTRA entrada do mesmo navegador está viva em
+      //     uma terceira aba. A aba nova identifica a entrada só pela credencial HttpOnly (servidor), fecha
+      //     a interrompida com confirmação do banco, mostra a frase fixa e preserva a viva.
+      l3.status = "expired"; // o banco venceu a entrada do controle (c), que segurava o alvo C1
+      await loginNavegador(U.G1);
+      expect((await tela.entrarComoLiderNaTela({ id: U.C1, nome: null }, depsLider())).ok).toBe(
+        true,
+      );
+      const viva = o.st.linhas.find((x) => x.target_user_id === U.C1 && x.status === "active")!;
+      const metaViva = metadados();
+      await abrirAba(false); // aba B (a aba da entrada viva continua aberta)
+      await loginNavegador(U.TL2); // outro líder neste navegador (um líder só tem uma entrada aberta)
+      const instalou3 = morrerDepoisDoSetSession();
+      void tela.entrarComoLiderNaTela({ id: U.C3, nome: null }, depsLider());
+      await vi.waitFor(() => expect(instalou3()).toBe(true));
+      const l5 = o.st.linhas.find((x) => x.target_user_id === U.C3 && x.status === "active")!;
+      for (const [n, a] of travas) if (a === abaAtual) travas.delete(n); // aba B FECHADA
+      await abrirAba(false); // aba C nova: sessionStorage vazio
+      expect(window.sessionStorage.length).toBe(0);
+      expect(metadados()).toBe(metaViva); // só os metadados da entrada viva; nada da troca interrompida
+      trilha = [];
+      expect(await recuperar()).toEqual({ r: "troca", avisos: [MSG_FALHA] });
+      expect(l5.status).toBe("ended");
+      expect(o.st.authSessions.has(l5.auth_session_id!)).toBe(false);
+      expect(cookies.has(route.cookieRetorno(l5.id))).toBe(false);
+      expect(viva.status).toBe("active"); // a entrada viva da outra aba segue intacta
+      expect(cookies.has(route.cookieRetorno(viva.id))).toBe(true);
+      expect(metadados()).toBe(metaViva);
+      expect(tela.temAvisoTroca()).toBe(true); // ainda há credencial (a viva) neste navegador
+      expect(trilha.filter((p) => p.path === "/auth/v1/verify")).toEqual([]);
+      expect(
+        trilha.filter(
+          (p) => p.path === "/rest/v1/operational_impersonation_sessions" && p.method !== "GET",
+        ),
+      ).toEqual([]); // sem finalize
+      for (const t of tokensDoAlvo(U.C3)) expect(armazenamentoTodo()).not.toContain(t);
+      expect(await usuarioNoNavegador()).toBe(U.TL2); // aba nova: o líder, sem senha
+
+      // (f) FALHA TRANSITÓRIA na recuperação (a RPC não responde): nada é dado como encerrado, nenhum
+      //     gatilho é apagado e não há aviso; a próxima carga tenta de novo e fecha com confirmação.
+      await abrirAba(false);
+      o.st.pode.add(`${U.TL2}>${U.C2}`); // fixture própria: par TL2→C2
+      const instalou4 = morrerDepoisDoSetSession();
+      void tela.entrarComoLiderNaTela({ id: U.C2, nome: null }, depsLider());
+      await vi.waitFor(() => expect(instalou4()).toBe(true));
+      const l6 = o.st.linhas.find((x) => x.target_user_id === U.C2 && x.status === "active")!;
+      for (const [n, a] of travas) if (a === abaAtual) travas.delete(n);
+      await abrirAba(false);
+      falharUmaVez.add("servidor:/rest/v1/rpc/impersonation_retorno_consumir");
+      expect(await recuperar()).toEqual({ r: "pendente", avisos: [] });
+      expect(l6.status).toBe("active");
+      expect(cookies.has(route.cookieRetorno(l6.id))).toBe(true);
+      expect(tela.temAvisoTroca()).toBe(true);
+      await abrirAba(false); // próxima carga
+      expect(await recuperar()).toEqual({ r: "troca", avisos: [MSG_FALHA] });
+      expect(l6.status).toBe("ended");
+      expect(o.st.authSessions.has(l6.auth_session_id!)).toBe(false);
+      expect(cookies.has(route.cookieRetorno(l6.id))).toBe(false);
+      expect(viva.status).toBe("active");
+      // Controle: com a credencial já consumida, a carga seguinte não fecha nada nem avisa de novo.
+      await abrirAba(false);
+      expect(await recuperar()).toEqual({ r: "nada", avisos: [] });
+      expect(viva.status).toBe("active");
     }),
   );
 

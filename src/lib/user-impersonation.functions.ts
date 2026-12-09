@@ -692,11 +692,16 @@ export const encerrarEntradasInterrompidas = createServerFn({ method: "POST" })
     const todos = Object.entries(getCookies() ?? {}).filter(([n]) =>
       n.startsWith(COOKIE_RETORNO_PREFIXO),
     );
-    let encerradas = 0;
+    const fechadas: string[] = [];
+    let pendentes = 0;
+    let restam = Math.max(0, todos.length - 20); // além do teto desta chamada: ficam para a próxima
     let service: OrgAdminClient | null = null;
     for (const [nome, bruto] of todos.slice(0, 20)) {
       const auditId = nome.slice(COOKIE_RETORNO_PREFIXO.length);
-      if (manter.has(auditId)) continue;
+      if (manter.has(auditId)) {
+        restam++;
+        continue;
+      }
       const [sessaoId, segredoB64, ...resto] = String(bruto ?? "").split(".");
       const segredo = segredoB64 ? b64urlDecode(segredoB64) : null;
       if (
@@ -712,14 +717,23 @@ export const encerrarEntradasInterrompidas = createServerFn({ method: "POST" })
         const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
         service = supabaseAdmin as unknown as OrgAdminClient;
       }
+      const prova = await provaDe(segredo);
       const r = await rpcJson(service, "impersonation_retorno_consumir", {
         _sessao: sessaoId,
-        _prova: await provaDe(segredo),
-      });
-      // Transporte falhou: mantém o cookie para a próxima carga tentar de novo.
-      if (!r.ok && r.motivo === "erro") continue;
+        _prova: prova,
+      }).catch(() => ({ ok: false, motivo: "erro" }));
+      // Transporte falhou: NÃO é resultado. Mantém o cookie e avisa a tela (pendentes) para que ela
+      // mantenha os gatilhos e a próxima carga tente de novo.
+      if (!r.ok && r.motivo === "erro") {
+        pendentes++;
+        restam++;
+        continue;
+      }
+      // Terminal: consumida (ok) ou recusada pelo banco (já usada/vencida/inválida).
       setCookie(nome, "", { ...COOKIE_OPTS, maxAge: 0 });
-      if (r.ok) encerradas++;
+      if (r.ok) fechadas.push(auditId);
     }
-    return { encerradas };
+    // `pendentes` > 0 = recuperação INCOMPLETA (a tela mantém os gatilhos). `restantes` = credenciais que
+    // continuam neste navegador (entradas vivas, pendentes ou além do teto); 0 = nada mais a fechar aqui.
+    return { encerradas: fechadas.length, fechadas, pendentes, restantes: restam };
   });
