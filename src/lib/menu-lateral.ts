@@ -38,6 +38,7 @@ import {
   KanbanSquare,
   Workflow,
   HeartPulse,
+  Printer,
   Camera,
   KeyRound,
   AppWindow,
@@ -312,6 +313,14 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
           // e também recusa a visão da plataforma e o "Entrar como".
           show:
             hasAny(["staff", "admin", "super_admin"]) && !(platformAdmin && ctx.inPlatformContext),
+        },
+        {
+          to: "/contratos-corretores",
+          label: "Contratos dos corretores",
+          icon: Printer,
+          show:
+            hasAny(["staff", "admin", "super_admin"]) &&
+            (!platformAdmin || ctx.inPlatformContext === true),
         },
       ],
     },

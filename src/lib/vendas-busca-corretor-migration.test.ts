@@ -133,16 +133,15 @@ describe("busca de Vendas pelo nome do corretor (migration 20270328120000)", () 
     expect(tela).not.toContain("pessoa envolvida");
   });
 
-  it("T7. a versão 20270328120000 é única e nenhuma migration posterior a precede no nome", () => {
-    // t_0d1e3876: "é a maior do repositório" quebrava a cada migration nova (20270329120000, F1 "Entrar
-    // como"). O que importa para a ordem é: versão única e todas as posteriores com número maior.
-    const versoes = readdirSync(new URL("supabase/migrations/", raiz))
-      .map((a) => a.slice(0, 14))
-      .filter((v) => /^\d{14}$/.test(v));
-    expect(versoes.filter((v) => v === "20270328120000")).toHaveLength(1);
-    const ordenadas = [...versoes].sort();
-    expect(ordenadas.indexOf("20270328120000")).toBe(
-      ordenadas.filter((v) => v < "20270328120000").length,
+  // A versão deve ser única; migrations de outras áreas podem vir depois, mas não redefinir estas funções.
+  it("T7. versão única e nenhuma migration posterior redefine as 3 funções de Vendas", () => {
+    const arquivos = readdirSync(new URL("supabase/migrations/", raiz)).filter((a) =>
+      /^\d{14}_/.test(a),
     );
+    expect(arquivos.filter((a) => a.startsWith("20270328120000"))).toHaveLength(1);
+    const funcoes =
+      /\b(?:create\s+(?:or\s+replace\s+)?|alter\s+|drop\s+)function\s+public\.(?:list_vendas_comerciais_paginadas(?:_fila)?|vendas_busca_corretor_ids)\s*\(/i;
+    const posteriores = arquivos.filter((a) => a.slice(0, 14) > "20270328120000");
+    expect(posteriores.filter((a) => funcoes.test(ler(`supabase/migrations/${a}`)))).toEqual([]);
   });
 });
