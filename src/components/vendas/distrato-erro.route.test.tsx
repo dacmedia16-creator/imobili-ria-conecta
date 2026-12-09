@@ -54,27 +54,51 @@ const estado = {
   tipo: "erro" as RespostaTipo,
   linhas: "canceladas" as "canceladas" | "nenhuma" | "rascunho" | "duas",
   pendente: null as null | ((resposta: Response) => void),
+  /** Resposta que a RLS fictícia calculou para a chamada segurada (D7 libera exatamente ela). */
+  pendenteCalculada: null as null | Response,
   segurar: false,
+  /** Falha de servidor antes da RLS (independe de quem chama). */
+  falhar: false,
+  /** Responsável real da venda na lista exibida; null = a própria pessoa logada. */
+  dono: null as null | string,
+  ultimaRespostaTipo: null as null | Response,
 };
+
+/** Espelho mínimo de sales_select (atribuicao_participantes) para a RPC SECURITY INVOKER
+ * venda_tipo_encerramento: mesma org E (participante OU financeiro/admin/super_admin OU líder).
+ * Quem não tem direito recebe NULL — o mesmo que o banco devolve; nada aqui amplia acesso. */
+function temDireitoAoRotulo(pessoa: Pessoa, donoDaVenda: string) {
+  const dono = porId.get(donoDaVenda);
+  if (!dono || pessoa.org !== dono.org) return false;
+  if (pessoa.id === dono.id || pessoa.superAdminPlataforma) return true;
+  return pessoa.roles.some((r) =>
+    ["financeiro", "admin", "super_admin", "gestor", "team_leader"].includes(r),
+  );
+}
 
 const hoje = new Date();
 const dataNoMes = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, "0")}-01`;
-const vendaFicticia = (uid: string) => ({
-  id: ID,
-  status: estado.linhas === "rascunho" ? "rascunho" : "cancelada",
-  valor_negociado: 500000,
-  imovel_id: null,
-  codigo_interno: "C-FICT-1",
-  corretor_captador: null,
-  corretor_vendedor: null,
-  updated_at: dataNoMes,
-  created_at: dataNoMes,
-  corretor_id: uid,
-  modalidade: "venda",
-  data_assinatura: null,
-  data_venda: dataNoMes,
-  corretores_ids: [uid],
-});
+const vendaFicticia = (uidLogado: string) => {
+  const uid = estado.dono ?? uidLogado;
+  return {
+    id: ID,
+    status: estado.linhas === "rascunho" ? "rascunho" : "cancelada",
+    valor_negociado: 500000,
+    imovel_id: null,
+    codigo_interno: "C-FICT-1",
+    corretor_captador: null,
+    corretor_vendedor: null,
+    updated_at: dataNoMes,
+    created_at: dataNoMes,
+    corretor_id: uid,
+    modalidade: "venda",
+    data_assinatura: null,
+    data_venda: dataNoMes,
+    corretores_ids: [uid],
+    corretor_captador_id: uid,
+    corretor_vendedor_id: null,
+  };
+};
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -119,17 +143,25 @@ const fetchFalso = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
   if (caminho.startsWith("/rest/v1/rpc/venda_tipo_encerramento")) {
     const segundoFalhou =
       corpo?._sale === "50000000-0000-4000-8000-000000000002" && estado.tipo === "distrato";
-    const resposta =
-      !pessoa || pessoa.org !== ORG_A || estado.tipo === "vazio"
+    const donoDaVenda = estado.dono ?? uid ?? "";
+    const resposta = estado.falhar
+      ? json({ code: "XX000", message: TECNICO }, 500)
+      : !pessoa || !temDireitoAoRotulo(pessoa, donoDaVenda) || estado.tipo === "vazio"
         ? json(null)
         : estado.tipo === "erro" || segundoFalhou
           ? json({ code: "XX000", message: TECNICO }, 500)
           : json(estado.tipo);
-    return estado.segurar
-      ? new Promise<Response>((resolve) => {
-          estado.pendente = resolve;
-        })
-      : resposta;
+    if (estado.segurar) {
+      estado.pendenteCalculada = resposta;
+      return new Promise<Response>((resolve) => {
+        estado.pendente = (r: Response) => {
+          estado.ultimaRespostaTipo = r;
+          resolve(r);
+        };
+      });
+    }
+    estado.ultimaRespostaTipo = resposta;
+    return resposta;
   }
   if (caminho.startsWith("/rest/v1/rpc/list_vendas_comerciais_paginadas")) {
     // A outra imobiliária consulta com seu JWT, mas a venda A não é visível na lista.
@@ -141,6 +173,29 @@ const fetchFalso = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
         codigo_interno: "C-FICT-2",
       });
     return json({ rows, total_count: rows.length, total_valor: rows.length ? 500000 : 0 });
+  }
+  if (caminho.startsWith("/rest/v1/rpc/metas_progresso")) return json({ corretor: [] });
+  if (caminho.startsWith("/rest/v1/rpc/dashboard_stats")) return json(null);
+  if (caminho.startsWith("/rest/v1/sales?") && init?.method !== "POST") {
+    // «Vendas recentes» do Início: sales sob RLS — só a própria org vê a venda fictícia.
+    if (pessoa?.org !== ORG_A || estado.linhas === "nenhuma") return json([]);
+    const v = vendaFicticia(uid!);
+    return json([
+      {
+        id: v.id,
+        status: v.status,
+        valor_negociado: v.valor_negociado,
+        imovel_id: null,
+        codigo_interno: v.codigo_interno,
+        corretor_id: v.corretor_id,
+        corretor_captador_id: v.corretor_captador_id,
+        corretor_vendedor_id: null,
+        modalidade: "venda",
+        data_assinatura: null,
+        updated_at: v.updated_at,
+        created_at: v.created_at,
+      },
+    ]);
   }
   if (caminho.startsWith("/rest/v1/rpc/")) return json([]);
   return json([]); // demais tabelas (perfis, histórico, equipes…): nada além do mínimo
@@ -205,6 +260,7 @@ vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children?: unknown }) => children,
   Outlet: () => null,
   useRouter: () => ({ invalidate: vi.fn() }),
+  useNavigate: () => vi.fn(),
   redirect: (destino: { to: string }) => ({ redirecionaPara: destino.to }),
 }));
 vi.mock("@/components/AppShell", () => ({
@@ -334,18 +390,27 @@ async function abrir(pessoa: Pessoa | null = P.captador) {
   await esperar(50);
   return null;
 }
-async function liberar(tipo: RespostaTipo) {
+async function liberar(tipo?: RespostaTipo) {
   const resolver = estado.pendente;
   expect(resolver).toBeTruthy();
+  const calculada = estado.pendenteCalculada;
   estado.segurar = false;
   estado.pendente = null;
+  estado.pendenteCalculada = null;
   await act(async () => {
     resolver!(
-      tipo === "erro"
-        ? json({ code: "XX000", message: TECNICO }, 500)
-        : json(tipo === "vazio" ? null : tipo),
+      tipo === undefined
+        ? calculada!
+        : tipo === "erro"
+          ? json({ code: "XX000", message: TECNICO }, 500)
+          : json(tipo === "vazio" ? null : tipo),
     );
   });
+}
+/** Espera o supabase-js ler o corpo da resposta de tipo e o hook assentar o estado. */
+async function respostaTipoConsumida() {
+  await waitFor(() => expect(estado.ultimaRespostaTipo?.bodyUsed).toBe(true));
+  await esperar(50);
 }
 let total = 0;
 beforeEach(() => {
@@ -354,7 +419,11 @@ beforeEach(() => {
     tipo: "erro",
     linhas: "canceladas",
     pendente: null,
+    pendenteCalculada: null,
     segurar: false,
+    falhar: false,
+    dono: null,
+    ultimaRespostaTipo: null,
   });
   window.history.replaceState(null, "", "/vendas");
   window.sessionStorage.clear();
@@ -489,41 +558,79 @@ describe("D1–D8 na rota real, sessão real e rede sintética", { timeout: 180_
     const m = await medirAviso390('[role="alert"]');
     expect(m.scrollWidth).toBeLessThanOrEqual(m.clientWidth);
   });
-  it("D6: sem canceladas não consulta; quadro Início não mostra faixa", async () => {
+  it("D6: sem canceladas não consulta; Início real com cancelada e erro não mostra faixa", async () => {
     total++;
     estado.linhas = "rascunho";
     await abrir();
     expect(tipoCalls()).toHaveLength(0);
     expect(screen.queryByTestId("distrato-erro")).toBeNull();
     cleanup();
-    const { ListaVendas } = await import("./ListaVendas");
-    const inicio = readFileSync("src/routes/_authenticated/dashboard.tsx", "utf8");
-    expect(inicio).toContain("<ListaVendas");
-    expect(inicio).not.toContain("mostrarAvisoDistrato");
-    render(
-      createElement(ListaVendas, {
-        vendas: [{ ...vendaFicticia(P.captador.id), status: "cancelada" }],
-        profileName: {},
-        liderIdByCorretor: {},
-        mostrarLider: false,
-        ehMinhaVez: () => false,
-        desdeEtapa: () => dataNoMes,
-        assinadaNoHistorico: () => false,
-        onAbrir: vi.fn(),
-      }),
+    // Início pelo chamador real (rota /dashboard, Vendas recentes lendo sales); RPC de tipo falha.
+    estado.chamadas = [];
+    estado.linhas = "canceladas";
+    estado.falhar = true;
+    entrarComo(P.captador);
+    const [{ Route: inicio }, { AuthProvider }] = await Promise.all([
+      import("@/routes/_authenticated/dashboard"),
+      import("@/lib/auth"),
+    ]);
+    const Inicio = (inicio as unknown as { options: { component: ComponentType } }).options
+      .component;
+    render(createElement(AuthProvider, null, createElement(Inicio)));
+    await waitFor(() =>
+      expect(
+        estado.chamadas.some((c) => c.url.startsWith("/rest/v1/sales?") && c.uid === P.captador.id),
+      ).toBe(true),
     );
-    await waitFor(() => expect(tipoCalls().length).toBeGreaterThan(0));
+    await screen.findByText("Vendas recentes");
+    await waitFor(() => expect(tipoCalls()).toHaveLength(1));
+    expect(tipoCalls()[0].uid).toBe(P.captador.id);
+    expect(estado.ultimaRespostaTipo?.status).toBe(500);
+    await respostaTipoConsumida();
+    expect(screen.getAllByText("C-FICT-1").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Cancelada").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Distrato")).toBeNull();
     expect(screen.queryByTestId("distrato-erro")).toBeNull();
-  });
-  it("D7: retorno RLS vazio e outra org não avisam; anônimo e só-Locação barrados", async () => {
-    total++;
-    estado.tipo = "vazio";
-    estado.segurar = true;
+    expect(screen.queryByText(FRASE)).toBeNull();
+    expect(document.body.textContent).not.toContain(TECNICO);
+    cleanup();
+    // Controle: o mesmo erro, consumido na rota /vendas, mostra a faixa (o negativo acima não é vazio).
+    estado.chamadas = [];
     await abrir();
+    await respostaTipoConsumida();
+    expect(screen.getByTestId("distrato-erro").textContent).toContain(FRASE);
+  });
+  it("D7: null da RLS para quem não tem direito apaga a faixa; outra org, só-Locação e anônimo", async () => {
+    total++;
+    // Corretor da mesma org que não participa da venda do captador (lista exibida antes de a venda
+    // mudar de responsável): a RLS fictícia, ligada a pessoa × venda, devolve NULL a ele.
+    estado.dono = P.captador.id;
+    estado.tipo = "distrato";
+    estado.falhar = true;
+    expect(await abrir(P.outroCorretor)).toBeNull();
+    await respostaTipoConsumida();
+    expect(screen.getByTestId("distrato-erro")).toBeTruthy();
+    estado.falhar = false;
+    estado.segurar = true;
+    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
     await waitFor(() => expect(estado.pendente).toBeTruthy());
-    await liberar("vazio");
-    expect(tipoCalls()).toHaveLength(1);
+    const chamada = tipoCalls().at(-1)!;
+    expect(chamada.uid).toBe(P.outroCorretor.id);
+    expect(chamada.corpo?._sale).toBe(ID);
+    expect(await estado.pendenteCalculada!.clone().json()).toBeNull();
+    expect(screen.getByTestId("distrato-erro")).toBeTruthy(); // ainda pendente
+    await liberar(); // entrega exatamente o NULL calculado
+    await respostaTipoConsumida();
     expect(screen.queryByTestId("distrato-erro")).toBeNull();
+    expect(screen.getAllByText("Cancelada").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Distrato")).toBeNull();
+    cleanup();
+    // Controle da mesma venda: o captador, que tem direito, recebe o rótulo (o NULL vem da relação).
+    estado.chamadas = [];
+    estado.dono = null;
+    expect(await abrir(P.captador)).toBeNull();
+    await respostaTipoConsumida();
+    expect(screen.getAllByText("Distrato").length).toBeGreaterThan(0);
     cleanup();
     estado.chamadas = [];
     expect(await abrir(P.outraOrg)).toBeNull();
