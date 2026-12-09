@@ -177,6 +177,21 @@ const PLANOS_B = {
   ],
 };
 
+/** Resposta de planos da diretoria (org A) com UMA pessoa alterada — o resto continua válido. */
+const PLANOS_ADMIN_PESSOA = (uid: string, mudar: Record<string, unknown>) => ({
+  todas: true,
+  modulo_plano: true,
+  equipes: EQUIPES_A,
+  pessoas: PESSOAS_A.map((x) => (x.user_id === uid ? { ...x, ...mudar } : x)),
+});
+/** Idem, mudando só campos da meta oficial gravada da Ana. */
+const PLANOS_ADMIN_ANA = (meta: Record<string, unknown>) => {
+  const ana = PESSOAS_A.find((x) => x.user_id === U.ana)!;
+  return PLANOS_ADMIN_PESSOA(U.ana, {
+    meta_oficial: { ...(ana as { meta_oficial: object }).meta_oficial, ...meta },
+  });
+};
+
 /** Escopo que o banco devolve a cada papel (espelho de metas_equipe_escopo; provado na suíte SQL da F1). */
 function escopo(
   uid: string | null,
@@ -902,6 +917,32 @@ describe(
         "R$ 9.740.000",
       );
       expect(within(tab).getByTestId(`cxi-tlinha-${U.caio}`).dataset.status).toBe("nao_preencheu");
+      // R4 nos dois layouts: a célula que herda o original diz "sem ajuste"; a ajustada não.
+      const celTab = (uid: string, k: string) =>
+        within(within(tab).getByTestId(`cxi-tlinha-${uid}`)).getByTestId(`t-${k}`);
+      expect(within(celTab(U.ana, "captacoes")).getByTestId("t-imob").textContent).toBe("24");
+      expect(so(celTab(U.ana, "captacoes").textContent)).toBe("orig. 2424(sem ajuste)");
+      expect(within(celTab(U.ana, "captacoes")).getByTestId("t-sem-ajuste")).toBeTruthy();
+      expect(within(celTab(U.ana, "transacoes")).queryByTestId("t-sem-ajuste")).toBeNull();
+      expect(within(linha(ana, "captacoes")).getByTestId("sem-ajuste")).toBeTruthy();
+      expect(within(linha(ana, "transacoes")).queryByTestId("sem-ajuste")).toBeNull();
+      // Ajuste EXPLÍCITO igual ao original (Bruno VGV 4.500.000) ≠ herança: marcado, sem "sem ajuste", nos dois.
+      cleanup();
+      Object.assign(estado, {
+        ajustesCorpo: { ano: 2027, ajustes: [{ ...AJUSTES_A[1], vgv: 4500000 }] },
+      });
+      await abrir(P.admin);
+      const tab2 = screen.getByTestId(`cxi-tabela-${T1}`);
+      const cel = within(within(tab2).getByTestId(`cxi-tlinha-${U.bruno}`)).getByTestId("t-vgv");
+      expect(within(cel).getByTestId("t-imob").dataset.ajustado).toBe("sim");
+      expect(so(cel.textContent)).toBe("orig. R$ 4.500.000● R$ 4.500.000");
+      expect(within(cel).queryByTestId("t-sem-ajuste")).toBeNull();
+      const card = linha(cartao(U.bruno), "vgv");
+      expect(within(card).getByTestId("imob").dataset.ajustado).toBe("sim");
+      expect(within(card).queryByTestId("sem-ajuste")).toBeNull();
+      const herdada = within(within(tab2).getByTestId(`cxi-tlinha-${U.bruno}`)).getByTestId("t-vgc");
+      expect(within(herdada).getByTestId("t-sem-ajuste")).toBeTruthy();
+      expect(within(linha(cartao(U.bruno), "vgc")).getByTestId("sem-ajuste")).toBeTruthy();
     });
 
     it("total_empresa_so_diretoria: diretoria vê o total da empresa (todas as equipes + Sem equipe); gestor e TL não", async () => {
@@ -1029,6 +1070,30 @@ describe(
           "ajustes: coluna ausente",
           { ajustesCorpo: { ano: 2027, ajustes: [{ user_id: U.bruno, captacoes: 36 }] } },
         ],
+        // Revisão 2: campos do plano consumidos pelo quadro (com a outra resposta válida).
+        ["planos: meta_vgv da Ana 'abc'", { planosCorpo: PLANOS_ADMIN_ANA({ meta_vgv: "abc" }) }],
+        ["planos: meta_vgv da Ana false", { planosCorpo: PLANOS_ADMIN_ANA({ meta_vgv: false }) }],
+        [
+          "planos: meta_comissao da Ana negativa",
+          { planosCorpo: PLANOS_ADMIN_ANA({ meta_comissao: -1 }) },
+        ],
+        [
+          "planos: meta_oficial da Ana não é objeto",
+          { planosCorpo: PLANOS_ADMIN_PESSOA(U.ana, { meta_oficial: "4680000" }) },
+        ],
+        [
+          "planos: tem_plano da Ana ausente",
+          { planosCorpo: PLANOS_ADMIN_PESSOA(U.ana, { tem_plano: undefined }) },
+        ],
+        [
+          "planos: meta_oficial_em da Ana inválida",
+          { planosCorpo: PLANOS_ADMIN_PESSOA(U.ana, { meta_oficial_em: "ontem" }) },
+        ],
+        // Revisão 2: autoria do ajuste (F1: papel e data NOT NULL).
+        ["ajustes: papel ausente", { ajustesCorpo: AJ({ updated_por_papel: undefined }) }],
+        ["ajustes: papel nulo", { ajustesCorpo: AJ({ updated_por_papel: null }) }],
+        ["ajustes: data inválida", { ajustesCorpo: AJ({ updated_at: "não é data" }) }],
+        ["ajustes: data ausente", { ajustesCorpo: AJ({ updated_at: undefined }) }],
       ];
       const limpo = {
         falhaPlanos: false,
@@ -1088,6 +1153,22 @@ describe(
       );
       // Alfa imobiliária: Ana 4.680.000 (sem ajuste) + Bruno 0 = 4.680.000.
       expect(total(screen.getByTestId(`cxi-total-${T1}`), "vgv").imob).toBe("R$ 4.680.000");
+      // Controle 3: nome nulo do LEFT JOIN (perfil apagado) é legítimo; papel e data válidos, fuso de São Paulo.
+      cleanup();
+      Object.assign(estado, limpo, { ajustesCorpo: AJ({ updated_by_nome: null }) });
+      await abrir(P.admin);
+      expect(screen.queryByTestId("cxi-erro")).toBeNull();
+      expect(within(cartao(U.bruno)).getByTestId("cxi-ultimo-ajuste").textContent).toBe(
+        "Último ajuste: Alguém da imobiliária (Gestor) · 09/12 09:40",
+      );
+      // Controle 4: meta gravada com zero e meta acima do limite ("a conferir") não são erro de leitura.
+      cleanup();
+      Object.assign(estado, limpo, {
+        planosCorpo: PLANOS_ADMIN_ANA({ meta_captacoes: 0, meta_comissao: 6000000 }),
+      });
+      await abrir(P.admin);
+      expect(screen.queryByTestId("cxi-erro")).toBeNull();
+      expect(cartao(U.ana).dataset.status).toBe("a_conferir");
       expect(escritas()).toEqual([]);
     });
 

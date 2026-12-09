@@ -286,7 +286,9 @@ function CartaoCorretor({ l }: { l: LinhaCorretor }) {
                   {l.ajustado[k] ? "● " : ""}Imobiliária {formatar(k, l.imobiliaria[k])}
                 </span>
                 {l.ajustado[k] ? null : l.imobiliaria[k] != null ? (
-                  <span className="text-xs text-muted-foreground">(sem ajuste)</span>
+                  <span className="text-xs text-muted-foreground" data-testid="sem-ajuste">
+                    (sem ajuste)
+                  </span>
                 ) : null}
                 {dif ? (
                   <span className="text-xs font-medium" data-testid="dif">
@@ -355,6 +357,12 @@ function Celula({
         {ajustado ? "● " : ""}
         {formatar(k, imob)}
       </div>
+      {/* R4: célula que herda o original diz "sem ajuste" (igual ao cartão do celular). */}
+      {ajustado ? null : imob != null ? (
+        <div className="text-xs text-muted-foreground" data-testid="t-sem-ajuste">
+          (sem ajuste)
+        </div>
+      ) : null}
       {dif ? (
         <div className="text-xs font-medium" data-testid="t-dif">
           {dif}

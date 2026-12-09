@@ -152,6 +152,12 @@ const valorOk = (v: unknown) =>
   (typeof v === "number" && Number.isFinite(v) && v >= 0) ||
   (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v)) && Number(v) >= 0);
 
+const textoOuNulo = (v: unknown) => v == null || typeof v === "string";
+/** Data do banco: ausente/nula ou texto que vira data válida. */
+const dataOuNula = (v: unknown) =>
+  v == null || (typeof v === "string" && !Number.isNaN(new Date(v).getTime()));
+const CAMPOS_META = ["meta_captacoes", "meta_vendas", "meta_vgv", "meta_comissao"] as const;
+
 /**
  * Confere o contrato de metas_equipe_planos ANTES do normalizador legado (que transforma null/{} em listas vazias
  * para o painel antigo). Aqui, resposta sem estrutura = erro, nunca "ninguém na equipe". Listas vazias válidas passam.
@@ -162,14 +168,28 @@ export function validarPlanosRpc(x: unknown): PlanosRpc {
   if (!Array.isArray(x.equipes) || !Array.isArray(x.pessoas)) throw errado();
   for (const e of x.equipes)
     if (!ehObj(e) || typeof e.id !== "string" || typeof e.nome !== "string") throw errado();
-  for (const p of x.pessoas)
+  for (const p of x.pessoas) {
     if (!ehObj(p) || typeof p.user_id !== "string" || !p.user_id) throw errado();
+    // Campos que o quadro consome (status, original e grupo). Nulo/ausente onde o banco permite; nunca "abc"/false.
+    if (typeof p.tem_plano !== "boolean") throw errado();
+    if (!textoOuNulo(p.nome) || !textoOuNulo(p.team_id)) throw errado();
+    if (p.respostas != null && !ehObj(p.respostas)) throw errado();
+    if (!dataOuNula(p.assinado_em) || !dataOuNula(p.meta_oficial_em)) throw errado();
+    const g = p.meta_oficial;
+    if (g != null) {
+      if (!ehObj(g)) throw errado();
+      // Cada meta gravada: ausente/nula ou número ≥ 0 (zero é legítimo; acima do limite = "a conferir", não erro).
+      for (const k of CAMPOS_META)
+        if (g[k] !== undefined && !valorOk(g[k])) throw errado();
+    }
+  }
   return normalizarPlanosRpc(x);
 }
 
 /**
  * Lê o retorno de metas_quadro_ajustes_ler ({ ano, ajustes: [...] }, F1). Qualquer linha ou campo fora do contrato
- * (sem user_id, coluna ausente, valor negativo/não numérico, papel desconhecido, corretor repetido) = erro: nunca é
+ * (sem user_id, coluna ausente, valor negativo/não numérico, papel ausente/desconhecido, data ausente/inválida,
+ * corretor repetido) = erro: nunca é
  * descartado em silêncio nem vira herança do original.
  */
 export function normalizarAjustesRpc(x: unknown): Map<string, AjusteRpc> {
@@ -180,9 +200,11 @@ export function normalizarAjustesRpc(x: unknown): Map<string, AjusteRpc> {
     if (!ehObj(a) || typeof a.user_id !== "string" || !a.user_id || m.has(a.user_id))
       throw errado();
     for (const { k } of COLUNAS) if (!(k in a) || !valorOk(a[k])) throw errado();
+    // Autoria (F1: updated_por_papel e updated_at são NOT NULL). Só o nome pode vir nulo (LEFT JOIN em profiles).
     const papel = a.updated_por_papel;
-    if (papel != null && papel !== "diretoria" && papel !== "gestor" && papel !== "tl")
-      throw errado();
+    if (papel !== "diretoria" && papel !== "gestor" && papel !== "tl") throw errado();
+    if (typeof a.updated_at !== "string" || !dataOuNula(a.updated_at)) throw errado();
+    if (!textoOuNulo(a.updated_by_nome)) throw errado();
     m.set(a.user_id, a as AjusteRpc);
   }
   return m;
