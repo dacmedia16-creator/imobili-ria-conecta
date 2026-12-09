@@ -12,6 +12,8 @@ import {
   paresCaptacao,
   paresGrupo,
   quartosOfertados,
+  sanitizeText,
+  classifyPost,
   type CaptureCandidate,
   type OpportunityPost,
 } from "./oportunidades";
@@ -59,6 +61,19 @@ const cap = (extra: Partial<CaptureCandidate> = {}): CaptureCandidate => ({
   quartos: 3,
   ...extra,
 });
+/** Anúncio COMPLETO do grupo como chega ao mural: texto limpo (sanitizeText) → classifyPost. */
+const anuncio = (bruto: string, id = "o1"): OpportunityPost => {
+  const texto = sanitizeText(bruto);
+  return {
+    ...classifyPost(texto),
+    id,
+    texto,
+    corretor: "Bruno Fictício",
+    author_profile_id: "uBruno",
+    posted_at: "2026-12-09T10:00:00-03:00",
+  };
+};
+
 /** Encaixe procura × oferta do grupo como o mural calcula (com quartos lidos do texto da oferta). */
 const casaGrupo = (pr: OpportunityPost, of: OpportunityPost) =>
   groupMatches([pr, of], new Set(), NOW).has(pr.id);
@@ -71,6 +86,9 @@ describe("quartosOfertados — quartos lidos da oferta do grupo (§3.2)", () => 
   it("2: '2/3 dorms' = 3 (o MAIOR, decisão D1)", () => {
     executados++;
     expect(quartosOfertados("Apartamentos de 2/3 dorms no Campolim")).toBe(3);
+    // controle no anúncio completo, já limpo: vírgula separa campo, "/" segue alternativa
+    const plantas = anuncio("Apartamentos à venda no Parque Campolim, 2/3 dorms, R$ 850 mil.");
+    expect(quartosOfertados(plantas.texto)).toBe(3);
   });
   it("3: '2 ou 3 quartos' = 3", () => {
     executados++;
@@ -79,6 +97,8 @@ describe("quartosOfertados — quartos lidos da oferta do grupo (§3.2)", () => 
   it("4: 'até 3 quartos' é teto, não conta (null)", () => {
     executados++;
     expect(quartosOfertados("Casas de até 3 quartos")).toBeNull();
+    const teto = anuncio("Casas à venda no Parque Campolim de até 3 quartos, R$ 850 mil.");
+    expect(quartosOfertados(teto.texto)).toBeNull();
   });
   it("5: '1 suíte' sozinha não conta (null)", () => {
     executados++;
@@ -107,6 +127,16 @@ describe("encaixe com oferta do grupo × quartos (§3.2)", () => {
     expect(casaGrupo(procura("Procuro casa 3 quartos no Mangal"), oferta("Casa 2 dorms"))).toBe(
       false,
     );
+    // Revisão 1: número do bloco antes da vírgula não é alternativa de quartos (lia 8).
+    const bloco = anuncio("Casa à venda no Parque Campolim, Bloco 8, 2 quartos, R$ 850 mil.");
+    expect(bloco.kind).toBe("oferta");
+    expect(quartosOfertados(bloco.texto)).toBe(2);
+    const pede3 = procura("Procuro casa 3 quartos no Campolim", { bairro: "Campolim" });
+    expect(casaGrupo(pede3, bloco)).toBe(false);
+    expect(paresGrupo([{ ...pede3, valor_max: null }, bloco], new Set(), NOW).size).toBe(0);
+    const pede2 = procura("Procuro casa 2 quartos no Campolim", { bairro: "Campolim" });
+    expect(casaGrupo(pede2, bloco)).toBe(true); // controle: pedido de 2 casa
+    expect(quartosOfertados("Apto Torre 4 - 2 dorms")).toBe(2);
   });
   it("10: oferta '2/3 dorms' × procura de 3 passa", () => {
     executados++;
@@ -148,11 +178,31 @@ describe("encaixe parcial sem faixa de valor (§3.3)", () => {
     expect(encaixeNivel(semTeto(), { ...oferta("Casa 3 dorms"), quartos: 3 })).toBe("sem_valor");
     expect(encaixeNivel(semTeto(), cap())).toBe("sem_valor");
     expect(encaixa(semTeto(), cap())).toBe(false); // encaixa() = só completo (D-A)
+    // positivo de mesmo bairro específico pela cadeia do mural (grupo e captação)
+    const centro = semTeto("Alguém com casa 3 quartos?", { bairro: "Centro de Sorocaba" });
+    const ofCentro = oferta("Casa 3 dorms no Centro", { bairro: "Centro" });
+    const g = paresGrupo([centro, ofCentro], new Set(), NOW).get("p1");
+    expect(g?.map((x) => x.nivel)).toEqual(["sem_valor"]);
+    const c = paresCaptacao([centro], [cap({ bairro: "Centro" })], new Set(), NOW);
+    expect(c.map((x) => x.nivel)).toEqual(["sem_valor"]);
   });
   it("16: sem teto + bairro curinga (sem bairro / só cidade) = null", () => {
     executados++;
     expect(encaixeNivel(semTeto(undefined, { bairro: null }), cap())).toBeNull();
     expect(encaixeNivel(semTeto(undefined, { bairro: "Sorocaba" }), cap())).toBeNull();
+    // Revisão 1: município não substitui bairro; zona genérica não é bairro.
+    const centro = semTeto("Alguém com casa 3 quartos?", { bairro: "Centro de Sorocaba" });
+    expect(encaixeNivel(centro, cap({ bairro: "Jardim Europa" }))).toBeNull();
+    expect(encaixeNivel(centro, cap({ bairro: null }))).toBeNull();
+    expect(paresCaptacao([centro], [cap({ bairro: "Jardim Europa" })], new Set(), NOW)).toEqual([]);
+    const ofEuropa = oferta("Casa 3 dorms", { bairro: "Jardim Europa" });
+    expect(paresGrupo([centro, ofEuropa], new Set(), NOW).size).toBe(0);
+    const ofSemBairro = oferta("Casa 3 dorms", { bairro: null });
+    expect(paresGrupo([centro, ofSemBairro], new Set(), NOW).size).toBe(0);
+    const zona = semTeto("Alguém com casa 3 quartos?", { bairro: "Zona Sul" });
+    expect(encaixeNivel(zona, cap({ bairro: "Zona Sul" }))).toBeNull();
+    const ofZona = oferta("Casa 3 dorms", { bairro: "Zona Sul" });
+    expect(paresGrupo([zona, ofZona], new Set(), NOW).size).toBe(0);
   });
   it("17: sem teto + 'Qualquer região' = null (D2)", () => {
     executados++;
@@ -176,6 +226,12 @@ describe("encaixe parcial sem faixa de valor (§3.3)", () => {
     expect(encaixeNivel(procura("Casa 3 quartos no Mangal"), cap({ valor: 880_000 }))).toBe(
       "completo",
     );
+    // A regra do completo (e do WhatsApp) não mudou: procura com teto "Centro de Sorocaba"
+    // segue casando pelo município, como antes da F1.
+    const centroComTeto = procura("Casa 3 quartos", { bairro: "Centro de Sorocaba" });
+    const europa = cap({ bairro: "Jardim Europa", valor: 880_000 });
+    expect(encaixeNivel(centroComTeto, europa)).toBe("completo");
+    expect(encaixa(centroComTeto, europa)).toBe(true);
   });
   it("22: com teto e valor fora da faixa = null (não vira parcial)", () => {
     executados++;

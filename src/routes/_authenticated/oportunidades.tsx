@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
@@ -74,11 +74,39 @@ function OportunidadesPage() {
   const [fCor, setFCor] = useState("");
   const [busca, setBusca] = useState("");
 
+  // Falha no cálculo de encaixes ≠ "sem encaixes": o mural continua, com aviso e "Tentar de novo".
+  const [encaixesStatus, setEncaixesStatus] = useState<"carregando" | "ok" | "erro">("carregando");
+  const encaixesSeq = useRef(0);
+  const montado = useRef(true);
+  const carregarEncaixes = useCallback(async () => {
+    const seq = ++encaixesSeq.current;
+    setEncaixesStatus("carregando");
+    // Só a resposta mais recente, com a tela ainda aberta, vale.
+    const vale = () => montado.current && seq === encaixesSeq.current;
+    try {
+      const e = await buscarEncaixes();
+      if (!vale()) return;
+      setEncaixes(e);
+      setEncaixesStatus("ok");
+    } catch {
+      if (!vale()) return;
+      setEncaixesStatus("erro"); // mantém os selos que já estavam na tela
+    }
+  }, [buscarEncaixes]);
+
+  useEffect(() => {
+    montado.current = true;
+    void carregarEncaixes();
+    return () => {
+      montado.current = false;
+    };
+  }, [carregarEncaixes]);
+
   useEffect(() => {
     let alive = true;
     (async () => {
       const desde = new Date(Date.now() - 9 * 86_400_000).toISOString();
-      const [p, e, o] = await Promise.all([
+      const [p, o] = await Promise.all([
         db
           .from("opportunity_posts")
           .select(
@@ -87,8 +115,6 @@ function OportunidadesPage() {
           .gte("posted_at", desde)
           .order("posted_at", { ascending: false })
           .limit(500),
-        // Sem encaixes (erro) o mural continua funcionando, só sem os selos.
-        buscarEncaixes().catch(() => null),
         db.rpc("current_org_id"),
       ]);
       if (!alive) return;
@@ -105,13 +131,12 @@ function OportunidadesPage() {
           valor: num(r.valor),
         })),
       );
-      if (e) setEncaixes(e);
       setOrgId(typeof o.data === "string" ? o.data : null);
     })();
     return () => {
       alive = false;
     };
-  }, [buscarEncaixes]);
+  }, []);
 
   // Validade de 7 dias: vencidos não entram em filtro, contagem nem encaixe.
   const vivos = useMemo(() => (posts ?? []).filter((p) => !isExpired(p.posted_at)), [posts]);
@@ -273,6 +298,23 @@ function OportunidadesPage() {
           aparece aqui, não manda WhatsApp
         </span>
       </div>
+
+      {encaixesStatus === "erro" && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+        >
+          <span>Não deu para conferir os encaixes agora. Os anúncios continuam aqui embaixo.</span>
+          <Button
+            size="sm"
+            variant="outline"
+            className="min-h-11 md:min-h-9"
+            onClick={() => void carregarEncaixes()}
+          >
+            Tentar de novo
+          </Button>
+        </div>
+      )}
 
       {posts === null ? (
         <ListSkeleton />

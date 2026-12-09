@@ -10,7 +10,8 @@ import { Button } from "@/components/ui/button";
 
 // Selos do mural (SPEC t_041fa6ab §4): 🤝 amarelo, ⭐ verde, 💡 azul-claro (parcial sem valor).
 // No celular cada selo/botão tem pelo menos 44 px de altura (regra "Hub pensado para o corretor").
-const SELO = "inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold";
+const SELO =
+  "inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold md:text-[11px]";
 /** Alvo de toque no celular (≥ 44 px); no computador volta ao tamanho do selo. */
 const ALVO = "min-h-11 md:min-h-0";
 export const SELO_GRUPO = `${SELO} border-[#f1c86b] bg-[#fff1d6] text-[#8a5a00]`;
@@ -123,7 +124,7 @@ function Par({ texto, onNao }: { texto: string; onNao: () => void }) {
       <Button
         size="sm"
         variant="ghost"
-        className="min-h-11 px-2 text-[11px] text-muted-foreground md:h-6 md:min-h-0"
+        className="min-h-11 px-2 text-xs text-muted-foreground md:h-6 md:min-h-0 md:text-[11px]"
         onClick={onNao}
       >
         🚫 Não encaixa

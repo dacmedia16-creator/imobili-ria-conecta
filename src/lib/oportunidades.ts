@@ -365,6 +365,35 @@ export function bairroCasa(
     .some((p) => alvos.some((a) => a.length >= 3 && (a.includes(p) || p.includes(a))));
 }
 
+/** Zona/região genérica ("Zona Sul", "Região Norte" → depois de normBairro: "zona sul", "norte"). */
+const REGIAO_GENERICA = /^(?:zona(?: \w+)?|norte|sul|leste|oeste|centro oeste|centro sul)$/;
+const semCidade = (s: string) =>
+  MUNICIPIOS.reduce((acc, c) => acc.replace(new RegExp(`\\b${sem(c)}\\b`, "g"), " "), s)
+    .replace(/\s+/g, " ")
+    .trim();
+/** Pedaços de bairro ESPECÍFICO: sem cidade, sem zona/região genérica, com 3+ letras. */
+const bairrosEspecificos = (s: string | null): string[] =>
+  !s || isWildcard(s)
+    ? []
+    : s
+        .split(/\/|,|\s+e\s+|\s+ou\s+/i)
+        .map((p) => semCidade(normBairro(p)))
+        .filter((p) => p.length >= 3 && !REGIAO_GENERICA.test(p));
+
+/**
+ * Bairro para o encaixe PARCIAL (D2, SPEC §3.3): os DOIS lados precisam de bairro específico e
+ * pelo menos um pedaço precisa coincidir. Município nunca substitui bairro ("Centro de Sorocaba"
+ * não casa com captação no Jardim Europa nem sem bairro) e zona genérica ("Zona Sul") não é
+ * bairro. Não vale para o completo, que segue em bairroCasa.
+ */
+export function bairroEspecificoCasa(procura: string | null, oferta: string | null): boolean {
+  const alvos = bairrosEspecificos(oferta);
+  if (!alvos.length) return false;
+  return bairrosEspecificos(procura).some((p) =>
+    alvos.some((a) => a === p || a.includes(p) || p.includes(a)),
+  );
+}
+
 const NUM_EXTENSO: Record<string, number> = {
   um: 1,
   uma: 1,
@@ -384,6 +413,9 @@ const QUARTOS_RE = new RegExp(
 /** "até 3 quartos" / "no máximo 2 dorm" é teto, não mínimo: não barra ninguém. */
 const TETO_QUARTOS = /(?:\bate|\bmaximo|\bmax\.?)\s*(?:de\s*)?$/;
 const qtd = (s: string) => NUM_EXTENSO[s] ?? Number(s);
+/** Rótulo de outro campo colado antes do número ("bloco 8/2 quartos" → o 8 é do bloco). */
+const ROTULO_CAMPO =
+  /\b(?:bloco|bl|torre|andar|lote|quadra|qd|unidade|apto|ap|n|no|numero|vagas?)\.?\s*$/;
 
 /**
  * Mínimo de quartos pedido no texto da procura ("3 dormitórios", "2 ou 3 quartos" = 2,
@@ -419,7 +451,15 @@ export function quartosOfertados(texto: string | null | undefined): number | nul
   for (const m of t.matchAll(QUARTOS_RE)) {
     if (m[2].startsWith("suite")) continue;
     if (TETO_QUARTOS.test(t.slice(Math.max(0, m.index - 15), m.index))) continue;
-    const n = Math.max(...m[1].split(/\s+(?:a|ou|e)\s+|\s*[/,-]\s*/).map(qtd));
+    // Só "/", "ou", "a", "e" ligam ALTERNATIVAS de quartos ("2/3", "2 ou 3"). Vírgula e hífen
+    // separam campos do anúncio ("Bloco 8, 2 quartos", "Torre 4 - 2 dorms"): vale o número colado
+    // à palavra. E número logo depois de bloco/torre/andar/lote/nº nunca é quarto.
+    const grupo = m[1].split(/\s*[,-]\s*/).at(-1)!;
+    const antes = t.slice(Math.max(0, m.index - 12), m.index);
+    const alternativas = ROTULO_CAMPO.test(antes)
+      ? [grupo.split(/\s+(?:a|ou|e)\s+|\s*\/\s*/).at(-1)!]
+      : grupo.split(/\s+(?:a|ou|e)\s+|\s*\/\s*/);
+    const n = Math.max(...alternativas.map(qtd));
     if (!(n >= 1 && n <= 10)) continue;
     quartos = Math.max(quartos ?? 0, n);
   }
@@ -485,7 +525,7 @@ export function encaixeNivel(procura: OpportunityPost, oferta: Ofertavel): Nivel
   if (!bairroCasa(procura.bairro, oferta.bairro, oferta.municipio)) return null;
   if (!quartosCasa(quartosPedidos(procura.texto), oferta.quartos)) return null;
   if (procura.valor_max) return valorCasa(procura, oferta.valor) ? "completo" : null;
-  return isWildcard(procura.bairro) ? null : "sem_valor";
+  return bairroEspecificoCasa(procura.bairro, oferta.bairro) ? "sem_valor" : null;
 }
 
 /**

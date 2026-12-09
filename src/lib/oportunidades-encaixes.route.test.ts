@@ -8,7 +8,6 @@
  *     e as tabelas só devolvem linhas da organização pedida no filtro `organization_id=eq.`.
  * Total esperado: 12 (as 12 células da SPEC §7 F1), conferido no afterAll. Dados fictícios.
  */
-import { createClient } from "@supabase/supabase-js";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // ---------------------------------------------------------------- rede falsa (única parte simulada)
@@ -39,30 +38,46 @@ const fetchFalso = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
 vi.stubGlobal("fetch", fetchFalso);
 afterAll(() => vi.unstubAllGlobals());
 
-// ---------------------------------------------------------------- createServerFn: roda o handler real
-let contextoAtual: { supabase: unknown; userId: string; claims: Record<string, unknown> } | null =
-  null;
+// ---------------------------------------------------------------- createServerFn: guarda + handler reais
+// Revisão 1: a guarda NÃO é simulada. createServerFn roda, em ordem, os middlewares que a ROTA
+// registrou em .middleware([...]) — aqui o requireSupabaseAuth de verdade, que lê o cabeçalho do
+// pedido (getRequest), confere o JWT (getClaims → /auth/v1/user na rede falsa) e monta o contexto.
+// Se a rota deixar de registrar a guarda, o handler roda sem contexto e o teste sem login quebra.
+type Mw = {
+  __server: (a: { next: (x?: { context?: unknown }) => unknown; context: unknown }) => unknown;
+};
+const registrados: unknown[] = [];
+let pedidoAtual: Request | null = null;
+vi.mock("@tanstack/react-start/server", () => ({ getRequest: () => pedidoAtual }));
 vi.mock("@tanstack/react-start", () => ({
   useServerFn: (fn: unknown) => fn,
-  createMiddleware: () => ({ server: (f: unknown) => f }),
+  createMiddleware: () => ({ server: (f: Mw["__server"]) => ({ __server: f }) }),
   createServerFn: () => {
     let validar: (x: unknown) => unknown = (x) => x;
+    let mws: Mw[] = [];
     const b = {
-      middleware: () => b,
+      middleware: (lista: Mw[]) => ((mws = lista), registrados.push(...lista), b),
       validator: (v: (x: unknown) => unknown) => ((validar = v), b),
       inputValidator: (v: (x: unknown) => unknown) => ((validar = v), b),
       handler:
         (h: (a: { data: unknown; context: unknown }) => unknown) =>
         async ({ data }: { data?: unknown } = {}) => {
-          // Sem login = o middleware real lança antes do handler.
-          if (!contextoAtual) throw new Error("Unauthorized: No authorization header provided");
-          return h({ data: validar(data), context: contextoAtual });
+          const rodar = async (i: number, context: unknown): Promise<unknown> =>
+            i === mws.length
+              ? h({ data: validar(data), context })
+              : mws[i].__server({
+                  context,
+                  next: (x) => rodar(i + 1, { ...(context as object), ...(x?.context as object) }),
+                });
+          return rodar(0, undefined);
         },
     };
     return b;
   },
 }));
-vi.mock("@/integrations/supabase/auth-middleware", () => ({ requireSupabaseAuth: {} }));
+vi.stubEnv("SUPABASE_URL", URL_SB);
+vi.stubEnv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_teste_ficticio");
+afterAll(() => vi.unstubAllEnvs());
 // service_role real (supabase-js), mesma rede falsa.
 vi.mock("@/integrations/supabase/client.server", async () => {
   const { createClient: cc } = await import("@supabase/supabase-js");
@@ -74,22 +89,32 @@ vi.mock("@/integrations/supabase/client.server", async () => {
   };
 });
 
+const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
+/** Pedido HTTP de quem chama: com JWT fictício (HS256, sem segredo real) ou sem cabeçalho. */
 function loginComo(userId: string | null) {
-  if (!userId) return (contextoAtual = null);
-  const jwt = `cabecalho.${userId}.assinatura`; // fictício; o banco falso lê o sub daqui
-  contextoAtual = {
-    userId,
-    claims: { sub: userId, role: "authenticated" },
-    supabase: createClient(URL_SB, "sb_publishable_teste_ficticio", {
-      auth: { persistSession: false, autoRefreshToken: false },
-      global: {
-        headers: { Authorization: `Bearer ${jwt}` },
-        fetch: fetchFalso as unknown as typeof fetch,
-      },
-    }),
-  };
+  const headers = new Headers();
+  if (userId) {
+    const payload = {
+      sub: userId,
+      role: "authenticated",
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    };
+    headers.set(
+      "authorization",
+      `Bearer ${b64({ alg: "HS256", typ: "JWT" })}.${b64(payload)}.assinatura`,
+    );
+  }
+  pedidoAtual = new Request(`${URL_SB}/_serverFn/encaixesDoMural`, { method: "POST", headers });
 }
-const subDoJwt = (auth: string | null) => auth?.replace(/^Bearer\s+/i, "").split(".")[1] ?? null;
+const subDoJwt = (auth: string | null) => {
+  const p = auth?.replace(/^Bearer\s+/i, "").split(".")[1];
+  if (!p) return null;
+  try {
+    return (JSON.parse(Buffer.from(p, "base64url").toString()) as { sub?: string }).sub ?? null;
+  } catch {
+    return null;
+  }
+};
 
 const { encaixesDoMural } = await import("@/lib/oportunidades-encaixes.functions");
 type Resultado = {
@@ -217,6 +242,13 @@ const linhas = (): Record<string, Record<string, unknown>[]> => ({
 
 /** Banco falso: viewer pelo JWT; tabelas só com service_role e filtradas por organization_id. */
 function bancoFalso(caminho: string, auth: string | null, apikey: string | null) {
+  // GoTrue: getClaims com HS256 confere o token aqui (o middleware real chama).
+  if (caminho.startsWith("/auth/v1/user")) {
+    const sub = subDoJwt(auth);
+    return sub && VIEWER[sub]
+      ? { status: 200, body: { id: sub, aud: "authenticated", role: "authenticated" } }
+      : { status: 401, body: { code: 401, msg: "invalid JWT" } };
+  }
   if (caminho.startsWith("/rest/v1/rpc/opportunity_viewer")) {
     const v = VIEWER[subDoJwt(auth) ?? ""];
     return { status: 200, body: v ? [v] : [] };
@@ -255,6 +287,7 @@ afterAll(() => expect(executados).toBe(TOTAL_ESPERADO));
 
 beforeEach(() => {
   chamadas = [];
+  fetchFalso.mockClear();
 });
 
 /** Ids de pares da org A que aparecem no resultado (qualquer chave ou alvo). */
@@ -272,8 +305,12 @@ describe("encaixesDoMural — rota real × matriz do selo 💡 sem faixa de valo
       executados++;
       loginComo(l.uid);
       if (l.espera === "erro") {
-        await expect(chamar()).rejects.toThrow(/Unauthorized/);
-        expect(chamadas).toHaveLength(0); // nada lido do banco
+        // A rota registrou a guarda de login REAL (mesmo objeto exportado pelo middleware).
+        const { requireSupabaseAuth } = await import("@/integrations/supabase/auth-middleware");
+        expect(registrados).toContain(requireSupabaseAuth);
+        await expect(chamar()).rejects.toThrow(/Unauthorized: No authorization header/);
+        expect(chamadas).toHaveLength(0); // zero leituras: nem Auth, nem RPC, nem tabelas
+        expect(fetchFalso).not.toHaveBeenCalled();
         return;
       }
       const r = await chamar();
