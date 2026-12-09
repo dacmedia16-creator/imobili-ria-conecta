@@ -103,3 +103,30 @@ CREATE FUNCTION pg_temp.arr(_j jsonb, _k text) RETURNS text LANGUAGE sql AS $c$
 CREATE TEMP TABLE _e (k text PRIMARY KEY, e text);
 CREATE FUNCTION pg_temp.acao(_k text, _e text) RETURNS void LANGUAGE sql AS $c$ INSERT INTO _e (k, e) VALUES (_k, _e) $c$;
 CREATE FUNCTION pg_temp.e(_k text) RETURNS text LANGUAGE sql AS $c$ SELECT e FROM _e WHERE k = _k $c$;
+-- Exercita o retorno das RPCs sob o papel real, não apenas o estado visto como postgres.
+CREATE TEMP TABLE _vis (k text PRIMARY KEY, v jsonb);
+GRANT INSERT ON _vis TO authenticated;
+CREATE FUNCTION pg_temp.ler(_k text, _nome text) RETURNS text LANGUAGE plpgsql AS $c$
+DECLARE _e text;
+BEGIN
+  _e := pg_temp.faz(_k, format('INSERT INTO _vis (k,v) SELECT %L, public.exclusive_auto_tela(%L)',
+    _k, pg_temp.cap(_nome)));
+  RETURN _e;
+END $c$;
+CREATE FUNCTION pg_temp.corrigir_prova(_k text, _nome text, _dia date, _pode boolean) RETURNS boolean
+ LANGUAGE plpgsql AS $c$
+DECLARE _foto text := pg_temp.foto(_nome); _n bigint := pg_temp.nh(_nome, 'data_assinatura'); _erro text;
+BEGIN
+  IF _k = 'anon' THEN
+    _erro := pg_temp.anon_st(format('SELECT public.exclusive_set_signed_on(%L, %L)',pg_temp.cap(_nome),_dia));
+  ELSE
+    _erro := pg_temp.faz(_k, format('SELECT public.exclusive_set_signed_on(%L, %L)',pg_temp.cap(_nome),_dia));
+  END IF;
+  IF _pode THEN
+    RETURN _erro IS NULL AND pg_temp.st(_nome) = 'enviada|' || _dia::text
+      AND pg_temp.nh(_nome, 'data_assinatura') = _n + 1;
+  END IF;
+  RETURN _erro = CASE _k WHEN 'CA' THEN 'A data veio do contrato assinado: só o gestor corrige'
+    WHEN 'anon' THEN '42501' ELSE 'Ação não permitida' END
+    AND pg_temp.foto(_nome) = _foto AND pg_temp.nh(_nome, 'data_assinatura') = _n;
+END $c$;

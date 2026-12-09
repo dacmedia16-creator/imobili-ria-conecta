@@ -19,47 +19,114 @@ INSERT INTO matriz VALUES ('CX', 'outro corretor'), ('GA', 'gestor'), ('AA', 'ad
   ('LA', 'locacao'), ('CB', 'outra org');
 SELECT pg_temp.acao('m:' || k, pg_temp.faz(k, pg_temp.sql_errada('M1'))) FROM matriz;
 SELECT pg_temp.acao('m:anon', pg_temp.anon_st(pg_temp.sql_errada('M1')));
-SELECT pg_temp.ok(pg_temp.e('m:' || k) = 'Ação não permitida' AND pg_temp.foto('M1') = (SELECT f FROM _m1),
-  'enviar_data_errada: ' || papel) FROM matriz ORDER BY k;
-SELECT pg_temp.ok(pg_temp.e('m:anon') = '42501' AND pg_temp.foto('M1') = (SELECT f FROM _m1)
-  AND NOT has_function_privilege('anon', 'public.exclusive_auto_enviar_gestor(uuid,boolean,uuid,timestamptz,boolean)', 'execute'),
-  'enviar_data_errada: anon');
-SELECT pg_temp.acao('m:CA', pg_temp.faz('CA', pg_temp.sql_errada('M1')));
-SELECT pg_temp.ok(pg_temp.e('m:CA') IS NULL AND pg_temp.st('M1') = 'enviada|' || pg_temp.h(40),
-  'enviar_data_errada: captador');
+-- A leitura é exposta por exclusive_auto_tela; a tabela interna é REVOKE. Sem login não executa RPC.
+SELECT pg_temp.acao('v:' || k, pg_temp.ler(k, 'M1')) FROM matriz;
+SELECT pg_temp.acao('v:CA', pg_temp.ler('CA', 'M1'));
+SELECT pg_temp.acao('v:anon', pg_temp.anon_st(format('SELECT public.exclusive_auto_tela(%L)',pg_temp.cap('M1'))));
+CREATE TEMP TABLE _mat_result (k text PRIMARY KEY, bom boolean);
+INSERT INTO _mat_result SELECT k, pg_temp.e('m:' || k) = 'Ação não permitida'
+  AND pg_temp.foto('M1') = (SELECT f FROM _m1) FROM matriz;
+INSERT INTO _mat_result VALUES ('anon', pg_temp.e('m:anon') = '42501' AND pg_temp.foto('M1') = (SELECT f FROM _m1)
+  AND NOT has_function_privilege('anon', 'public.exclusive_auto_enviar_gestor(uuid,boolean,uuid,timestamptz,boolean)', 'execute'));
+SELECT pg_temp.acao('m:CA', pg_temp.faz('CA', format(
+  'INSERT INTO _vis (k,v) SELECT %L, public.exclusive_auto_enviar_gestor(%L, true, %L, %L)',
+  'ret:CA', pg_temp.cap('M1'), pg_temp.doc_id('M1'), (pg_temp.lt('M1')).lido_em)));
+INSERT INTO _mat_result VALUES ('CA', pg_temp.e('m:CA') IS NULL AND pg_temp.st('M1') = 'enviada|' || pg_temp.h(40)
+  AND (SELECT v->>'status' = 'enviada' AND v->>'destino' = 'selo' FROM _vis WHERE k = 'ret:CA'));
+-- Correção da data DEPOIS do envio: positivos de gestão, negativos com erro + foto intacta.
+CREATE TEMP TABLE _cor (k text PRIMARY KEY, bom boolean);
+INSERT INTO _cor VALUES
+ ('CA', pg_temp.corrigir_prova('CA','M1',pg_temp.h(20),false)),
+ ('CX', pg_temp.corrigir_prova('CX','M1',pg_temp.h(20),false)),
+ ('LA', pg_temp.corrigir_prova('LA','M1',pg_temp.h(20),false)),
+ ('CB', pg_temp.corrigir_prova('CB','M1',pg_temp.h(20),false)),
+ ('anon', pg_temp.corrigir_prova('anon','M1',pg_temp.h(20),false)),
+ ('GA', pg_temp.corrigir_prova('GA','M1',pg_temp.h(20),true)),
+ ('AA', pg_temp.corrigir_prova('AA','M1',pg_temp.h(21),true)),
+ ('PM', pg_temp.corrigir_prova('PM','M1',pg_temp.h(22),true));
+SELECT pg_temp.ok((SELECT bom FROM _mat_result WHERE k = 'CA')
+  AND pg_temp.e('v:CA') IS NULL AND (SELECT v->>'leitura_em' IS NOT NULL AND v->'avaliacao' IS NOT NULL FROM _vis WHERE k='CA')
+  AND (SELECT bom FROM _cor WHERE k = 'CA'), 'enviar_data_errada: captador');
+SELECT pg_temp.ok((SELECT bom FROM _mat_result WHERE k = 'anon') AND pg_temp.e('v:anon') = '42501'
+  AND NOT has_function_privilege('anon', 'public.exclusive_auto_tela(uuid)', 'execute')
+  AND (SELECT bom FROM _cor WHERE k = 'anon'), 'enviar_data_errada: anon');
+SELECT pg_temp.ok((SELECT bom FROM _mat_result WHERE k = m.k)
+  AND CASE WHEN m.k IN ('GA','AA','PM') THEN pg_temp.e('v:' || m.k) IS NULL
+      AND (SELECT v->>'leitura_em' IS NOT NULL AND v->'avaliacao' IS NOT NULL FROM _vis WHERE k = m.k)
+    ELSE pg_temp.e('v:' || m.k) = 'Captação não disponível'
+      AND NOT EXISTS (SELECT 1 FROM _vis WHERE k = m.k) END
+  AND (SELECT bom FROM _cor WHERE k = m.k), 'enviar_data_errada: ' || m.papel)
+ FROM matriz m ORDER BY m.k;
 
 -- ============ R1–R7: data errada, leitura boa, sem bloqueio ============
-SELECT pg_temp.manual('R1'); SELECT pg_temp.grava('R1');
+-- Ação sintética existente em ambas: exercita a RPC real do Plano de Marketing, não só um contador vazio.
+CREATE TEMP TABLE _acao_plano AS SELECT 'a3b00000-0000-4000-8000-0000000000d1'::uuid AS id;
+INSERT INTO public.owner_feedback_actions (id, organization_id, list, category, label, weight)
+ SELECT id, pg_temp.id('A'), 'marketing', 'divulgacao', 'Ação fictícia', 'importante' FROM _acao_plano;
+CREATE TEMP TABLE _plan (k text, n bigint, com_prazo bigint);
+GRANT INSERT ON _plan TO authenticated;
+SELECT pg_temp.manual('R1');
+UPDATE public.exclusive_captures SET form_data = form_data ||
+ jsonb_build_object('dossie',jsonb_build_array((SELECT id::text FROM _acao_plano))) WHERE id = pg_temp.cap('R1');
+SELECT pg_temp.grava('R1');
 CREATE TEMP TABLE _r1 AS SELECT
   (SELECT count(*) FROM public.photo_vouchers) AS vouch,
   (SELECT count(*) FROM public.notifications) AS notif,
   (SELECT count(*) FROM public.exclusive_history WHERE capture_id = pg_temp.cap('R1')) AS hist,
-  pg_temp.arr(pg_temp.av('R1'), 'bloqueios') AS bloq;
+  pg_temp.arr(pg_temp.av('R1'), 'bloqueios') AS bloq,
+  (SELECT signed_on FROM public.exclusive_captures WHERE id = pg_temp.cap('R1')) AS data_anterior,
+  (pg_temp.lt('R1')).data_contestada AS contestacao_anterior;
 SELECT pg_temp.acao('r1', pg_temp.faz('CA', pg_temp.sql_errada('R1')));
 SELECT pg_temp.ok(pg_temp.e('r1') IS NULL AND (SELECT bloq FROM _r1) = ''
   AND split_part(pg_temp.st('R1'), '|', 1) = 'enviada', 'R1 data errada sem bloqueio: enviada, nao aprovada');
-SELECT pg_temp.ok((pg_temp.lt('R1')).data_contestada AND pg_temp.st('R1') = 'enviada|' || pg_temp.h(40),
+SELECT pg_temp.ok((SELECT contestacao_anterior = false FROM _r1)
+  AND (pg_temp.lt('R1')).data_contestada = true
+  AND (SELECT c.signed_on = r.data_anterior FROM public.exclusive_captures c CROSS JOIN _r1 r
+       WHERE c.id = pg_temp.cap('R1')),
   'R4 data errada: data_contestada=true e signed_on inalterado');
 SELECT pg_temp.ok(pg_temp.nh('R1', 'aprovar') = 0 AND pg_temp.nh('R1', 'enviar') = 1
   AND EXISTS (SELECT 1 FROM public.exclusive_history WHERE capture_id = pg_temp.cap('R1') AND action = 'enviar'
                 AND detail = 'Enviada ao gestor: o corretor indicou que a data está errada')
   AND (SELECT count(*) FROM public.exclusive_history WHERE capture_id = pg_temp.cap('R1')) = (SELECT hist FROM _r1) + 1,
   'R5 historico: 1 enviar com data errada e nenhuma aprovacao');
-SELECT pg_temp.ok((SELECT status FROM public.exclusive_captures WHERE id = pg_temp.cap('R1')) <> 'aprovada'
-  AND (SELECT count(*) FROM public.photo_vouchers) = (SELECT vouch FROM _r1)
-  AND (SELECT count(*) FROM public.notifications) = (SELECT notif FROM _r1)
-  AND pg_temp.nh('R1', 'aprovar') = 0, 'R6 efeitos da aprovacao nao disparam com data errada');
+-- Aviso de transição (WhatsApp/sino) é chamado pelo cliente após a RPC, NÃO por trigger SQL.
+-- V12 da Fatia 2 testa avisarTransicao(..., aprovada=false). Aqui a prova é: sem evento 'aprovar',
+-- o gatilho de voucher não recebe status aprovado, a consulta real de vencimento não seleciona R1
+-- e a RPC do Plano de Marketing não atribui prazo; R8 abaixo é o controle aprovado.
+SELECT pg_temp.acao('plan:R1', pg_temp.faz('CA', format(
+ 'INSERT INTO _plan SELECT %L, count(*), count(*) FILTER (WHERE prazo IS NOT NULL) FROM public.exclusive_plan_view(%L)',
+ 'R1', pg_temp.cap('R1'))));
+CREATE TEMP TABLE _r6 AS SELECT
+ (SELECT status <> 'aprovada' AND signed_on IS NOT NULL FROM public.exclusive_captures WHERE id=pg_temp.cap('R1')) AS sem_aprovacao,
+ (SELECT count(*) FROM public.exclusive_captures WHERE id=pg_temp.cap('R1') AND organization_id=pg_temp.id('A')
+   AND status='aprovada' AND archived_at IS NULL AND discarded_at IS NULL AND signed_on IS NOT NULL) AS alvo_vencimento,
+ (SELECT count(*) FROM public.photo_vouchers) = (SELECT vouch FROM _r1) AS sem_voucher,
+ (SELECT count(*) FROM public.notifications) = (SELECT notif FROM _r1) AS sem_notificacao,
+ pg_temp.nh('R1','aprovar')=0 AS sem_evento;
+
 SELECT pg_temp.ok((pg_temp.ult('R1')).enviado_por_escolha AND (pg_temp.ult('R1')).decisao_final IS NULL
   AND (pg_temp.ult('R1')).destino_previsto = 'selo' AND (pg_temp.ult('R1')).motivos_gestor = ARRAY['G6']
   AND (SELECT count(*) FROM public.exclusive_auto_registro WHERE capture_id = pg_temp.cap('R1')) = 1,
   'R7 registro: por escolha, decisao_final nula, destino previsto gravado');
 
--- R2: data errada com bloqueio (c, vencido). O bloqueio 'a' (sem data) não admite "data errada": sem data lida não há
--- o que contestar (exclusive_auto_data_travada = false → recusa "O contrato mudou…"), regra da F2 que não muda.
+-- R2 inclui a fronteira 'a': não há data para contestar, portanto erro + foto intacta; o envio normal
+-- (sem _data_errada) em 'a' continua indo a enviada. Bloqueio 'c' testa data errada com bloqueio real.
+SELECT pg_temp.manual('R2A'); SELECT pg_temp.grava('R2A', jsonb_build_object(
+  'data_corpo', NULL, 'data_registro', NULL, 'data_base', NULL, 'data_fonte', NULL));
+CREATE TEMP TABLE _r2a AS SELECT pg_temp.foto('R2A') AS f, pg_temp.arr(pg_temp.av('R2A'),'bloqueios') AS bloq,
+  false AS primeira_recusa_ok;
+SELECT pg_temp.acao('r2a-neg', pg_temp.faz('CA', pg_temp.sql_errada('R2A')));
+UPDATE _r2a SET primeira_recusa_ok = pg_temp.e('r2a-neg') = 'O contrato mudou desde que a tela abriu. Confira a data de novo.'
+  AND pg_temp.foto('R2A') = f AND NOT (pg_temp.lt('R2A')).data_contestada;
+SELECT pg_temp.acao('r2a-pos', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar_gestor(%L)',pg_temp.cap('R2A'))));
 SELECT pg_temp.manual('R2'); SELECT pg_temp.grava('R2', jsonb_build_object('prazo_dias', 5));
 SELECT pg_temp.acao('r2', pg_temp.faz('CA', pg_temp.sql_errada('R2')));
-SELECT pg_temp.ok(pg_temp.e('r2') IS NULL AND pg_temp.st('R2') = 'enviada|' || pg_temp.h(40)
-  AND (pg_temp.lt('R2')).data_contestada AND pg_temp.nh('R2', 'aprovar') = 0 AND (pg_temp.ult('R2')).bloqueios = ARRAY['c'],
+SELECT pg_temp.ok((SELECT bloq = 'a' AND primeira_recusa_ok FROM _r2a)
+  AND pg_temp.e('r2a-pos') IS NULL AND pg_temp.st('R2A') = 'enviada|' || pg_temp.h(40)
+  AND pg_temp.nh('R2A', 'aprovar') = 0
+  AND pg_temp.e('r2') IS NULL AND pg_temp.st('R2') = 'enviada|' || pg_temp.h(40)
+  AND (pg_temp.lt('R2')).data_contestada AND pg_temp.nh('R2', 'aprovar') = 0
+  AND (pg_temp.ult('R2')).bloqueios = ARRAY['c'],
   'R2 data errada com bloqueio: enviada');
 
 -- R3: data errada com a avaliação falhando → enviada (registro 'erro'); avaliação restaurada idêntica (md5).
@@ -77,11 +144,25 @@ SELECT pg_temp.ok(pg_temp.e('r3') IS NULL AND pg_temp.st('R3') = 'enviada|' || p
   'R3 data errada com avaliacao falhando: enviada');
 
 -- ============ R8, R9: "Enviar para o gestor" sem data errada (regra B intacta) ============
-SELECT pg_temp.manual('R8'); SELECT pg_temp.grava('R8', jsonb_build_object('assinatura_proprietario', false));  -- aviso g
+SELECT pg_temp.manual('R8');
+UPDATE public.exclusive_captures SET form_data = form_data ||
+ jsonb_build_object('dossie',jsonb_build_array((SELECT id::text FROM _acao_plano))) WHERE id = pg_temp.cap('R8');
+SELECT pg_temp.grava('R8', jsonb_build_object('assinatura_proprietario', false));  -- aviso g
 SELECT pg_temp.acao('r8', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar_gestor(%L)', pg_temp.cap('R8'))));
 SELECT pg_temp.ok(pg_temp.e('r8') IS NULL AND pg_temp.st('R8') = 'aprovada|' || pg_temp.h(10)
   AND pg_temp.nh('R8', 'aprovar') = 1 AND (pg_temp.ult('R8')).destino_previsto = 'selo' AND (pg_temp.ult('R8')).enviado_por_escolha
   AND NOT (pg_temp.lt('R8')).data_contestada, 'R8 enviar ao gestor sem data errada e sem bloqueio: aprovada com selo');
+SELECT pg_temp.acao('plan:R8', pg_temp.faz('CA', format(
+ 'INSERT INTO _plan SELECT %L, count(*), count(*) FILTER (WHERE prazo IS NOT NULL) FROM public.exclusive_plan_view(%L)',
+ 'R8', pg_temp.cap('R8'))));
+SELECT pg_temp.ok((SELECT sem_aprovacao AND alvo_vencimento=0 AND sem_voucher AND sem_notificacao AND sem_evento FROM _r6)
+  AND (SELECT count(*) FROM public.exclusive_captures WHERE id=pg_temp.cap('R8') AND status='aprovada'
+     AND signed_on IS NOT NULL AND archived_at IS NULL AND discarded_at IS NULL)=1
+  AND pg_temp.nh('R8','aprovar')=1
+  AND pg_temp.e('plan:R1') IS NULL AND pg_temp.e('plan:R8') IS NULL
+  AND (SELECT n=1 AND com_prazo=0 FROM _plan WHERE k='R1')
+  AND (SELECT n=1 AND com_prazo=1 FROM _plan WHERE k='R8'),
+  'R6 efeitos da aprovacao nao disparam com data errada');
 SELECT pg_temp.manual('R9'); SELECT pg_temp.grava('R9', jsonb_build_object('legivel', false));                  -- bloqueio d
 SELECT pg_temp.acao('r9', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar_gestor(%L)', pg_temp.cap('R9'))));
 SELECT pg_temp.ok(pg_temp.e('r9') IS NULL AND pg_temp.st('R9') = 'enviada|' || pg_temp.h(40)
@@ -127,12 +208,17 @@ SELECT pg_temp.manual('R14'); SELECT pg_temp.grava('R14');
 CREATE TEMP TABLE _r14 AS SELECT pg_temp.foto('R14') AS f, (pg_temp.lt('R14')).lido_em AS lido;
 SELECT pg_temp.acao('r14a', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar_gestor(%L, true, %L, %L)',
   pg_temp.cap('R14'), gen_random_uuid(), (SELECT lido FROM _r14))));
+-- Guardar o resultado da PRIMEIRA recusa antes da atualização intencional da leitura.
+ALTER TABLE _r14 ADD COLUMN primeira_recusa_ok boolean;
+UPDATE _r14 SET primeira_recusa_ok = pg_temp.e('r14a') = 'O contrato mudou desde que a tela abriu. Confira a data de novo.'
+  AND pg_temp.foto('R14') = f AND NOT (pg_temp.lt('R14')).data_contestada;
 UPDATE public.exclusive_auto_leitura SET lido_em = lido_em + interval '1 second' WHERE capture_id = pg_temp.cap('R14');
 UPDATE _r14 SET f = pg_temp.foto('R14');
 SELECT pg_temp.acao('r14b', pg_temp.faz('CA', format('SELECT public.exclusive_auto_enviar_gestor(%L, true, %L, %L)',
   pg_temp.cap('R14'), pg_temp.doc_id('R14'), (SELECT lido FROM _r14))));
-SELECT pg_temp.ok(pg_temp.e('r14a') = 'O contrato mudou desde que a tela abriu. Confira a data de novo.'
-  AND pg_temp.e('r14b') = pg_temp.e('r14a') AND pg_temp.foto('R14') = (SELECT f FROM _r14)
+SELECT pg_temp.ok((SELECT primeira_recusa_ok FROM _r14)
+  AND pg_temp.e('r14b') = 'O contrato mudou desde que a tela abriu. Confira a data de novo.'
+  AND pg_temp.foto('R14') = (SELECT f FROM _r14)
   AND NOT (pg_temp.lt('R14')).data_contestada, 'R14 documento ou leitura desatualizados: recusa, nada marcado');
 
 -- ============ R15: atributos e rollback ============
