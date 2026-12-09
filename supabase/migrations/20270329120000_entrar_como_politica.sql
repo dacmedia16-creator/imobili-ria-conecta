@@ -24,8 +24,10 @@
 --     transições (o restore/finalize de hoje continua funcionando mesmo com o alvo duplicado de produção);
 --   - toda sessão NOVA (líder ou plataforma) passa pela regra: 1 sessão aberta por alvo (23505) e sem
 --     cadeia (42501), na inserção e na ativação, com trava por pessoa;
---   - corte de idade: "aberta" = pending/active e, com validade, expires_at no futuro; sem validade
---     (plataforma ou legado), pedida há menos de 30 min. Sessão esquecida não bloqueia ninguém para sempre.
+--   - "aberta" = pending/active e, com validade, expires_at no futuro. Sem validade: sessão NOVA
+--     (legado = false, ex.: plataforma) fica aberta sem limite de idade até ser encerrada (a F3 define a
+--     validade da plataforma); só a linha LEGADA (legado = true) tem corte de idade de 30 min, para que uma
+--     sessão antiga esquecida não bloqueie ninguém para sempre (revisão 3 do PR #550).
 -- Rollback: supabase/rollback/20270329120000_entrar_como_politica.sql (testado com sessões legadas).
 -- NÃO aplicar em produção sem o "sim" de Denis. Sem BEGIN/COMMIT próprios.
 
@@ -138,8 +140,9 @@ CREATE TRIGGER trg_01_impersonation_actor_plataforma
   FOR EACH ROW EXECUTE FUNCTION public.impersonation_actor_plataforma();
 
 -- 5) Validade + D9 (uma sessão aberta por alvo, sem cadeia). Roda depois do gatilho do ator (trg_02).
---    "Aberta" (pode bloquear) = pending/active E no prazo: com validade, expires_at > agora; sem validade
---    (plataforma ou legado), requested_at há menos de 30 min (corte de idade: esquecida não bloqueia).
+--    "Aberta" (pode bloquear) = pending/active E no prazo: com validade, expires_at > agora; sem validade e
+--    legado = true, requested_at há menos de 30 min (corte de idade SÓ do legado); sem validade e
+--    legado = false (sessão nova da plataforma), aberta sem limite de idade.
 --    Vale para TODA sessão nova (líder ou plataforma), no INSERT e em toda volta a pending/active
 --    (ativação pending -> active), com trava por pessoa (pg_advisory_xact_lock no ator e no alvo, em
 --    ordem fixa): duas transações que dividem uma pessoa passam uma de cada vez e a segunda enxerga a 1ª.
@@ -196,14 +199,16 @@ BEGIN
   IF EXISTS (SELECT 1 FROM public.operational_impersonation_sessions s
               WHERE s.id <> NEW.id AND s.status IN ('pending', 'active')
                 AND CASE WHEN s.expires_at IS NOT NULL THEN s.expires_at > now()
-                         ELSE s.requested_at > now() - interval '30 minutes' END
+                         WHEN s.legado THEN s.requested_at > now() - interval '30 minutes'
+                         ELSE true END
                 AND s.target_user_id = NEW.target_user_id) THEN
     RAISE EXCEPTION 'impersonacao_alvo_ocupado' USING ERRCODE = '23505';
   END IF;
   IF EXISTS (SELECT 1 FROM public.operational_impersonation_sessions s
               WHERE s.id <> NEW.id AND s.status IN ('pending', 'active')
                 AND CASE WHEN s.expires_at IS NOT NULL THEN s.expires_at > now()
-                         ELSE s.requested_at > now() - interval '30 minutes' END
+                         WHEN s.legado THEN s.requested_at > now() - interval '30 minutes'
+                         ELSE true END
                 AND (s.actor_user_id = NEW.actor_user_id
                      OR s.target_user_id = NEW.actor_user_id
                      OR s.actor_user_id = NEW.target_user_id)) THEN
@@ -248,13 +253,13 @@ ALTER FUNCTION public.impersonation_expirar() OWNER TO postgres;
 REVOKE ALL ON FUNCTION public.impersonation_expirar() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.impersonation_expirar() TO service_role;
 
--- 7) Reforço do D9 no índice para as sessões NOVAS com validade (as que o cron garante fechar). A regra
---    completa (inclusive plataforma) é a do gatilho da seção 5, com trava por pessoa. Um índice parcial não
---    aceita corte por hora (now() não é imutável): pôr nele sessões sem validade faria uma sessão esquecida
---    bloquear o alvo para sempre. Legado fora: criar o índice não depende de limpar nada.
+-- 7) Reforço do D9 no índice: TODA sessão nova (legado = false), de líder ou da plataforma, com ou sem
+--    validade, ocupa o alvo enquanto estiver pending/active. A sessão de líder vencida sai do índice quando
+--    o cron (1 min) a marca 'expired'; até lá o gatilho já a ignora e o índice a mantém (no máximo 1 min).
+--    Legado fora: criar o índice não depende de limpar nada (na aplicação, toda linha existente é legado).
 CREATE UNIQUE INDEX IF NOT EXISTS operational_impersonation_um_alvo_idx
   ON public.operational_impersonation_sessions (target_user_id)
-  WHERE status IN ('pending', 'active') AND expires_at IS NOT NULL AND NOT legado;
+  WHERE status IN ('pending', 'active') AND NOT legado;
 
 -- 8) Auditoria (D12): admin/super_admin da organização atual (só a dela) e plataforma (todas).
 --    Gestor, TL, corretor e sem login: 42501. Devolve ids, status, datas e as AÇÕES da sessão

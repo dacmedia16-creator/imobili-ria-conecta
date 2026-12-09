@@ -218,11 +218,49 @@ INSERT INTO alvo SELECT 'nova_tl2', count(*)::text FROM public.operational_imper
     AND NOT legado AND expires_at IS NOT NULL;
 INSERT INTO alvo SELECT 'esquecida', status || '|' || legado::text FROM public.operational_impersonation_sessions
   WHERE id = md5('ecp-sess-esquecida')::uuid;
+-- Rodada 4 (revisão 3): sessão NOVA da plataforma (legado = false, sem validade) ativa há 3 h continua
+-- ocupando o alvo (o corte de 30 min é só do legado). Prova nas duas camadas: gatilho (mensagem própria) e
+-- índice (gatilho desligado só para essa tentativa). Nada gravado nas duas.
+CREATE FUNCTION pg_temp.errm(_sql text) RETURNS text LANGUAGE plpgsql AS $$
+BEGIN EXECUTE _sql; RETURN NULL; EXCEPTION WHEN others THEN RETURN SQLSTATE || '|' || SQLERRM; END $$;
+DO $$ BEGIN
+  PERFORM pg_temp.as_servidor();
+  INSERT INTO public.operational_impersonation_sessions
+    (id, organization_id, actor_user_id, target_user_id, status, requested_at)
+  SELECT md5('ecp-sess-plat3h')::uuid, p.organization_id, pg_temp.u('plat_g'), p.id, 'pending', now() - interval '3 hours'
+    FROM public.profiles p WHERE p.id = pg_temp.u('jur_a');
+  UPDATE public.operational_impersonation_sessions SET status = 'active', started_at = now() - interval '3 hours'
+   WHERE id = md5('ecp-sess-plat3h')::uuid;
+  RESET ROLE;
+END $$;
+CREATE FUNCTION pg_temp.ins_jur(_ator text) RETURNS text LANGUAGE sql AS $$
+  SELECT format('INSERT INTO public.operational_impersonation_sessions (organization_id, actor_user_id, target_user_id, status) '
+                'SELECT p.organization_id, %L, p.id, %L FROM public.profiles p WHERE p.id = %L',
+                pg_temp.u(_ator), 'pending', pg_temp.u('jur_a')) $$;
+INSERT INTO alvo SELECT 'plat3h', status || '|' || legado::text || '|' || (expires_at IS NULL)::text
+  FROM public.operational_impersonation_sessions WHERE id = md5('ecp-sess-plat3h')::uuid;
+INSERT INTO alvo VALUES ('n_jur_antes', pg_temp.qtd('jur_a')::text);
+DO $$ DECLARE e_gat text; e_idx text; BEGIN
+  PERFORM pg_temp.as_servidor();
+  e_gat := pg_temp.errm(pg_temp.ins_jur('plat_t'));
+  RESET ROLE;
+  ALTER TABLE public.operational_impersonation_sessions DISABLE TRIGGER trg_02_impersonation_validade;
+  PERFORM pg_temp.as_servidor();
+  e_idx := pg_temp.errm(pg_temp.ins_jur('plat_t'));
+  RESET ROLE;
+  ALTER TABLE public.operational_impersonation_sessions ENABLE TRIGGER trg_02_impersonation_validade;
+  INSERT INTO alvo VALUES ('e_plat3h_gat', e_gat), ('e_plat3h_idx', e_idx);
+END $$;
+INSERT INTO alvo VALUES ('n_jur_depois', pg_temp.qtd('jur_a')::text);
 SELECT pg_temp.ok((SELECT v FROM alvo WHERE k = 'e_lider') = '23505' AND (SELECT v FROM alvo WHERE k = 'e_plat') = '23505'
   AND (SELECT v FROM alvo WHERE k = 'n_cor_g') = '1'
   AND (SELECT v FROM alvo WHERE k = 'e_esquecida') IS NULL AND (SELECT v FROM alvo WHERE k = 'nova_tl2') = '1'
-  AND (SELECT v FROM alvo WHERE k = 'esquecida') = 'active|true',
-  'uma sessao por alvo: lider e plataforma 23505 sem gravar; sessao esquecida (3 h) nao bloqueia');
+  AND (SELECT v FROM alvo WHERE k = 'esquecida') = 'active|true'
+  AND (SELECT v FROM alvo WHERE k = 'plat3h') = 'active|false|true'
+  AND (SELECT v FROM alvo WHERE k = 'e_plat3h_gat') = '23505|impersonacao_alvo_ocupado'
+  AND (SELECT v FROM alvo WHERE k = 'e_plat3h_idx') LIKE '23505|%operational_impersonation_um_alvo_idx%'
+  AND (SELECT v FROM alvo WHERE k = 'n_jur_depois') = (SELECT v FROM alvo WHERE k = 'n_jur_antes'),
+  'uma sessao por alvo: lider e plataforma 23505 sem gravar; plataforma nova ativa ha 3 h segue ocupando (gatilho e indice); legado esquecido (3 h) nao bloqueia');
 
 -- ===================== 8 RPC de auditoria =====================
 -- Sessão de líder na org B e ações auditadas nas duas orgs (só tabela/operação/registro; sem valores).
