@@ -12,7 +12,9 @@
  * conferido no afterAll. Dados 100% fictícios (nomes "Fictício", telefones 15 99999-00xx).
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { mensagemContato } from "@/lib/oportunidades-contato";
+import { mensagemContato, paresDoViewer } from "@/lib/oportunidades-contato";
+import { classifyPost } from "@/lib/oportunidades";
+import { whatsappLink } from "@/lib/owner-feedback";
 
 // ---------------------------------------------------------------- rede falsa (única parte simulada)
 const URL_SB = "https://exemplo-teste.supabase.co";
@@ -637,7 +639,7 @@ describe("mensagem pronta (D8)", () => {
     expect(textoDaUrl(r2.url)).toContain("Vi seu pedido de casa em Mangal (sem faixa de valor)");
     expect(textoDaUrl(r2.url)).toContain("Qual a faixa do seu cliente?");
   });
-  it("vizinho (guarda da F3b, pelo montador): acrescenta 'É no bairro vizinho, {bairro}.'; sem valor some '({valor})'", () => {
+  it("vizinho (guarda da F3b, pelo montador; apelido sai como rótulo canônico): acrescenta 'É no bairro vizinho, {bairro}.'; sem valor some '({valor})'", () => {
     executados++;
     const base = {
       nome: "Duda",
@@ -653,7 +655,7 @@ describe("mensagem pronta (D8)", () => {
     const t = mensagemContato({ ...base, euSou: "procura", nivel: "vizinho" });
     expect(t).toBe(
       "Oi, Duda! Vi seu casa em Jardim Europa (R$ 870 mil) no mural de Oportunidades. Tenho um " +
-        "cliente procurando casa para venda em Campolim até R$ 900 mil. É no bairro vizinho, " +
+        "cliente procurando casa para venda em Parque Campolim até R$ 900 mil. É no bairro vizinho, " +
         "Jardim Europa. Ainda está disponível? Posso te passar mais detalhes.",
     );
     const semValor = mensagemContato({
@@ -663,7 +665,7 @@ describe("mensagem pronta (D8)", () => {
       nivel: "completo",
     });
     expect(semValor).toBe(
-      "Oi, Duda! Vi seu pedido de casa em Campolim até R$ 900 mil no mural de Oportunidades. " +
+      "Oi, Duda! Vi seu pedido de casa em Parque Campolim até R$ 900 mil no mural de Oportunidades. " +
         "Tenho um casa em Jardim Europa que pode servir. Quer que eu te passe os detalhes?",
     );
   });
@@ -712,5 +714,47 @@ describe("mensagem pronta (D8)", () => {
       "Oi, Xis! Vi seu apartamento (R$ 900 mil) no mural de Oportunidades. Tenho um cliente " +
         "procurando apartamento para venda até R$ 1 mi. Ainda está disponível? Posso te passar mais detalhes.",
     );
+    // Anúncio INTEIRO pelo classificador real (classifyPost → paresDoViewer → mensagem → wa.me):
+    // nome alfabético fictício colado a um bairro válido, só na oferta e nos dois lados
+    // (campos livres coincidentes). O par continua no mural; o nome nunca chega ao `text`.
+    const NOME = "Pessoa Ficticia";
+    const procuraTxt = "Procuro casa em Jardim Europa até R$ 1 milhão";
+    const viaClassificador = (textoProcura: string, textoOferta: string) => {
+      const agora = new Date();
+      const posts = [textoProcura, textoOferta].map((texto, i) => ({
+        ...classifyPost(texto),
+        texto,
+        id: `sint${i}`,
+        corretor: i ? "Beto Teste" : "Ana Teste",
+        author_profile_id: `corretor${i}`,
+        posted_at: agora.toISOString(),
+      }));
+      const par = paresDoViewer(posts, [], new Set(), "corretor0", agora)[0];
+      expect(par?.nivel).toBe("completo"); // a F2 não muda quais pares o mural forma
+      const url = whatsappLink(mensagemContato({ ...par, nome: par.outroNome }), "15999990002");
+      const text = new URL(url).searchParams.get("text")!;
+      return { par, text };
+    };
+    const controle = viaClassificador(procuraTxt, "Casa à venda em Jardim Europa, R$ 900 mil");
+    expect(controle.text).toBe(
+      "Oi, Beto! Vi seu casa em Jardim Europa (R$ 900 mil) no mural de Oportunidades. Tenho um " +
+        "cliente procurando casa para venda em Jardim Europa até R$ 1 mi. Ainda está disponível? " +
+        "Posso te passar mais detalhes.",
+    );
+    const sujos = [
+      viaClassificador(procuraTxt, `Casa à venda em Jardim Europa ${NOME}, R$ 900 mil`),
+      viaClassificador(
+        `Procuro casa em Jardim Europa ${NOME} até R$ 1 milhão`,
+        `Casa à venda em Jardim Europa ${NOME}, R$ 900 mil`,
+      ),
+    ];
+    // Prova de que o nome estava nos campos derivados (o teste exercita o caso real)...
+    expect(sujos[0].par.oferta.bairro).toContain(NOME);
+    expect(sujos[1].par.procura.bairro).toBe(sujos[1].par.oferta.bairro);
+    for (const { text } of sujos) {
+      // ...e de que não chega ao texto decodificado da URL final.
+      for (const p of ["Pessoa", "Ficticia", NOME]) expect(text).not.toContain(p);
+      expect(text).toContain("no mural de Oportunidades.");
+    }
   });
 });

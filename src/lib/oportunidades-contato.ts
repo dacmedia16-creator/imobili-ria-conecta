@@ -137,10 +137,15 @@ export function contatosDoViewer(
 // ---------------------------------------------------------------------------------------------
 // Privacidade da mensagem (D8, §3.6): só entra o que é comprovadamente tipo, finalidade, bairro,
 // faixa e valor. O bairro do grupo é extraído de TEXTO LIVRE e o da captação vem de um campo
-// livre do formulário: um campo `string` não prova que não traz nome, endereço ou telefone.
-// Regra: cada trecho de localização passa por uma validação de forma; na dúvida, o trecho
-// "em {bairro}" SOME da mensagem (a mensagem continua, só sem o bairro). Não usa catálogo de
-// bairros (isso é a F3).
+// livre do formulário: um campo `string` não prova que não traz nome, endereço ou telefone, e
+// nem a coincidência entre os dois lados prova (os dois podem ter o mesmo texto livre).
+// Regra: a localização da mensagem é SEMPRE um rótulo canônico de uma lista fixa no código
+// (fonte independente do anúncio): os 60 bairros do rascunho §8 da SPEC com seus apelidos, as
+// cidades que o motor reconhece e as zonas. Cada pedaço precisa ser IGUAL (sem acento/caixa e com
+// Jd./Pq./Vl./Sta. expandidos) a um nome da lista; sai o rótulo da lista, nunca o texto digitado.
+// Na dúvida, o trecho "em {bairro}" SOME (a mensagem continua, só sem o bairro). Esta lista só
+// serve à mensagem: não muda quais pares o mural forma (isso continua no motor da F1; a tabela
+// editável de bairros por região é a F3).
 // ---------------------------------------------------------------------------------------------
 
 const semAcento = (s: string) =>
@@ -153,34 +158,113 @@ const semAcento = (s: string) =>
 const TIPOS = new Set(["apartamento", "casa", "terreno", "comercial", "rural"]);
 const FINALIDADES = new Set(["venda", "locação"]);
 
-/** Começos que indicam nome de bairro/região (os mesmos rótulos que o motor reconhece). */
-const PREFIXO_LOCAL =
-  /^(jardim|jd\.?|vila|vl\.?|parque|pq\.?|residencial|chacara|recanto|portal|village|villa|horto|centro|campolim|eden|zona|alto|bairro)$/;
-/** Cidades da região (o motor usa as mesmas como "só cidade"). */
-const CIDADES = new Set(
-  [
-    "sorocaba",
-    "votorantim",
-    "itu",
-    "salto",
-    "aracoiaba da serra",
-    "ipero",
-    "porto feliz",
-    "boituva",
-    "piedade",
-    "salto de pirapora",
-    "mairinque",
-    "aluminio",
-    "sao roque",
-    "itapetininga",
-    "tatui",
-    "santo andre",
-    "sao paulo",
-  ].map(semAcento),
-);
-/** Palavras de endereço, unidade, contato ou pessoa: se aparecer, o trecho todo some. */
-const PROIBIDA =
-  /^(rua|r|av|avenida|alameda|al|travessa|tv|estrada|rod|rodovia|praca|n|no|numero|num|apto|apt|ap|apartamento|bloco|bl|torre|casa|lote|quadra|qd|cep|km|condominio|cond|edificio|ed|cliente|clientes|sr|sra|srta|dona|dono|senhor|senhora|proprietario|proprietaria|tel|telefone|fone|whats|whatsapp|zap|cel|celular|contato|procuro|procura|busco|preciso)$/;
+/** Rótulos canônicos: [rótulo, ...apelidos]. Bairros = §8 da SPEC t_041fa6ab (sem acrescentar). */
+const ROTULOS: string[][] = [
+  // Centro
+  ["Centro"],
+  ["Santa Terezinha", "Sta. Terezinha"],
+  // Norte
+  ["Habiteto"],
+  ["Itavuvu"],
+  ["Jardim Abaeté"],
+  ["Jardim Maria do Carmo"],
+  ["Maria Eugênia"],
+  ["Nova Sorocaba"],
+  ["Parque das Laranjeiras"],
+  ["Parque São Bento"],
+  ["Vila Helena"],
+  ["Vila Nova Sorocaba"],
+  ["Jardim Santa Cecília"],
+  ["Jardim São Guilherme"],
+  ["Novo Horizonte"],
+  ["Vitória Régia"],
+  ["Jardim São Conrado"],
+  ["Jardim Nogueira"],
+  ["Jardim Camila"],
+  ["Vila Santa Clara"],
+  ["Jardim Aeroporto"],
+  ["Vila Carol"],
+  ["Além-Linha", "Além Linha"],
+  ["Caguaçu"],
+  // Sul
+  ["Parque Campolim", "Campolim"],
+  ["Mangal"],
+  ["Jardim Europa"],
+  ["Jardim Pagliato"],
+  ["Jardim Eltonville"],
+  ["Jardim Sandra"],
+  ["Portal da Colina"],
+  ["Jardim Panorama"],
+  ["Jardim São Carlos"],
+  ["Vergueiro"],
+  ["Jardim Paulistano"],
+  ["Vila Jardini"],
+  // Leste
+  ["Além Ponte"],
+  ["Alto da Boa Vista"],
+  ["Aparecidinha"],
+  ["Árvore Grande"],
+  ["Brigadeiro Tobias"],
+  ["Cajuru", "Cajuru do Sul"],
+  ["Éden"],
+  ["Granja Olga"],
+  ["Jardim Moncayo"],
+  ["Jardim Gonçalves"],
+  ["Jardim Santa Rosália"],
+  ["Jardim América"],
+  ["Jardim Astro"],
+  ["Vila Assis"],
+  // Oeste
+  ["Wanel Ville", "Jardim Wanel Ville", "Wanel"],
+  ["Parque Esmeralda"],
+  ["Jardim Simus"],
+  ["Central Parque"],
+  ["Jardim Vera Cruz"],
+  ["Jardim Guadalajara"],
+  ["Jardim Zulmira"],
+  ["Júlio de Mesquita Filho", "Jardim Júlio de Mesquita"],
+  ["Vila Rica"],
+  ["Cerrado"],
+  // Cidades que o motor reconhece (MUNICIPIOS) e zonas/curinga que o motor produz.
+  ["Sorocaba"],
+  ["Votorantim"],
+  ["Itu"],
+  ["Salto"],
+  ["Araçoiaba da Serra"],
+  ["Iperó"],
+  ["Porto Feliz"],
+  ["Boituva"],
+  ["Piedade"],
+  ["Salto de Pirapora"],
+  ["Mairinque"],
+  ["Alumínio"],
+  ["São Roque"],
+  ["Itapetininga"],
+  ["Tatuí"],
+  ["Santo André"],
+  ["São Paulo"],
+  ["Zona Norte"],
+  ["Zona Sul"],
+  ["Zona Leste"],
+  ["Zona Oeste"],
+  ["Qualquer região", "Qualquer bairro"],
+];
+
+/** Normaliza para comparar com a lista: sem acento/caixa, abreviações expandidas, sem pontuação. */
+const chave = (p: string) =>
+  ` ${semAcento(p)} `
+    .replace(/[.\s]+/g, " ")
+    .replace(/ jd /g, " jardim ")
+    .replace(/ pq /g, " parque ")
+    .replace(/ vl /g, " vila ")
+    .replace(/ sta /g, " santa ")
+    .replace(/-/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+const CANONICO = new Map<string, string>();
+for (const [rotulo, ...apelidos] of ROTULOS)
+  for (const n of [rotulo, ...apelidos]) CANONICO.set(chave(n), rotulo);
 
 /** Separa "A / B", "A, B", "A e B", "A ou B" (como o motor faz com a procura). */
 const pedacos = (s: string) =>
@@ -188,42 +272,24 @@ const pedacos = (s: string) =>
     .split(/\/|,|\s+e\s+|\s+ou\s+/i)
     .map((p) => p.trim())
     .filter(Boolean);
-const chave = (p: string) => semAcento(p).replace(/\s+/g, " ").trim();
-
-function pedacoValido(p: string, doOutroLado: Set<string>): boolean {
-  if (p.length < 3 || p.length > 40) return false;
-  // Só letras, espaço, ponto, hífen e apóstrofo: sem dígitos (número de casa, telefone, CEP),
-  // sem @, parênteses, dois-pontos etc.
-  if (!/^[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ.' -]*$/.test(p)) return false;
-  const palavras = chave(p)
-    .split(" ")
-    .map((w) => w.replace(/\.$/, ""));
-  if (palavras.length > 5) return false;
-  if (palavras.some((w) => PROIBIDA.test(w))) return false;
-  const k = chave(p);
-  if (k === "qualquer regiao" || k === "qualquer bairro") return true;
-  if (CIDADES.has(k)) return true;
-  // Começa com rótulo de bairro/região ("Jardim Europa", "Zona Sul", "Centro")...
-  if (PREFIXO_LOCAL.test(palavras[0])) return true;
-  // ...ou é o MESMO texto que o outro lado do par traz (o encaixe só existe porque os dois lados
-  // citam o bairro; um nome de pessoa não estaria igual nos dois).
-  return doOutroLado.has(k);
-}
 
 /**
- * Localização que pode entrar na mensagem, ou null (o trecho some). Cada pedaço precisa passar;
- * basta um suspeito para omitir tudo. `outroLado` é a localização do outro lado do par.
+ * Localização que pode entrar na mensagem, ou null (o trecho some). Cada pedaço precisa ser um
+ * nome da lista fixa; basta um pedaço desconhecido (nome de pessoa, endereço, telefone, bairro
+ * fora da lista) para omitir tudo. Devolve os RÓTULOS da lista, nunca o texto recebido.
  */
-export function localizacaoSegura(
-  bairro: string | null | undefined,
-  outroLado: string | null | undefined,
-): string | null {
+export function localizacaoSegura(bairro: string | null | undefined): string | null {
   const s = (bairro ?? "").replace(/\s+/g, " ").trim();
-  if (!s) return null;
+  if (!s || s.length > 120) return null;
   const ps = pedacos(s);
   if (!ps.length || ps.length > 3) return null;
-  const doOutro = new Set(pedacos(outroLado ?? "").map(chave));
-  return ps.every((p) => pedacoValido(p, doOutro)) ? s : null;
+  const rotulos: string[] = [];
+  for (const p of ps) {
+    const r = CANONICO.get(chave(p));
+    if (!r) return null;
+    if (!rotulos.includes(r)) rotulos.push(r);
+  }
+  return rotulos.join(" / ");
 }
 
 /** Primeiro nome só com letras (já aparece no selo); fora disso, sem nome ("Oi!"). */
@@ -251,7 +317,7 @@ const valorValido = (v: number | null | undefined): v is number =>
  * Mensagem pronta aprovada por Denis (D8). Só tipo, bairro, faixa e valor que o selo já mostra:
  * NUNCA o texto da procura, nome de cliente, endereço ou proprietário. O tipo DadosMensagem nem
  * recebe o texto, e cada campo é conferido aqui na saída (tipo/finalidade da lista do motor,
- * bairro por localizacaoSegura, valores numéricos, nome só com letras).
+ * bairro só como rótulo da lista fixa (localizacaoSegura), valores numéricos, nome só com letras).
  * - sem_valor: a faixa vira "(sem faixa de valor)"; quem ofereceu pergunta "Qual a faixa do seu
  *   cliente?" (só faz sentido para quem fala COM o autor da procura).
  * - vizinho (F3b): acrescenta "É no bairro vizinho, {bairro}." (some se o bairro não passar).
@@ -262,8 +328,8 @@ export function mensagemContato(d: DadosMensagem): string {
   const tipo = TIPOS.has(tipoBruto) ? tipoBruto : "imóvel";
   const finBruta = (d.procura.finalidade ?? "").toLocaleLowerCase("pt-BR");
   const finalidade = FINALIDADES.has(finBruta) ? ` para ${finBruta}` : "";
-  const bairroPedido = localizacaoSegura(d.procura.bairro, d.oferta.bairro);
-  const bairroOferta = localizacaoSegura(d.oferta.bairro, d.procura.bairro);
+  const bairroPedido = localizacaoSegura(d.procura.bairro);
+  const bairroOferta = localizacaoSegura(d.oferta.bairro);
   const emPedido = bairroPedido ? ` em ${bairroPedido}` : "";
   const faixa =
     d.nivel === "sem_valor"
