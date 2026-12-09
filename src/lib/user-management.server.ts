@@ -2,6 +2,9 @@ import type { CallerRpcClient, OrgAdminClient } from "./org-scope";
 import { OrgScopeError, resolveActiveOrg } from "./org-scope";
 import {
   decideCreateUser,
+  decideContratoNaCriacao,
+  CONTRACT_ROLES,
+  type ContratoInput,
   decideImpersonationTarget,
   decideUserAction,
   isAdminLevel,
@@ -128,7 +131,7 @@ export type CreateAgencyUserInput = {
   email: string;
   telefone: string;
   role: ManagedRole;
-};
+} & ContratoInput;
 
 /**
  * Cadastro de usuário pela tela de Usuários (server fn `createUser`). O novo usuário nasce SEMPRE na
@@ -141,11 +144,13 @@ export async function createAgencyUser(
   data: CreateAgencyUserInput,
   actorOverride?: Actor,
   caller?: CallerRpcClient,
-): Promise<{ id: string; email: string }> {
+): Promise<{ id: string; email: string; contratoNaoSalvo: boolean }> {
   // actorOverride: super-admin da plataforma na visão de uma imobiliária (agência do contexto,
   // validada no banco por platform_current_org); senão, agência ativa de quem chama.
   const actor = actorOverride ?? (await loadCallerActor(admin, callerId, caller));
   assertCreateAllowed(actor, data.role);
+  const contrato = decideContratoNaCriacao(actor.roles, data.role, data);
+  if (!contrato.allowed) throw new OrgScopeError(contrato.reason);
   const orgId = actor.orgId as string;
   const callerRoles = actor.roles;
   const isAdminCaller = isAdminLevel(callerRoles);
@@ -241,7 +246,20 @@ export async function createAgencyUser(
     .eq("organization_id", orgId)
     .eq("id", newId);
 
-  return { id: newId, email: data.email };
+  const contratoPendente = CONTRACT_ROLES.includes(data.role) && Boolean(data.dataContrato);
+  if (contratoPendente) {
+    // O login já existe: falha na linha não apaga a conta; ela fica pendente para completar.
+    const { error: contratoErro } = await admin.from("corretor_contratos").insert({
+      organization_id: orgId,
+      user_id: newId,
+      data_contrato: data.dataContrato,
+      prazo_meses: data.prazoMeses,
+      criado_por: callerId,
+      atualizado_por: callerId,
+    });
+    if (contratoErro) return { id: newId, email: data.email, contratoNaoSalvo: true };
+  }
+  return { id: newId, email: data.email, contratoNaoSalvo: false };
 }
 
 /** Concede/retira papel (server fn `setUserRole`), só dentro da agência de quem chama. */

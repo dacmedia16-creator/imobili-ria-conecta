@@ -25,6 +25,7 @@ import { Route as AuthenticatedComissoesAReceberRouteImport } from './routes/_au
 import { Route as AuthenticatedComparativoComissaoRouteImport } from './routes/_authenticated/comparativo-comissao'
 import { Route as AuthenticatedConectarPortalRouteImport } from './routes/_authenticated/conectar-portal'
 import { Route as AuthenticatedConexoesPortaisRouteImport } from './routes/_authenticated/conexoes-portais'
+import { Route as AuthenticatedContratosCorretoresRouteImport } from './routes/_authenticated/contratos-corretores'
 import { Route as AuthenticatedCrmRouteImport } from './routes/_authenticated/crm'
 import { Route as AuthenticatedDashboardRouteImport } from './routes/_authenticated/dashboard'
 import { Route as AuthenticatedDepoimentoRouteImport } from './routes/_authenticated/depoimento'
@@ -182,6 +183,12 @@ const AuthenticatedConexoesPortaisRoute =
   AuthenticatedConexoesPortaisRouteImport.update({
     id: '/conexoes-portais',
     path: '/conexoes-portais',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedContratosCorretoresRoute =
+  AuthenticatedContratosCorretoresRouteImport.update({
+    id: '/contratos-corretores',
+    path: '/contratos-corretores',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedCrmRoute = AuthenticatedCrmRouteImport.update({
@@ -609,6 +616,7 @@ export interface FileRoutesByFullPath {
   '/comparativo-comissao': typeof AuthenticatedComparativoComissaoRoute
   '/conectar-portal': typeof AuthenticatedConectarPortalRoute
   '/conexoes-portais': typeof AuthenticatedConexoesPortaisRoute
+  '/contratos-corretores': typeof AuthenticatedContratosCorretoresRoute
   '/crm': typeof AuthenticatedCrmRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/depoimento': typeof AuthenticatedDepoimentoRoute
@@ -699,6 +707,7 @@ export interface FileRoutesByTo {
   '/comparativo-comissao': typeof AuthenticatedComparativoComissaoRoute
   '/conectar-portal': typeof AuthenticatedConectarPortalRoute
   '/conexoes-portais': typeof AuthenticatedConexoesPortaisRoute
+  '/contratos-corretores': typeof AuthenticatedContratosCorretoresRoute
   '/crm': typeof AuthenticatedCrmRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/depoimento': typeof AuthenticatedDepoimentoRoute
@@ -791,6 +800,7 @@ export interface FileRoutesById {
   '/_authenticated/comparativo-comissao': typeof AuthenticatedComparativoComissaoRoute
   '/_authenticated/conectar-portal': typeof AuthenticatedConectarPortalRoute
   '/_authenticated/conexoes-portais': typeof AuthenticatedConexoesPortaisRoute
+  '/_authenticated/contratos-corretores': typeof AuthenticatedContratosCorretoresRoute
   '/_authenticated/crm': typeof AuthenticatedCrmRoute
   '/_authenticated/dashboard': typeof AuthenticatedDashboardRoute
   '/_authenticated/depoimento': typeof AuthenticatedDepoimentoRoute
@@ -883,6 +893,7 @@ export interface FileRouteTypes {
     | '/comparativo-comissao'
     | '/conectar-portal'
     | '/conexoes-portais'
+    | '/contratos-corretores'
     | '/crm'
     | '/dashboard'
     | '/depoimento'
@@ -973,6 +984,7 @@ export interface FileRouteTypes {
     | '/comparativo-comissao'
     | '/conectar-portal'
     | '/conexoes-portais'
+    | '/contratos-corretores'
     | '/crm'
     | '/dashboard'
     | '/depoimento'
@@ -1064,6 +1076,7 @@ export interface FileRouteTypes {
     | '/_authenticated/comparativo-comissao'
     | '/_authenticated/conectar-portal'
     | '/_authenticated/conexoes-portais'
+    | '/_authenticated/contratos-corretores'
     | '/_authenticated/crm'
     | '/_authenticated/dashboard'
     | '/_authenticated/depoimento'
@@ -1281,6 +1294,13 @@ declare module '@tanstack/react-router' {
       path: '/conexoes-portais'
       fullPath: '/conexoes-portais'
       preLoaderRoute: typeof AuthenticatedConexoesPortaisRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/contratos-corretores': {
+      id: '/_authenticated/contratos-corretores'
+      path: '/contratos-corretores'
+      fullPath: '/contratos-corretores'
+      preLoaderRoute: typeof AuthenticatedContratosCorretoresRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/crm': {
@@ -1805,6 +1825,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedComparativoComissaoRoute: typeof AuthenticatedComparativoComissaoRoute
   AuthenticatedConectarPortalRoute: typeof AuthenticatedConectarPortalRoute
   AuthenticatedConexoesPortaisRoute: typeof AuthenticatedConexoesPortaisRoute
+  AuthenticatedContratosCorretoresRoute: typeof AuthenticatedContratosCorretoresRoute
   AuthenticatedCrmRoute: typeof AuthenticatedCrmRoute
   AuthenticatedDashboardRoute: typeof AuthenticatedDashboardRoute
   AuthenticatedDepoimentoRoute: typeof AuthenticatedDepoimentoRoute
@@ -1870,6 +1891,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedComparativoComissaoRoute: AuthenticatedComparativoComissaoRoute,
   AuthenticatedConectarPortalRoute: AuthenticatedConectarPortalRoute,
   AuthenticatedConexoesPortaisRoute: AuthenticatedConexoesPortaisRoute,
+  AuthenticatedContratosCorretoresRoute: AuthenticatedContratosCorretoresRoute,
   AuthenticatedCrmRoute: AuthenticatedCrmRoute,
   AuthenticatedDashboardRoute: AuthenticatedDashboardRoute,
   AuthenticatedDepoimentoRoute: AuthenticatedDepoimentoRoute,

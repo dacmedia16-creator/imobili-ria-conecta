@@ -78,8 +78,33 @@ export const TEXTO_DUPLICADO =
 export const TEXTO_MOTIVO_GESTOR =
   "A captação é aprovada com um selo e o gestor vai conferir depois. Você não precisa fazer nada.";
 export const BOTAO_DATA_ERRADA = "A data está errada";
+/** Fatia 2 SPEC t_1877a57d §4 item 3: "A data está errada" nunca aprova (o banco deixa 'enviada'). */
 export const CONFIRMA_DATA_ERRADA =
-  "Vou mandar só esta captação para o gestor corrigir a data. Pode ser?";
+  "Vou mandar só esta captação para o gestor corrigir a data. Ela fica aguardando o gestor e não é aprovada antes disso. Pode ser?";
+/** §4 item 3 (P1): leitura já contestada (G6). O Enviar principal fica desligado; só "Enviar para o gestor". */
+export const TEXTO_DATA_CONTESTADA =
+  "A data deste contrato foi marcada como errada. O gestor precisa corrigir antes. Toque em Enviar para o gestor.";
+/** §4 item 1 (P2): confirmação SEMPRE antes do Enviar em `valendo` (window.confirm, como o caminho antigo). */
+export const CONFIRMA_ENVIAR =
+  "Você conferiu os dados lidos do contrato e a data de assinatura? Ao enviar, a captação é aprovada na hora e passa a contar no mês da assinatura.";
+export const CONFIRMA_ENVIAR_SELO =
+  "Você conferiu os dados lidos do contrato e a data de assinatura? Ao enviar, a captação é aprovada na hora com um selo e o gestor confere depois. Ela passa a contar no mês da assinatura.";
+/** §4 item 2: frase fixa logo acima de "Enviar para o gestor" (o que acontece ANTES do toque). */
+export const PREVIA_GESTOR_APROVA =
+  "Ao tocar aqui, a captação será aprovada com selo e o gestor revisa depois.";
+export const PREVIA_GESTOR_AGUARDA =
+  "Ao tocar aqui, a captação vai ficar aguardando o gestor. Ela não é aprovada antes disso.";
+
+/** P1: a leitura atual já foi contestada pelo corretor (motivo G6 = data_contestada no banco). */
+export function leituraContestada(a: AvaliacaoAuto | null | undefined): boolean {
+  return (a?.motivos_gestor ?? []).includes("G6");
+}
+
+/** Texto da confirmação do Enviar: com aviso (e–h) ou motivo de gestor (G1–G7) = selo; senão, o simples. */
+export function textoConfirmaEnviar(a: AvaliacaoAuto | null | undefined): string {
+  const aviso = (a?.avisos ?? []).some((k) => ["e", "f", "g", "h"].includes(k));
+  return aviso || (a?.motivos_gestor ?? []).length > 0 ? CONFIRMA_ENVIAR_SELO : CONFIRMA_ENVIAR;
+}
 export const BOTAO_CONFIRMA_SIM = "Sim, enviar";
 export const BOTAO_CONFIRMA_VOLTAR = "Voltar";
 export const BOTAO_ENVIAR_GESTOR = "Enviar para o gestor";
@@ -144,12 +169,17 @@ export function mensagensAuto(a: AvaliacaoAuto | null | undefined): MensagensAut
   }
   if (b.has("b")) bloqueios.push({ codigo: "b", texto: TEXTO_SEM_PRAZO });
   if (b.has("c")) bloqueios.push({ codigo: "c", texto: TEXTO_VENCIDO(dataBr(a.vence_em)) });
+  // P1 (Fatia 2, t_1877a57d): leitura já contestada (G6) não aprova com selo; o banco recusa o Enviar (Fatia 1).
+  const contestada = leituraContestada(a);
+  if (contestada) bloqueios.push({ codigo: "data_contestada", texto: TEXTO_DATA_CONTESTADA });
   const avisos: MensagensAuto["avisos"] = [];
   for (const k of ["e", "f", "g"] as const)
     if ((a.avisos ?? []).includes(k))
       avisos.push({ codigo: k, texto: TEXTO_AVISO(AVISO_PARTES[k]) });
   if ((a.avisos ?? []).includes("h")) avisos.push({ codigo: "h", texto: TEXTO_DUPLICADO });
-  if ((a.motivos_gestor ?? []).length) avisos.push({ codigo: "G", texto: TEXTO_MOTIVO_GESTOR });
+  // Com a leitura contestada, a frase "aprovada com selo" seria falsa: vale só a frase da contestação.
+  if ((a.motivos_gestor ?? []).length && !contestada)
+    avisos.push({ codigo: "G", texto: TEXTO_MOTIVO_GESTOR });
   const semNada = bloqueios.length === 0 && avisos.length === 0;
   return {
     bloqueios,
@@ -157,6 +187,7 @@ export function mensagensAuto(a: AvaliacaoAuto | null | undefined): MensagensAut
     tudoCerto: semNada && a.data_base ? TEXTO_TUDO_CERTO(dataBr(a.data_base)) : null,
     pedeData: a.tem_leitura && b.has("a"),
     podeEnviar: bloqueios.length === 0,
-    mostraDataErrada: !!a.data_base && (a.data_fonte === "registro" || a.data_fonte === "corpo"),
+    mostraDataErrada:
+      !contestada && !!a.data_base && (a.data_fonte === "registro" || a.data_fonte === "corpo"),
   };
 }

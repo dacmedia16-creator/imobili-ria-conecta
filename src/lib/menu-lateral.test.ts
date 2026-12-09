@@ -118,7 +118,12 @@ describe("menu lateral agrupado", () => {
         expect(new Set(depois).size).toBe(depois.length);
         expect(depois).toContain("/meus-sistemas");
         expect(
-          [...depois.filter((to) => to !== "/meus-sistemas" && to !== "/conexoes-portais")].sort(),
+          [
+            ...depois.filter(
+              (to) =>
+                !["/meus-sistemas", "/conexoes-portais", "/contratos-corretores"].includes(to),
+            ),
+          ].sort(),
         ).toEqual([...menuAnterior(ctx)].sort());
         // t_b76e1142: só com a trava do piloto (admin da Única) + módulo Feedback + papel admin.
         expect(depois.includes("/conexoes-portais")).toBe(
@@ -232,6 +237,7 @@ describe("menu lateral agrupado", () => {
       "Planos 2027 · Preenchimento",
       "Mural de Conquistas",
       "Ficha dos colaboradores",
+      "Contratos dos corretores",
     ]);
     expect(doGrupo("Locação")).toEqual(["Locação"]);
     expect(doGrupo("Financeiro")).toEqual([
@@ -585,7 +591,11 @@ describe("menu lateral agrupado", () => {
       expect(dentro).not.toContain(p);
     }
     // Todo o resto continua igual, inclusive Configurações e Assinatura digital.
-    expect(dentro).toEqual(fora.filter((to) => !PLATAFORMA.includes(to)));
+    expect(dentro.filter((to) => to !== "/contratos-corretores")).toEqual(
+      fora.filter((to) => !PLATAFORMA.includes(to)),
+    );
+    expect(fora).not.toContain("/contratos-corretores");
+    expect(dentro).toContain("/contratos-corretores");
     expect(dentro).toContain("/admin/configuracoes");
     expect(dentro).toContain("/admin/assinatura-digital");
     // Usuário real (sem platformAdmin) não muda com a flag.
