@@ -2,7 +2,7 @@
 // Tela "Mais testemunhas" (t_e0053841, F3) e testemunha digitada sem CPF (F4). Monta os blocos REAIS
 // usados pela captação (TestemunhasAutomaticas / ContratoSemCreci) nos 4 modos, com o cliente
 // supabase mockado (sem rede; dados fictícios), e confere o que aparece por papel e o payload do rpc.
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -13,6 +13,11 @@ import { TestemunhasAutomaticas } from "./TestemunhasAutomaticas";
 import { ContratoSemCreci } from "./ContratoSemCreci";
 import { TestemunhaDigitadaForm } from "./TestemunhaDigitadaForm";
 import { TestemunhasDaCaptacao } from "./TestemunhasDaCaptacao";
+import {
+  TestemunhasExtras,
+  TEXTO_REMOVER_TESTEMUNHA_CADASTRADA,
+  TEXTO_REMOVER_TESTEMUNHA_DIGITADA,
+} from "./TestemunhasExtras";
 import {
   parseTestemunhas,
   testemunhasParaPdf,
@@ -292,8 +297,12 @@ describe("Adicionar e remover (fluxo real com rpc mockado)", () => {
       );
     };
     render(<Wrapper />);
+    // Fatia 3 (t_52f3e05b): Remover agora pergunta antes; aqui a pessoa responde "Sim".
+    const confirmar = vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "Remover Davi Ficticio" }));
     await waitFor(() => expect(screen.queryByText(/Davi Ficticio/)).toBeNull());
+    expect(confirmar).toHaveBeenCalledTimes(1);
+    confirmar.mockRestore();
     expect(rpc).toHaveBeenCalledWith("exclusive_testemunha_extra_remover", {
       _id: CAP,
       _extra: "x2",
@@ -455,3 +464,282 @@ describe("F4: testemunha digitada 1/2 sem CPF (t_e0053841)", () => {
     );
   });
 });
+
+// =====================================================================================================
+// Fatia 3 da SPEC t_1877a57d (cartão t_52f3e05b, item 4, decisão P4): "Remover" pede confirmação antes.
+// Componente REAL (TestemunhasExtras dentro de TestemunhasAutomaticas, como na captação), cliente
+// supabase simulado só no rpc, dados fictícios. TOTAL esperado = 8 (T1–T8 da §10), conferido no fim.
+// =====================================================================================================
+const TEXTO_CADASTRADA_SPEC = "Remover Carla Teste da lista de quem vai assinar?";
+const TEXTO_DIGITADA_SPEC =
+  "Remover Davi Ficticio da lista de quem vai assinar? Para voltar, será preciso digitar o nome e o e-mail de novo.";
+const TOTAL_FATIA3 = 8;
+let executadosFatia3 = 0;
+
+function montarComEstado(db: SupabaseClient, inicial: TestemunhasCaptacao) {
+  const onChange = vi.fn();
+  const Wrapper = () => {
+    const [t, setT] = React.useState<TestemunhasCaptacao>(inicial);
+    return (
+      <TestemunhasAutomaticas
+        db={db}
+        captureId={CAP}
+        testemunhas={t}
+        podeTrocar
+        donos={[]}
+        onChange={(n: TestemunhasCaptacao | null) => {
+          onChange(n);
+          if (n) setT(n);
+        }}
+      />
+    );
+  };
+  render(<Wrapper />);
+  return { onChange };
+}
+const chamadasRemover = (rpc: ReturnType<typeof vi.fn>) =>
+  rpc.mock.calls.filter((c) => c[0] === "exclusive_testemunha_extra_remover");
+
+describe("Fatia 3 — Remover testemunha extra pede confirmação (t_52f3e05b)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+  // Fail-closed: prova que os 8 rodaram (it.skip, filtro ou teste a menos derrubam a suíte).
+  afterAll(() => {
+    expect(executadosFatia3).toBe(TOTAL_FATIA3);
+  });
+
+  it("T1: Remover abre a confirmação e NÃO chama removerTestemunhaExtra antes da resposta", async () => {
+    executadosFatia3++;
+    const { db, rpc } = mockDb({ exclusive_testemunha_extra_remover: new Error("não devia") });
+    let chamadasNaHora = -1;
+    const confirmar = vi.spyOn(window, "confirm").mockImplementation(() => {
+      chamadasNaHora = chamadasRemover(rpc).length; // nada chamado enquanto a pergunta está aberta
+      return false;
+    });
+    montarComEstado(db, tela("padrao"));
+    fireEvent.click(screen.getByRole("button", { name: "Remover Davi Ficticio" }));
+    expect(confirmar).toHaveBeenCalledTimes(1);
+    expect(chamadasNaHora).toBe(0);
+    await Promise.resolve();
+    expect(chamadasRemover(rpc)).toHaveLength(0);
+  });
+
+  it("T2: Voltar (Cancelar) na confirmação: nada muda, nada é chamado, nenhum aviso", async () => {
+    executadosFatia3++;
+    const { toast } = await import("sonner");
+    vi.mocked(toast.success).mockClear();
+    vi.mocked(toast.error).mockClear();
+    const { db, rpc } = mockDb();
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+    const { onChange } = montarComEstado(db, tela("padrao"));
+    fireEvent.click(screen.getByRole("button", { name: "Remover Carla Teste" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remover Davi Ficticio" }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(rpc).not.toHaveBeenCalled();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    const bloco = screen.getByTestId("testemunhas-extras");
+    expect(bloco.textContent).toContain("Testemunha 3: Carla Teste");
+    expect(bloco.textContent).toContain("Testemunha 4: Davi Ficticio");
+    expect(screen.getAllByRole("button", { name: /^Remover / })).toHaveLength(2);
+  });
+
+  it('T3: Sim: 1 chamada a exclusive_testemunha_extra_remover e toast "Testemunha removida."', async () => {
+    executadosFatia3++;
+    const { toast } = await import("sonner");
+    vi.mocked(toast.success).mockClear();
+    const depois = { ...MODOS.padrao, aplica: true, ok: true, problemas: [], pode_gerir: true };
+    const { db, rpc } = mockDb({
+      exclusive_testemunha_extra_remover: { ...depois, extras: [EXTRAS[0]] },
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    montarComEstado(db, tela("padrao"));
+    fireEvent.click(screen.getByRole("button", { name: "Remover Davi Ficticio" }));
+    await waitFor(() => expect(screen.queryByText(/Davi Ficticio/)).toBeNull());
+    expect(chamadasRemover(rpc)).toEqual([
+      ["exclusive_testemunha_extra_remover", { _id: CAP, _extra: "x2" }],
+    ]);
+    expect(toast.success).toHaveBeenCalledTimes(1);
+    expect(toast.success).toHaveBeenCalledWith("Testemunha removida.");
+    expect(screen.getByText(/Testemunha 3: Carla Teste/)).toBeTruthy();
+  });
+
+  it("T4: cadastrada — texto exato da §4", () => {
+    executadosFatia3++;
+    const { db } = mockDb();
+    const confirmar = vi.spyOn(window, "confirm").mockReturnValue(false);
+    montarComEstado(db, tela("padrao"));
+    fireEvent.click(screen.getByRole("button", { name: "Remover Carla Teste" }));
+    expect(confirmar).toHaveBeenCalledWith(TEXTO_CADASTRADA_SPEC);
+    // A tela usa a mesma constante exportada (mesmo texto na tela e no teste).
+    expect(TEXTO_REMOVER_TESTEMUNHA_CADASTRADA("Carla Teste")).toBe(TEXTO_CADASTRADA_SPEC);
+  });
+
+  it("T5: digitada — texto exato da §4, avisando que será preciso digitar de novo", () => {
+    executadosFatia3++;
+    const { db } = mockDb();
+    const confirmar = vi.spyOn(window, "confirm").mockReturnValue(false);
+    montarComEstado(db, tela("padrao"));
+    fireEvent.click(screen.getByRole("button", { name: "Remover Davi Ficticio" }));
+    expect(confirmar).toHaveBeenCalledWith(TEXTO_DIGITADA_SPEC);
+    expect(TEXTO_REMOVER_TESTEMUNHA_DIGITADA("Davi Ficticio")).toBe(TEXTO_DIGITADA_SPEC);
+    expect(TEXTO_DIGITADA_SPEC).toContain("digitar o nome e o e-mail de novo");
+  });
+
+  it("T6: remoção falha → a pessoa continua na lista, com a mensagem de hoje", async () => {
+    executadosFatia3++;
+    const { toast } = await import("sonner");
+    vi.mocked(toast.success).mockClear();
+    vi.mocked(toast.error).mockClear();
+    // Erro técnico em inglês: a tela não o mostra; usa a frase de hoje do componente.
+    const { db, rpc } = mockDb({
+      exclusive_testemunha_extra_remover: new Error("internal server error"),
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { onChange } = montarComEstado(db, tela("padrao"));
+    fireEvent.click(screen.getByRole("button", { name: "Remover Davi Ficticio" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    expect(toast.error).toHaveBeenCalledWith("Não foi possível remover a testemunha");
+    expect(chamadasRemover(rpc)).toHaveLength(1);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(screen.getByTestId("testemunhas-extras").textContent).toContain(
+      "Testemunha 4: Davi Ficticio",
+    );
+    // Botão volta a funcionar (não fica travado em "busy").
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "Remover Davi Ficticio" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
+  });
+
+  it("T7: alvo Remover ≥ 44 px medido no Chrome real a 390 px (CSS real do projeto, dados fictícios)", async () => {
+    executadosFatia3++;
+    const m = await medirRemoverNoChrome390();
+    console.log("T7 medida Chrome 390px (dados fictícios):", JSON.stringify(m));
+    expect(m.viewport).toBe(390);
+    expect(m.botoes).toHaveLength(2);
+    for (const b of m.botoes) {
+      expect(b.altura).toBeGreaterThanOrEqual(44);
+      expect(b.largura).toBeGreaterThanOrEqual(44);
+      expect(b.direita).toBeLessThanOrEqual(390); // não sai da tela
+    }
+    expect(m.rolagemHorizontal).toBe(false);
+  }, 60000);
+
+  it("T8 (negativo): sem permissão de gerir, o botão Remover não existe e nada é perguntado", () => {
+    executadosFatia3++;
+    const { db, rpc } = mockDb();
+    const confirmar = vi.spyOn(window, "confirm").mockReturnValue(true);
+    montarComEstado(db, tela("padrao", { pode_gerir: false }));
+    const bloco = screen.getByTestId("testemunhas-extras");
+    expect(bloco.textContent).toContain("Testemunha 4: Davi Ficticio"); // só vê o nome
+    expect(screen.queryByRole("button", { name: /^Remover / })).toBeNull();
+    expect(bloco.querySelectorAll("button")).toHaveLength(0);
+    expect(confirmar).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * T7: renderiza o componente REAL (renderToStaticMarkup) com o CSS REAL do projeto (src/styles.css
+ * compilado pelo tailwindcss do repo, só com as classes usadas) e abre no Google Chrome headless com
+ * janela de 390 px. Um script na página mede getBoundingClientRect de cada "Remover" e grava o JSON no
+ * DOM, que volta pelo --dump-dom. Sem Chrome = o teste FALHA (não pula). CHROME=<caminho> troca o binário.
+ */
+async function medirRemoverNoChrome390(): Promise<{
+  viewport: number;
+  rolagemHorizontal: boolean;
+  botoes: { altura: number; largura: number; direita: number }[];
+}> {
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { compile } = await import("tailwindcss");
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { execFileSync } = await import("node:child_process");
+  const raiz = process.cwd();
+  const nm = (p: string) => path.join(raiz, "node_modules", p);
+  // Nomes longos de propósito, para o pior caso de quebra de linha no celular.
+  const t = tela("padrao", {
+    extras: [
+      { id: "x1", nome: "Carla Teste da Silva Exemplo", origem: "usuario", ok: true, falta: [] },
+      { id: "x2", nome: "Davi Ficticio de Souza Modelo", origem: "manual", ok: true, falta: [] },
+    ],
+  });
+  const html = renderToStaticMarkup(
+    <TestemunhasExtras
+      db={{} as SupabaseClient}
+      captureId={CAP}
+      testemunhas={t}
+      podeTrocar
+      onChange={() => {}}
+    />,
+  );
+  const classes = new Set<string>();
+  for (const m of html.matchAll(/class="([^"]*)"/g))
+    for (const c of m[1].split(/\s+/)) classes.add(c);
+  const estilos = path.join(raiz, "src/styles.css");
+  const compilado = await compile(fs.readFileSync(estilos, "utf8"), {
+    base: path.dirname(estilos),
+    from: estilos,
+    loadStylesheet: async (id: string, base: string) => {
+      const arq =
+        id === "tailwindcss"
+          ? nm("tailwindcss/index.css")
+          : id === "tw-animate-css"
+            ? nm("tw-animate-css/dist/tw-animate.css")
+            : path.resolve(base, id);
+      return { path: arq, base: path.dirname(arq), content: fs.readFileSync(arq, "utf8") };
+    },
+  });
+  const css = compilado.build([...classes]);
+  // O Chrome headless não abre janela com menos de 500 px; por isso a tela vai num iframe de 390 px,
+  // que é um viewport próprio de 390 px (media queries como max-md: valem para ele).
+  const tela390 = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head>
+<body class="bg-background text-foreground"><main class="p-4">${html}</main></body></html>`;
+  const pagina = `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0}</style></head>
+<body><iframe id="cel" style="width:390px;height:844px;border:0"></iframe>
+<script>
+document.getElementById('cel').srcdoc=${JSON.stringify(tela390).replace(/</g, "\\u003c")};
+document.getElementById('cel').addEventListener('load',()=>{
+const w=document.getElementById('cel').contentWindow,d=w.document;
+const b=[...d.querySelectorAll('button')].filter(e=>e.textContent.trim()==='Remover')
+  .map(e=>{const r=e.getBoundingClientRect();return{altura:r.height,largura:r.width,direita:r.right};});
+const p=document.createElement('pre');p.id='medida';
+p.textContent=JSON.stringify({viewport:w.innerWidth,
+  rolagemHorizontal:d.documentElement.scrollWidth>w.innerWidth,botoes:b});
+document.body.appendChild(p);});
+</script></body></html>`;
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), "t7-remover-"));
+  try {
+    const arq = path.join(pasta, "t7.html");
+    fs.writeFileSync(arq, pagina);
+    const saida = execFileSync(
+      process.env.CHROME || "google-chrome",
+      [
+        "--headless=new",
+        "--no-sandbox",
+        "--disable-gpu",
+        "--hide-scrollbars",
+        "--no-first-run",
+        `--user-data-dir=${path.join(pasta, "perfil")}`,
+        "--window-size=390,844",
+        "--force-device-scale-factor=1",
+        "--dump-dom",
+        `file://${arq}`,
+      ],
+      { encoding: "utf8", timeout: 45000, stdio: ["ignore", "pipe", "ignore"] },
+    );
+    const m = saida.match(/<pre id="medida">([^<]*)<\/pre>/);
+    if (!m) throw new Error("Chrome não devolveu a medição");
+    return JSON.parse(m[1].replace(/&quot;/g, '"'));
+  } finally {
+    fs.rmSync(pasta, { recursive: true, force: true });
+  }
+}
