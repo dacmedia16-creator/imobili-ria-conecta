@@ -3,6 +3,9 @@
  * Mesma leitura (`contratos_corretores_listar`) e mesmo diálogo (`EditarPercentual`) do relatório
  * /contratos-corretores; só quem tem a permissão de criar usuário (admin/super_admin) monta este bloco, e o banco
  * confere de novo. Começa fechado: nada é lido até tocar em "Completar contratos".
+ * `versao`: a tela que hospeda soma 1 quando muda quem entra na lista (ativar/desativar, trocar papel). Com a lista
+ * aberta, lista, filtro e contagens são relidos na hora; só a resposta da leitura MAIS RECENTE vale (uma resposta
+ * antiga que chegue depois é descartada), para nunca oferecer Completar a quem saiu.
  */
 import { useEffect, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -67,8 +70,11 @@ const FILTROS: [Exclude<Filtro, "todas">, string, (c: Linha) => boolean][] = [
 export function CompletarContratos({
   db,
   aoMudar,
+  versao = 0,
 }: {
   db: SupabaseClient;
+  /** Muda quando a população da lista muda fora daqui (ex.: Usuários ativou/desativou/trocou papel). */
+  versao?: number;
   /** Algo foi gravado: a tela que hospeda relê o que depende do contrato (ex.: faixa de pendentes). */
   aoMudar?: () => void;
 }) {
@@ -82,6 +88,7 @@ export function CompletarContratos({
 
   useEffect(() => {
     if (!aberto) return;
+    // Cada leitura tem o seu "ativo": quando outra começa (tentativa/versão nova), esta é descartada ao voltar.
     let ativo = true;
     setEstado("carregando");
     void (async () => {
@@ -106,7 +113,7 @@ export function CompletarContratos({
     return () => {
       ativo = false;
     };
-  }, [aberto, tentativa, db]);
+  }, [aberto, tentativa, versao, db]);
 
   const regra = FILTROS.find(([k]) => k === filtro)?.[2];
   // "Todas" = quem ainda tem algo a completar; os filtros mostram cada pendência (contagem do banco).

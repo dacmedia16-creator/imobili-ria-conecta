@@ -10,7 +10,8 @@
  * Matriz (SPEC §6) para este acesso, um teste por célula: Listar — super_admin P, admin P, admin da outra
  * imobiliária P (só a dela), gestor N, team leader N, staff N (a tela Usuários já era só da diretoria e
  * liderança), corretor N, sem login N = 8. Gravar — super_admin P, admin P, gestor N, team leader N = 4.
- * Comportamentos = 3. Reconciliação = 1. TOTAL = 16.
+ * Comportamentos = 3 + 3 da devolução 2 (desativar e trocar papel com a lista aberta revalidam lista, filtro e
+ * contagens; resposta antiga que chega depois da nova é descartada) = 6. Reconciliação = 1. TOTAL = 19.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -32,6 +33,10 @@ const h = vi.hoisted(() => ({
   chamadas: [] as { rpc: string; body: Record<string, unknown>; org: string }[],
   falhaListar: 0,
   listUserContracts: 0,
+  inativos: new Set<string>(),
+  semPapel: new Set<string>(),
+  /** Leituras da lista seguradas: a resposta é montada NA HORA da chamada e só sai quando a promessa resolve. */
+  segurar: [] as Promise<void>[],
 }));
 const A = "0a000000-0000-4000-8000-00000000000a";
 const B = "0b000000-0000-4000-8000-00000000000b";
@@ -42,7 +47,10 @@ function rpcFicticia(rpc: string, body: Record<string, unknown>) {
     status,
     body: { code, message: "mensagem interna do servidor" },
   });
-  const pessoas = h.bancos[h.org] ?? [];
+  // Só pessoas ativas e com papel de contrato contam (como a F1: perfil ativo + corretor/gestor/TL).
+  const pessoas = (h.bancos[h.org] ?? []).filter(
+    (p) => !h.inativos.has(p.user_id) && !h.semPapel.has(p.user_id),
+  );
   const leitor = h.roles.some((r) => ["staff", "admin", "super_admin"].includes(r));
   const editor = h.roles.some((r) => ["admin", "super_admin"].includes(r));
   if (rpc === "contratos_corretores_listar") {
@@ -88,7 +96,7 @@ function rpcFicticia(rpc: string, body: Record<string, unknown>) {
   if (rpc === "contrato_corretor_salvar") {
     if (!editor || !alvo) return erro(403, "42501");
     alvo.data_contrato = body._data as string;
-    alvo.prazo_meses = body._prazo as number;
+    alvo.prazo_meses = (body._prazo as number | null) ?? alvo.prazo_meses; // meses nulos = mantém
     return { status: 204, body: null };
   }
   return { status: 200, body: null };
@@ -106,6 +114,8 @@ vi.mock("@/integrations/supabase/client", async () => {
       const rpc = caminho.slice("/rest/v1/rpc/".length).split("?")[0];
       h.chamadas.push({ rpc, body, org: h.org });
       r = rpcFicticia(rpc, body);
+      const espera = rpc === "contratos_corretores_listar" ? h.segurar.shift() : undefined;
+      if (espera) await espera;
     } else if (caminho.startsWith("/rest/v1/profiles")) {
       const lista = [{ user_id: h.eu, nome: "Eu Mesmo" }, ...(h.bancos[h.org] ?? [])];
       r = {
@@ -115,7 +125,7 @@ vi.mock("@/integrations/supabase/client", async () => {
           nome: p.nome,
           email: `${p.user_id}@exemplo.invalid`,
           telefone: "11900000000",
-          ativo: true,
+          ativo: !h.inativos.has(p.user_id),
         })),
       };
     } else if (caminho.startsWith("/rest/v1/organization_members")) {
@@ -131,7 +141,9 @@ vi.mock("@/integrations/supabase/client", async () => {
         status: 200,
         body: [
           ...h.roles.map((role) => ({ user_id: h.eu, role })),
-          ...(h.bancos[h.org] ?? []).map((p) => ({ user_id: p.user_id, role: "corretor" })),
+          ...(h.bancos[h.org] ?? [])
+            .filter((p) => !h.semPapel.has(p.user_id))
+            .map((p) => ({ user_id: p.user_id, role: "corretor" })),
         ],
       };
     } else r = { status: 200, body: [] };
@@ -169,6 +181,11 @@ vi.mock("@/lib/user-impersonation.functions", () => ({
   finalizeOperationalImpersonation: vi.fn(),
   restoreOperationalImpersonation: vi.fn(),
 }));
+// F3 (#575, integrada nesta branch): a faixa de vencimento lê pela server function própria; aqui sem avisos,
+// como nas suítes da F3 desta tela.
+vi.mock("@/lib/contrato-avisos.functions", () => ({
+  listContractDeadlineAlerts: async () => ({ hoje: "2026-12-09", linhas: [] }),
+}));
 vi.mock("@/lib/admin-users.functions", () => ({
   // Leitura v1 da faixa "sem data de contrato" (só diretoria). Conta as chamadas para provar a releitura.
   listUserContracts: async () => {
@@ -181,13 +198,25 @@ vi.mock("@/lib/admin-users.functions", () => ({
     }));
   },
   listAgencyRoles: async () =>
-    (h.bancos[h.org] ?? []).map((p) => ({ user_id: p.user_id, role: "corretor" })),
+    (h.bancos[h.org] ?? [])
+      .filter((p) => !h.semPapel.has(p.user_id))
+      .map((p) => ({ user_id: p.user_id, role: "corretor" })),
   listLastSignIns: async () => ({}),
   createUser: vi.fn(),
   updateUser: vi.fn(),
   resetUserPassword: vi.fn(),
-  setUserActive: vi.fn(),
-  setUserRole: vi.fn(),
+  setUserActive: async ({ data }: { data: { userId: string; ativo: boolean } }) => {
+    if (data.ativo) h.inativos.delete(data.userId);
+    else h.inativos.add(data.userId);
+    return { ok: true };
+  },
+  setUserRole: async ({ data }: { data: { userId: string; role: string; grant: boolean } }) => {
+    if (data.role === "corretor") {
+      if (data.grant) h.semPapel.delete(data.userId);
+      else h.semPapel.add(data.userId);
+    }
+    return { ok: true };
+  },
 }));
 globalThis.ResizeObserver ??= class {
   observe() {}
@@ -268,7 +297,7 @@ const nomes = () =>
   );
 
 let executadas = 0;
-const TOTAL = 16;
+const TOTAL = 19;
 const cell = (nome: string, f: () => Promise<void>) =>
   it(nome, async () => {
     executadas++;
@@ -281,6 +310,9 @@ beforeEach(() => {
   h.chamadas = [];
   h.falhaListar = 0;
   h.listUserContracts = 0;
+  h.inativos = new Set();
+  h.semPapel = new Set();
+  h.segurar = [];
 });
 afterEach(cleanup);
 
@@ -358,15 +390,15 @@ describe("Usuários → Completar contratos: Gravar (SPEC §6)", () => {
       const antesV1 = h.listUserContracts;
       fireEvent.click(b.getByRole("button", { name: "Completar o contrato de Carla Ficticia" }));
       const d = within(await screen.findByTestId("editar-percentual"));
-      fireEvent.change(d.getByLabelText(/Data do contrato/), { target: { value: "15/03/2026" } });
-      fireEvent.click(d.getByRole("button", { name: "12 meses" }));
+      expect(d.queryByRole("button", { name: /meses/ })).toBeNull(); // início sem prazo em meses
+      fireEvent.change(d.getByLabelText("Data de início"), { target: { value: "15/03/2026" } });
       fireEvent.click(d.getByTestId("pct-45"));
       fireEvent.click(d.getByRole("button", { name: "Salvar" }));
       await screen.findByText("Contrato de Carla Ficticia salvo.");
       expect(escritas().map((c) => [c.rpc, c.body])).toEqual([
         [
           "contrato_corretor_salvar",
-          { _user: "c0000000-0000-4000-8000-000000000031", _data: "2026-03-15", _prazo: 12 },
+          { _user: "c0000000-0000-4000-8000-000000000031", _data: "2026-03-15", _prazo: null },
         ],
         [
           "contrato_corretor_percentual_salvar",
@@ -414,13 +446,13 @@ describe("Usuários → Completar contratos: comportamento", () => {
       fireEvent.click(b.getByRole("button", { name: "Completar o contrato de Diego Teste" }));
       const d = within(await screen.findByTestId("editar-percentual"));
       expect(d.getByTestId("pct-70").getAttribute("aria-pressed")).toBe("true");
-      fireEvent.change(d.getByLabelText(/Data do contrato/), { target: { value: "01/02/2026" } });
-      fireEvent.click(d.getByRole("button", { name: "12 meses" }));
+      fireEvent.change(d.getByLabelText("Data de início"), { target: { value: "01/02/2026" } });
       fireEvent.click(d.getByRole("button", { name: "Salvar" }));
       await screen.findByText("Contrato de Diego Teste salvo.");
       expect(escritas().map((c) => c.rpc)).toEqual(["contrato_corretor_salvar"]);
       expect(h.bancos[A].find((p) => p.nome === "Diego Teste")).toMatchObject({
         data_contrato: "2026-02-01",
+        prazo_meses: null, // nunca inventa meses
         percentual: 70,
         prazo_final: "2027-06-30",
       });
@@ -444,8 +476,90 @@ describe("Usuários → Completar contratos: comportamento", () => {
   );
 });
 
+/** Cartão da pessoa na LISTA DE USUÁRIOS (fora do bloco Completar). */
+const cartaoUsuario = async (nome: string) => {
+  const lista = (await screen.findByText("Lista de usuários")).closest(".rounded-xl") as HTMLElement;
+  return (await within(lista).findByText(nome)).closest(".rounded-xl") as HTMLElement;
+};
+async function desativar(nome: string) {
+  fireEvent.click(within(await cartaoUsuario(nome)).getByRole("button", { name: "Desativar" }));
+  const dlg = await screen.findByTestId("confirmar-desativar");
+  fireEvent.click(within(dlg).getByRole("button", { name: "Desativar" }));
+}
+
+describe("Usuários → Completar contratos: mudanças na lista de Usuários (devolução 2)", () => {
+  cell(
+    "desativar com a lista aberta: some do Completar e das contagens, sem fechar o painel; reativar volta",
+    async () => {
+      await entrar(["admin"]);
+      await abrirBloco();
+      fireEvent.click(await screen.findByRole("button", { name: "Sem percentual (1)" }));
+      await waitFor(() => expect(nomes()).toEqual(["Carla Ficticia"]));
+      await desativar("Carla Ficticia");
+      await waitFor(() =>
+        expect(filtros()).toEqual([
+          "Sem percentual (0)",
+          "60/70 sem prazo (1)",
+          "Sem data de início (1)",
+        ]),
+      );
+      expect(screen.queryByRole("button", { name: "Completar o contrato de Carla Ficticia" })).toBeNull();
+      expect(screen.getByTestId("ninguem-pendente")).toBeTruthy(); // filtro segue ligado, vazio
+      expect(leiturasV2()).toHaveLength(2);
+      expect(escritas()).toHaveLength(0);
+      // Volta à elegibilidade: Ativar relê e ela reaparece com Completar.
+      fireEvent.click(await screen.findByRole("button", { name: /Mostrar 1 inativo/ }));
+      fireEvent.click(within(await cartaoUsuario("Carla Ficticia")).getByRole("button", { name: "Ativar" }));
+      await screen.findByRole("button", { name: "Completar o contrato de Carla Ficticia" });
+      expect(filtros()[0]).toBe("Sem percentual (1)");
+    },
+  );
+  cell("trocar papel com a lista aberta: perder Corretor tira do Completar e das contagens", async () => {
+    await entrar(["admin"]);
+    await abrirBloco();
+    await waitFor(() => expect(nomes()).toContain("Diego Teste"));
+    const c = await cartaoUsuario("Diego Teste");
+    fireEvent.click(within(c).getByRole("button", { name: "Editar papéis" }));
+    fireEvent.click(within(await cartaoUsuario("Diego Teste")).getByRole("button", { name: "Corretor" }));
+    await waitFor(() =>
+      expect(filtros()).toEqual([
+        "Sem percentual (1)",
+        "60/70 sem prazo (1)",
+        "Sem data de início (1)",
+      ]),
+    );
+    expect(nomes()).not.toContain("Diego Teste");
+    expect(leiturasV2().length).toBeGreaterThanOrEqual(2);
+  });
+  cell("resposta antiga que chega depois da nova é descartada (não ressuscita quem saiu)", async () => {
+    await entrar(["admin"]);
+    await abrirBloco();
+    await waitFor(() => expect(nomes()).toContain("Carla Ficticia"));
+    let soltar!: () => void;
+    h.segurar = [new Promise<void>((r) => (soltar = r))];
+    await desativar("Carla Ficticia"); // leitura 2: montada sem Carla, segurada
+    await waitFor(() => expect(leiturasV2()).toHaveLength(2));
+    await desativar("Diego Teste"); // leitura 3: sem Carla e sem Diego, volta logo
+    await waitFor(() =>
+      expect(filtros()).toEqual([
+        "Sem percentual (0)",
+        "60/70 sem prazo (1)",
+        "Sem data de início (0)",
+      ]),
+    );
+    expect(nomes()).toEqual(["Elisa Amostra"]);
+    await act(async () => {
+      soltar(); // a leitura 2 (que ainda tinha Diego) chega por último
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(nomes()).toEqual(["Elisa Amostra"]);
+    expect(filtros()[2]).toBe("Sem data de início (0)");
+    expect(leiturasV2()).toHaveLength(3);
+  });
+});
+
 describe("Usuários → Completar contratos: reconciliação", () => {
-  it("TOTAL = 8 listar + 4 gravar + 3 comportamentos + 1 reconciliação = 16", () => {
+  it("TOTAL = 8 listar + 4 gravar + 6 comportamentos + 1 reconciliação = 19", () => {
     executadas++;
     expect(executadas).toBe(TOTAL);
   });

@@ -481,10 +481,13 @@ function AdminUsers() {
     }
     return resultado === LISTA_OBSOLETA ? null : resultado;
   }, [carregarLista]);
+  // F2 (t_070d6985): ativar/desativar/trocar papel muda quem entra em "Completar contratos" → relê esse bloco.
+  const [versaoCompletar, setVersaoCompletar] = useState(0);
   const recarregarTudo = useCallback(() => {
     void load();
     void carregarContratos();
     void recarregarAvisosPrazo();
+    setVersaoCompletar((v) => v + 1);
   }, [load, carregarContratos, recarregarAvisosPrazo]);
   useEffect(() => {
     load();
@@ -1180,6 +1183,7 @@ function AdminUsers() {
         <CompletarContratos
           db={supabase as unknown as SupabaseClient}
           aoMudar={() => void carregarContratos()}
+          versao={versaoCompletar}
         />
       )}
       <Card className="rounded-xl shadow-sm">

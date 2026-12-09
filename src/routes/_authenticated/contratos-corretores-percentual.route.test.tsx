@@ -8,7 +8,8 @@
  *     prazo_final, sem_percentual, sem_prazo_final; `pendencias` da organização inteira;
  *   - contrato_corretor_percentual_salvar: guarda admin/super_admin; alvo da mesma organização com papel de
  *     contrato; 40/45 sem prazo; 60/70 com prazo opcional; prazo ≥ início; senão 42501/22023 sem efeito;
- *   - contrato_corretor_salvar (início): mesma guarda; data + prazo em meses juntos (1..120); início depois do
+ *   - contrato_corretor_salvar (início, migration 20270415120000): mesma guarda; só a data basta (meses nulos =
+ *     mantém os que existiam; nunca inventa); meses sem data ou fora de 1..120 = 22023; início depois do
  *     prazo final gravado = 22023; percentual e prazo final ficam como estão.
  * A organização vem SEMPRE da sessão, nunca do corpo. Dados 100% sintéticos; nenhuma saída com dado pessoal.
  *
@@ -118,12 +119,12 @@ function banco(rota: string, body: Record<string, unknown>, s: Sessao | null): R
     const alvo = (state.orgs[org!] as Org).pessoas.find((p) => p.user_id === body._user);
     if (!alvo || !CONTRATO.includes(alvo.papel)) return erro(403, "42501");
     const data = body._data as string | null;
-    const meses = body._prazo as number | null;
-    if (!data || meses === null || meses === undefined) return erro(400, "22023");
-    if (meses < 1 || meses > 120) return erro(400, "22023");
+    const meses = (body._prazo ?? null) as number | null;
+    if (!data) return erro(400, "22023");
+    if (meses !== null && (meses < 1 || meses > 120)) return erro(400, "22023");
     if (alvo.prazo_final && data > alvo.prazo_final) return erro(400, "22023");
     alvo.data_contrato = data;
-    alvo.prazo_meses = meses;
+    alvo.prazo_meses = meses ?? alvo.prazo_meses;
     return { status: 204, body: null };
   }
   return { status: 404, body: { code: "PGRST202", message: "sem rota" } };
@@ -270,9 +271,9 @@ function digitarPrazo(texto: string) {
 }
 const salvar = (d: ReturnType<typeof within>, rotulo = "Salvar") =>
   fireEvent.click(d.getByRole("button", { name: rotulo }));
-function preencherInicio(d: ReturnType<typeof within>, data: string, meses = "12 meses") {
-  fireEvent.change(d.getByLabelText(/Data do contrato/), { target: { value: data } });
-  fireEvent.click(d.getByRole("button", { name: meses }));
+/** Início = só a data (sem prazo em meses: o diálogo nem oferece meses). */
+function preencherInicio(d: ReturnType<typeof within>, data: string) {
+  fireEvent.change(d.getByLabelText("Data de início"), { target: { value: data } });
 }
 const nomesNosCartoes = () =>
   Array.from(document.querySelectorAll("[data-contratos-cards] article strong")).map(
@@ -346,9 +347,9 @@ const PAPEIS: Papel[] = [
   { nome: "sem login", s: null, listar: false, gravar: false, destino: "/auth" },
 ];
 const MATRIZ = PAPEIS.length * 3 + 3; // 30 células + 3 do admin da outra imobiliária
-const COMPORTAMENTOS = 20;
+const COMPORTAMENTOS = 22;
 const JORNADA = 1;
-const TOTAL_ESPERADO = MATRIZ + COMPORTAMENTOS + JORNADA + 1; // +1 = reconciliação → 55
+const TOTAL_ESPERADO = MATRIZ + COMPORTAMENTOS + JORNADA + 1; // +1 = reconciliação → 57
 
 /** Papel barrado na guarda: nem a leitura nem qualquer gravação saem; nenhum dado na tela; banco intacto. */
 async function barrado(p: Papel) {
@@ -460,16 +461,20 @@ describe("F2 matriz — Gravar data de início (SPEC §6/§9)", () => {
         const d = await abrirEdicao("a6");
         expect(d.getByTestId("falta-inicio").textContent).toMatch(/Falta a data de início/);
         expect(pressionado(d, 70)).toBe("true");
+        // Só a data: nenhum campo/botão de prazo em meses (adendo à SPEC, 09/12/2026).
+        expect(d.queryByRole("button", { name: /meses/ })).toBeNull();
+        expect(d.queryByText(/Prazo do contrato/)).toBeNull();
         preencherInicio(d, "01/03/2026");
         salvar(d);
         await screen.findByText("Contrato de Pessoa Sem Início salvo.");
         expect(escritasInicio()).toHaveLength(1);
         expect(escritasInicio()[0]).toMatchObject({ org: A });
-        expect(escritasInicio()[0].body).toEqual({ _user: "a6", _data: "2026-03-01", _prazo: 12 });
+        expect(escritasInicio()[0].body).toEqual({ _user: "a6", _data: "2026-03-01", _prazo: null });
         expect(escritasPct()).toHaveLength(0);
         // Sai da lista "Sem data de início" sem perder percentual nem prazo final.
         expect(pessoa(A, "a6")).toMatchObject({
           data_contrato: "2026-03-01",
+          prazo_meses: null, // nunca inventa meses
           percentual: 70,
           prazo_final: "2027-06-30",
         });
@@ -480,7 +485,7 @@ describe("F2 matriz — Gravar data de início (SPEC §6/§9)", () => {
       }
       if (p.listar) {
         await abrir(p.s!);
-        expect(screen.queryByLabelText(/Data do contrato/)).toBeNull();
+        expect(screen.queryByLabelText("Data de início")).toBeNull();
         expect(screen.queryByRole("button", { name: /Mudar início|Completar/ })).toBeNull();
       } else {
         await barrado(p);
@@ -493,15 +498,17 @@ describe("F2 matriz — Gravar data de início (SPEC §6/§9)", () => {
     executados++;
     await abrir(S.adminB);
     const d = await abrirEdicao("b1");
-    expect(d.queryByLabelText(/Data do contrato/)).toBeNull(); // já tem início: fica fechado
+    expect(d.queryByLabelText("Data de início")).toBeNull(); // já tem início: fica fechado
     fireEvent.click(d.getByRole("button", { name: "Mudar início" }));
-    fireEvent.change(d.getByLabelText(/Data do contrato/), { target: { value: "01/01/2026" } });
+    fireEvent.change(d.getByLabelText("Data de início"), { target: { value: "01/01/2026" } });
     salvar(d);
     await screen.findByText("Contrato de Pessoa somente da B salvo.");
     expect(escritasInicio()[0]).toMatchObject({
       org: B,
-      body: { _user: "b1", _data: "2026-01-01", _prazo: 12 },
+      body: { _user: "b1", _data: "2026-01-01", _prazo: null },
     });
+    // Mudar só a data mantém os meses que já existiam (a fixture tem 12).
+    expect(pessoa(B, "b1")).toMatchObject({ data_contrato: "2026-01-01", prazo_meses: 12 });
     expect(state.orgs[A]).toEqual(fixtures()[A]);
   });
 });
@@ -565,13 +572,13 @@ describe("F2 comportamento da edição", () => {
     for (const p of [40, 45]) {
       fireEvent.click(d.getByTestId(`pct-${p}`));
       expect(d.queryByLabelText("Prazo final")).toBeNull();
-      expect(d.queryByRole("button", { name: "Abrir calendário do prazo final" })).toBeNull();
+      expect(d.queryByRole("button", { name: "Abrir calendário: prazo final" })).toBeNull();
       expect(d.getByTestId("sem-prazo-final").textContent).toBe(`${p}%: contrato sem prazo final.`);
     }
     for (const p of [60, 70]) {
       fireEvent.click(d.getByTestId(`pct-${p}`));
       expect(d.getByLabelText("Prazo final")).toBeTruthy();
-      expect(d.getByRole("button", { name: "Abrir calendário do prazo final" })).toBeTruthy();
+      expect(d.getByRole("button", { name: "Abrir calendário: prazo final" })).toBeTruthy();
       expect(d.getByTestId("falta-prazo").textContent).toContain(`Falta o prazo final (${p}%)`);
     }
   });
@@ -673,8 +680,8 @@ describe("F2 comportamento da edição", () => {
     await abrir(S.adminA);
     const d = await abrirEdicao("a7"); // início 02/11/2026
     fireEvent.click(d.getByTestId("pct-70"));
-    fireEvent.click(d.getByRole("button", { name: "Abrir calendário do prazo final" }));
-    const cal = within(d.getByRole("group", { name: "Calendário do prazo final" }));
+    fireEvent.click(d.getByRole("button", { name: "Abrir calendário: prazo final" }));
+    const cal = within(d.getByRole("group", { name: "Calendário: prazo final" }));
     expect(cal.getByText(/dezembro de 2026/i)).toBeTruthy(); // abre no mês de hoje (SP)
     fireEvent.click(cal.getByRole("button", { name: "Mês anterior" }));
     expect(
@@ -685,7 +692,7 @@ describe("F2 comportamento da edição", () => {
     ).toBe(false);
     fireEvent.click(cal.getByRole("button", { name: "Prazo 30/11/2026" }));
     expect((d.getByLabelText("Prazo final") as HTMLInputElement).value).toBe("30/11/2026");
-    expect(d.queryByRole("group", { name: "Calendário do prazo final" })).toBeNull();
+    expect(d.queryByRole("group", { name: "Calendário: prazo final" })).toBeNull();
     salvar(d);
     await screen.findByText("Contrato de Pessoa Nova salvo.");
     expect(escritasPct()[0].body).toEqual({
@@ -699,7 +706,7 @@ describe("F2 comportamento da edição", () => {
     await abrir(S.adminA);
     const d = await abrirEdicao("a1"); // prazo final 30/06/2027
     fireEvent.click(d.getByRole("button", { name: "Mudar início" }));
-    fireEvent.change(d.getByLabelText(/Data do contrato/), { target: { value: "01/07/2027" } });
+    fireEvent.change(d.getByLabelText("Data de início"), { target: { value: "01/07/2027" } });
     expect(d.getByRole("alert").textContent).toContain("no dia do início ou depois (01/07/2027)");
     expect(d.getByRole("button", { name: "Salvar" }).hasAttribute("disabled")).toBe(true);
     salvar(d);
@@ -789,7 +796,7 @@ describe("F2 comportamento da edição", () => {
       { status: 500, body: { code: "XX000", message: "mensagem interna do servidor" } },
     ];
     const d = await abrirEdicao("a2"); // sem início e sem percentual
-    preencherInicio(d, "05/05/2026", "24 meses");
+    preencherInicio(d, "05/05/2026");
     fireEvent.click(d.getByTestId("pct-45"));
     salvar(d);
     expect((await d.findByTestId("erro-salvar")).textContent).toBe(
@@ -802,10 +809,67 @@ describe("F2 comportamento da edição", () => {
     expect(escritasPct()).toHaveLength(2);
     expect(pessoa(A, "a2")).toMatchObject({
       data_contrato: "2026-05-05",
-      prazo_meses: 24,
+      prazo_meses: null,
       percentual: 45,
     });
     await screen.findByRole("button", { name: "Sem data de início (1)" });
+  });
+  it("retentativa compara com o GRAVADO: início salvo, percentual falha, devolver o início ao antigo grava o antigo", async () => {
+    executados++;
+    await abrir(S.adminA);
+    state.falhaSalvar = [
+      { status: 500, body: { code: "XX000", message: "mensagem interna do servidor" } },
+    ];
+    const d = await abrirEdicao("a7"); // início 02/11/2026, sem percentual
+    fireEvent.click(d.getByRole("button", { name: "Mudar início" }));
+    preencherInicio(d, "10/11/2026");
+    fireEvent.click(d.getByTestId("pct-45"));
+    salvar(d);
+    expect((await d.findByTestId("erro-salvar")).textContent).toMatch(
+      /^O início foi salvo, mas o percentual não\./,
+    );
+    expect(pessoa(A, "a7").data_contrato).toBe("2026-11-10");
+    expect(d.getByText("Início: 10/11/2026")).toBeTruthy(); // o diálogo mostra o que está gravado
+    // Volta o início ao valor da abertura: difere do GRAVADO (10/11), então precisa ir ao banco.
+    preencherInicio(d, "02/11/2026");
+    // Mexer num campo apaga o aviso: o botão volta a ser "Salvar" (o texto que citava "Salvar de novo" sumiu).
+    expect(d.queryByTestId("erro-salvar")).toBeNull();
+    salvar(d);
+    await screen.findByText("Contrato de Pessoa Nova salvo.");
+    expect(escritasInicio().map((c) => c.body._data)).toEqual(["2026-11-10", "2026-11-02"]);
+    expect(escritasPct()).toHaveLength(2);
+    // Estado final = o que a tela confirmou.
+    expect(pessoa(A, "a7")).toMatchObject({ data_contrato: "2026-11-02", percentual: 45 });
+  });
+  it("retentativa no sentido inverso: prazo salvo antes, início falha, devolver o prazo ao antigo grava o antigo", async () => {
+    executados++;
+    await abrir(S.adminA);
+    state.falhaInicio = [
+      { status: 500, body: { code: "XX000", message: "mensagem interna do servidor" } },
+    ];
+    const d = await abrirEdicao("a1"); // início 01/03/2026, 70%, prazo 30/06/2027
+    // Início novo depois do prazo gravado → o prazo novo vai primeiro.
+    fireEvent.click(d.getByRole("button", { name: "Mudar início" }));
+    preencherInicio(d, "01/08/2027");
+    digitarPrazo("31122028");
+    salvar(d);
+    expect((await d.findByTestId("erro-salvar")).textContent).toMatch(
+      /^O percentual foi salvo, mas o início não\./,
+    );
+    expect(pessoa(A, "a1")).toMatchObject({ data_contrato: "2026-03-01", prazo_final: "2028-12-31" });
+    // Desiste do início novo e devolve o prazo ao da abertura: difere do GRAVADO (31/12/2028).
+    preencherInicio(d, "01/03/2026");
+    digitarPrazo("30062027");
+    expect(d.queryByTestId("erro-salvar")).toBeNull();
+    salvar(d);
+    await screen.findByText("Contrato de Pessoa Setenta salvo.");
+    expect(escritasPct().map((c) => c.body._prazo_final)).toEqual(["2028-12-31", "2027-06-30"]);
+    expect(escritasInicio()).toHaveLength(1); // só a tentativa que falhou; o início não mudou
+    expect(pessoa(A, "a1")).toMatchObject({
+      data_contrato: "2026-03-01",
+      percentual: 70,
+      prazo_final: "2027-06-30",
+    });
   });
   it("resposta de leitura sem as contagens da F1 é erro, nunca lista com contagem inventada", async () => {
     executados++;
@@ -829,7 +893,7 @@ describe("F2 comportamento da edição", () => {
 });
 
 describe("F2 jornada no celular (Chrome real, 390 px, rota viva)", () => {
-  it("caminho comum em 3 toques; prazo digitado e pelo calendário; confirmação 70→40 medida", async () => {
+  it("caminho comum em 3 toques; prazo digitado e pelo calendário; só o início em 3 toques; confirmação 70→40", async () => {
     executados++;
     const r = await jornadaNoChrome390();
     console.log(
@@ -850,17 +914,26 @@ describe("F2 jornada no celular (Chrome real, 390 px, rota viva)", () => {
         "dialogoComum",
         "dialogoInicio",
         "dialogoPrazo",
+        "dialogoSoInicio",
         "lista",
       ].sort(),
     );
     expect(r.alvos.length).toBeGreaterThanOrEqual(40);
     expect(r.menores).toEqual([]);
     // Toques contados de verdade (cada toque é um touchStart/touchEnd; o foco no campo conta).
-    expect(r.toques).toEqual({ comum: 3, prazoDigitado: 3, prazoCalendario: 5, confirmacao: 4 });
+    expect(r.toques).toEqual({
+      comum: 3,
+      prazoDigitado: 3,
+      prazoCalendario: 5,
+      soInicio: 3,
+      confirmacao: 4,
+    });
     expect(r.escritas).toEqual([
       { rpc: "pct", body: { _user: "a2", _percentual: 45, _prazo_final: null } },
       { rpc: "pct", body: { _user: "a3", _percentual: 60, _prazo_final: "2027-12-31" } },
       { rpc: "pct", body: { _user: "a7", _percentual: 70, _prazo_final: r.prazoCalendario } },
+      // Só o início, sem prazo em meses (nunca inventa).
+      { rpc: "inicio", body: { _user: "a6", _data: "2026-03-01", _prazo: null } },
       { rpc: "pct", body: { _user: "a1", _percentual: 40, _prazo_final: null } },
     ]);
     expect(r.prazoCalendario).toMatch(/^\d{4}-\d{2}-28$/);
@@ -872,7 +945,7 @@ describe("F2 reconciliação", () => {
   it("TOTAL reconcilia matriz, comportamentos e jornada", () => {
     executados++;
     expect(executados).toBe(TOTAL_ESPERADO);
-    expect(TOTAL_ESPERADO).toBe(55);
+    expect(TOTAL_ESPERADO).toBe(57);
   });
 });
 

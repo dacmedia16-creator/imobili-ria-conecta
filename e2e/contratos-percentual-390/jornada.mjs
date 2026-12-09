@@ -234,15 +234,15 @@ try {
   await abrirPessoa("a7");
   await medir("dialogoComum", DLG);
   await tocarEm("70%", `${DLG} [data-testid="pct-70"]`);
-  await tocarEm("calendário", `${DLG} [data-testid="abrir-calendario-prazo"]`);
+  await tocarEm("calendário", `${DLG} [data-testid="abrir-calendario-prazo-final"]`);
   await ate(
     "o calendário",
-    `!!document.querySelector('${DLG} [data-testid="calendario-prazo"]')`,
+    `!!document.querySelector('${DLG} [data-testid="calendario-prazo-final"]')`,
     10000,
   );
   await medir("calendario", DLG);
   await avaliar(
-    `(() => { const b = [...document.querySelectorAll('${DLG} [data-testid="calendario-prazo"] button')].find(e => /^Prazo 28\\//.test(e.getAttribute('aria-label') || '')); b.setAttribute('data-dia-28', '1'); return true; })()`,
+    `(() => { const b = [...document.querySelectorAll('${DLG} [data-testid="calendario-prazo-final"] button')].find(e => /^Prazo 28\\//.test(e.getAttribute('aria-label') || '')); b.setAttribute('data-dia-28', '1'); return true; })()`,
   );
   await tocarEm("dia 28", `${DLG} [data-dia-28]`);
   const prazoTela = await ate(
@@ -254,6 +254,26 @@ try {
   await tocarTexto("Salvar", DLG, "Salvar");
   await esperarSalvo();
   contagemToques.prazoCalendario = toques;
+
+  // 3b) Só o início (sem prazo em meses), quem já tem 70% e prazo: Completar → toque no campo → digita → Salvar.
+  await abrirPessoa("a6");
+  const temMeses = await avaliar(
+    `[...document.querySelectorAll('${DLG} button')].some(e => /meses/.test(e.textContent || ''))`,
+  );
+  if (temMeses) throw new Error("o diálogo ainda oferece prazo em meses");
+  await tocarEm("campo Data de início", `${DLG} [data-testid="campo-data-inicio"]`);
+  const focadoInicio = await avaliar(`document.activeElement?.getAttribute('data-testid')`);
+  if (focadoInicio !== "campo-data-inicio") throw new Error("o toque não pôs o foco no início");
+  await em("Input.insertText", { text: "01032026" });
+  await ate(
+    "o início mascarado",
+    `document.querySelector('[data-testid="campo-data-inicio"]').value === '01/03/2026'`,
+    10000,
+  );
+  await medir("dialogoSoInicio", DLG);
+  await tocarTexto("Salvar", DLG, "Salvar");
+  await esperarSalvo();
+  contagemToques.soInicio = toques;
 
   // 4) 70% com prazo → 40%: Editar contrato → 40% → Salvar → Apagar e salvar (confirmação medida).
   await abrirPessoa("a1");

@@ -1,9 +1,12 @@
 /**
  * Contrato do corretor v2 — F2 (cartão t_070d6985; SPEC t_3fcef02a §5/§9): completar o contrato de uma pessoa —
  * data de início, percentual (40/45/60/70) e prazo final (só 60/70).
- * Grava pelas funções da F1 publicada (20270328160000), sem ampliar poderes:
- *   - início: `contrato_corretor_salvar(_user, _data, _prazo)` (data + prazo em meses juntos, como na v1);
+ * Grava pelas funções publicadas, sem ampliar poderes:
+ *   - início: `contrato_corretor_salvar(_user, _data, null)` — só a data; o prazo em meses NUNCA é pedido nem
+ *     inventado (migration 20270415120000: meses não informados = mantém os que já existiam);
  *   - percentual/prazo final: `contrato_corretor_percentual_salvar(_user, _percentual, _prazo_final)`.
+ * "Salvar de novo" compara com o que JÁ ESTÁ GRAVADO (atualizado a cada etapa que deu certo), não com a foto da
+ * abertura: devolver um campo ao valor antigo depois de uma gravação parcial também é gravado.
  * O banco confere o papel (admin/super_admin da imobiliária da sessão), o alvo e as regras; aqui a tela só evita
  * pedidos que o banco recusaria e explica o que falta em português simples.
  */
@@ -23,13 +26,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { cn } from "@/lib/utils";
-import {
-  ContratoUsuarioCampos,
-  dataContratoIso,
-  dataContratoPt,
-  erroContrato,
-  hojeContratoSP,
-} from "@/components/ContratoUsuarioCampos";
+import { dataContratoIso, dataContratoPt, hojeContratoSP } from "@/components/ContratoUsuarioCampos";
 import {
   Dialog,
   DialogContent,
@@ -74,14 +71,22 @@ function falhaDe(code: string | undefined): Falha {
   };
 }
 
-function CampoPrazo({
+function CampoData({
+  id,
+  rotulo,
+  nomeDia,
   valor,
   aoMudar,
-  inicio,
+  minimo,
 }: {
+  id: string;
+  rotulo: string;
+  /** Prefixo do nome de cada dia no calendário (ex.: "Prazo" → "Prazo 31/12/2027"). */
+  nomeDia: string;
   valor: string;
   aoMudar: (v: string) => void;
-  inicio: string | null;
+  /** Dias antes deste (ISO) ficam desligados no calendário. */
+  minimo: string | null;
 }) {
   const ref = useRef<HTMLInputElement>(null);
   const cursor = useRef<number | null>(null);
@@ -105,15 +110,15 @@ function CampoPrazo({
   });
   return (
     <div>
-      <label htmlFor="campo-prazo-final" className="block text-sm font-medium">
-        Prazo final
+      <label htmlFor={`campo-${id}`} className="block text-sm font-medium">
+        {rotulo}
       </label>
       <div className="mt-1 flex gap-2">
         <input
-          id="campo-prazo-final"
+          id={`campo-${id}`}
           ref={ref}
-          aria-label="Prazo final"
-          data-testid="campo-prazo-final"
+          aria-label={rotulo}
+          data-testid={`campo-${id}`}
           inputMode="numeric"
           autoComplete="off"
           maxLength={10}
@@ -134,9 +139,9 @@ function CampoPrazo({
           type="button"
           variant="outline"
           className="h-12 min-w-12"
-          aria-label="Abrir calendário do prazo final"
+          aria-label={`Abrir calendário: ${rotulo.toLowerCase()}`}
           aria-expanded={calendario}
-          data-testid="abrir-calendario-prazo"
+          data-testid={`abrir-calendario-${id}`}
           onClick={() => setCalendario((v) => !v)}
         >
           <CalendarDays className="h-5 w-5" />
@@ -146,8 +151,8 @@ function CampoPrazo({
         <div
           className="mt-2 rounded-lg border p-0 sm:p-2"
           role="group"
-          aria-label="Calendário do prazo final"
-          data-testid="calendario-prazo"
+          aria-label={`Calendário: ${rotulo.toLowerCase()}`}
+          data-testid={`calendario-${id}`}
         >
           <div className="mb-2 flex items-center justify-between gap-2 p-1 sm:p-0">
             <Button
@@ -182,12 +187,12 @@ function CampoPrazo({
             ))}
             {Array.from({ length: dias }, (_, i) => {
               const iso = `${mesVisivel}-${String(i + 1).padStart(2, "0")}`;
-              const antes = !!inicio && iso < inicio;
+              const antes = !!minimo && iso < minimo;
               return (
                 <button
                   key={iso}
                   type="button"
-                  aria-label={`Prazo ${dataContratoPt(iso)}`}
+                  aria-label={`${nomeDia} ${dataContratoPt(iso)}`}
                   aria-pressed={selecionada === iso}
                   disabled={antes}
                   className="h-11 min-h-11 w-full min-w-11 rounded-md text-sm hover:bg-muted disabled:opacity-40 aria-pressed:bg-primary aria-pressed:text-primary-foreground"
@@ -223,31 +228,40 @@ export function EditarPercentual({
   const [prazo, setPrazo] = useState(pt(alvo.prazo_final));
   const [inicioAberto, setInicioAberto] = useState(!alvo.data_contrato);
   const [inicioData, setInicioData] = useState(pt(alvo.data_contrato));
-  const [inicioPrazo, setInicioPrazo] = useState<number | null>(alvo.prazo_meses);
   const [salvando, setSalvando] = useState(false);
   const [falha, setFalha] = useState<Falha | null>(null);
   const [confirmar, setConfirmar] = useState(false);
-  // O que já foi gravado nesta abertura (chave dos valores): no "Salvar de novo" só vai o que faltou.
-  const gravado = useRef<{ inicio: string | null; pct: string | null }>({
-    inicio: null,
-    pct: null,
+  // O que está GRAVADO no banco: começa com a leitura da lista e muda a cada etapa que o banco aceitou.
+  // "Salvar de novo" compara com isto (não com a abertura): só vai o que ainda difere do gravado.
+  const [base, setBase] = useState({
+    inicio: alvo.data_contrato,
+    percentual: alvo.percentual,
+    prazo: alvo.prazo_final,
   });
-  const gravouAlgo = () => gravado.current.inicio !== null || gravado.current.pct !== null;
+  const gravou = useRef(false);
 
   const comPrazo = temPrazoFinal(percentual);
   const prazoIso = comPrazo && prazo ? dataContratoIso(prazo) : null;
   const prazoInvalido = comPrazo && !!prazo && !prazoIso;
 
-  const inicioMudou =
-    inicioData.trim() !== pt(alvo.data_contrato) || inicioPrazo !== alvo.prazo_meses;
-  const inicioErro = inicioMudou ? erroContrato(inicioData.trim(), inicioPrazo, true) : null;
-  const inicioIso = inicioMudou && !inicioErro ? dataContratoIso(inicioData.trim()) : null;
-  const inicioEfetivo = inicioIso ?? alvo.data_contrato;
+  // Início: só a data (sem prazo em meses). Vazio com início gravado = não dá para apagar aqui.
+  const inicioTexto = inicioData.trim();
+  const inicioDigitado = inicioTexto ? dataContratoIso(inicioTexto) : null;
+  const inicioErro = inicioTexto
+    ? inicioDigitado
+      ? null
+      : "Confira a data de início: use dd/mm/aaaa com uma data que existe."
+    : base.inicio
+      ? "Falta a data de início."
+      : null;
+  const inicioIso = !inicioErro && inicioDigitado !== base.inicio ? inicioDigitado : null;
+  const inicioMudou = inicioIso !== null;
+  const inicioEfetivo = inicioIso ?? base.inicio;
   const prazoAntesDoInicio =
     !!prazoIso && !!inicioEfetivo && ISO.test(inicioEfetivo) && prazoIso < inicioEfetivo;
   const prazoGravar = comPrazo ? prazoIso : null;
   const pctMudou =
-    percentual !== null && (percentual !== alvo.percentual || prazoGravar !== alvo.prazo_final);
+    percentual !== null && (percentual !== base.percentual || prazoGravar !== base.prazo);
 
   const podeSalvar =
     !salvando &&
@@ -257,7 +271,7 @@ export function EditarPercentual({
     !inicioErro &&
     (pctMudou || inicioMudou);
   // R6: tinha prazo final (60/70) e vai para 40/45 → o prazo será apagado; pede confirmação antes.
-  const apagaPrazo = !!alvo.prazo_final && percentual !== null && !comPrazo;
+  const apagaPrazo = !!base.prazo && percentual !== null && !comPrazo;
   const limparFalha = () => {
     if (!falha?.bloqueia) setFalha(null);
   };
@@ -265,34 +279,41 @@ export function EditarPercentual({
   const gravar = async () => {
     setSalvando(true);
     setFalha(null);
-    const chaveInicio = inicioMudou && inicioIso ? `${inicioIso}|${inicioPrazo}` : null;
-    const chavePct = pctMudou ? `${percentual}|${prazoGravar}` : null;
+    // Valores desta tentativa (fixados no toque): a etapa compara com a base viva, não com a abertura.
+    const novoInicio = inicioIso;
+    const novoPct = pctMudou ? { percentual: percentual!, prazo: prazoGravar } : null;
+    const feitas: string[] = [];
+    let atual = { ...base };
     const fazerInicio = async () => {
-      if (!chaveInicio || gravado.current.inicio === chaveInicio) return null;
+      if (!novoInicio || novoInicio === atual.inicio) return null;
       const { error } = await db.rpc("contrato_corretor_salvar", {
         _user: alvo.user_id,
-        _data: inicioIso,
-        _prazo: inicioPrazo,
+        _data: novoInicio,
+        _prazo: null, // nunca inventa meses: o banco mantém os que já existiam
       });
       if (error) return (error as { code?: string }).code ?? "rede";
-      gravado.current.inicio = chaveInicio;
+      atual = { ...atual, inicio: novoInicio };
       return null;
     };
     const fazerPct = async () => {
-      if (!chavePct || gravado.current.pct === chavePct || percentual === null) return null;
-      if (!PERCENTUAIS.includes(percentual)) return "22023";
+      if (
+        !novoPct ||
+        (novoPct.percentual === atual.percentual && novoPct.prazo === atual.prazo)
+      )
+        return null;
+      if (!PERCENTUAIS.includes(novoPct.percentual)) return "22023";
       const { error } = await db.rpc("contrato_corretor_percentual_salvar", {
         _user: alvo.user_id,
-        _percentual: percentual,
-        _prazo_final: prazoGravar,
+        _percentual: novoPct.percentual,
+        _prazo_final: novoPct.prazo,
       });
       if (error) return (error as { code?: string }).code ?? "rede";
-      gravado.current.pct = chavePct;
+      atual = { ...atual, percentual: novoPct.percentual, prazo: novoPct.prazo };
       return null;
     };
     // Ordem que o banco sempre aceita (prazo final ≥ início nas duas funções): se o novo início passa do
-    // prazo final gravado, grava antes o percentual/prazo novo; senão o início primeiro.
-    const pctPrimeiro = !!inicioIso && !!alvo.prazo_final && inicioIso > alvo.prazo_final;
+    // prazo final GRAVADO, grava antes o percentual/prazo novo; senão o início primeiro.
+    const pctPrimeiro = !!novoInicio && !!atual.prazo && novoInicio > atual.prazo;
     const etapas = pctPrimeiro
       ? ([
           ["percentual", fazerPct],
@@ -302,25 +323,30 @@ export function EditarPercentual({
           ["início", fazerInicio],
           ["percentual", fazerPct],
         ] as const);
+    const fixar = () => {
+      if (feitas.length) gravou.current = true;
+      setBase(atual);
+    };
     try {
       for (const [nome, etapa] of etapas) {
+        const antes = atual;
         const code = await etapa();
+        if (atual !== antes) feitas.push(nome);
         if (code) {
+          fixar();
           const f = falhaDe(code === "rede" ? undefined : code);
           const outra = nome === "início" ? "percentual" : "início";
-          const parcial =
-            (outra === "início" ? gravado.current.inicio : gravado.current.pct) !== null &&
-            (outra === "início" ? chaveInicio : chavePct) !== null
-              ? `O ${outra} foi salvo, mas o ${nome} não. `
-              : "";
+          const parcial = feitas.includes(outra) ? `O ${outra} foi salvo, mas o ${nome} não. ` : "";
           setFalha({ texto: parcial + f.texto, bloqueia: f.bloqueia });
           setSalvando(false);
           return;
         }
       }
+      fixar();
       setSalvando(false);
       aoSalvar(alvo.nome);
     } catch {
+      fixar();
       setFalha(falhaDe(undefined));
       setSalvando(false);
     }
@@ -330,7 +356,7 @@ export function EditarPercentual({
     if (apagaPrazo && pctMudou) setConfirmar(true);
     else void gravar();
   };
-  const fechar = () => aoFechar(gravouAlgo());
+  const fechar = () => aoFechar(gravou.current);
 
   return (
     <>
@@ -347,7 +373,7 @@ export function EditarPercentual({
           <DialogHeader>
             <DialogTitle>{alvo.nome}</DialogTitle>
             <DialogDescription>
-              {alvo.data_contrato ? `Início: ${pt(alvo.data_contrato)}` : "Sem data de início"}
+              {base.inicio ? `Início: ${pt(base.inicio)}` : "Sem data de início"}
             </DialogDescription>
           </DialogHeader>
           {inicioAberto ? (
@@ -356,19 +382,22 @@ export function EditarPercentual({
               onClickCapture={limparFalha}
               data-testid="bloco-inicio"
             >
-              <ContratoUsuarioCampos
-                id="pct-inicio"
-                data={inicioData}
-                onData={setInicioData}
-                prazo={inicioPrazo}
-                onPrazo={setInicioPrazo}
-                obrigatorio={!!alvo.data_contrato}
-                pendenteIntocado={!inicioMudou}
-                editar
+              <CampoData
+                id="data-inicio"
+                rotulo="Data de início"
+                nomeDia="Início"
+                valor={inicioData}
+                aoMudar={setInicioData}
+                minimo={null}
               />
-              {!alvo.data_contrato && !inicioMudou && (
+              {!base.inicio && !inicioTexto && (
                 <p className="mt-1 text-sm text-amber-800" data-testid="falta-inicio">
                   Falta a data de início. Pode salvar o percentual agora e completar depois.
+                </p>
+              )}
+              {inicioErro && (
+                <p role="alert" className="mt-1 text-sm text-red-700">
+                  {inicioErro}
                 </p>
               )}
             </div>
@@ -415,13 +444,16 @@ export function EditarPercentual({
           )}
           {comPrazo && (
             <div className="space-y-1">
-              <CampoPrazo
+              <CampoData
+                id="prazo-final"
+                rotulo="Prazo final"
+                nomeDia="Prazo"
                 valor={prazo}
                 aoMudar={(v) => {
                   setPrazo(v);
                   limparFalha();
                 }}
-                inicio={inicioEfetivo}
+                minimo={inicioEfetivo}
               />
               <p className="text-xs text-slate-600">
                 Toque no calendário ou digite só os números, ex.: 31122027.
