@@ -179,8 +179,7 @@ export function validarPlanosRpc(x: unknown): PlanosRpc {
     if (g != null) {
       if (!ehObj(g)) throw errado();
       // Cada meta gravada: ausente/nula ou número ≥ 0 (zero é legítimo; acima do limite = "a conferir", não erro).
-      for (const k of CAMPOS_META)
-        if (g[k] !== undefined && !valorOk(g[k])) throw errado();
+      for (const k of CAMPOS_META) if (g[k] !== undefined && !valorOk(g[k])) throw errado();
     }
   }
   return normalizarPlanosRpc(x);

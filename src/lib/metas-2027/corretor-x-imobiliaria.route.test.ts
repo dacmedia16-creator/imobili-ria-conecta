@@ -940,7 +940,9 @@ describe(
       const card = linha(cartao(U.bruno), "vgv");
       expect(within(card).getByTestId("imob").dataset.ajustado).toBe("sim");
       expect(within(card).queryByTestId("sem-ajuste")).toBeNull();
-      const herdada = within(within(tab2).getByTestId(`cxi-tlinha-${U.bruno}`)).getByTestId("t-vgc");
+      const herdada = within(within(tab2).getByTestId(`cxi-tlinha-${U.bruno}`)).getByTestId(
+        "t-vgc",
+      );
       expect(within(herdada).getByTestId("t-sem-ajuste")).toBeTruthy();
       expect(within(linha(cartao(U.bruno), "vgc")).getByTestId("sem-ajuste")).toBeTruthy();
     });
