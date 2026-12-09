@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
@@ -7,10 +7,8 @@ import { useAuth } from "@/lib/auth";
 import { errorMessage } from "@/lib/errors";
 import { guardOpportunitiesRoute } from "@/lib/oportunidades-module";
 import {
-  faixaTexto,
   isExpired,
   pairKey,
-  type EncaixeCaptacao,
   type EncaixesVisiveis,
   type OpportunityKind,
   type OpportunityPost,
@@ -18,6 +16,15 @@ import {
 import { encaixesDoMural } from "@/lib/oportunidades-encaixes.functions";
 import { contarPorAba, FAIXAS_VALOR, filtrarMural } from "@/lib/oportunidades-mural";
 import { MuralPostCard } from "@/components/oportunidades/MuralPostCard";
+import {
+  Encaixes,
+  ROTULO_SEM_VALOR,
+  SELO_EQUIPE,
+  SELO_GRUPO,
+  SELO_SEM_VALOR,
+  type ParEquipeTela,
+  type ParGrupoTela,
+} from "@/components/oportunidades/Encaixes";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -43,10 +50,6 @@ const ABAS: { kind: OpportunityKind; label: string }[] = [
 const SELECT =
   "h-9 w-full rounded-md border border-input bg-background px-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
 
-const SELO = "rounded-md border px-2 py-0.5 text-[11px] font-semibold";
-const SELO_GRUPO = `${SELO} border-[#f1c86b] bg-[#fff1d6] text-[#8a5a00]`;
-const SELO_EQUIPE = `${SELO} border-emerald-300 bg-emerald-50 text-emerald-800`;
-
 type PostRow = Omit<OpportunityPost, "valor_min" | "valor_max" | "valor"> & {
   valor_min: number | string | null;
   valor_max: number | string | null;
@@ -71,11 +74,39 @@ function OportunidadesPage() {
   const [fCor, setFCor] = useState("");
   const [busca, setBusca] = useState("");
 
+  // Falha no cálculo de encaixes ≠ "sem encaixes": o mural continua, com aviso e "Tentar de novo".
+  const [encaixesStatus, setEncaixesStatus] = useState<"carregando" | "ok" | "erro">("carregando");
+  const encaixesSeq = useRef(0);
+  const montado = useRef(true);
+  const carregarEncaixes = useCallback(async () => {
+    const seq = ++encaixesSeq.current;
+    setEncaixesStatus("carregando");
+    // Só a resposta mais recente, com a tela ainda aberta, vale.
+    const vale = () => montado.current && seq === encaixesSeq.current;
+    try {
+      const e = await buscarEncaixes();
+      if (!vale()) return;
+      setEncaixes(e);
+      setEncaixesStatus("ok");
+    } catch {
+      if (!vale()) return;
+      setEncaixesStatus("erro"); // mantém os selos que já estavam na tela
+    }
+  }, [buscarEncaixes]);
+
+  useEffect(() => {
+    montado.current = true;
+    void carregarEncaixes();
+    return () => {
+      montado.current = false;
+    };
+  }, [carregarEncaixes]);
+
   useEffect(() => {
     let alive = true;
     (async () => {
       const desde = new Date(Date.now() - 9 * 86_400_000).toISOString();
-      const [p, e, o] = await Promise.all([
+      const [p, o] = await Promise.all([
         db
           .from("opportunity_posts")
           .select(
@@ -84,8 +115,6 @@ function OportunidadesPage() {
           .gte("posted_at", desde)
           .order("posted_at", { ascending: false })
           .limit(500),
-        // Sem encaixes (erro) o mural continua funcionando, só sem os selos.
-        buscarEncaixes().catch(() => null),
         db.rpc("current_org_id"),
       ]);
       if (!alive) return;
@@ -102,35 +131,39 @@ function OportunidadesPage() {
           valor: num(r.valor),
         })),
       );
-      if (e) setEncaixes(e);
       setOrgId(typeof o.data === "string" ? o.data : null);
     })();
     return () => {
       alive = false;
     };
-  }, [buscarEncaixes]);
+  }, []);
 
   // Validade de 7 dias: vencidos não entram em filtro, contagem nem encaixe.
   const vivos = useMemo(() => (posts ?? []).filter((p) => !isExpired(p.posted_at)), [posts]);
   // "Não encaixa" marcado agora some na hora, sem recarregar.
   const grupo = useMemo(() => {
     const porId = new Map(vivos.map((p) => [p.id, p]));
-    const m = new Map<string, OpportunityPost[]>();
+    const m = new Map<string, ParGrupoTela[]>();
+    // A lista já vem do servidor na ordem do cartão (completo → sem valor; mais recente antes).
     for (const [id, alvos] of Object.entries(encaixes.grupo)) {
       const post = porId.get(id);
       if (!post) continue;
       const lista = alvos
-        .map((a) => porId.get(a))
-        .filter((g): g is OpportunityPost => Boolean(g))
+        .map((a) => {
+          const g = porId.get(a.id);
+          return g ? { post: g, nivel: a.nivel } : null;
+        })
+        .filter((g): g is ParGrupoTela => Boolean(g))
         .filter(
-          (g) => !hidden.has(post.kind === "procura" ? pairKey(id, g.id) : pairKey(g.id, id)),
+          ({ post: g }) =>
+            !hidden.has(post.kind === "procura" ? pairKey(id, g.id) : pairKey(g.id, id)),
         );
       if (lista.length) m.set(id, lista);
     }
     return m;
   }, [vivos, encaixes, hidden]);
   const equipe = useMemo(() => {
-    const m = new Map<string, EncaixeCaptacao[]>();
+    const m = new Map<string, ParEquipeTela[]>();
     for (const [id, caps] of Object.entries(encaixes.equipe)) {
       const lista = caps.filter((c) => !hidden.has(pairKey(id, c.id)));
       if (lista.length) m.set(id, lista);
@@ -260,7 +293,28 @@ function OportunidadesPage() {
           <span className={SELO_EQUIPE}>⭐ encaixe com captação da equipe</span> procura × captação
           do ADM
         </span>
+        <span className="inline-flex items-center gap-1">
+          <span className={SELO_SEM_VALOR}>💡 {ROTULO_SEM_VALOR}</span> pedido sem valor máximo; só
+          aparece aqui, não manda WhatsApp
+        </span>
       </div>
+
+      {encaixesStatus === "erro" && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+        >
+          <span>Não deu para conferir os encaixes agora. Os anúncios continuam aqui embaixo.</span>
+          <Button
+            size="sm"
+            variant="outline"
+            className="min-h-11 md:min-h-9"
+            onClick={() => void carregarEncaixes()}
+          >
+            Tentar de novo
+          </Button>
+        </div>
+      )}
 
       {posts === null ? (
         <ListSkeleton />
@@ -303,81 +357,5 @@ function Legenda({ cor, texto }: { cor: string; texto: string }) {
       <i className="inline-block h-2.5 w-2.5 rounded-[3px]" style={{ background: cor }} />
       {texto}
     </span>
-  );
-}
-
-/** Conteúdo do slot de encaixes do cartão: selos + lista com "não encaixa". */
-function Encaixes({
-  post,
-  grupo,
-  equipe,
-  onNaoEncaixa,
-}: {
-  post: OpportunityPost;
-  grupo: OpportunityPost[];
-  equipe: EncaixeCaptacao[];
-  onNaoEncaixa: (post: OpportunityPost, targetId: string) => void;
-}) {
-  const [aberto, setAberto] = useState(false);
-  if (grupo.length === 0 && equipe.length === 0) return null;
-  const procura = post.kind === "procura";
-  return (
-    <>
-      <div className="flex flex-wrap gap-1.5 pt-1">
-        {grupo.length > 0 && (
-          <button type="button" onClick={() => setAberto((x) => !x)} className={SELO_GRUPO}>
-            🤝 possível encaixe ({grupo.length})
-          </button>
-        )}
-        {equipe.length > 0 && (
-          <button type="button" onClick={() => setAberto((x) => !x)} className={SELO_EQUIPE}>
-            ⭐ encaixe com captação da equipe ({equipe.length})
-          </button>
-        )}
-      </div>
-      {grupo.length > 0 && !aberto && (
-        <div className="text-xs text-muted-foreground">
-          ↳{" "}
-          {grupo
-            .map((g) => `${g.corretor} (${g.bairro ?? "—"}${g.valor ? `, ${faixaTexto(g)}` : ""})`)
-            .join("; ")}
-        </div>
-      )}
-      {aberto && (
-        <ul className="space-y-1 border-t pt-2 text-xs">
-          {grupo.map((g) => (
-            <Par
-              key={g.id}
-              texto={`🤝 ${g.kind === "oferta" ? "Oferta" : "Procura"} de ${g.corretor} · ${g.bairro ?? "—"} · ${faixaTexto(g)}`}
-              // O par é sempre gravado como procura → alvo, para valer nos dois cartões.
-              onNao={() => (procura ? onNaoEncaixa(post, g.id) : onNaoEncaixa(g, post.id))}
-            />
-          ))}
-          {equipe.map((c) => (
-            <Par
-              key={c.id}
-              texto={`⭐ Captação de ${c.captor_nome} · ${c.bairro ?? c.municipio ?? "—"}${c.valor ? ` · ${faixaTexto({ kind: "oferta", valor: c.valor, valor_min: null, valor_max: null })}` : ""}`}
-              onNao={() => onNaoEncaixa(post, c.id)}
-            />
-          ))}
-        </ul>
-      )}
-    </>
-  );
-}
-
-function Par({ texto, onNao }: { texto: string; onNao: () => void }) {
-  return (
-    <li className="flex items-center justify-between gap-2">
-      <span>{texto}</span>
-      <Button
-        size="sm"
-        variant="ghost"
-        className="h-6 px-2 text-[11px] text-muted-foreground"
-        onClick={onNao}
-      >
-        🚫 Não encaixa
-      </Button>
-    </li>
   );
 }

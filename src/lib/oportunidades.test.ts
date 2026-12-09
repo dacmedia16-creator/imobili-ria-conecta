@@ -222,6 +222,9 @@ describe("encaixe", () => {
   });
 });
 
+const soIds = (g: Record<string, { id: string }[]>) =>
+  Object.fromEntries(Object.entries(g).map(([k, v]) => [k, v.map((x) => x.id)]));
+
 describe("encaixes visíveis só para quem está no par (t_6dd4a31b)", () => {
   // Ana (uAna) procura; Bruno (uBruno) oferece; Caio (uCaio) é captador; Davi (uDavi) está de fora.
   const procura = post({
@@ -260,15 +263,15 @@ describe("encaixes visíveis só para quem está no par (t_6dd4a31b)", () => {
 
   it("autor da procura vê 🤝 e ⭐ do próprio cartão; só pares com autor identificado", () => {
     const v = ver("uAna");
-    expect(v.grupo.p1).toEqual(["o1", "o2"]); // a procura é dela: vê todas as ofertas que encaixam
-    expect(v.grupo.o1).toEqual(["p1"]);
-    expect(v.grupo.o2).toEqual(["p1"]);
+    expect(soIds(v.grupo).p1).toEqual(["o1", "o2"]); // a procura é dela: vê todas as ofertas que encaixam
+    expect(soIds(v.grupo).o1).toEqual(["p1"]);
+    expect(soIds(v.grupo).o2).toEqual(["p1"]);
     expect(v.equipe.p1?.map((c) => c.id)).toEqual(["c1"]);
   });
 
   it("autor da oferta vê só o par dele", () => {
     const v = ver("uBruno");
-    expect(v.grupo).toEqual({ p1: ["o1"], o1: ["p1"] });
+    expect(soIds(v.grupo)).toEqual({ p1: ["o1"], o1: ["p1"] });
     expect(v.equipe).toEqual({});
   });
 
@@ -308,12 +311,12 @@ describe("encaixes visíveis só para quem está no par (t_6dd4a31b)", () => {
       { userId: "uX", isStaff: true },
       NOW,
     );
-    expect(s.grupo).toEqual({ p9: ["o2"], o2: ["p9"] });
+    expect(soIds(s.grupo)).toEqual({ p9: ["o2"], o2: ["p9"] });
   });
 
   it("staff vê todos os encaixes", () => {
     const v = ver("uGestor", true);
-    expect(v.grupo).toEqual({ p1: ["o1", "o2"], o1: ["p1"], o2: ["p1"] });
+    expect(soIds(v.grupo)).toEqual({ p1: ["o1", "o2"], o1: ["p1"], o2: ["p1"] });
     expect(v.equipe.p1?.map((c) => c.id)).toEqual(["c1"]);
   });
 
