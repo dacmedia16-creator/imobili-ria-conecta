@@ -232,7 +232,12 @@ function AdminUsers() {
     remax_id: string | null;
     emailLocked?: boolean;
     participa_sessenta?: boolean;
+    contratoEditavel?: boolean;
   } | null>(null);
+  /** Criado agora, contrato não salvo: abre a edição dessa pessoa quando a lista recarregar. */
+  const [completarId, setCompletarId] = useState<string | null>(null);
+  /** Aviso fixo na tela (maquete §1): login criado, contrato não salvo. */
+  const [contratoNaoSalvoId, setContratoNaoSalvoId] = useState<string | null>(null);
   /** "Participa do 60 Dias MAX" por usuário (organization_members.participa_sessenta). */
   const [participaSessenta, setParticipaSessenta] = useState<Record<string, boolean>>({});
   const createUserFn = useServerFn(createUser);
@@ -307,17 +312,25 @@ function AdminUsers() {
     }
   };
 
-  const load = useCallback(async () => {
-    if (podeLerContratos) {
-      try {
-        const linhas = await listUserContractsFn();
-        setContratos(Object.fromEntries(linhas.map((c) => [c.user_id, c])));
-        setContratosStatus("ok");
-      } catch {
-        setContratos({});
-        setContratosStatus("erro");
-      }
+  // Contratos à parte da lista (t_fc156fd5 devolução 1): leitura lenta ou com erro não atrasa a
+  // lista nem a edição dos outros dados; só os campos de contrato ficam fechados, com "Tentar de novo".
+  const carregarContratos = useCallback(async () => {
+    if (!podeLerContratos) return;
+    setContratosStatus("carregando");
+    try {
+      const linhas = await listUserContractsFn();
+      setContratos(Object.fromEntries(linhas.map((c) => [c.user_id, c])));
+      setContratosStatus("ok");
+    } catch {
+      setContratos({});
+      setContratosStatus("erro");
     }
+  }, [listUserContractsFn, podeLerContratos]);
+  useEffect(() => {
+    void carregarContratos();
+  }, [carregarContratos]);
+
+  const load = useCallback(async () => {
     const { data: profs, error: profsError } = await supabase
       .from("profiles")
       .select("id, nome, email, telefone, ativo, avatar_url, remax_id");
@@ -408,7 +421,11 @@ function AdminUsers() {
       (tmap[x.membro_id] ??= []).push(...lideres);
     });
     setTeamLeads(tmap);
-  }, [listLastSignInsFn, listAgencyRolesFn, listUserContractsFn, podeLerContratos]);
+  }, [listLastSignInsFn, listAgencyRolesFn]);
+  const recarregarTudo = useCallback(() => {
+    void load();
+    void carregarContratos();
+  }, [load, carregarContratos]);
   useEffect(() => {
     load();
   }, [load]);
@@ -483,13 +500,6 @@ function AdminUsers() {
   );
   const teamFilterOptions = useMemo(() => opcoesEquipeNovoUsuario(teamsRaw), [teamsRaw]);
 
-  if (!canManage)
-    return (
-      <p className="text-sm text-muted-foreground">
-        Você não tem permissão para acessar esta página.
-      </p>
-    );
-
   const actor: Actor = {
     userId: user?.id ?? "",
     orgId: SAME_ORG,
@@ -511,6 +521,36 @@ function AdminUsers() {
         ledByActor: (teamLeads[u.id] ?? []).includes(user?.id ?? ""),
       },
       role,
+    );
+
+  /** Alvo do diálogo "Editar dados" (botão do cartão e "Completar agora" após criar). */
+  const alvoEdicao = (u: AdminUser) => ({
+    id: u.id,
+    email: u.email ?? "",
+    nome: u.nome ?? "",
+    telefone: u.telefone ?? null,
+    cpf: u.cpf ?? null,
+    creci: u.creci ?? null,
+    remax_id: u.remax_id ?? null,
+    emailLocked: !decide(u, "change_email").allowed,
+    participa_sessenta: participaSessenta[u.id] === true,
+    contratoEditavel:
+      podeLerContratos && (rolesByUser[u.id] ?? []).some((r) => CONTRACT_ROLES.includes(r)),
+  });
+  // "Completar agora": quando a lista recarregada já traz a pessoa criada, abre a edição dela.
+  const alvoCompletar = completarId ? users.find((u) => u.id === completarId) : undefined;
+  useEffect(() => {
+    if (!alvoCompletar || !registrationLoaded || !rolesByUser[alvoCompletar.id]) return;
+    setCompletarId(null);
+    if (decide(alvoCompletar, "edit_user").allowed) setEditingUserFor(alvoEdicao(alvoCompletar));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alvoCompletar, registrationLoaded, rolesByUser]);
+
+  if (!canManage)
+    return (
+      <p className="text-sm text-muted-foreground">
+        Você não tem permissão para acessar esta página.
+      </p>
     );
 
   // Papéis e ativação passam pelo servidor (regra única + agência); o banco barra o resto.
@@ -623,20 +663,12 @@ function AdminUsers() {
     const dReset = decide(u, "reset_password");
     const dActive = decide(u, "set_active");
     const dRoles = decide(u, "change_roles");
-    const dEmail = decide(u, "change_email");
     // "Entrar como" nunca em super admin (o servidor também recusa administrador da plataforma).
     const canEnterAs = !(rolesByUser[u.id] ?? []).includes("super_admin");
     const canEditThis = dRoles.allowed;
     // Login só com Google (t_93e80346): "Redefinir senha" saiu da tela (o servidor também recusa).
     const canResetPassword = !LOGIN_SO_GOOGLE && dReset.allowed;
-    const canEditData =
-      dEdit.allowed &&
-      registrationLoaded &&
-      (!podeLerContratos ||
-        contratosStatus === "ok" ||
-        !userRoles.some((r) => CONTRACT_ROLES.includes(r)));
-    const podeEditarContrato =
-      podeLerContratos && userRoles.some((r) => CONTRACT_ROLES.includes(r));
+    const canEditData = dEdit.allowed && registrationLoaded;
     const canToggleActive = dActive.allowed;
     const unavailable = isSelf
       ? []
@@ -697,24 +729,7 @@ function AdminUsers() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {canEditData && (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() =>
-                  setEditingUserFor({
-                    id: u.id,
-                    email: u.email ?? "",
-                    nome: u.nome ?? "",
-                    telefone: u.telefone ?? null,
-                    cpf: u.cpf ?? null,
-                    creci: u.creci ?? null,
-                    remax_id: u.remax_id ?? null,
-                    emailLocked: !dEmail.allowed,
-                    participa_sessenta: participaSessenta[u.id] === true,
-                    ...(podeEditarContrato ? { contrato: contratos[u.id] ?? null } : {}),
-                  })
-                }
-              >
+              <Button size="sm" variant="ghost" onClick={() => setEditingUserFor(alvoEdicao(u))}>
                 <Pencil className="mr-1.5 h-4 w-4" />
                 Editar dados
               </Button>
@@ -865,10 +880,11 @@ function AdminUsers() {
                   teamOptions={leadCreate ? [] : opcoesEquipeNovoUsuario(teamsRaw)}
                   onDone={() => {
                     setOpen(false);
-                    load();
+                    recarregarTudo();
                   }}
                   createUserFn={createUserFn}
                   podePularContrato={isPlatformInOrg || hasRole("super_admin")}
+                  onContratoNaoSalvo={setContratoNaoSalvoId}
                 />
               </Dialog>
             )}
@@ -876,9 +892,50 @@ function AdminUsers() {
         }
       />
 
+      {contratoNaoSalvoId && (
+        <div
+          role="alert"
+          data-testid="contrato-nao-salvo"
+          className="flex flex-col gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between"
+        >
+          {podeLerContratos ? (
+            <span>
+              ✓ Usuário criado, <b>mas o contrato não foi salvo</b>. Complete agora ou depois pela
+              lista.
+            </span>
+          ) : (
+            <span>
+              ✓ Usuário criado, <b>mas o contrato não foi salvo</b>. Avise a diretoria para
+              completar.
+            </span>
+          )}
+          <div className="flex gap-2">
+            {podeLerContratos && (
+              <Button
+                type="button"
+                className="min-h-11 flex-1"
+                onClick={() => {
+                  setCompletarId(contratoNaoSalvoId);
+                  setContratoNaoSalvoId(null);
+                }}
+              >
+                Completar agora
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-11 flex-1"
+              onClick={() => setContratoNaoSalvoId(null)}
+            >
+              Fechar
+            </Button>
+          </div>
+        </div>
+      )}
       {podeLerContratos && contratosStatus === "erro" && (
-        <ErrorState onRetry={() => void load()}>
-          Não foi possível carregar os contratos. Tente de novo antes de editar.
+        <ErrorState onRetry={() => void carregarContratos()}>
+          Não foi possível carregar os contratos. Os outros dados podem ser editados.
         </ErrorState>
       )}
       <Card className="rounded-xl shadow-sm">
@@ -1142,9 +1199,18 @@ function AdminUsers() {
         {editingUserFor && (
           <EditUserDialog
             target={editingUserFor}
+            contratoInfo={
+              editingUserFor.contratoEditavel
+                ? {
+                    status: contratosStatus,
+                    linha: contratos[editingUserFor.id] ?? null,
+                    onRetry: () => void carregarContratos(),
+                  }
+                : undefined
+            }
             onDone={() => {
               setEditingUserFor(null);
-              load();
+              recarregarTudo();
             }}
             updateFn={updateUserFn}
             podeLimparContrato={isPlatformInOrg || hasRole("super_admin")}
@@ -1253,8 +1319,16 @@ function ResetPasswordDialog({
   );
 }
 
+/** Contrato no diálogo de edição: lido à parte; ausente = quem edita não vê contrato (gestor/TL). */
+type ContratoEdicaoInfo = {
+  status: "carregando" | "ok" | "erro";
+  linha: ContratoUsuarioLinha | null;
+  onRetry: () => void;
+};
+
 function EditUserDialog({
   target,
+  contratoInfo,
   onDone,
   updateFn,
   podeLimparContrato = false,
@@ -1262,6 +1336,7 @@ function EditUserDialog({
 }: {
   requireReason?: boolean;
   podeLimparContrato?: boolean;
+  contratoInfo?: ContratoEdicaoInfo;
   target: {
     id: string;
     email: string;
@@ -1272,7 +1347,6 @@ function EditUserDialog({
     remax_id: string | null;
     emailLocked?: boolean;
     participa_sessenta?: boolean;
-    contrato?: ContratoUsuarioLinha | null;
   };
   onDone: () => void;
   updateFn: (args: {
@@ -1299,14 +1373,23 @@ function EditUserDialog({
   const [cpf, setCpf] = useState(target.cpf ?? "");
   const [creci, setCreci] = useState(target.creci ?? "");
   const [remaxId, setRemaxId] = useState(target.remax_id ?? "");
-  const [contratoData, setContratoData] = useState(dataContratoPt(target.contrato?.data_contrato));
-  const [contratoPrazo, setContratoPrazo] = useState<number | null>(
-    target.contrato?.prazo_meses ?? null,
-  );
+  // Contrato intocado (inclusive pendente) não vai ao servidor: editar só o telefone não reenvia
+  // um contrato lido antes e não sobrescreve quem salvou depois (t_fc156fd5 devolução 1).
+  const [contratoEditado, setContratoEditado] = useState<{
+    data: string;
+    prazo: number | null;
+  } | null>(null);
+  const contratoPronto = contratoInfo?.status === "ok";
+  const contratoData =
+    contratoEditado?.data ?? dataContratoPt(contratoInfo?.linha?.data_contrato ?? null);
+  const contratoPrazo = contratoEditado
+    ? contratoEditado.prazo
+    : (contratoInfo?.linha?.prazo_meses ?? null);
   const contratoErro =
-    target.contrato !== undefined
+    contratoPronto && contratoEditado
       ? erroContrato(contratoData, contratoPrazo, !podeLimparContrato)
       : null;
+  const [contratoFalhou, setContratoFalhou] = useState(false);
   const [loading, setLoading] = useState(false);
   // Data de nascimento (t_dff88e75): lida e gravada por RPC de UMA pessoa; o banco confere org e
   // papel. Se a leitura for recusada (sem permissão), o campo nem aparece.
@@ -1349,7 +1432,8 @@ function EditUserDialog({
     }
     setLoading(true);
     try {
-      await updateFn({
+      const enviarContrato = contratoPronto && contratoEditado !== null;
+      const res = (await updateFn({
         data: {
           userId: target.id,
           nome,
@@ -1359,21 +1443,24 @@ function EditUserDialog({
           creci: creciReal(creci), // só zeros = sem CRECI (t_77132312)
           remax_id: remaxId || null,
           participa_sessenta: participa,
-          ...(target.contrato !== undefined
-            ? {
-                dataContrato: dataContratoIso(contratoData),
-                prazoMeses: contratoPrazo,
-              }
+          ...(enviarContrato
+            ? { dataContrato: dataContratoIso(contratoData), prazoMeses: contratoPrazo }
             : {}),
           motivo: requireReason ? motivo.trim() : null,
         },
-      });
+      })) as { contratoNaoSalvo?: boolean } | null;
       const novaNasc = nasc.trim() || null;
       if (
         nascStatus === "ok" &&
         (novaNasc !== nascSalva || (novaNasc !== null && comemora !== comemoraSalvo))
       ) {
         await salvarDataNascimentoDoUsuario(target.id, novaNasc, comemora);
+      }
+      if (res?.contratoNaoSalvo) {
+        // Sucesso parcial dito com clareza; o diálogo fica aberto para tentar de novo.
+        setContratoFalhou(true);
+        toast.warning("Os outros dados foram salvos, mas o contrato não. Toque em Salvar de novo.");
+        return;
       }
       toast.success("Dados do usuário atualizados.");
       onDone();
@@ -1385,7 +1472,7 @@ function EditUserDialog({
   };
 
   return (
-    <DialogContent className="max-h-[90dvh] w-[calc(100vw-1rem)] overflow-y-auto sm:max-w-md">
+    <DialogContent className="max-h-[90dvh] w-[calc(100vw-1rem)] overflow-y-auto p-4 sm:max-w-md sm:p-6">
       <DialogHeader>
         <DialogTitle>Editar dados do usuário</DialogTitle>
       </DialogHeader>
@@ -1515,17 +1602,50 @@ function EditUserDialog({
           </div>
           <Switch id="eu-sessenta" checked={participa} onCheckedChange={setParticipa} />
         </div>
-        {target.contrato !== undefined && (
+        {contratoInfo?.status === "carregando" && (
+          <p className="text-sm text-muted-foreground" role="status">
+            Carregando o contrato…
+          </p>
+        )}
+        {contratoInfo?.status === "erro" && (
+          <div
+            role="alert"
+            className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"
+          >
+            <p>
+              Não foi possível carregar o contrato. Os outros dados podem ser salvos normalmente.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-11 w-full"
+              onClick={contratoInfo.onRetry}
+            >
+              Tentar de novo
+            </Button>
+          </div>
+        )}
+        {contratoPronto && (
           <ContratoUsuarioCampos
             id="eu"
             data={contratoData}
-            onData={setContratoData}
+            onData={(v) => setContratoEditado({ data: v, prazo: contratoPrazo })}
             prazo={contratoPrazo}
-            onPrazo={setContratoPrazo}
+            onPrazo={(v) => setContratoEditado({ data: contratoData, prazo: v })}
             obrigatorio={!podeLimparContrato}
             podeLimpar={podeLimparContrato}
+            onLimpar={() => setContratoEditado({ data: "", prazo: null })}
+            pendenteIntocado={contratoEditado === null && !contratoInfo?.linha?.data_contrato}
             editar
           />
+        )}
+        {contratoFalhou && (
+          <p
+            role="alert"
+            className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"
+          >
+            Os outros dados foram salvos, mas o contrato não. Toque em Salvar para tentar de novo.
+          </p>
         )}
         {requireReason && <ReasonField id="eu-motivo" value={motivo} onChange={setMotivo} />}
         <DialogFooter>
@@ -1579,9 +1699,12 @@ function NewUserDialog({
   onDone,
   createUserFn,
   podePularContrato = false,
+  onContratoNaoSalvo,
 }: {
   allowedRoles: AppRole[];
   podePularContrato?: boolean;
+  /** Login criado e contrato não salvo: a página mostra o aviso com a saída certa por papel. */
+  onContratoNaoSalvo?: (userId: string) => void;
   /** Gestor/team leader: papel fixo de corretor e equipe definida pelo servidor (só exibida). */
   fixedTeamLabel?: string | null;
   /** Admin/super admin: equipes e subequipes ("Mãe → Sub") para escolher já no cadastro. */
@@ -1675,11 +1798,7 @@ function NewUserDialog({
         action: { label: "Copiar", onClick: copyCreds },
         duration: 10000,
       });
-      if (created?.contratoNaoSalvo) {
-        toast.warning("Usuário criado, mas o contrato não foi salvo — complete na lista.", {
-          duration: 15000,
-        });
-      }
+      if (created?.contratoNaoSalvo && created.id) onContratoNaoSalvo?.(created.id);
       // Depois do sucesso, para o aviso ficar na frente da pilha de toasts.
       if (equipeFalhou) {
         toast.warning(
@@ -1699,7 +1818,7 @@ function NewUserDialog({
   };
 
   return (
-    <DialogContent className="max-h-[90dvh] w-[calc(100vw-1rem)] overflow-y-auto sm:max-w-md">
+    <DialogContent className="max-h-[90dvh] w-[calc(100vw-1rem)] overflow-y-auto p-4 sm:max-w-md sm:p-6">
       <DialogHeader>
         <DialogTitle>Novo usuário</DialogTitle>
       </DialogHeader>

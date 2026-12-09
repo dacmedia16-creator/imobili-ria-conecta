@@ -90,6 +90,10 @@ type Props = {
   obrigatorio: boolean;
   podeLimpar?: boolean;
   editar?: boolean;
+  /** Limpar data e prazo numa só mudança (evita estado intermediário). */
+  onLimpar?: () => void;
+  /** Edição de quem está pendente e ninguém mexeu ainda: aviso neutro, não erro. */
+  pendenteIntocado?: boolean;
 };
 export function ContratoUsuarioCampos({
   id,
@@ -100,6 +104,8 @@ export function ContratoUsuarioCampos({
   obrigatorio,
   podeLimpar,
   editar,
+  pendenteIntocado,
+  onLimpar,
 }: Props) {
   const [calendario, setCalendario] = useState(false);
   const selecionada = dataContratoIso(data);
@@ -111,13 +117,16 @@ export function ContratoUsuarioCampos({
   const inicioSemana = new Date(Date.UTC(ano, mes - 1, 1)).getUTCDay();
   const dias = new Date(Date.UTC(ano, mes, 0)).getUTCDate();
   const resumo = selecionada ? resumoContrato(selecionada, prazo, hojeContratoSP()) : null;
-  const mensagem = erroContrato(data, prazo, obrigatorio);
+  const mensagem = pendenteIntocado ? null : erroContrato(data, prazo, obrigatorio);
   const mudarMes = (passos: number) => {
     const d = new Date(Date.UTC(ano, mes - 1 + passos, 1));
     setMesVisivel(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`);
   };
   return (
-    <section className="space-y-3 rounded-xl border p-3" data-testid={`${id}-contrato`}>
+    <section
+      className="space-y-3 border-t pt-3 sm:rounded-xl sm:border sm:p-3"
+      data-testid={`${id}-contrato`}
+    >
       <div>
         <Label htmlFor={`${id}-contrato-data`}>
           Data do contrato{" "}
@@ -155,7 +164,7 @@ export function ContratoUsuarioCampos({
         </p>
         {calendario && (
           <div
-            className="mt-2 rounded-lg border p-2"
+            className="mt-2 rounded-lg border p-1 sm:p-2"
             role="group"
             aria-label="Calendário do contrato"
           >
@@ -203,7 +212,7 @@ export function ContratoUsuarioCampos({
                     type="button"
                     aria-label={dataContratoPt(iso)}
                     aria-pressed={selecionada === iso}
-                    className="min-h-11 min-w-0 rounded-md text-sm hover:bg-muted aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+                    className="h-11 w-full min-w-0 rounded-md text-sm hover:bg-muted aria-pressed:bg-primary aria-pressed:text-primary-foreground"
                     onClick={() => {
                       onData(dataContratoPt(iso));
                       setCalendario(false);
@@ -276,7 +285,13 @@ export function ContratoUsuarioCampos({
           {resumo.casa}
         </div>
       )}
-      {editar && (
+      {pendenteIntocado && (
+        <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+          Contrato pendente: informe a data e o prazo. Se não mexer, os outros dados são salvos e o
+          contrato continua pendente.
+        </p>
+      )}
+      {editar && !pendenteIntocado && (
         <p className="text-xs text-muted-foreground">
           Renovou com o mesmo prazo? Não precisa mexer em nada — a próxima renovação se calcula
           sozinha. Mudou o prazo? Edite data e prazo.
@@ -287,7 +302,7 @@ export function ContratoUsuarioCampos({
           Pode deixar para depois — o corretor fica como contrato pendente.
         </p>
       )}
-      {mensagem && obrigatorio && (
+      {mensagem && (
         <p
           role="alert"
           className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900"
@@ -301,8 +316,12 @@ export function ContratoUsuarioCampos({
           variant="outline"
           className="min-h-11 w-full"
           onClick={() => {
-            onData("");
-            onPrazo(null);
+            setOutro(false);
+            if (onLimpar) onLimpar();
+            else {
+              onData("");
+              onPrazo(null);
+            }
           }}
         >
           Limpar contrato (voltar a pendente)

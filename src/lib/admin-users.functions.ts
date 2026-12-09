@@ -250,22 +250,13 @@ export const updateUser = createServerFn({ method: "POST" })
       data.motivo,
     );
     await policy.assertUserActionAllowed(admin, actor, "edit_user", data.userId);
+    // Contrato: decide TUDO antes de qualquer escrita; grava por último (t_fc156fd5 devolução 1).
+    // Ausente = intocado na tela: não reenvia nem sobrescreve o que outra pessoa salvou.
     const contratoPedido = data.dataContrato !== undefined || data.prazoMeses !== undefined;
     if (contratoPedido) {
       if (!isAdminLevel(actor.roles)) throw new Error("Só administradores editam o contrato.");
       const decisao = decideContratoNaCriacao(actor.roles, "corretor", data);
       if (!decisao.allowed) throw new Error(decisao.reason);
-      // JWT de quem edita: a RPC da F1 verifica papel, alvo e imobiliária da sessão.
-      const { error: contratoErro } = await (
-        context.supabase as {
-          rpc: (name: string, params: object) => PromiseLike<{ error: { message: string } | null }>;
-        }
-      ).rpc("contrato_corretor_salvar", {
-        _user: data.userId,
-        _data: data.dataContrato ?? null,
-        _prazo: data.prazoMeses ?? null,
-      });
-      if (contratoErro) throw new Error("Não foi possível salvar o contrato. Tente de novo.");
     }
 
     const { data: existing, error: getErr } = await supabaseAdmin.auth.admin.getUserById(
@@ -353,7 +344,19 @@ export const updateUser = createServerFn({ method: "POST" })
         data.motivo,
       );
     }
-    return { ok: true };
+    if (!contratoPedido) return { ok: true, contratoNaoSalvo: false };
+    // JWT de quem edita: a RPC da F1 confere papel, alvo e imobiliária da sessão e audita.
+    // Os outros dados já foram salvos; falha aqui vira sucesso parcial explícito na tela.
+    const { error: contratoErro } = await (
+      context.supabase as {
+        rpc: (name: string, params: object) => PromiseLike<{ error: { message: string } | null }>;
+      }
+    ).rpc("contrato_corretor_salvar", {
+      _user: data.userId,
+      _data: data.dataContrato ?? null,
+      _prazo: data.prazoMeses ?? null,
+    });
+    return { ok: true, contratoNaoSalvo: Boolean(contratoErro) };
   });
 
 /** Ativa/desativa usuário da própria agência. Admin: qualquer um da agência (exceto a si mesmo);
