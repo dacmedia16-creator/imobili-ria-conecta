@@ -1,10 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { Printer } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { ROLE_LABEL, useAuth } from "@/lib/auth";
-import { mascararData } from "@/lib/data-mascara";
+import { editarData } from "@/lib/data-mascara";
 import { anyOf, requireRoles } from "@/lib/route-access";
 import { Button } from "@/components/ui/button";
 
@@ -111,6 +111,51 @@ export const Route = createFileRoute("/_authenticated/contratos-corretores")({
   beforeLoad: ({ context }) => requireRoles(context.auth, podeVer, { denyOnError: true }),
   component: ContratosCorretores,
 });
+
+// Campo dd/mm/aaaa: só números, barras automáticas e cursor preservado ao apagar/editar perto das barras.
+function CampoData({
+  rotulo,
+  valor,
+  aoMudar,
+}: {
+  rotulo: string;
+  valor: string;
+  aoMudar: (v: string) => void;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  const cursor = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (cursor.current !== null && ref.current && document.activeElement === ref.current) {
+      ref.current.setSelectionRange(cursor.current, cursor.current);
+    }
+    cursor.current = null;
+  });
+  return (
+    <label className="text-sm font-medium">
+      {rotulo}
+      <input
+        ref={ref}
+        aria-label={rotulo}
+        inputMode="numeric"
+        autoComplete="off"
+        maxLength={10}
+        placeholder="dd/mm/aaaa"
+        className="mt-1 block min-h-12 w-full rounded-lg border px-3 text-base"
+        value={valor}
+        onChange={(e) => {
+          const r = editarData(valor, e.target.value, e.target.selectionStart);
+          cursor.current = r.cursor;
+          // Valor igual (só a barra foi apagada): o React não re-renderiza; restaura aqui mesmo.
+          if (r.valor === valor) {
+            e.target.value = valor;
+            e.target.setSelectionRange(r.cursor, r.cursor);
+          }
+          aoMudar(r.valor);
+        }}
+      />
+    </label>
+  );
+}
 
 function ContratosCorretores() {
   const { roles, session, user, loading: authLoading } = useAuth();
@@ -338,32 +383,8 @@ function ContratosCorretores() {
               ))}
             </select>
           </label>
-          <label className="text-sm font-medium">
-            Entrada — de
-            <input
-              aria-label="Entrada — de"
-              inputMode="numeric"
-              autoComplete="off"
-              maxLength={10}
-              placeholder="dd/mm/aaaa"
-              className="mt-1 block min-h-12 w-full rounded-lg border px-3 text-base"
-              value={de}
-              onChange={(e) => setDe(mascararData(e.target.value))}
-            />
-          </label>
-          <label className="text-sm font-medium">
-            Entrada — até
-            <input
-              aria-label="Entrada — até"
-              inputMode="numeric"
-              autoComplete="off"
-              maxLength={10}
-              placeholder="dd/mm/aaaa"
-              className="mt-1 block min-h-12 w-full rounded-lg border px-3 text-base"
-              value={ate}
-              onChange={(e) => setAte(mascararData(e.target.value))}
-            />
-          </label>
+          <CampoData rotulo="Entrada — de" valor={de} aoMudar={setDe} />
+          <CampoData rotulo="Entrada — até" valor={ate} aoMudar={setAte} />
         </div>
         <p className="text-xs text-slate-600">Digite só os números, ex.: 09122026.</p>
         {dataInvalida && (

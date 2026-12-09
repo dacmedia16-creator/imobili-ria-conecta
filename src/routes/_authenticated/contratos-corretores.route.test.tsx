@@ -230,6 +230,37 @@ async function abrir(s?: Sessao) {
   await options.beforeLoad(ctx());
   return render(createElement(options.component));
 }
+// Simula a edição como o navegador faz: altera o texto na posição do cursor (respeitando maxLength),
+// posiciona o cursor e dispara "input". Depois o componente decide o valor e o cursor finais.
+const setValor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+function teclar(el: HTMLInputElement, tecla: string) {
+  if (document.activeElement !== el) el.focus();
+  const v = el.value;
+  const ini = el.selectionStart ?? v.length;
+  const fim = el.selectionEnd ?? ini;
+  let novo: string, cur: number;
+  if (tecla === "Limpar") [novo, cur] = ["", 0];
+  else if (tecla === "Backspace") {
+    if (ini === fim && ini === 0) return;
+    const a = ini === fim ? ini - 1 : ini;
+    [novo, cur] = [v.slice(0, a) + v.slice(fim), a];
+  } else if (tecla === "Delete") {
+    if (ini === fim && ini === v.length) return;
+    [novo, cur] = [v.slice(0, ini) + v.slice(ini === fim ? ini + 1 : fim), ini];
+  } else {
+    if (ini === fim && el.maxLength > 0 && v.length >= el.maxLength) return;
+    [novo, cur] = [v.slice(0, ini) + tecla + v.slice(fim), ini + tecla.length];
+  }
+  act(() => {
+    setValor.call(el, novo);
+    el.setSelectionRange(cur, cur);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+function digitar(el: HTMLInputElement, texto: string) {
+  teclar(el, "Limpar");
+  for (const c of texto) teclar(el, c);
+}
 const staffA: Sessao = { userId: "u-staff-a", org: A, papeis: { [A]: ["staff"] } };
 function menu(roles: string[], platformAdmin = false, inPlatformContext = false) {
   return montarMenuLateral({
@@ -311,8 +342,8 @@ const matriz: {
   },
   { papel: "sem login", s: null, ve: false, destino: "/auth" },
 ];
-// 11 rotas + 11 menus + 1 plataforma + 1 servidor recusa + 23 comportamentos + 1 total = 48
-const TOTAL_ESPERADO = matriz.length * 2 + 1 + 1 + 23 + 1;
+// 11 rotas + 11 menus + 1 plataforma + 1 servidor recusa + 24 comportamentos + 1 total = 49
+const TOTAL_ESPERADO = matriz.length * 2 + 1 + 1 + 24 + 1;
 let executados = 0;
 
 describe("F4/F5 relatório real: matriz de acesso, filtros, datas e impressão", () => {
@@ -409,6 +440,50 @@ describe("F4/F5 relatório real: matriz de acesso, filtros, datas e impressão",
     await waitFor(() => expect(rpcCalls()).toHaveLength(n + 1));
     expect(ultima()._de).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+  it("edição parcial junto às barras preserva o cursor e não altera o ano (de e até)", async () => {
+    executados++;
+    await abrir(staffA);
+    await screen.findAllByText("Pessoa Fictícia");
+    for (const [rotulo, chave] of [
+      ["Entrada — de", "_de"],
+      ["Entrada — até", "_ate"],
+    ] as const) {
+      const el = screen.getByLabelText(rotulo) as HTMLInputElement;
+      digitar(el, "09122026");
+      expect(el.value).toBe("09/12/2026");
+      el.setSelectionRange(3, 3); // logo depois da primeira barra
+      teclar(el, "Backspace"); // apaga só a barra: texto igual, cursor junto da barra
+      expect(el.value).toBe("09/12/2026");
+      expect(el.selectionStart).toBe(2);
+      teclar(el, "Backspace"); // apaga o "9" do dia
+      expect(el.selectionStart).toBe(1);
+      teclar(el, "8"); // dia vira 08
+      expect(el.value).toBe("08/12/2026");
+      expect(el.selectionStart).toBe(3); // pula a barra para seguir digitando
+      await waitFor(() => expect(ultima()[chave]).toBe("2026-12-08"));
+      // corrigir o mês: cursor depois do "2" do mês, apaga e digita 1
+      el.setSelectionRange(5, 5);
+      teclar(el, "Backspace");
+      expect(el.selectionStart).toBe(4);
+      teclar(el, "1");
+      expect(el.value).toBe("08/11/2026");
+      expect(el.selectionStart).toBe(6); // pula a barra que a máscara recolocou
+      await waitFor(() => expect(ultima()[chave]).toBe("2026-11-08"));
+      expect(ultima()[chave]).not.toMatch(/^2028/);
+      // Delete encostado na segunda barra também não mexe nos números
+      el.setSelectionRange(5, 5);
+      teclar(el, "Delete");
+      expect(el.value).toBe("08/11/2026");
+      teclar(el, "Limpar");
+      expect(el.value).toBe("");
+    }
+    expect(screen.queryByRole("alert")).toBeNull();
+    // ainda só números e data inexistente continua recusada
+    const de = screen.getByLabelText("Entrada — de") as HTMLInputElement;
+    digitar(de, "3102a2026");
+    expect(de.value).toBe("31/02/2026");
+    expect(screen.getByRole("alert").textContent).toMatch(/Confira as datas/);
   });
   it("de depois de até avisa e não consulta", async () => {
     executados++;
