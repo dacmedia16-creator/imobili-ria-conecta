@@ -68,6 +68,7 @@ declare
   v_row jsonb;
   v_old jsonb;
   v_cols text[];
+  v_escolhido name;
 begin
   v_sid := nullif(auth.jwt() ->> 'session_id', '')::uuid;
   if v_sid is null then
@@ -81,6 +82,22 @@ begin
   limit 1;
 
   if not found then
+    if tg_op = 'DELETE' then return old; else return new; end if;
+  end if;
+
+  -- Uma ação por linha: se a tabela tem gatilho de auditoria COMPLETO (habilitado, por linha, AFTER,
+  -- I+U+D, sem WHEN, sem UPDATE OF), só o primeiro deles (por nome) audita; gatilhos parciais/condicionados
+  -- que coexistam saem aqui. Sem gatilho completo, cada um audita como antes.
+  select t.tgname into v_escolhido
+    from pg_catalog.pg_trigger t
+   where t.tgrelid = tg_relid and not t.tgisinternal
+     and t.tgfoid = 'public.audit_operational_impersonation_action()'::pg_catalog.regprocedure
+     and t.tgenabled in ('O', 'A')
+     and (t.tgtype::int & 1) = 1 and (t.tgtype::int & 66) = 0 and (t.tgtype::int & 28) = 28
+     and t.tgqual is null and pg_catalog.cardinality(t.tgattr::int2[]) = 0
+   order by t.tgname
+   limit 1;
+  if v_escolhido is not null and v_escolhido <> tg_name then
     if tg_op = 'DELETE' then return old; else return new; end if;
   end if;
 
@@ -140,7 +157,9 @@ BEGIN
                           AND t.tgtype & 1 = 1            -- por linha
                           AND t.tgtype & 2 = 0            -- AFTER
                           AND t.tgtype & 64 = 0           -- não INSTEAD OF
-                          AND t.tgtype & 28 = 28)         -- INSERT + DELETE + UPDATE
+                          AND t.tgtype & 28 = 28          -- INSERT + DELETE + UPDATE
+                          AND t.tgqual IS NULL            -- sem WHEN (incondicional)
+                          AND pg_catalog.cardinality(t.tgattr::int2[]) = 0)  -- UPDATE de qualquer coluna (sem UPDATE OF)
      ORDER BY c.oid::regclass::text
   LOOP
     _nome := 'audit_operational_impersonation';

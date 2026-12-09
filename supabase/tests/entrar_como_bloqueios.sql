@@ -323,8 +323,11 @@ SELECT pg_temp.ok(pg_temp.acoes('g') >= 2 AND NOT EXISTS (
 --    Prova do oráculo: 3 tabelas novas (desfeitas no ROLLBACK) que a regra antiga NÃO pegava:
 --      ecb_cob_coluna  -> só GRANT UPDATE (coluna) a authenticated;
 --      ecb_cob_papel   -> GRANT INSERT a um papel do qual authenticated é membro;
---      ecb_cob_off     -> gatilho da auditoria existe, mas DESABILITADO.
---    O oráculo tem de apontar exatamente essas 3; depois de impersonation_auditoria_cobrir(), 0.
+--      ecb_cob_off     -> gatilho da auditoria existe, mas DESABILITADO;
+--      ecb_cob_cond    -> único gatilho da auditoria é CONDICIONADO (WHEN) e só de INSERT/UPDATE (RLS libera INSERT);
+--      ecb_cob_updof   -> gatilho I+U+D, mas UPDATE OF uma coluna só (parcial).
+--    O oráculo tem de apontar exatamente essas 5; depois de impersonation_auditoria_cobrir(), 0.
+--    E a coexistência com o gatilho condicionado não duplica: uma escrita que dispara os dois = 1 ação.
 CREATE FUNCTION pg_temp.descobertas() RETURNS TABLE (tabela text) LANGUAGE sql AS $$
   WITH RECURSIVE papeis(oid) AS (
     SELECT 'authenticated'::regrole::oid UNION SELECT 0::oid
@@ -348,7 +351,7 @@ CREATE FUNCTION pg_temp.descobertas() RETURNS TABLE (tabela text) LANGUAGE sql A
            SELECT 1 FROM pg_trigger t JOIN pg_proc f ON f.oid = t.tgfoid
             WHERE t.tgrelid = c.oid AND NOT t.tgisinternal
               AND f.proname = 'audit_operational_impersonation_action' AND f.pronamespace = 'public'::regnamespace
-              AND t.tgenabled <> 'D'
+              AND t.tgenabled <> 'D' AND t.tgqual IS NULL AND t.tgattr::text = ''
               AND (t.tgtype::int & 1) = 1 AND (t.tgtype::int & 66) = 0 AND (t.tgtype::int & 28) = 28)
 $$;
 CREATE TEMP TABLE cob (passo text PRIMARY KEY, lista text[], n int);
@@ -364,14 +367,33 @@ GRANT INSERT, UPDATE, DELETE ON public.ecb_cob_off TO authenticated;
 CREATE TRIGGER audit_operational_impersonation AFTER INSERT OR UPDATE OR DELETE ON public.ecb_cob_off
   FOR EACH ROW EXECUTE FUNCTION public.audit_operational_impersonation_action();
 ALTER TABLE public.ecb_cob_off DISABLE TRIGGER audit_operational_impersonation;
+CREATE TABLE public.ecb_cob_cond (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), obs text);
+ALTER TABLE public.ecb_cob_cond ENABLE ROW LEVEL SECURITY;
+CREATE POLICY ecb_cob_cond_ins ON public.ecb_cob_cond FOR INSERT TO authenticated WITH CHECK (true);
+GRANT INSERT ON public.ecb_cob_cond TO authenticated;
+CREATE TRIGGER audit_operational_impersonation AFTER INSERT OR UPDATE ON public.ecb_cob_cond
+  FOR EACH ROW WHEN (NEW.obs = 'ECB-DISPARA') EXECUTE FUNCTION public.audit_operational_impersonation_action();
+CREATE TABLE public.ecb_cob_updof (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), obs text, outra text);
+GRANT INSERT, UPDATE, DELETE ON public.ecb_cob_updof TO authenticated;
+CREATE TRIGGER audit_operational_impersonation AFTER INSERT OR UPDATE OF obs OR DELETE ON public.ecb_cob_updof
+  FOR EACH ROW EXECUTE FUNCTION public.audit_operational_impersonation_action();
 INSERT INTO cob SELECT 'com_prova', array_agg(tabela ORDER BY tabela), count(*) FROM pg_temp.descobertas();
 INSERT INTO cob SELECT 'criados', NULL, public.impersonation_auditoria_cobrir();
 INSERT INTO cob SELECT 'depois', array_agg(tabela ORDER BY tabela), count(*) FROM pg_temp.descobertas();
+-- Escrita do alvo (sessão g, no prazo) que dispara o gatilho condicionado E o novo completo: 1 ação só.
+CREATE TEMP TABLE cl_cond AS SELECT gen_random_uuid() AS id;
+INSERT INTO cob SELECT 'esc_cond', NULL, CASE WHEN pg_temp.e_como('cor_g', 'g', format('INSERT INTO public.ecb_cob_cond (id, obs) VALUES (%L, %L)',
+  (SELECT id FROM cl_cond), 'ECB-DISPARA')) IS NULL THEN 0 ELSE 1 END;
 SELECT pg_temp.ok(
   (SELECT n FROM cob WHERE passo = 'antes_prova') = 0
-  AND (SELECT lista FROM cob WHERE passo = 'com_prova') = ARRAY['ecb_cob_coluna', 'ecb_cob_off', 'ecb_cob_papel']
-  AND (SELECT n FROM cob WHERE passo = 'criados') = 3
+  AND (SELECT lista FROM cob WHERE passo = 'com_prova') = ARRAY['ecb_cob_coluna', 'ecb_cob_cond', 'ecb_cob_off', 'ecb_cob_papel', 'ecb_cob_updof']
+  AND (SELECT n FROM cob WHERE passo = 'criados') = 5
   AND (SELECT n FROM cob WHERE passo = 'depois') = 0
+  AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.ecb_cob_cond'::regclass
+               AND tgname = 'audit_operational_impersonation_regra' AND tgenabled = 'O' AND tgqual IS NULL)
+  AND (SELECT n FROM cob WHERE passo = 'esc_cond') = 0
+  AND (SELECT count(*) FROM public.operational_impersonation_actions a
+        WHERE a.table_name = 'ecb_cob_cond' AND a.operation = 'INSERT' AND a.record_id = (SELECT id FROM cl_cond)::text) = 1
   AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.ecb_cob_off'::regclass
                AND tgname = 'audit_operational_impersonation_regra' AND tgenabled = 'O')
   AND (SELECT count(DISTINCT t.tgrelid) FROM pg_trigger t
@@ -380,7 +402,7 @@ SELECT pg_temp.ok(
   AND (SELECT count(*) FROM pg_trigger t
         WHERE t.tgfoid = 'public.audit_operational_impersonation_action()'::regprocedure AND NOT t.tgisinternal
           AND t.tgrelid IN ('public.operational_impersonation_sessions'::regclass, 'public.operational_impersonation_actions'::regclass)) = 0,
-  'cobertura: oraculo independente acha zero tabelas gravaveis sem gatilho ativo (grant por coluna, papel herdado e gatilho desabilitado detectados)');
+  'cobertura: oraculo independente acha zero tabelas gravaveis sem gatilho incondicional (coluna, papel herdado, desabilitado, WHEN, UPDATE OF; sem duplicar)');
 
 -- 6/7) Hook do Auth: renovação recusada para sessão encerrada/vencida; renova sessão normal.
 CREATE FUNCTION pg_temp.hook(_alvo text, _sid uuid) RETURNS jsonb LANGUAGE sql AS $$

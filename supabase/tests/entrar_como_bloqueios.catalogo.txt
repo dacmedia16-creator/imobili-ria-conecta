@@ -19,7 +19,7 @@ auditoria: escrita com sessao vencida, encerrada, lider sem equipe, alvo com out
 auditoria: escrita no prazo registrada com ator, alvo, tabela, operacao e registro
 auditoria: changed_columns so com nomes de colunas (insert e update)
 auditoria: nenhum valor gravado na auditoria
-cobertura: oraculo independente acha zero tabelas gravaveis sem gatilho ativo (grant por coluna, papel herdado e gatilho desabilitado detectados)
+cobertura: oraculo independente acha zero tabelas gravaveis sem gatilho incondicional (coluna, papel herdado, desabilitado, WHEN, UPDATE OF; sem duplicar)
 hook: recusa renovar sessao encerrada ou vencida (403, sem claims)
 hook: renova sessao normal e no prazo; senha continua recusada
 auditoria: sessao da plataforma segue auditada
