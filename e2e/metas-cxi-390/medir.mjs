@@ -119,9 +119,17 @@ try {
   await em("Page.navigate", { url: `${APP}/painel-metas` });
   // 2) TOCA na aba "Metas 2027 — Corretor × Imobiliária" (dispensa lembretes do layout, se houver).
   const achaAba = `(() => { const d = [...document.querySelectorAll('button')].find(e => /^(Agora não|Preencher depois)$/.test((e.textContent || '').trim())); if (d) { d.click(); return null; } const a = document.querySelector('[data-testid="aba-cxi"]'); if (!a || a.getBoundingClientRect().height === 0) return null; a.scrollIntoView({block:'center'}); const r = a.getBoundingClientRect(); return {x: r.left + r.width/2, y: r.top + r.height/2}; })()`;
-  await ate("a aba", achaAba);
-  await espera(300);
-  await tocar(await avaliar(achaAba));
+  // Só toca quando a posição da aba fica igual em duas leituras seguidas (um lembrete do layout pode surgir e ser
+  // dispensado no meio; aí a leitura volta null e espera de novo).
+  let ponto = null;
+  for (const fim = Date.now() + PRAZO; !ponto;) {
+    const a = await ate("a aba", achaAba);
+    await espera(300);
+    const b = await avaliar(achaAba).catch(() => null);
+    if (b && Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1) ponto = b;
+    else if (Date.now() > fim) throw new Error("a aba não ficou parada para o toque");
+  }
+  await tocar(ponto);
   await ate(
     "os cartões da aba",
     `location.search.includes('v=corretor-x-imobiliaria') && document.querySelectorAll('[data-testid^="cxi-corretor-"]').length > 0`,

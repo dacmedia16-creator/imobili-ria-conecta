@@ -34,17 +34,17 @@ const STATUS: Record<
   nao_preencheu: {
     texto: "Não preencheu",
     tom: "red",
-    faixa: "border-l-4 border-l-red-500",
+    faixa: "border-red-400 bg-red-50/60 dark:bg-red-950/20",
   },
   em_preenchimento: {
     texto: "Em preenchimento · sem meta oficial",
     tom: "amber",
-    faixa: "border-l-4 border-l-amber-400",
+    faixa: "border-amber-400 bg-amber-50/60 dark:bg-amber-950/20",
   },
   a_conferir: {
     texto: "Meta a conferir · fora da soma original",
     tom: "red",
-    faixa: "border-l-4 border-l-red-300",
+    faixa: "border-red-300",
   },
 };
 

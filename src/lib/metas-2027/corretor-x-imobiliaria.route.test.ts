@@ -855,7 +855,7 @@ describe(
       await abrir(P.admin);
       const caio = cartao(U.caio);
       expect(caio.dataset.status).toBe("nao_preencheu");
-      expect(caio.className).toMatch(/border-l-red-500/);
+      expect(caio.className).toMatch(/border-red-400/); // destaque vermelho no cartão (sem faixa lateral: t_55ee647c item 17)
       expect(within(caio).getByTestId("cxi-status").textContent).toBe("Não preencheu");
       for (const k of ["captacoes", "transacoes", "ticket", "vgv", "vgc"])
         expect(so(within(linha(caio, k)).getByTestId("orig").textContent)).toBe("orig. —");
@@ -865,7 +865,7 @@ describe(
       );
       const dora = cartao(U.dora);
       expect(dora.dataset.status).toBe("em_preenchimento");
-      expect(dora.className).toMatch(/border-l-amber-400/);
+      expect(dora.className).toMatch(/border-amber-400/);
       expect(within(dora).getByTestId("cxi-status").textContent).toMatch(/^Em preenchimento/);
       expect(so(within(linha(dora, "vgc")).getByTestId("imob").textContent)).toBe("Imobiliária —"); // sem ajuste, sem original
       // Quem preencheu não tem faixa.
