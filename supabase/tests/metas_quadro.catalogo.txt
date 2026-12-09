@@ -1,0 +1,51 @@
+# Catálogo da suíte supabase/tests/metas_quadro.sql (kit v3; migration 20270401120000, t_9c25788e).
+# TOTAL = 48 = 9 papéis × 3 ações (ler, historico, ajustar) 27 + efeitos de leitura 3 + nada gravado 1 + regras 13
+#   + recálculo 4 (decisão de Denis 09/12, substitui R5).
+ler: diretoria
+ler: gestor_equipe
+ler: tl_equipe
+ler: gestor_outra
+ler: tl_outra
+ler: corretor
+ler: locacao
+ler: admin_outra_org
+ler: anon
+historico: diretoria
+historico: gestor_equipe
+historico: tl_equipe
+historico: gestor_outra
+historico: tl_outra
+historico: corretor
+historico: locacao
+historico: admin_outra_org
+historico: anon
+ajustar: diretoria
+ajustar: gestor_equipe
+ajustar: tl_equipe
+ajustar: gestor_outra
+ajustar: tl_outra
+ajustar: corretor
+ajustar: locacao
+ajustar: admin_outra_org
+ajustar: anon
+ler_gestor_nao_ve_outra_equipe
+ler_tl_nao_ve_outra_equipe
+ler_admin_outra_nao_ve_org_a
+negativas_nada_gravado
+valor_negativo_recusa
+valor_acima_do_teto_recusa
+campo_desconhecido_recusa
+ano_invalido_recusa
+alvo_fora_da_org_recusa
+gestor_fora_da_equipe_recusa
+tl_fora_da_equipe_recusa
+valor_null_remove_ajuste_e_registra
+historico_guarda_antes_depois_quem_papel_quando
+ultimo_ajuste_mostra_quem_e_papel
+mesmo_valor_nao_duplica_historico
+authenticated_sem_select_direto
+authenticated_sem_insert_direto
+editar_transacoes_recalcula_vgv_vgc
+editar_ticket_recalcula_vgv
+vgc_manual_depois_do_recalculo_prevalece
+historico_marca_recalculado
