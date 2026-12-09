@@ -26,7 +26,11 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { cn } from "@/lib/utils";
-import { dataContratoIso, dataContratoPt, hojeContratoSP } from "@/components/ContratoUsuarioCampos";
+import {
+  dataContratoIso,
+  dataContratoPt,
+  hojeContratoSP,
+} from "@/components/ContratoUsuarioCampos";
 import {
   Dialog,
   DialogContent,
@@ -296,10 +300,7 @@ export function EditarPercentual({
       return null;
     };
     const fazerPct = async () => {
-      if (
-        !novoPct ||
-        (novoPct.percentual === atual.percentual && novoPct.prazo === atual.prazo)
-      )
+      if (!novoPct || (novoPct.percentual === atual.percentual && novoPct.prazo === atual.prazo))
         return null;
       if (!PERCENTUAIS.includes(novoPct.percentual)) return "22023";
       const { error } = await db.rpc("contrato_corretor_percentual_salvar", {

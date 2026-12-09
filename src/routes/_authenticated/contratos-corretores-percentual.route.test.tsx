@@ -469,7 +469,11 @@ describe("F2 matriz — Gravar data de início (SPEC §6/§9)", () => {
         await screen.findByText("Contrato de Pessoa Sem Início salvo.");
         expect(escritasInicio()).toHaveLength(1);
         expect(escritasInicio()[0]).toMatchObject({ org: A });
-        expect(escritasInicio()[0].body).toEqual({ _user: "a6", _data: "2026-03-01", _prazo: null });
+        expect(escritasInicio()[0].body).toEqual({
+          _user: "a6",
+          _data: "2026-03-01",
+          _prazo: null,
+        });
         expect(escritasPct()).toHaveLength(0);
         // Sai da lista "Sem data de início" sem perder percentual nem prazo final.
         expect(pessoa(A, "a6")).toMatchObject({
@@ -856,7 +860,10 @@ describe("F2 comportamento da edição", () => {
     expect((await d.findByTestId("erro-salvar")).textContent).toMatch(
       /^O percentual foi salvo, mas o início não\./,
     );
-    expect(pessoa(A, "a1")).toMatchObject({ data_contrato: "2026-03-01", prazo_final: "2028-12-31" });
+    expect(pessoa(A, "a1")).toMatchObject({
+      data_contrato: "2026-03-01",
+      prazo_final: "2028-12-31",
+    });
     // Desiste do início novo e devolve o prazo ao da abertura: difere do GRAVADO (31/12/2028).
     preencherInicio(d, "01/03/2026");
     digitarPrazo("30062027");

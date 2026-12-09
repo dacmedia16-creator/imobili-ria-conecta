@@ -478,7 +478,9 @@ describe("Usuários → Completar contratos: comportamento", () => {
 
 /** Cartão da pessoa na LISTA DE USUÁRIOS (fora do bloco Completar). */
 const cartaoUsuario = async (nome: string) => {
-  const lista = (await screen.findByText("Lista de usuários")).closest(".rounded-xl") as HTMLElement;
+  const lista = (await screen.findByText("Lista de usuários")).closest(
+    ".rounded-xl",
+  ) as HTMLElement;
   return (await within(lista).findByText(nome)).closest(".rounded-xl") as HTMLElement;
 };
 async function desativar(nome: string) {
@@ -503,59 +505,71 @@ describe("Usuários → Completar contratos: mudanças na lista de Usuários (de
           "Sem data de início (1)",
         ]),
       );
-      expect(screen.queryByRole("button", { name: "Completar o contrato de Carla Ficticia" })).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "Completar o contrato de Carla Ficticia" }),
+      ).toBeNull();
       expect(screen.getByTestId("ninguem-pendente")).toBeTruthy(); // filtro segue ligado, vazio
       expect(leiturasV2()).toHaveLength(2);
       expect(escritas()).toHaveLength(0);
       // Volta à elegibilidade: Ativar relê e ela reaparece com Completar.
       fireEvent.click(await screen.findByRole("button", { name: /Mostrar 1 inativo/ }));
-      fireEvent.click(within(await cartaoUsuario("Carla Ficticia")).getByRole("button", { name: "Ativar" }));
+      fireEvent.click(
+        within(await cartaoUsuario("Carla Ficticia")).getByRole("button", { name: "Ativar" }),
+      );
       await screen.findByRole("button", { name: "Completar o contrato de Carla Ficticia" });
       expect(filtros()[0]).toBe("Sem percentual (1)");
     },
   );
-  cell("trocar papel com a lista aberta: perder Corretor tira do Completar e das contagens", async () => {
-    await entrar(["admin"]);
-    await abrirBloco();
-    await waitFor(() => expect(nomes()).toContain("Diego Teste"));
-    const c = await cartaoUsuario("Diego Teste");
-    fireEvent.click(within(c).getByRole("button", { name: "Editar papéis" }));
-    fireEvent.click(within(await cartaoUsuario("Diego Teste")).getByRole("button", { name: "Corretor" }));
-    await waitFor(() =>
-      expect(filtros()).toEqual([
-        "Sem percentual (1)",
-        "60/70 sem prazo (1)",
-        "Sem data de início (1)",
-      ]),
-    );
-    expect(nomes()).not.toContain("Diego Teste");
-    expect(leiturasV2().length).toBeGreaterThanOrEqual(2);
-  });
-  cell("resposta antiga que chega depois da nova é descartada (não ressuscita quem saiu)", async () => {
-    await entrar(["admin"]);
-    await abrirBloco();
-    await waitFor(() => expect(nomes()).toContain("Carla Ficticia"));
-    let soltar!: () => void;
-    h.segurar = [new Promise<void>((r) => (soltar = r))];
-    await desativar("Carla Ficticia"); // leitura 2: montada sem Carla, segurada
-    await waitFor(() => expect(leiturasV2()).toHaveLength(2));
-    await desativar("Diego Teste"); // leitura 3: sem Carla e sem Diego, volta logo
-    await waitFor(() =>
-      expect(filtros()).toEqual([
-        "Sem percentual (0)",
-        "60/70 sem prazo (1)",
-        "Sem data de início (0)",
-      ]),
-    );
-    expect(nomes()).toEqual(["Elisa Amostra"]);
-    await act(async () => {
-      soltar(); // a leitura 2 (que ainda tinha Diego) chega por último
-      await new Promise((r) => setTimeout(r, 30));
-    });
-    expect(nomes()).toEqual(["Elisa Amostra"]);
-    expect(filtros()[2]).toBe("Sem data de início (0)");
-    expect(leiturasV2()).toHaveLength(3);
-  });
+  cell(
+    "trocar papel com a lista aberta: perder Corretor tira do Completar e das contagens",
+    async () => {
+      await entrar(["admin"]);
+      await abrirBloco();
+      await waitFor(() => expect(nomes()).toContain("Diego Teste"));
+      const c = await cartaoUsuario("Diego Teste");
+      fireEvent.click(within(c).getByRole("button", { name: "Editar papéis" }));
+      fireEvent.click(
+        within(await cartaoUsuario("Diego Teste")).getByRole("button", { name: "Corretor" }),
+      );
+      await waitFor(() =>
+        expect(filtros()).toEqual([
+          "Sem percentual (1)",
+          "60/70 sem prazo (1)",
+          "Sem data de início (1)",
+        ]),
+      );
+      expect(nomes()).not.toContain("Diego Teste");
+      expect(leiturasV2().length).toBeGreaterThanOrEqual(2);
+    },
+  );
+  cell(
+    "resposta antiga que chega depois da nova é descartada (não ressuscita quem saiu)",
+    async () => {
+      await entrar(["admin"]);
+      await abrirBloco();
+      await waitFor(() => expect(nomes()).toContain("Carla Ficticia"));
+      let soltar!: () => void;
+      h.segurar = [new Promise<void>((r) => (soltar = r))];
+      await desativar("Carla Ficticia"); // leitura 2: montada sem Carla, segurada
+      await waitFor(() => expect(leiturasV2()).toHaveLength(2));
+      await desativar("Diego Teste"); // leitura 3: sem Carla e sem Diego, volta logo
+      await waitFor(() =>
+        expect(filtros()).toEqual([
+          "Sem percentual (0)",
+          "60/70 sem prazo (1)",
+          "Sem data de início (0)",
+        ]),
+      );
+      expect(nomes()).toEqual(["Elisa Amostra"]);
+      await act(async () => {
+        soltar(); // a leitura 2 (que ainda tinha Diego) chega por último
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      expect(nomes()).toEqual(["Elisa Amostra"]);
+      expect(filtros()[2]).toBe("Sem data de início (0)");
+      expect(leiturasV2()).toHaveLength(3);
+    },
+  );
 });
 
 describe("Usuários → Completar contratos: reconciliação", () => {
