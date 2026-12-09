@@ -8,7 +8,7 @@
 set -euo pipefail
 DIR=$(cd "$(dirname "$0")" && pwd)
 RAIZ=$(cd "$DIR/../.." && pwd)
-V=20270411120000
+V=20270328140000
 MIG="$RAIZ/supabase/migrations/${V}_captacao_data_errada_nunca_aprova.sql"
 RB="$RAIZ/docs/sql/rollback/${V}_captacao_data_errada_nunca_aprova.rollback.sql"
 if [ "${MODO:-depois}" = antes ]; then

@@ -1,6 +1,20 @@
--- Rollback da 20270411120000 (t_3bf69511): devolve os corpos de PRODUÇÃO de 09/12/2026 (= 20270327120000),
--- literais do pg_get_functiondef. CREATE OR REPLACE preserva dono e ACL. Nenhum dado é tocado.
--- md5(pg_get_functiondef) esperado depois: exclusive_auto_enviar_gestor(uuid,boolean,uuid,timestamp with time zone,boolean) 9dbfb11511681b34f48cee8d6c7df53a; exclusive_auto_portao(uuid) 4e06892d7bbc1ca3fd72359642393884
+-- Fatia 1 da SPEC t_1877a57d (cartão t_3bf69511): "A data está errada" NUNCA aprova; leitura já contestada não
+-- aprova com selo (decisão P1 do MAX Principal, 09/12/2026). Regra B de Denis (08/12) intacta: sem data errada e sem
+-- leitura contestada, "Enviar" e "Enviar para o gestor" continuam aprovando (com selo quando há aviso/motivo).
+-- GERADA por gen.py a partir do pg_get_functiondef de PRODUÇÃO (09/12/2026, endpoint só leitura; igual ao corpo da
+-- 20270327120000). Cada função = corpo de produção literal + UMA linha marcada:
+-- 1) exclusive_auto_enviar_gestor: linha DATA_ERRADA. _data_errada = true (ou a leitura vigente já contestada, G6)
+--    entra no ramo "vai ao gestor sem aprovar" (junto do bloqueio a–d e de _so_encaminhar): status 'enviada',
+--    signed_on intacto, sem 'aprovar' no histórico, sem os efeitos da aprovação.
+-- 2) exclusive_auto_portao: linha DATA_CONTESTADA. O portão da regra B (chamado pelo registrar em TODO 'enviar' manual
+--    em 'valendo': Enviar principal exclusive_auto_enviar e o 'enviar' legado de exclusive_transition) recusa a
+--    leitura contestada (G6): a transação volta inteira e a captação continua como estava (ex.: 'devolvida').
+--    exclusive_auto_enviar NÃO é recriada (a regra entra pelo portão, que ela já atravessa).
+-- CREATE OR REPLACE preserva dono, ACL/GRANTs (não há REVOKE/GRANT aqui); SECURITY DEFINER e SET search_path TO ''
+-- vêm do próprio corpo de produção. Sem tabela, coluna ou dado novo; nenhuma linha existente é alterada.
+-- Fora de 'valendo' (so_registrar, desligado, sem config) nada muda: as duas funções já recusam/ignoram como hoje.
+-- Versão 20270328140000: fabrica.py proxima-migration --reservar (t_3bf69511); ordem congelada t_f7a9e636 (4/5).
+-- Rollback: docs/sql/rollback/20270328140000_captacao_data_errada_nunca_aprova.rollback.sql
 BEGIN;
 
 CREATE OR REPLACE FUNCTION public.exclusive_auto_enviar_gestor(_id uuid, _data_errada boolean DEFAULT false, _document_id uuid DEFAULT NULL::uuid, _leitura_em timestamp with time zone DEFAULT NULL::timestamp with time zone, _so_encaminhar boolean DEFAULT false)
@@ -42,6 +56,7 @@ BEGIN
     _r := jsonb_build_object('bloqueios', jsonb_build_array('erro'), 'destino', 'erro');
   END;
   IF jsonb_array_length(coalesce(_r->'bloqueios', '[]'::jsonb)) > 0
+     OR coalesce(_data_errada, false) OR coalesce((_r->'motivos_gestor') ? 'G6', false) -- DATA_ERRADA
      OR coalesce(_so_encaminhar, false) THEN -- AUTO_ENCAMINHAR
     -- Mesmas condições do 'enviar' manual de hoje (exclusive_transition), sem aprovar.
     IF NOT coalesce(public.exclusive_is_editor(_id, auth.uid()), false) OR nullif(trim(_c.broker_name), '') IS NULL
@@ -87,6 +102,7 @@ BEGIN
     RAISE EXCEPTION 'Este contrato precisa de correção antes do envio (%). Corrija ou toque em Enviar para o gestor.',
       (SELECT string_agg(x, ',' ORDER BY x) FROM jsonb_array_elements_text(_r->'bloqueios') x);
   END IF;
+  IF coalesce((_r->'motivos_gestor') ? 'G6', false) THEN RAISE EXCEPTION 'A data deste contrato foi marcada como errada. O gestor precisa corrigir antes. Toque em Enviar para o gestor.'; END IF; -- DATA_CONTESTADA
   _data := public.exclusive_auto_data_vigente(_id);
   IF _data IS NULL THEN RAISE EXCEPTION 'Ação não permitida'; END IF;  -- sem bloqueio 'a' sempre há data
   UPDATE public.exclusive_captures SET signed_on = _data WHERE id = _id;  -- AUTO_DATA_SERVIDOR
