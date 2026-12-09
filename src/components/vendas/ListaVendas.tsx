@@ -77,6 +77,7 @@ export function ListaVendas<T extends LinhaListaVendas>({
   aoClicarLink,
   ordenacao,
   acao,
+  mostrarAvisoDistrato = false,
 }: {
   vendas: T[];
   profileName: Record<string, string>;
@@ -92,6 +93,8 @@ export function ListaVendas<T extends LinhaListaVendas>({
   /** Chamado ao clicar no código (link) da venda, antes de navegar. */
   aoClicarLink?: () => void;
   ordenacao?: OrdenacaoListaVendas;
+  /** Somente a rota /vendas mostra a faixa; Início usa esta lista sem aviso. */
+  mostrarAvisoDistrato?: boolean;
   /** Botão por linha (ex.: excluir). Sem ele, a coluna de ação não aparece. */
   acao?: (s: T, tela: "celular" | "computador") => ReactNode;
 }) {
@@ -99,11 +102,12 @@ export function ListaVendas<T extends LinhaListaVendas>({
   const {
     tipos: tiposEncerramento,
     erro: erroDistrato,
+    carregando: conferindoDistrato,
     tentarDeNovo,
   } = useTiposEncerramentoEstado(vendas);
   return (
     <>
-      {erroDistrato && (
+      {mostrarAvisoDistrato && erroDistrato && (
         <div
           data-testid="distrato-erro"
           role="alert"
@@ -117,9 +121,11 @@ export function ListaVendas<T extends LinhaListaVendas>({
             type="button"
             className="min-h-11 shrink-0 rounded-md border px-3 font-medium"
             onClick={tentarDeNovo}
+            disabled={conferindoDistrato}
           >
             Tentar de novo
           </button>
+          {conferindoDistrato && <span role="status">Conferindo cancelamentos…</span>}
         </div>
       )}
       {/* Mobile: cards empilhados — a tabela força colunas largas demais e corta o texto

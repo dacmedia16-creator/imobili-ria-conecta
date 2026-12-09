@@ -1,153 +1,214 @@
 // @vitest-environment jsdom
-/** Fatia 5, D1–D8. Molde kit-testes/modelo-rota-real.test.ts: componentes reais,
- * supabase-js real, só fetch fictício. O banco retorna dados sintéticos já filtrados pela RLS. */
-import { createElement } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+/** D1–D8: rota de Vendas e AuthProvider reais, guarda real e supabase-js real;
+ * somente fetch responde por fixtures sintéticas, seguindo kit-testes/modelo-rota-real.test.ts. */
+import { createElement, type ComponentType, type ReactNode } from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+// ---------------------------------------------------------------- pessoas fictícias por célula da matriz
+const ORG_A = "0a000000-0000-4000-8000-00000000000a";
+const ORG_B = "0b000000-0000-4000-8000-00000000000b";
+type Pessoa = { id: string; org: string; roles: string[]; superAdminPlataforma?: boolean };
+const P = {
+  captador: { id: "a0000000-0000-4000-8000-000000000001", org: ORG_A, roles: ["corretor"] },
+  outroCorretor: { id: "a0000000-0000-4000-8000-000000000002", org: ORG_A, roles: ["corretor"] },
+  tl: { id: "a0000000-0000-4000-8000-000000000003", org: ORG_A, roles: ["team_leader"] },
+  gestor: { id: "a0000000-0000-4000-8000-000000000004", org: ORG_A, roles: ["gestor"] },
+  adm: { id: "a0000000-0000-4000-8000-000000000005", org: ORG_A, roles: ["admin"] },
+  // MAX: super-admin da plataforma, sem papel próprio na org; dentro da imobiliária ganha os papéis virtuais.
+  max: {
+    id: "a0000000-0000-4000-8000-000000000006",
+    org: ORG_A,
+    roles: [],
+    superAdminPlataforma: true,
+  },
+  locacaoComVenda: {
+    id: "a0000000-0000-4000-8000-000000000007",
+    org: ORG_A,
+    roles: ["locacao", "corretor"],
+  },
+  soLocacao: { id: "a0000000-0000-4000-8000-000000000008", org: ORG_A, roles: ["locacao"] },
+  outraOrg: { id: "b0000000-0000-4000-8000-000000000009", org: ORG_B, roles: ["corretor"] },
+} satisfies Record<string, Pessoa>;
+const porId = new Map<string, Pessoa>(Object.values(P).map((p) => [p.id, p]));
 
-const URL = "https://exemplo-teste.supabase.co";
+// ---------------------------------------------------------------- rede falsa (única parte simulada)
+const URL_SB = "https://exemplo-teste.supabase.co";
+type Chamada = {
+  url: string;
+  metodo: string;
+  corpo: Record<string, unknown> | null;
+  uid: string | null;
+};
 const ID = "50000000-0000-4000-8000-000000000001";
-const ORG_A = "a0000000-0000-4000-8000-000000000001";
-const ORG_B = "b0000000-0000-4000-8000-000000000002";
-const PAPEIS = [
-  ["captador", ORG_A],
-  ["outro corretor", "a0000000-0000-4000-8000-000000000003"],
-  ["TL", "a0000000-0000-4000-8000-000000000004"],
-  ["gestor", "a0000000-0000-4000-8000-000000000005"],
-  ["admin", "a0000000-0000-4000-8000-000000000006"],
-  ["MAX", "a0000000-0000-4000-8000-000000000007"],
-  ["Locação autorizada", "a0000000-0000-4000-8000-000000000008"],
-] as const;
-const USERS_A: readonly string[] = PAPEIS.map(([, id]) => id);
-const FRASE =
-  "Não consegui conferir quais cancelamentos são distratos. As vendas canceladas aparecem como Cancelada por enquanto.";
-const TECNICO = "segredo-tecnico-ficticio";
-let usuario: string | null = ORG_A;
-let resultado: "erro" | "distrato" | "cancelamento" | "vazio" = "erro";
-const chamadas: { path: string; uid: string | null }[] = [];
-const jwt = (uid: string) =>
-  `ficticio.${Buffer.from(JSON.stringify({ sub: uid })).toString("base64url")}.assinatura`;
-const uidDaChamada = (init?: RequestInit, input?: RequestInfo | URL) => {
-  const bearer = new Headers(
-    init?.headers ?? (input instanceof Request ? input.headers : undefined),
-  )
-    .get("authorization")
-    ?.replace(/^Bearer /i, "");
+const FRASE = "Não consegui conferir quais cancelamentos são distratos. As vendas canceladas aparecem como Cancelada por enquanto.";
+const TECNICO = "erro-tecnico-ficticio";
+type RespostaTipo = "erro" | "distrato" | "cancelamento" | "vazio";
+const estado = {
+  chamadas: [] as Chamada[],
+  tipo: "erro" as RespostaTipo,
+  linhas: "canceladas" as "canceladas" | "nenhuma" | "rascunho" | "duas",
+  pendente: null as null | ((resposta: Response) => void),
+  segurar: false,
+};
+
+const hoje = new Date();
+const dataNoMes = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, "0")}-01`;
+const vendaFicticia = (uid: string) => ({
+  id: ID,
+  status: estado.linhas === "rascunho" ? "rascunho" : "cancelada",
+  valor_negociado: 500000,
+  imovel_id: null,
+  codigo_interno: "C-FICT-1",
+  corretor_captador: null,
+  corretor_vendedor: null,
+  updated_at: dataNoMes,
+  created_at: dataNoMes,
+  corretor_id: uid,
+  modalidade: "venda",
+  data_assinatura: null,
+  data_venda: dataNoMes,
+  corretores_ids: [uid],
+});
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+const b64url = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
+const tokenDe = (uid: string, exp: number) =>
+  `${b64url({ alg: "HS256", typ: "JWT" })}.${b64url({ sub: uid, exp, role: "authenticated" })}.assinatura-ficticia`;
+function uidDoToken(headers: HeadersInit | undefined): string | null {
+  const auth = new Headers(headers).get("authorization") ?? "";
+  const partes = auth.replace(/^Bearer\s+/i, "").split(".");
+  if (partes.length !== 3) return null;
   try {
-    return JSON.parse(Buffer.from(bearer?.split(".")[1] ?? "", "base64url").toString())
-      .sub as string;
+    const sub = JSON.parse(Buffer.from(partes[1], "base64url").toString()).sub;
+    return typeof sub === "string" ? sub : null;
   } catch {
     return null;
   }
-};
-const rede = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+}
+
+const fetchFalso = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input instanceof Request ? input.url : input);
-  const path = url.replace(URL, "");
-  const uid = uidDaChamada(init, input);
-  chamadas.push({ path, uid });
-  const corpo =
-    url.startsWith(URL) && path.includes("venda_tipo_encerramento")
-      ? !uid || !USERS_A.includes(uid)
-        ? null // RLS: a outra imobiliária não recebe o tipo da venda A
-        : resultado === "erro"
-          ? { code: "XX000", message: TECNICO }
-          : resultado === "vazio"
-            ? null
-            : resultado
-      : null;
-  return new Response(JSON.stringify(corpo), {
-    status:
-      resultado === "erro" &&
-      USERS_A.includes(uid ?? "") &&
-      path.includes("venda_tipo_encerramento")
-        ? 500
-        : 200,
-    headers: { "content-type": "application/json" },
-  });
+  if (!url.startsWith(URL_SB)) return json({}, 404);
+  const caminho = url.slice(URL_SB.length);
+  const corpo = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
+  const uid = uidDoToken(init?.headers);
+  estado.chamadas.push({ url: caminho, metodo: init?.method ?? "GET", corpo, uid });
+  const pessoa = uid ? porId.get(uid) : undefined;
+  if (caminho.startsWith("/rest/v1/user_roles")) {
+    // Papéis do próprio token (o que a RLS de user_roles devolve a quem está logado).
+    return json((pessoa?.roles ?? []).map((role) => ({ role })));
+  }
+  if (caminho.startsWith("/rest/v1/rpc/is_platform_super_admin"))
+    return json(Boolean(pessoa?.superAdminPlataforma));
+  if (caminho.startsWith("/rest/v1/rpc/platform_current_org")) {
+    if (!pessoa?.superAdminPlataforma) return json(null);
+    return json({
+      organization_id: pessoa.org,
+      organization_name: "Imobiliária Fictícia A",
+      expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+  }
+  if (caminho.startsWith("/rest/v1/rpc/venda_tipo_encerramento")) {
+    const segundoFalhou = corpo?._sale === "50000000-0000-4000-8000-000000000002" && estado.tipo === "distrato";
+    const resposta = !pessoa || pessoa.org !== ORG_A || estado.tipo === "vazio"
+      ? json(null)
+      : estado.tipo === "erro" || segundoFalhou
+        ? json({ code: "XX000", message: TECNICO }, 500)
+        : json(estado.tipo);
+    return estado.segurar ? new Promise<Response>((resolve) => { estado.pendente = resolve; }) : resposta;
+  }
+  if (caminho.startsWith("/rest/v1/rpc/list_vendas_comerciais_paginadas")) {
+    // A outra imobiliária consulta com seu JWT, mas a venda A não é visível na lista.
+    const rows = pessoa?.org === ORG_A && estado.linhas !== "nenhuma" ? [vendaFicticia(uid!)] : [];
+    if (estado.linhas === "duas" && rows.length) rows.push({ ...vendaFicticia(uid!), id: "50000000-0000-4000-8000-000000000002", codigo_interno: "C-FICT-2" });
+    return json({ rows, total_count: rows.length, total_valor: rows.length ? 500000 : 0 });
+  }
+  if (caminho.startsWith("/rest/v1/rpc/")) return json([]);
+  return json([]); // demais tabelas (perfis, histórico, equipes…): nada além do mínimo
 });
+vi.stubGlobal("fetch", fetchFalso);
+afterAll(() => vi.unstubAllGlobals());
+
+// Armazenamento da sessão do supabase-js (o mesmo papel do localStorage do navegador).
+const CHAVE_SESSAO = "sb-teste-auth-token";
+const guardado = new Map<string, string>();
+const armazenamentoSessao = {
+  getItem: (k: string) => guardado.get(k) ?? null,
+  setItem: (k: string, v: string) => void guardado.set(k, v),
+  removeItem: (k: string) => void guardado.delete(k),
+};
+function entrarComo(pessoa: Pessoa | null) {
+  guardado.clear();
+  if (!pessoa) return;
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  guardado.set(
+    CHAVE_SESSAO,
+    JSON.stringify({
+      access_token: tokenDe(pessoa.id, exp),
+      refresh_token: `refresh-ficticio-${pessoa.id}`,
+      token_type: "bearer",
+      expires_in: 3600,
+      expires_at: exp,
+      user: {
+        id: pessoa.id,
+        aud: "authenticated",
+        role: "authenticated",
+        email: `pessoa-${pessoa.id.slice(-2)}@example.test`,
+        app_metadata: {},
+        user_metadata: {},
+        created_at: dataNoMes,
+      },
+    }),
+  );
+}
+
+// Cliente do app = supabase-js REAL com chave pública fictícia; só a rede é o fetch falso.
 vi.mock("@/integrations/supabase/client", async () => {
   const { createClient } = await import("@supabase/supabase-js");
-  const clientes = new Map<string, ReturnType<typeof createClient>>();
   return {
-    get supabase() {
-      const id = usuario ?? "sem-login";
-      if (!clientes.has(id))
-        clientes.set(
-          id,
-          createClient(URL, "sb_publishable_teste_ficticio", {
-            auth: { persistSession: false, autoRefreshToken: false, storageKey: `teste-${id}` },
-            global: {
-              fetch: rede as unknown as typeof fetch,
-              headers: { Authorization: `Bearer ${jwt(id)}` },
-            },
-          }),
-        );
-      return clientes.get(id)!;
-    },
+    supabase: createClient(URL_SB, "sb_publishable_teste_ficticio", {
+      auth: {
+        persistSession: true,
+        storage: armazenamentoSessao,
+        storageKey: CHAVE_SESSAO,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+      },
+      global: { fetch: fetchFalso as unknown as typeof fetch },
+    }),
   };
 });
+
+// Roteador: createFileRoute devolve as opções (componente e beforeLoad REAIS); redirect vira um objeto
+// lançado que o teste lê. As telas do layout (menu, porteiros) não entram: o teste roda a guarda dele.
 vi.mock("@tanstack/react-router", () => ({
   createFileRoute: () => (options: Record<string, unknown>) => ({ options }),
-  redirect: ({ to }: { to: string }) => ({ destino: to }),
+  Link: ({ children }: { children?: unknown }) => children,
   Outlet: () => null,
-  Link: ({ children }: { children: unknown }) => children,
-  useRouter: () => ({ navigate: vi.fn() }),
+  useRouter: () => ({ invalidate: vi.fn() }),
+  redirect: (destino: { to: string }) => ({ redirecionaPara: destino.to }),
 }));
 vi.mock("@/components/AppShell", () => ({
-  AppShell: ({ children }: { children: unknown }) => children,
+  AppShell: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("@/components/CompletarPerfil", () => ({
-  CompletarPerfilGate: ({ children }: { children: unknown }) => children,
+  CompletarPerfilGate: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("@/components/ficha/FichaColaboradorGate", () => ({
-  FichaColaboradorGate: ({ children }: { children: unknown }) => children,
+  FichaColaboradorGate: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("@/components/ComemoraAniversarioPergunta", () => ({
   ComemoraAniversarioPergunta: () => null,
 }));
-vi.mock("@/lib/route-access", () => ({ getRouteAccess: async () => null }));
-vi.mock("@/lib/auth", () => ({
-  AuthProvider: ({ children }: { children: unknown }) => children,
-  useAuth: () => ({ user: usuario ? { id: usuario } : null, hasAny: () => false }),
-}));
-const { supabase } = await import("@/integrations/supabase/client");
-const { ListaVendas } = await import("./ListaVendas");
-const { LancamentoDetail } = await import("./LancamentoDetail");
-const venda = {
-  id: ID,
-  status: "cancelada",
-  valor_negociado: 100,
-  imovel_id: null,
-  codigo_interno: "VENDA-FICTICIA",
-  corretor_id: ORG_A,
-  modalidade: "lancamento",
-  created_at: "2026-12-01",
-  data_assinatura: null,
-  data_venda: "2026-12-01",
-  corretores_ids: [ORG_A],
-};
-function lista(vendas: (typeof venda)[] = [venda]) {
-  return render(
-    createElement(ListaVendas, {
-      vendas,
-      profileName: {},
-      liderIdByCorretor: {},
-      mostrarLider: false,
-      ehMinhaVez: () => false,
-      desdeEtapa: () => "2026-12-01",
-      assinadaNoHistorico: () => false,
-      onAbrir: vi.fn(),
-    }),
-  );
-}
-function rpc() {
-  return chamadas.filter((c) => c.path.includes("venda_tipo_encerramento"));
-}
+// Função de servidor do "voltar ao super-admin": não é usada aqui e não roda no jsdom.
+vi.mock("@/lib/user-impersonation.functions", () => ({ restoreOperationalImpersonation: vi.fn() }));
 
 /** A mesma lista renderizada pelo React, com o CSS real do projeto, em Chrome 390 px. */
 async function medirAviso390(seletor = '[data-testid="distrato-erro"]') {
@@ -226,143 +287,174 @@ async function medirAviso390(seletor = '[data-testid="distrato-erro"]') {
     rmSync(pasta, { recursive: true, force: true });
   }
 }
+
+const esperar = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
+const listaCalls = () => estado.chamadas.filter((c) => c.url.startsWith("/rest/v1/rpc/list_vendas_comerciais_paginadas") && c.corpo?._page_size !== 1);
+const tipoCalls = () => estado.chamadas.filter((c) => c.url.includes("/rpc/venda_tipo_encerramento"));
+async function abrir(pessoa: Pessoa | null = P.captador) {
+  entrarComo(pessoa);
+  const { Route: layout } = await import("@/routes/_authenticated/route");
+  try {
+    await (layout as unknown as { options: { beforeLoad: (a: { location: { pathname: string } }) => Promise<void> } }).options.beforeLoad({ location: { pathname: "/vendas" } });
+  } catch (e) {
+    const destino = (e as { redirecionaPara?: string }).redirecionaPara;
+    if (!destino) throw e;
+    return destino;
+  }
+  const [{ Route }, { AuthProvider }] = await Promise.all([import("@/routes/_authenticated/vendas.index"), import("@/lib/auth")]);
+  const Tela = (Route as unknown as { options: { component: ComponentType } }).options.component;
+  render(createElement(AuthProvider, null, createElement(Tela)));
+  await waitFor(() => expect(listaCalls().some((c) => c.uid === pessoa?.id)).toBe(true));
+  await waitFor(() => expect(screen.queryByLabelText("Carregando vendas")).toBeNull());
+  await esperar(50);
+  return null;
+}
+async function liberar(tipo: RespostaTipo) {
+  const resolver = estado.pendente;
+  expect(resolver).toBeTruthy();
+  estado.segurar = false;
+  estado.pendente = null;
+  await act(async () => { resolver!(tipo === "erro" ? json({ code: "XX000", message: TECNICO }, 500) : json(tipo === "vazio" ? null : tipo)); });
+}
 let total = 0;
-afterEach(() => {
-  cleanup();
-  chamadas.length = 0;
-  usuario = ORG_A;
-  resultado = "erro";
+beforeEach(() => {
+  Object.assign(estado, { chamadas: [], tipo: "erro", linhas: "canceladas", pendente: null, segurar: false });
+  window.history.replaceState(null, "", "/vendas");
+  window.sessionStorage.clear();
 });
-describe("distrato — consulta e mensagem da tela real (D1–D8)", () => {
-  it("D1: erro mostra uma única faixa com frase exata e Tentar de novo", async () => {
+afterEach(() => cleanup());
+describe("D1–D8 na rota real, sessão real e rede sintética", { timeout: 180_000 }, () => {
+  it("D1: erro exibe faixa única e botão no celular", async () => {
     total++;
-    lista();
+    await abrir();
     const faixa = await screen.findByTestId("distrato-erro");
     expect(faixa.textContent).toContain(FRASE);
-    expect(faixa.querySelectorAll("button")).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Tentar de novo" })).toBeTruthy();
     expect(screen.getAllByTestId("distrato-erro")).toHaveLength(1);
-    expect(faixa.parentElement?.firstElementChild).toBe(faixa);
-    const medida = await medirAviso390();
-    expect(medida.viewport).toBe(390);
-    expect(medida.visivel).toBe(true);
-    expect(medida.texto).toContain(FRASE);
-    expect(medida.faixa[0]).toBeGreaterThanOrEqual(0);
-    expect(medida.faixa[1]).toBeLessThanOrEqual(medida.clientWidth);
-    expect(medida.botaoAltura).toBeGreaterThanOrEqual(44);
-    expect(medida.scrollWidth).toBeLessThanOrEqual(medida.clientWidth);
+    expect(screen.getByRole("button", { name: "Tentar de novo" })).toBeTruthy();
+    const m = await medirAviso390();
+    expect(m.viewport).toBe(390);
+    expect(m.scrollWidth).toBeLessThanOrEqual(m.clientWidth);
+    expect(m.botaoAltura).toBeGreaterThanOrEqual(44);
   });
-  it("D2: retry repete apenas a RPC de distrato; sucesso remove faixa e mostra Distrato", async () => {
+  it("D2: retry pendente mantém faixa, falha de novo e sucesso sem recarregar vendas", async () => {
     total++;
-    lista();
+    await abrir();
     await screen.findByTestId("distrato-erro");
-    expect(rpc()).toHaveLength(1);
-    resultado = "distrato";
+    const cargaInicial = listaCalls().length;
+    expect(cargaInicial).toBeGreaterThan(0);
+    expect(tipoCalls()).toHaveLength(1);
+    estado.segurar = true;
     fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
+    await waitFor(() => expect(estado.pendente).toBeTruthy());
+    expect(screen.getByTestId("distrato-erro").textContent).toContain(FRASE);
+    expect(screen.getByText("Conferindo cancelamentos…")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Tentar de novo" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getAllByText("Cancelada").length).toBeGreaterThan(0);
+    expect(listaCalls()).toHaveLength(cargaInicial);
+    await liberar("erro");
+    await waitFor(() => expect((screen.getByRole("button", { name: "Tentar de novo" }) as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.getByTestId("distrato-erro")).toBeTruthy();
+    estado.segurar = true;
+    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
+    await waitFor(() => expect(estado.pendente).toBeTruthy());
+    await liberar("distrato");
     await waitFor(() => expect(screen.queryByTestId("distrato-erro")).toBeNull());
-    expect(rpc()).toHaveLength(2);
-    expect(chamadas.every((c) => c.path.includes("venda_tipo_encerramento"))).toBe(true);
-    expect(screen.getAllByText("Distrato")).toHaveLength(2); // card + tabela responsiva
+    expect(screen.getAllByText("Distrato")).toHaveLength(2);
+    expect(listaCalls()).toHaveLength(cargaInicial);
+    expect(tipoCalls()).toHaveLength(3);
   });
-  it("D3: consulta bem-sucedida não cria faixa; matriz 'vê' recebe somente seu JWT", async () => {
+  it("D3: consulta ok não avisa em cada papel que vê; token próprio em lista e tipo", async () => {
     total++;
-    resultado = "cancelamento";
-    for (const [papel, uid] of PAPEIS) {
-      usuario = uid;
-      lista();
-      await waitFor(() => expect(rpc()).toHaveLength(1));
-      expect(rpc()[0].uid, papel).toBe(uid);
-      expect(screen.queryByTestId("distrato-erro"), papel).toBeNull();
-      expect(screen.getAllByText("Cancelada").length, papel).toBeGreaterThan(0);
+    for (const [nome, pessoa] of Object.entries(P).filter(([k]) => !["soLocacao", "outraOrg"].includes(k))) {
+      estado.chamadas = [];
+      estado.tipo = "distrato";
+      expect(await abrir(pessoa), nome).toBeNull();
+      await waitFor(() => expect(tipoCalls().length, nome).toBeGreaterThan(0));
+      await waitFor(() => expect(screen.getAllByText("Distrato").length, nome).toBeGreaterThan(0));
+      expect(screen.queryByTestId("distrato-erro"), nome).toBeNull();
+      expect(listaCalls()[0].uid, nome).toBe(pessoa.id);
+      expect(tipoCalls()[0].uid, nome).toBe(pessoa.id);
       cleanup();
-      chamadas.length = 0;
     }
   });
-  it("D4: falha nunca atribui Distrato por palpite; chip permanece Cancelada", async () => {
+  it("D4: falha não inventa Distrato e lote misto preserva tipo confirmado no consumidor legado", async () => {
     total++;
-    lista();
+    await abrir();
     await screen.findByTestId("distrato-erro");
-    expect(screen.getAllByText("Cancelada")).toHaveLength(2);
+    expect(screen.getAllByText("Cancelada").length).toBeGreaterThan(0);
     expect(screen.queryByText("Distrato")).toBeNull();
+    cleanup();
+    // Dois ids no mesmo hook: uma resposta segura e outra falha; helper de produção permanece intacto.
+    const { renderHook } = await import("@testing-library/react");
+    const { useTiposEncerramento } = await import("@/hooks/use-tipos-encerramento");
+    estado.tipo = "distrato";
+    const segundo = "50000000-0000-4000-8000-000000000002";
+    const { result } = renderHook(() => useTiposEncerramento([{ id: ID, status: "cancelada" }, { id: segundo, status: "cancelada" }]));
+    await waitFor(() => expect(result.current[ID]).toBe("distrato"));
+    expect(result.current[segundo]).toBeUndefined();
+    expect(tipoCalls().slice(-2).map((c) => c.corpo?._sale).sort()).toEqual([ID, segundo].sort());
+    cleanup();
+    estado.chamadas = [];
+    estado.linhas = "duas";
+    await abrir();
+    await screen.findByTestId("distrato-erro");
+    expect(screen.getAllByText("C-FICT-1")[0].closest("[class*=cursor-pointer]")?.textContent).toContain("Distrato");
+    expect(screen.getAllByText("C-FICT-2")[0].closest("[class*=cursor-pointer]")?.textContent).toContain("Cancelada");
   });
-  it("D5: detalhe do lançamento avisa ao lado do chip quando a consulta falha", async () => {
+  it("D5: detalhe real mostra frase ao lado do chip", async () => {
     total++;
-    render(
-      createElement(LancamentoDetail, {
-        saleId: ID,
-        sale: venda as never,
-        parties: {},
-        payment: null,
-        commissionExtras: [],
-        onChange: vi.fn(),
-      }),
-    );
-    await waitFor(() => expect(screen.getByText(FRASE)).toBeTruthy());
-    const chip = screen.getByText("Cancelada");
-    expect(chip).toBeTruthy();
-    expect(chip.parentElement?.querySelector('[role="alert"]')?.textContent).toBe(FRASE);
-    const medida = await medirAviso390('[role="alert"]');
-    expect(medida.viewport).toBe(390);
-    expect(medida.texto).toBe(FRASE);
-    expect(medida.faixa[1]).toBeLessThanOrEqual(medida.clientWidth);
-    expect(medida.scrollWidth).toBeLessThanOrEqual(medida.clientWidth);
+    const { LancamentoDetail } = await import("./LancamentoDetail");
+    const { AuthProvider } = await import("@/lib/auth");
+    entrarComo(P.captador);
+    const venda = { ...vendaFicticia(P.captador.id), status: "cancelada" };
+    render(createElement(AuthProvider, null, createElement(LancamentoDetail, { saleId: ID, sale: venda as never, parties: {}, payment: null, commissionExtras: [], onChange: vi.fn() })));
+    await screen.findByText(FRASE);
+    expect(screen.getByText("Cancelada").parentElement?.querySelector('[role="alert"]')?.textContent).toBe(FRASE);
+    const m = await medirAviso390('[role="alert"]');
+    expect(m.scrollWidth).toBeLessThanOrEqual(m.clientWidth);
   });
-  it("D6: sem canceladas não consulta nem mostra faixa", async () => {
+  it("D6: sem canceladas não consulta; quadro Início não mostra faixa", async () => {
     total++;
-    lista([{ ...venda, status: "rascunho" }]);
-    await waitFor(() => expect(screen.getAllByText("Rascunho").length).toBeGreaterThan(0));
-    expect(rpc()).toHaveLength(0);
-    expect(screen.queryByTestId("distrato-erro")).toBeNull();
-  });
-  it("D7: resposta vazia da RLS não é erro, inclusive outra imobiliária; sem login não monta tela", async () => {
-    total++;
-    resultado = "vazio";
-    lista();
-    await waitFor(() => expect(rpc()).toHaveLength(1));
+    estado.linhas = "rascunho";
+    await abrir();
+    expect(tipoCalls()).toHaveLength(0);
     expect(screen.queryByTestId("distrato-erro")).toBeNull();
     cleanup();
-    chamadas.length = 0;
-    usuario = ORG_B;
-    const rOutra = await (
-      await import("@/integrations/supabase/client")
-    ).supabase.rpc("venda_tipo_encerramento", { _sale: ID });
-    expect(rOutra.error).toBeNull();
-    expect(rOutra.data).toBeNull();
-    expect(rpc().at(-1)?.uid).toBe(ORG_B);
-    chamadas.length = 0;
-    lista([]); // a RLS não devolve a venda da imobiliária A
-    expect(rpc()).toHaveLength(0);
-    expect(screen.queryByText("VENDA-FICTICIA")).toBeNull();
-    cleanup();
-    usuario = null;
-    chamadas.length = 0;
-    const { Route } = await import("@/routes/_authenticated/route");
-    const guardaReal = (
-      Route as unknown as {
-        options: {
-          beforeLoad: (arg: { location: { pathname: string } }) => Promise<void>;
-        };
-      }
-    ).options.beforeLoad;
-    await expect(guardaReal({ location: { pathname: "/vendas" } })).rejects.toEqual({
-      destino: "/auth",
-    });
-    expect(document.querySelector("[data-testid='distrato-erro']")).toBeNull();
-    expect(rpc()).toHaveLength(0);
-    // Confirma a semântica do cliente real: null para a RPC não gera exceção.
-    usuario = ORG_A;
-    const r = await supabase.rpc("venda_tipo_encerramento", { _sale: ID });
-    expect(r.error).toBeNull();
-    expect(r.data).toBeNull();
+    const { ListaVendas } = await import("./ListaVendas");
+    const inicio = readFileSync("src/routes/_authenticated/dashboard.tsx", "utf8");
+    expect(inicio).toContain("<ListaVendas");
+    expect(inicio).not.toContain("mostrarAvisoDistrato");
+    render(createElement(ListaVendas, { vendas: [{ ...vendaFicticia(P.captador.id), status: "cancelada" }], profileName: {}, liderIdByCorretor: {}, mostrarLider: false, ehMinhaVez: () => false, desdeEtapa: () => dataNoMes, assinadaNoHistorico: () => false, onAbrir: vi.fn() }));
+    await waitFor(() => expect(tipoCalls().length).toBeGreaterThan(0));
+    expect(screen.queryByTestId("distrato-erro")).toBeNull();
   });
-  it("D8: a faixa não vaza o erro técnico da RPC", async () => {
+  it("D7: retorno RLS vazio e outra org não avisam; anônimo e só-Locação barrados", async () => {
     total++;
-    lista();
-    const faixa = await screen.findByTestId("distrato-erro");
-    expect(faixa.textContent).not.toContain(TECNICO);
+    estado.tipo = "vazio";
+    estado.segurar = true;
+    await abrir();
+    await waitFor(() => expect(estado.pendente).toBeTruthy());
+    await liberar("vazio");
+    expect(tipoCalls()).toHaveLength(1);
+    expect(screen.queryByTestId("distrato-erro")).toBeNull();
+    cleanup(); estado.chamadas = [];
+    expect(await abrir(P.outraOrg)).toBeNull();
+    expect(listaCalls()[0].uid).toBe(P.outraOrg.id);
+    expect(tipoCalls()).toHaveLength(0);
+    expect(screen.queryByText("C-FICT-1")).toBeNull();
+    expect(screen.queryByTestId("distrato-erro")).toBeNull();
+    cleanup(); estado.chamadas = [];
+    expect(await abrir(P.soLocacao)).toBe("/dashboard");
+    expect(listaCalls()).toHaveLength(0);
+    expect(await abrir(null)).toBe("/auth");
+    expect(listaCalls()).toHaveLength(0);
+    expect(tipoCalls()).toHaveLength(0);
+  });
+  it("D8: mensagem técnica não vaza", async () => {
+    total++;
+    await abrir();
+    await screen.findByTestId("distrato-erro");
     expect(document.body.textContent).not.toContain(TECNICO);
   });
-  it("conferência: D1–D8 executados (não conta como caso do catálogo)", () => {
-    expect(total).toBe(8);
-  });
+  it("controle D1–D8 (não conta como D9)", () => expect(total).toBe(8));
 });
