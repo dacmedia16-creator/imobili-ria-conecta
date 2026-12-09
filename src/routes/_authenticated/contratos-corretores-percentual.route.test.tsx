@@ -3,14 +3,19 @@
  * Contrato do corretor v2 — F2 TELA (cartão t_070d6985; SPEC t_3fcef02a §5, §6, §9 e §10 "F2").
  * Adaptado de kit-testes/modelo-rota-real.test.ts: rota REAL (/contratos-corretores: guarda + tela + diálogo) e
  * supabase-js REAL; só o fetch é fictício. O "banco" fictício reproduz o contrato da F1 publicada
- * (20270328160000): contratos_corretores_listar (guarda staff/admin/super_admin da organização da sessão, campos
- * percentual/prazo_final/sem_percentual/sem_prazo_final e contagens `pendencias` da organização inteira) e
- * contrato_corretor_percentual_salvar (guarda admin/super_admin da organização da sessão; alvo da mesma organização
- * com papel de contrato; 40/45 sem prazo; 60/70 com prazo opcional; prazo ≥ início; senão 42501/22023 sem efeito).
+ * (20270328160000):
+ *   - contratos_corretores_listar: guarda staff/admin/super_admin da organização da sessão; por pessoa percentual,
+ *     prazo_final, sem_percentual, sem_prazo_final; `pendencias` da organização inteira;
+ *   - contrato_corretor_percentual_salvar: guarda admin/super_admin; alvo da mesma organização com papel de
+ *     contrato; 40/45 sem prazo; 60/70 com prazo opcional; prazo ≥ início; senão 42501/22023 sem efeito;
+ *   - contrato_corretor_salvar (início): mesma guarda; data + prazo em meses juntos (1..120); início depois do
+ *     prazo final gravado = 22023; percentual e prazo final ficam como estão.
  * A organização vem SEMPRE da sessão, nunca do corpo. Dados 100% sintéticos; nenhuma saída com dado pessoal.
  *
- * Matriz de ações da SPEC §6 (P pode · N não): Listar/filtrar P super_admin, admin, staff; Gravar P super_admin,
- * admin. N: gestor, TL, coordenador, corretor, outra organização, sem login. Um teste por célula abaixo.
+ * Matriz de ações da SPEC §6 (P pode · N não), um teste por célula: 3 ações (listar/filtrar, gravar
+ * percentual/prazo, gravar início) × 10 papéis (super_admin, admin, staff, gestor, TL, coordenador, corretor,
+ * corretor de outra imobiliária, admin só da outra imobiliária com sessão nesta, sem login) = 30, mais as 3 ações
+ * do admin da outra imobiliária (vê e grava só a dela) = 33.
  * A jornada a 390 px roda no Google Chrome real, na rota viva servida pelo `vite dev` (AppShell real).
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -29,6 +34,7 @@ type Pessoa = {
 };
 type Org = { nome: string; pessoas: Pessoa[] };
 type Sessao = { userId: string; org: string | null; papeis: Record<string, string[]> };
+type Resp = { status: number; body: unknown };
 
 const state = vi.hoisted(() => ({
   sessao: null as null | { userId: string; org: string | null; papeis: Record<string, string[]> },
@@ -36,22 +42,20 @@ const state = vi.hoisted(() => ({
   calls: [] as { path: string; body: Record<string, unknown>; org: string | null }[],
   falhaListar: null as null | { status: number; body: unknown },
   falhaSalvar: [] as { status: number; body: unknown }[],
+  falhaInicio: [] as { status: number; body: unknown }[],
   corpoListar: null as null | ((b: Record<string, unknown>) => unknown),
 }));
 
 const CONTRATO = ["corretor", "gestor", "team_leader"];
 const temPrazo = (p: number | null) => p === 60 || p === 70;
-function erro(status: number, code: string) {
+function erro(status: number, code: string): Resp {
   return { status, body: { code, message: "mensagem interna do servidor", details: null } };
 }
 /** O "banco" da F1. `s` = sessão (organização efetiva e papéis por organização). */
-function banco(
-  rota: string,
-  body: Record<string, unknown>,
-  s: Sessao | null,
-): { status: number; body: unknown } {
+function banco(rota: string, body: Record<string, unknown>, s: Sessao | null): Resp {
   const org = s?.org ?? null;
   const papeis = org && s ? (s.papeis[org] ?? []) : [];
+  const editor = !!s && !!org && papeis.some((r) => ["admin", "super_admin"].includes(r));
   if (rota === "contratos_corretores_listar") {
     if (state.falhaListar) return state.falhaListar;
     if (!s || !org || !papeis.some((r) => ["staff", "admin", "super_admin"].includes(r)))
@@ -95,10 +99,8 @@ function banco(
   if (rota === "contrato_corretor_percentual_salvar") {
     const falha = state.falhaSalvar.shift();
     if (falha) return falha;
-    if (!s || !org || !papeis.some((r) => ["admin", "super_admin"].includes(r)))
-      return erro(403, "42501");
-    const o = state.orgs[org] as Org;
-    const alvo = o.pessoas.find((p) => p.user_id === body._user);
+    if (!editor) return erro(403, "42501");
+    const alvo = (state.orgs[org!] as Org).pessoas.find((p) => p.user_id === body._user);
     if (!alvo || !CONTRATO.includes(alvo.papel)) return erro(403, "42501");
     const pct = body._percentual as number;
     const prazo = (body._prazo_final ?? null) as string | null;
@@ -107,6 +109,21 @@ function banco(
     if (prazo && alvo.data_contrato && prazo < alvo.data_contrato) return erro(400, "22023");
     alvo.percentual = pct;
     alvo.prazo_final = prazo;
+    return { status: 204, body: null };
+  }
+  if (rota === "contrato_corretor_salvar") {
+    const falha = state.falhaInicio.shift();
+    if (falha) return falha;
+    if (!editor) return erro(403, "42501");
+    const alvo = (state.orgs[org!] as Org).pessoas.find((p) => p.user_id === body._user);
+    if (!alvo || !CONTRATO.includes(alvo.papel)) return erro(403, "42501");
+    const data = body._data as string | null;
+    const meses = body._prazo as number | null;
+    if (!data || meses === null || meses === undefined) return erro(400, "22023");
+    if (meses < 1 || meses > 120) return erro(400, "22023");
+    if (alvo.prazo_final && data > alvo.prazo_final) return erro(400, "22023");
+    alvo.data_contrato = data;
+    alvo.prazo_meses = meses;
     return { status: 204, body: null };
   }
   return { status: 404, body: { code: "PGRST202", message: "sem rota" } };
@@ -165,80 +182,58 @@ const options = (
 ).options;
 const A = "0a000000-0000-4000-8000-00000000000a";
 const B = "0b000000-0000-4000-8000-00000000000b";
+const P = (
+  user_id: string,
+  nome: string,
+  data_contrato: string | null,
+  percentual: number | null,
+  prazo_final: string | null,
+  papel = "corretor",
+): Pessoa => ({
+  user_id,
+  nome,
+  data_contrato,
+  prazo_meses: data_contrato ? 12 : null,
+  percentual,
+  prazo_final,
+  papel,
+});
 function fixtures(): Record<string, Org> {
   return {
     [A]: {
       nome: "Imobiliária Fictícia A",
       pessoas: [
-        {
-          user_id: "a1",
-          nome: "Pessoa Setenta",
-          data_contrato: "2026-03-01",
-          prazo_meses: 12,
-          percentual: 70,
-          prazo_final: "2027-06-30",
-          papel: "corretor",
-        },
-        {
-          user_id: "a2",
-          nome: "Pessoa Sem Percentual",
-          data_contrato: null,
-          prazo_meses: null,
-          percentual: null,
-          prazo_final: null,
-          papel: "corretor",
-        },
-        {
-          user_id: "a3",
-          nome: "Pessoa Sessenta",
-          data_contrato: "2025-12-09",
-          prazo_meses: 12,
-          percentual: 60,
-          prazo_final: null,
-          papel: "gestor",
-        },
-        {
-          user_id: "a4",
-          nome: "Pessoa Quarenta e Cinco",
-          data_contrato: "2024-01-10",
-          prazo_meses: 12,
-          percentual: 45,
-          prazo_final: null,
-          papel: "team_leader",
-        },
-        {
-          user_id: "a5",
-          nome: "Pessoa Estagiária",
-          data_contrato: null,
-          prazo_meses: null,
-          percentual: null,
-          prazo_final: null,
-          papel: "estagiario",
-        },
+        P("a1", "Pessoa Setenta", "2026-03-01", 70, "2027-06-30"),
+        P("a2", "Pessoa Sem Percentual", null, null, null),
+        P("a3", "Pessoa Sessenta", "2025-12-09", 60, null, "gestor"),
+        P("a4", "Pessoa Quarenta e Cinco", "2024-01-10", 45, null, "team_leader"),
+        P("a5", "Pessoa Estagiária", null, null, null, "estagiario"),
+        P("a6", "Pessoa Sem Início", null, 70, "2027-06-30"),
+        P("a7", "Pessoa Nova", "2026-11-02", null, null),
       ],
     },
     [B]: {
       nome: "Imobiliária Fictícia B",
-      pessoas: [
-        {
-          user_id: "b1",
-          nome: "Pessoa somente da B",
-          data_contrato: "2026-02-01",
-          prazo_meses: 12,
-          percentual: null,
-          prazo_final: null,
-          papel: "corretor",
-        },
-      ],
+      pessoas: [P("b1", "Pessoa somente da B", "2026-02-01", null, null)],
     },
   };
 }
+const NOMES_A = [
+  "Pessoa Nova",
+  "Pessoa Quarenta e Cinco",
+  "Pessoa Sem Início",
+  "Pessoa Sem Percentual",
+  "Pessoa Sessenta",
+  "Pessoa Setenta",
+];
 const pessoa = (org: string, id: string) =>
   (state.orgs[org] as Org).pessoas.find((p) => p.user_id === id)!;
 const chamadas = (rpc: string) =>
   state.calls.filter((c) => c.path.startsWith(`/rest/v1/rpc/${rpc}`));
 const leituras = () => chamadas("contratos_corretores_listar");
-const escritas = () => chamadas("contrato_corretor_percentual_salvar");
+const escritasPct = () => chamadas("contrato_corretor_percentual_salvar");
+const escritasInicio = () => chamadas("contrato_corretor_salvar");
+const escritas = () => [...escritasPct(), ...escritasInicio()];
 const ctx = () => ({
   context: {
     auth: {
@@ -273,12 +268,26 @@ function digitarPrazo(texto: string) {
   fireEvent.change(el, { target: { value: texto } });
   return el;
 }
+const salvar = (d: ReturnType<typeof within>, rotulo = "Salvar") =>
+  fireEvent.click(d.getByRole("button", { name: rotulo }));
+function preencherInicio(d: ReturnType<typeof within>, data: string, meses = "12 meses") {
+  fireEvent.change(d.getByLabelText(/Data do contrato/), { target: { value: data } });
+  fireEvent.click(d.getByRole("button", { name: meses }));
+}
 const nomesNosCartoes = () =>
   Array.from(document.querySelectorAll("[data-contratos-cards] article strong")).map(
     (n) => n.textContent,
   );
 const pressionado = (d: ReturnType<typeof within>, p: number) =>
   d.getByTestId(`pct-${p}`).getAttribute("aria-pressed");
+const contagens = () =>
+  ["Sem percentual", "60/70 sem prazo", "Sem data de início"].map(
+    (r) =>
+      Array.from(document.querySelectorAll("button"))
+        .map((b) => b.textContent ?? "")
+        // Só conta rótulo COM número: sem leitura a tela não pode mostrar contagem nenhuma.
+        .find((t) => t.startsWith(r) && /\(\d+\)$/.test(t)) ?? null,
+  );
 
 const S = {
   superA: { userId: "u-sa", org: A, papeis: { [A]: ["super_admin"] } },
@@ -299,6 +308,7 @@ beforeEach(() => {
   state.calls = [];
   state.falhaListar = null;
   state.falhaSalvar = [];
+  state.falhaInicio = [];
   state.corpoListar = null;
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-09T15:00:00Z")); // 09/12/2026 12:00 em São Paulo
@@ -310,137 +320,207 @@ afterEach(() => {
 });
 
 let executados = 0;
-// Matriz (SPEC §6): 3 positivos (super_admin, admin, staff só lê) + 7 negativos de rota + 4 células extras
-// (outra imobiliária, recusa 42501 do banco, estagiário fora, gestor/TL com contrato) = 14.
-// Comportamentos = 15; jornada 390 px = 1; reconciliação = 1. TOTAL = 31.
-const NEGADOS: [string, Sessao | null, string][] = [
-  ["gestor", S.gestorA, "/dashboard"],
-  ["team_leader", S.tlA, "/dashboard"],
-  ["coordenador", S.coordA, "/dashboard"],
-  ["corretor", S.corretorA, "/dashboard"],
-  ["corretor de outra imobiliária", S.corretorB, "/dashboard"],
-  ["admin só da outra imobiliária, sessão nesta", S.adminSoBemA, "/dashboard"],
-  ["sem login", null, "/auth"],
+type Papel = { nome: string; s: Sessao | null; listar: boolean; gravar: boolean; destino: string };
+const PAPEIS: Papel[] = [
+  { nome: "super_admin", s: S.superA, listar: true, gravar: true, destino: "" },
+  { nome: "admin", s: S.adminA, listar: true, gravar: true, destino: "" },
+  { nome: "staff", s: S.staffA, listar: true, gravar: false, destino: "" },
+  { nome: "gestor", s: S.gestorA, listar: false, gravar: false, destino: "/dashboard" },
+  { nome: "team_leader", s: S.tlA, listar: false, gravar: false, destino: "/dashboard" },
+  { nome: "coordenador", s: S.coordA, listar: false, gravar: false, destino: "/dashboard" },
+  { nome: "corretor", s: S.corretorA, listar: false, gravar: false, destino: "/dashboard" },
+  {
+    nome: "corretor de outra imobiliária",
+    s: S.corretorB,
+    listar: false,
+    gravar: false,
+    destino: "/dashboard",
+  },
+  {
+    nome: "admin só da outra imobiliária, sessão nesta",
+    s: S.adminSoBemA,
+    listar: false,
+    gravar: false,
+    destino: "/dashboard",
+  },
+  { nome: "sem login", s: null, listar: false, gravar: false, destino: "/auth" },
 ];
-const MATRIZ = 3 + NEGADOS.length + 4;
-const COMPORTAMENTOS = 15;
+const MATRIZ = PAPEIS.length * 3 + 3; // 30 células + 3 do admin da outra imobiliária
+const COMPORTAMENTOS = 20;
 const JORNADA = 1;
-const TOTAL_ESPERADO = MATRIZ + COMPORTAMENTOS + JORNADA + 1; // +1 = reconciliação
+const TOTAL_ESPERADO = MATRIZ + COMPORTAMENTOS + JORNADA + 1; // +1 = reconciliação → 55
 
-describe("F2 contrato do corretor v2 — matriz de acesso (listar/filtrar e gravar)", () => {
-  it("P listar + P gravar: super_admin escolhe 45% para quem está sem percentual", async () => {
-    executados++;
-    await abrir(S.superA);
-    const d = await abrirEdicao("a2");
-    fireEvent.click(d.getByTestId("pct-45"));
-    fireEvent.click(d.getByTestId("salvar-percentual"));
-    await screen.findByText("Contrato de Pessoa Sem Percentual salvo.");
-    expect(escritas()).toHaveLength(1);
-    expect(escritas()[0].body).toEqual({ _user: "a2", _percentual: 45, _prazo_final: null });
-    expect(escritas()[0].body).not.toHaveProperty("_org");
-    expect(pessoa(A, "a2").percentual).toBe(45);
-    // Relê do banco: lista e contagem atualizadas, sem recarregar a página.
-    await waitFor(() => expect(leituras()).toHaveLength(2));
-    await screen.findByRole("button", { name: "Sem percentual (0)" });
-  });
-  it("P listar + P gravar: admin escolhe 60% com prazo final digitado só com números", async () => {
-    executados++;
-    await abrir(S.adminA);
-    const d = await abrirEdicao("a2");
-    fireEvent.click(d.getByTestId("pct-60"));
-    expect(digitarPrazo("31122027").value).toBe("31/12/2027");
-    fireEvent.click(d.getByTestId("salvar-percentual"));
-    await screen.findByText("Contrato de Pessoa Sem Percentual salvo.");
-    expect(escritas()[0].body).toEqual({
-      _user: "a2",
-      _percentual: 60,
-      _prazo_final: "2027-12-31",
-    });
-    expect(pessoa(A, "a2")).toMatchObject({ percentual: 60, prazo_final: "2027-12-31" });
-  });
-  it("P listar, N gravar: staff vê percentual, prazo e contagens, mas nenhum botão de edição", async () => {
-    executados++;
-    await abrir(S.staffA);
-    expect(screen.getByRole("button", { name: "Sem percentual (1)" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "60/70 sem prazo (1)" })).toBeTruthy();
-    expect(screen.getAllByText("70%").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("30/06/2027").length).toBeGreaterThan(0);
-    expect(document.querySelectorAll("[data-testid^='editar-']")).toHaveLength(0);
-    expect(screen.queryByRole("button", { name: /Completar|Editar/ })).toBeNull();
-    expect(escritas()).toHaveLength(0);
-  });
-  for (const [papel, s, destino] of NEGADOS) {
-    it(`N listar, N gravar: ${papel} não abre a tela e não consulta nem grava`, async () => {
+/** Papel barrado na guarda: nem a leitura nem qualquer gravação saem; nenhum dado na tela; banco intacto. */
+async function barrado(p: Papel) {
+  state.sessao = p.s;
+  await expect(options.beforeLoad(ctx())).rejects.toMatchObject({ to: p.destino });
+  render(createElement(options.component)); // mesmo montando o componente (atalho)
+  await act(async () => {});
+  expect(document.body.textContent).not.toContain("Pessoa");
+  expect(document.querySelectorAll("[data-testid^='editar-']")).toHaveLength(0);
+}
+
+describe("F2 matriz — Listar/filtrar (SPEC §6)", () => {
+  for (const p of PAPEIS) {
+    it(`${p.listar ? "P" : "N"} listar: ${p.nome}`, async () => {
       executados++;
-      state.sessao = s;
-      await expect(options.beforeLoad(ctx())).rejects.toMatchObject({ to: destino });
-      // Mesmo montando o componente (atalho), sem papel nada é lido nem gravado.
-      render(createElement(options.component));
-      await act(async () => {});
-      expect(leituras()).toHaveLength(0);
+      if (!p.listar) {
+        await barrado(p);
+        expect(leituras()).toHaveLength(0);
+        expect(contagens()).toEqual([null, null, null]);
+        return;
+      }
+      await abrir(p.s!);
+      expect(leituras()).toHaveLength(1);
+      expect(leituras()[0].org).toBe(A);
+      expect(leituras()[0].body).not.toHaveProperty("_org");
+      expect([...new Set(nomesNosCartoes())].sort()).toEqual(NOMES_A);
+      expect(document.body.textContent).not.toMatch(/Pessoa Estagiária|Pessoa somente da B/);
+      expect(contagens()).toEqual([
+        "Sem percentual (2)",
+        "60/70 sem prazo (1)",
+        "Sem data de início (2)",
+      ]);
       expect(escritas()).toHaveLength(0);
-      expect(document.body.textContent).not.toContain("Pessoa");
-      expect(screen.queryByTestId("filtros-completar")?.textContent ?? "").not.toMatch(/\(\d+\)/);
     });
   }
-  it("outra imobiliária: admin B vê e grava só a própria; nada de A aparece e o corpo não leva organização", async () => {
+  it("P listar: admin da outra imobiliária vê só a própria (contagens dela)", async () => {
     executados++;
     await abrir(S.adminB);
+    expect(leituras()[0].org).toBe(B);
+    expect(nomesNosCartoes()).toEqual(["Pessoa somente da B"]);
     expect(document.body.textContent).not.toMatch(/Pessoa Setenta|Pessoa Sem Percentual/);
-    expect(botaoEditar("a2")).toBeNull();
-    const d = await abrirEdicao("b1");
-    fireEvent.click(d.getByTestId("pct-40"));
-    fireEvent.click(d.getByTestId("salvar-percentual"));
-    await screen.findByText("Contrato de Pessoa somente da B salvo.");
-    expect(escritas()[0]).toMatchObject({ org: B, body: { _user: "b1", _percentual: 40 } });
-    expect(escritas()[0].body).not.toHaveProperty("_org");
-    expect(pessoa(A, "a2").percentual).toBeNull(); // A intacta
-  });
-  it("banco recusa (42501: papel removido no meio): texto fixo, nada muda e o diálogo continua para tentar de novo", async () => {
-    executados++;
-    await abrir(S.adminA);
-    state.falhaSalvar = [erro(403, "42501")];
-    const d = await abrirEdicao("a2");
-    fireEvent.click(d.getByTestId("pct-45"));
-    fireEvent.click(d.getByTestId("salvar-percentual"));
-    expect((await d.findByTestId("erro-salvar")).textContent).toBe(
-      "Você não tem permissão para editar este contrato.",
-    );
-    expect(document.body.textContent).not.toContain("mensagem interna do servidor");
-    expect(pessoa(A, "a2").percentual).toBeNull();
-    expect(screen.queryByTestId("salvo")).toBeNull();
-    expect(leituras()).toHaveLength(1);
-  });
-  it("estagiário fica fora: não aparece na lista, nas contagens nem tem botão", async () => {
-    executados++;
-    await abrir(S.adminA);
-    expect(document.body.textContent).not.toContain("Pessoa Estagiária");
-    expect(botaoEditar("a5")).toBeNull();
-    expect(screen.getByRole("button", { name: "Sem percentual (1)" })).toBeTruthy();
-  });
-  it("gestor e team leader COM contrato aparecem para o admin e podem ser completados", async () => {
-    executados++;
-    await abrir(S.adminA);
-    expect(botaoEditar("a3")?.textContent).toBe("Completar"); // 60% sem prazo = pendência
-    expect(botaoEditar("a4")?.textContent).toBe("Editar percentual");
+    expect(contagens()).toEqual([
+      "Sem percentual (1)",
+      "60/70 sem prazo (0)",
+      "Sem data de início (0)",
+    ]);
   });
 });
 
-describe("F2 contrato do corretor v2 — comportamento da edição", () => {
+describe("F2 matriz — Gravar percentual/prazo final (SPEC §6)", () => {
+  for (const p of PAPEIS) {
+    it(`${p.gravar ? "P" : "N"} gravar percentual: ${p.nome}`, async () => {
+      executados++;
+      if (p.gravar) {
+        await abrir(p.s!);
+        const d = await abrirEdicao("a7");
+        fireEvent.click(d.getByTestId("pct-40"));
+        salvar(d);
+        await screen.findByText("Contrato de Pessoa Nova salvo.");
+        expect(escritasPct()).toHaveLength(1);
+        expect(escritasPct()[0]).toMatchObject({ org: A });
+        expect(escritasPct()[0].body).toEqual({ _user: "a7", _percentual: 40, _prazo_final: null });
+        expect(escritasInicio()).toHaveLength(0); // início não é tocado
+        expect(pessoa(A, "a7")).toMatchObject({
+          percentual: 40,
+          prazo_final: null,
+          data_contrato: "2026-11-02",
+        });
+        await waitFor(() => expect(leituras()).toHaveLength(2)); // relê do banco
+        await screen.findByRole("button", { name: "Sem percentual (1)" });
+        return;
+      }
+      if (p.listar) {
+        await abrir(p.s!); // staff: lê tudo, sem nenhum controle de edição
+        expect(screen.getAllByText("70%").length).toBeGreaterThan(0);
+        expect(screen.getAllByText("30/06/2027").length).toBeGreaterThan(0);
+        expect(document.querySelectorAll("[data-testid^='editar-']")).toHaveLength(0);
+        expect(screen.queryByRole("button", { name: /^(Completar|Editar)/ })).toBeNull();
+        expect(screen.queryByTestId("pct-40")).toBeNull();
+      } else {
+        await barrado(p);
+      }
+      expect(escritasPct()).toHaveLength(0);
+      expect(state.orgs).toEqual(fixtures()); // banco intacto
+    });
+  }
+  it("P gravar percentual: admin da outra imobiliária grava só a própria; A fica intacta", async () => {
+    executados++;
+    await abrir(S.adminB);
+    expect(botaoEditar("a2")).toBeNull();
+    const d = await abrirEdicao("b1");
+    fireEvent.click(d.getByTestId("pct-45"));
+    salvar(d);
+    await screen.findByText("Contrato de Pessoa somente da B salvo.");
+    expect(escritasPct()[0]).toMatchObject({ org: B, body: { _user: "b1", _percentual: 45 } });
+    expect(escritasPct()[0].body).not.toHaveProperty("_org");
+    expect(state.orgs[A]).toEqual(fixtures()[A]);
+  });
+});
+
+describe("F2 matriz — Gravar data de início (SPEC §6/§9)", () => {
+  for (const p of PAPEIS) {
+    it(`${p.gravar ? "P" : "N"} gravar início: ${p.nome}`, async () => {
+      executados++;
+      if (p.gravar) {
+        await abrir(p.s!);
+        expect(contagens()[2]).toBe("Sem data de início (2)");
+        // Começa sem início, já com 70% e prazo final: completa só o início.
+        const d = await abrirEdicao("a6");
+        expect(d.getByTestId("falta-inicio").textContent).toMatch(/Falta a data de início/);
+        expect(pressionado(d, 70)).toBe("true");
+        preencherInicio(d, "01/03/2026");
+        salvar(d);
+        await screen.findByText("Contrato de Pessoa Sem Início salvo.");
+        expect(escritasInicio()).toHaveLength(1);
+        expect(escritasInicio()[0]).toMatchObject({ org: A });
+        expect(escritasInicio()[0].body).toEqual({ _user: "a6", _data: "2026-03-01", _prazo: 12 });
+        expect(escritasPct()).toHaveLength(0);
+        // Sai da lista "Sem data de início" sem perder percentual nem prazo final.
+        expect(pessoa(A, "a6")).toMatchObject({
+          data_contrato: "2026-03-01",
+          percentual: 70,
+          prazo_final: "2027-06-30",
+        });
+        const filtro = await screen.findByRole("button", { name: "Sem data de início (1)" });
+        fireEvent.click(filtro);
+        await waitFor(() => expect(nomesNosCartoes()).toEqual(["Pessoa Sem Percentual"]));
+        return;
+      }
+      if (p.listar) {
+        await abrir(p.s!);
+        expect(screen.queryByLabelText(/Data do contrato/)).toBeNull();
+        expect(screen.queryByRole("button", { name: /Mudar início|Completar/ })).toBeNull();
+      } else {
+        await barrado(p);
+      }
+      expect(escritasInicio()).toHaveLength(0);
+      expect(state.orgs).toEqual(fixtures());
+    });
+  }
+  it("P gravar início: admin da outra imobiliária muda o início só da própria (Mudar início)", async () => {
+    executados++;
+    await abrir(S.adminB);
+    const d = await abrirEdicao("b1");
+    expect(d.queryByLabelText(/Data do contrato/)).toBeNull(); // já tem início: fica fechado
+    fireEvent.click(d.getByRole("button", { name: "Mudar início" }));
+    fireEvent.change(d.getByLabelText(/Data do contrato/), { target: { value: "01/01/2026" } });
+    salvar(d);
+    await screen.findByText("Contrato de Pessoa somente da B salvo.");
+    expect(escritasInicio()[0]).toMatchObject({
+      org: B,
+      body: { _user: "b1", _data: "2026-01-01", _prazo: 12 },
+    });
+    expect(state.orgs[A]).toEqual(fixtures()[A]);
+  });
+});
+
+describe("F2 comportamento da edição", () => {
   it("percentual começa vazio: nenhum dos 4 marcado, aviso 'Falta escolher' e Salvar desligado", async () => {
     executados++;
     await abrir(S.adminA);
-    const d = await abrirEdicao("a2");
+    const d = await abrirEdicao("a7");
     for (const p of [40, 45, 60, 70]) expect(pressionado(d, p)).toBe("false");
     expect(d.getByTestId("falta-percentual").textContent).toBe("Falta escolher o percentual.");
-    expect(d.getByTestId("salvar-percentual").hasAttribute("disabled")).toBe(true);
-    fireEvent.click(d.getByTestId("salvar-percentual"));
+    expect(d.getByRole("button", { name: "Salvar" }).hasAttribute("disabled")).toBe(true);
+    salvar(d);
     expect(escritas()).toHaveLength(0);
   });
   it("só existem 4 opções (40/45/60/70); nada de texto livre", async () => {
     executados++;
     await abrir(S.adminA);
-    const d = await abrirEdicao("a2");
+    const d = await abrirEdicao("a7");
     const grupo = d.getByRole("group", { name: "Percentual" });
     expect(Array.from(grupo.querySelectorAll("button")).map((b) => b.textContent)).toEqual([
       "40%",
@@ -454,8 +534,19 @@ describe("F2 contrato do corretor v2 — comportamento da edição", () => {
   it("percentual fora da lista vindo do banco (50) é erro de leitura com Tentar de novo, nunca lista", async () => {
     executados++;
     state.corpoListar = (c) => {
-      const r = structuredClone(c) as { corretores: { percentual: number | null }[] };
-      r.corretores[0].percentual = 50;
+      const r = structuredClone(c) as {
+        corretores: {
+          percentual: number | null;
+          sem_percentual: boolean;
+          sem_prazo_final: boolean;
+        }[];
+      };
+      // 50 com as marcas coerentes (tem percentual, sem prazo): só a lista 40/45/60/70 pode recusar.
+      Object.assign(r.corretores[0], {
+        percentual: 50,
+        sem_percentual: false,
+        sem_prazo_final: false,
+      });
       return r;
     };
     state.sessao = S.adminA;
@@ -470,56 +561,56 @@ describe("F2 contrato do corretor v2 — comportamento da edição", () => {
   it("40% e 45% não mostram o campo de prazo; 60% e 70% mostram", async () => {
     executados++;
     await abrir(S.adminA);
-    const d = await abrirEdicao("a2");
+    const d = await abrirEdicao("a7");
     for (const p of [40, 45]) {
       fireEvent.click(d.getByTestId(`pct-${p}`));
       expect(d.queryByLabelText("Prazo final")).toBeNull();
+      expect(d.queryByRole("button", { name: "Abrir calendário do prazo final" })).toBeNull();
       expect(d.getByTestId("sem-prazo-final").textContent).toBe(`${p}%: contrato sem prazo final.`);
     }
     for (const p of [60, 70]) {
       fireEvent.click(d.getByTestId(`pct-${p}`));
       expect(d.getByLabelText("Prazo final")).toBeTruthy();
+      expect(d.getByRole("button", { name: "Abrir calendário do prazo final" })).toBeTruthy();
       expect(d.getByTestId("falta-prazo").textContent).toContain(`Falta o prazo final (${p}%)`);
     }
   });
   it("60% sem prazo salva (pendência) e entra no filtro '60/70 sem prazo'", async () => {
     executados++;
     await abrir(S.adminA);
-    const d = await abrirEdicao("a2");
+    const d = await abrirEdicao("a7");
     fireEvent.click(d.getByTestId("pct-60"));
-    fireEvent.click(d.getByTestId("salvar-percentual"));
-    await screen.findByText("Contrato de Pessoa Sem Percentual salvo.");
-    expect(escritas()[0].body).toEqual({ _user: "a2", _percentual: 60, _prazo_final: null });
+    salvar(d);
+    await screen.findByText("Contrato de Pessoa Nova salvo.");
+    expect(escritasPct()[0].body).toEqual({ _user: "a7", _percentual: 60, _prazo_final: null });
     const filtro = await screen.findByRole("button", { name: "60/70 sem prazo (2)" });
     fireEvent.click(filtro);
     expect(filtro.getAttribute("aria-pressed")).toBe("true");
-    expect(new Set(nomesNosCartoes())).toEqual(
-      new Set(["Pessoa Sem Percentual", "Pessoa Sessenta"]),
-    );
+    expect(new Set(nomesNosCartoes())).toEqual(new Set(["Pessoa Nova", "Pessoa Sessenta"]));
   });
-  it("trocar 70% → 40% pede confirmação; Cancelar não grava; confirmar grava sem prazo", async () => {
+  it("trocar 70% → 40% pede confirmação; Cancelar não grava; Apagar e salvar grava sem prazo", async () => {
     executados++;
     await abrir(S.adminA);
     const d = await abrirEdicao("a1");
     expect(pressionado(d, 70)).toBe("true");
     expect((d.getByLabelText("Prazo final") as HTMLInputElement).value).toBe("30/06/2027");
     fireEvent.click(d.getByTestId("pct-40"));
-    fireEvent.click(d.getByTestId("salvar-percentual"));
+    salvar(d);
     const conf = within(await screen.findByTestId("confirmar-apagar-prazo"));
     expect(conf.getByText(/O prazo final será apagado/)).toBeTruthy();
     fireEvent.click(conf.getByRole("button", { name: "Cancelar" }));
     await waitFor(() => expect(screen.queryByTestId("confirmar-apagar-prazo")).toBeNull());
     expect(escritas()).toHaveLength(0);
     expect(pessoa(A, "a1").prazo_final).toBe("2027-06-30");
-    fireEvent.click(within(dialogo()).getByTestId("salvar-percentual"));
+    salvar(within(dialogo()));
     fireEvent.click(
       within(await screen.findByTestId("confirmar-apagar-prazo")).getByRole("button", {
         name: "Apagar e salvar",
       }),
     );
     await screen.findByText("Contrato de Pessoa Setenta salvo.");
-    expect(escritas()).toHaveLength(1);
-    expect(escritas()[0].body).toEqual({ _user: "a1", _percentual: 40, _prazo_final: null });
+    expect(escritasPct()).toHaveLength(1);
+    expect(escritasPct()[0].body).toEqual({ _user: "a1", _percentual: 40, _prazo_final: null });
     expect(pessoa(A, "a1")).toMatchObject({ percentual: 40, prazo_final: null });
   });
   it("controle: trocar 70% → 60% mantém o prazo sem pedir confirmação", async () => {
@@ -527,10 +618,10 @@ describe("F2 contrato do corretor v2 — comportamento da edição", () => {
     await abrir(S.adminA);
     const d = await abrirEdicao("a1");
     fireEvent.click(d.getByTestId("pct-60"));
-    fireEvent.click(d.getByTestId("salvar-percentual"));
+    salvar(d);
     await screen.findByText("Contrato de Pessoa Setenta salvo.");
     expect(screen.queryByTestId("confirmar-apagar-prazo")).toBeNull();
-    expect(escritas()[0].body).toEqual({
+    expect(escritasPct()[0].body).toEqual({
       _user: "a1",
       _percentual: 60,
       _prazo_final: "2027-06-30",
@@ -542,13 +633,13 @@ describe("F2 contrato do corretor v2 — comportamento da edição", () => {
     const d = await abrirEdicao("a3"); // início 09/12/2025
     digitarPrazo("08122025");
     expect(d.getByRole("alert").textContent).toContain("no dia do início ou depois (09/12/2025)");
-    expect(d.getByTestId("salvar-percentual").hasAttribute("disabled")).toBe(true);
+    expect(d.getByRole("button", { name: "Salvar" }).hasAttribute("disabled")).toBe(true);
     expect(escritas()).toHaveLength(0);
     digitarPrazo("09122025");
     expect(d.queryByRole("alert")).toBeNull();
-    fireEvent.click(d.getByTestId("salvar-percentual"));
+    salvar(d);
     await screen.findByText("Contrato de Pessoa Sessenta salvo.");
-    expect(escritas()[0].body).toEqual({
+    expect(escritasPct()[0].body).toEqual({
       _user: "a3",
       _percentual: 60,
       _prazo_final: "2025-12-09",
@@ -560,9 +651,9 @@ describe("F2 contrato do corretor v2 — comportamento da edição", () => {
     const d = await abrirEdicao("a3");
     digitarPrazo("31022027");
     expect(d.getByRole("alert").textContent).toMatch(/Confira o prazo final/);
-    expect(d.getByTestId("salvar-percentual").hasAttribute("disabled")).toBe(true);
+    expect(d.getByRole("button", { name: "Salvar" }).hasAttribute("disabled")).toBe(true);
     digitarPrazo("3112");
-    expect(d.getByTestId("salvar-percentual").hasAttribute("disabled")).toBe(true);
+    expect(d.getByRole("button", { name: "Salvar" }).hasAttribute("disabled")).toBe(true);
     expect(escritas()).toHaveLength(0);
   });
   it("virada de mês/ano: 29/02 só existe em ano bissexto", async () => {
@@ -573,20 +664,57 @@ describe("F2 contrato do corretor v2 — comportamento da edição", () => {
     expect(d.getByRole("alert")).toBeTruthy();
     digitarPrazo("29022028");
     expect(d.queryByRole("alert")).toBeNull();
-    fireEvent.click(d.getByTestId("salvar-percentual"));
+    salvar(d);
     await screen.findByText("Contrato de Pessoa Sessenta salvo.");
-    expect(escritas()[0].body._prazo_final).toBe("2028-02-29");
+    expect(escritasPct()[0].body._prazo_final).toBe("2028-02-29");
+  });
+  it("calendário do prazo: dias antes do início ficam desligados; tocar no dia preenche e grava", async () => {
+    executados++;
+    await abrir(S.adminA);
+    const d = await abrirEdicao("a7"); // início 02/11/2026
+    fireEvent.click(d.getByTestId("pct-70"));
+    fireEvent.click(d.getByRole("button", { name: "Abrir calendário do prazo final" }));
+    const cal = within(d.getByRole("group", { name: "Calendário do prazo final" }));
+    expect(cal.getByText(/dezembro de 2026/i)).toBeTruthy(); // abre no mês de hoje (SP)
+    fireEvent.click(cal.getByRole("button", { name: "Mês anterior" }));
+    expect(
+      (cal.getByRole("button", { name: "Prazo 01/11/2026" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (cal.getByRole("button", { name: "Prazo 02/11/2026" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+    fireEvent.click(cal.getByRole("button", { name: "Prazo 30/11/2026" }));
+    expect((d.getByLabelText("Prazo final") as HTMLInputElement).value).toBe("30/11/2026");
+    expect(d.queryByRole("group", { name: "Calendário do prazo final" })).toBeNull();
+    salvar(d);
+    await screen.findByText("Contrato de Pessoa Nova salvo.");
+    expect(escritasPct()[0].body).toEqual({
+      _user: "a7",
+      _percentual: 70,
+      _prazo_final: "2026-11-30",
+    });
+  });
+  it("novo início depois do prazo final já gravado avisa e não grava nada", async () => {
+    executados++;
+    await abrir(S.adminA);
+    const d = await abrirEdicao("a1"); // prazo final 30/06/2027
+    fireEvent.click(d.getByRole("button", { name: "Mudar início" }));
+    fireEvent.change(d.getByLabelText(/Data do contrato/), { target: { value: "01/07/2027" } });
+    expect(d.getByRole("alert").textContent).toContain("no dia do início ou depois (01/07/2027)");
+    expect(d.getByRole("button", { name: "Salvar" }).hasAttribute("disabled")).toBe(true);
+    salvar(d);
+    expect(escritas()).toHaveLength(0);
   });
   it("filtro 'Sem percentual' usa a contagem do banco e mostra só quem falta", async () => {
     executados++;
     await abrir(S.adminA);
-    const filtro = screen.getByRole("button", { name: "Sem percentual (1)" });
+    const filtro = screen.getByRole("button", { name: "Sem percentual (2)" });
     fireEvent.click(filtro);
-    expect(nomesNosCartoes()).toEqual(["Pessoa Sem Percentual"]);
-    expect(botaoEditar("a2")?.textContent).toBe("Completar");
+    expect(nomesNosCartoes().sort()).toEqual(["Pessoa Nova", "Pessoa Sem Percentual"]);
+    expect(botaoEditar("a7")?.textContent).toBe("Completar");
     expect(screen.getByTestId("folha-meta").textContent).toContain("Sem percentual");
     fireEvent.click(filtro);
-    expect(nomesNosCartoes()).toHaveLength(4);
+    expect(nomesNosCartoes()).toHaveLength(6);
   });
   it("filtro vazio oferece Limpar filtros, que desliga os filtros de completar", async () => {
     executados++;
@@ -597,37 +725,87 @@ describe("F2 contrato do corretor v2 — comportamento da edição", () => {
     await screen.findByText("Nenhum contrato neste período");
     fireEvent.click(screen.getByRole("button", { name: "Limpar filtros" }));
     expect(filtro.getAttribute("aria-pressed")).toBe("false");
-    expect(nomesNosCartoes()).toHaveLength(4);
+    expect(nomesNosCartoes()).toHaveLength(6);
   });
-  it("erro ao salvar (rede/500) mostra texto fixo e Salvar de novo grava", async () => {
+  it("erro de rede/500: o texto manda tocar em 'Salvar de novo' e esse botão existe e grava", async () => {
     executados++;
     await abrir(S.adminA);
     state.falhaSalvar = [
       { status: 500, body: { code: "XX000", message: "mensagem interna do servidor" } },
     ];
-    const d = await abrirEdicao("a2");
+    const d = await abrirEdicao("a7");
     fireEvent.click(d.getByTestId("pct-45"));
-    fireEvent.click(d.getByTestId("salvar-percentual"));
+    salvar(d);
     expect((await d.findByTestId("erro-salvar")).textContent).toBe(
       "Não consegui salvar. Confira a internet e toque em Salvar de novo.",
     );
     expect(document.body.textContent).not.toContain("mensagem interna do servidor");
-    fireEvent.click(d.getByTestId("salvar-percentual"));
-    await screen.findByText("Contrato de Pessoa Sem Percentual salvo.");
-    expect(escritas()).toHaveLength(2);
-    expect(pessoa(A, "a2").percentual).toBe(45);
+    expect(d.queryByRole("button", { name: "Salvar" })).toBeNull();
+    salvar(d, "Salvar de novo"); // pelo rótulo que o texto cita
+    await screen.findByText("Contrato de Pessoa Nova salvo.");
+    expect(escritasPct()).toHaveLength(2);
+    expect(pessoa(A, "a7").percentual).toBe(45);
   });
-  it("recusa de regra (22023) explica sem repetir o servidor e não muda nada", async () => {
+  it("recusa de regra (22023): texto fixo com a saída 'Salvar de novo', nada muda", async () => {
     executados++;
     await abrir(S.adminA);
     state.falhaSalvar = [erro(400, "22023")];
     const d = await abrirEdicao("a3");
     digitarPrazo("31122027");
-    fireEvent.click(d.getByTestId("salvar-percentual"));
+    salvar(d);
     expect((await d.findByTestId("erro-salvar")).textContent).toBe(
-      "O banco não aceitou estes dados. Confira o percentual e o prazo final.",
+      "O banco não aceitou estes dados. Confira o início, o percentual e o prazo final e toque em Salvar de novo.",
     );
+    expect(d.getByRole("button", { name: "Salvar de novo" })).toBeTruthy();
     expect(pessoa(A, "a3").prazo_final).toBeNull();
+  });
+  it("recusa de permissão (42501): diz para tocar em Fechar e pedir a um administrador; não grava nem relê", async () => {
+    executados++;
+    await abrir(S.adminA);
+    state.falhaSalvar = [erro(403, "42501")]; // papel removido no meio
+    const d = await abrirEdicao("a7");
+    fireEvent.click(d.getByTestId("pct-45"));
+    salvar(d);
+    expect((await d.findByTestId("erro-salvar")).textContent).toBe(
+      "Você não tem permissão para editar este contrato. Toque em Fechar e peça a um administrador da imobiliária.",
+    );
+    expect(document.body.textContent).not.toContain("mensagem interna do servidor");
+    // Salvar fica desligado (tentar de novo não resolve); trocar o percentual não religa.
+    expect(d.getByRole("button", { name: "Salvar" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(d.getByTestId("pct-40"));
+    salvar(d);
+    expect(escritasPct()).toHaveLength(1);
+    expect(pessoa(A, "a7").percentual).toBeNull();
+    const fechar = d.getAllByRole("button", { name: "Fechar" });
+    fireEvent.click(fechar[fechar.length - 1]); // o botão do rodapé
+    await waitFor(() => expect(screen.queryByTestId("editar-percentual")).toBeNull());
+    expect(screen.queryByTestId("salvo")).toBeNull();
+    expect(leituras()).toHaveLength(1);
+  });
+  it("gravação em duas partes: início salvo e percentual não → avisa e 'Salvar de novo' manda só o que faltou", async () => {
+    executados++;
+    await abrir(S.adminA);
+    state.falhaSalvar = [
+      { status: 500, body: { code: "XX000", message: "mensagem interna do servidor" } },
+    ];
+    const d = await abrirEdicao("a2"); // sem início e sem percentual
+    preencherInicio(d, "05/05/2026", "24 meses");
+    fireEvent.click(d.getByTestId("pct-45"));
+    salvar(d);
+    expect((await d.findByTestId("erro-salvar")).textContent).toBe(
+      "O início foi salvo, mas o percentual não. Não consegui salvar. Confira a internet e toque em Salvar de novo.",
+    );
+    expect(pessoa(A, "a2")).toMatchObject({ data_contrato: "2026-05-05", percentual: null });
+    salvar(d, "Salvar de novo");
+    await screen.findByText("Contrato de Pessoa Sem Percentual salvo.");
+    expect(escritasInicio()).toHaveLength(1);
+    expect(escritasPct()).toHaveLength(2);
+    expect(pessoa(A, "a2")).toMatchObject({
+      data_contrato: "2026-05-05",
+      prazo_meses: 24,
+      percentual: 45,
+    });
+    await screen.findByRole("button", { name: "Sem data de início (1)" });
   });
   it("resposta de leitura sem as contagens da F1 é erro, nunca lista com contagem inventada", async () => {
     executados++;
@@ -637,30 +815,56 @@ describe("F2 contrato do corretor v2 — comportamento da edição", () => {
     await screen.findByText("Não consegui carregar os contratos.");
     expect(screen.queryByRole("button", { name: /Sem percentual \(/ })).toBeNull();
   });
+  it("estagiário fica fora: não aparece na lista, nas contagens nem tem botão", async () => {
+    executados++;
+    await abrir(S.adminA);
+    expect(document.body.textContent).not.toContain("Pessoa Estagiária");
+    expect(botaoEditar("a5")).toBeNull();
+    expect(contagens()).toEqual([
+      "Sem percentual (2)",
+      "60/70 sem prazo (1)",
+      "Sem data de início (2)",
+    ]);
+  });
 });
 
 describe("F2 jornada no celular (Chrome real, 390 px, rota viva)", () => {
-  it("admin completa 70% + prazo em poucos toques; sem rolagem lateral e alvos ≥ 44 px", async () => {
+  it("caminho comum em 3 toques; prazo digitado e pelo calendário; confirmação 70→40 medida", async () => {
     executados++;
     const r = await jornadaNoChrome390();
     console.log(
       "medida Chrome 390px (dados fictícios):",
-      JSON.stringify({ ...r, alvos: r.alvos.length, menores: r.menores }),
+      JSON.stringify({ ...r, alvos: r.alvos?.length, escritas: r.escritas.length }),
     );
     expect(r.erro ?? null).toBeNull();
     expect(r.errosPagina).toEqual([]);
     expect(r.externas).toEqual([]);
     expect(r.viewport).toBe(390);
     expect(r.dentroDoAppShell).toBe(true);
-    for (const m of [r.lista, r.dialogoAberto, r.dialogoPrazo])
-      expect(m.rolagemHorizontal).toBe(false);
-    expect(r.alvos.length).toBeGreaterThanOrEqual(8);
+    for (const [nome, m] of Object.entries(r.estados))
+      expect({ nome, rolagem: m.rolagemHorizontal }).toEqual({ nome, rolagem: false });
+    expect(Object.keys(r.estados).sort()).toEqual(
+      [
+        "calendario",
+        "confirmacao",
+        "dialogoComum",
+        "dialogoInicio",
+        "dialogoPrazo",
+        "lista",
+      ].sort(),
+    );
+    expect(r.alvos.length).toBeGreaterThanOrEqual(40);
     expect(r.menores).toEqual([]);
-    // Toques do corretor/admin: Completar → 70% → (digita) → Salvar = 3 toques.
-    expect(r.toques).toBe(3);
-    expect(r.escritas).toEqual([{ _user: "a2", _percentual: 70, _prazo_final: "2027-12-31" }]);
-    expect(r.salvoVisivel).toBe(true);
-    expect(r.contagemDepois).toBe("Sem percentual (0)");
+    // Toques contados de verdade (cada toque é um touchStart/touchEnd; o foco no campo conta).
+    expect(r.toques).toEqual({ comum: 3, prazoDigitado: 3, prazoCalendario: 5, confirmacao: 4 });
+    expect(r.escritas).toEqual([
+      { rpc: "pct", body: { _user: "a2", _percentual: 45, _prazo_final: null } },
+      { rpc: "pct", body: { _user: "a3", _percentual: 60, _prazo_final: "2027-12-31" } },
+      { rpc: "pct", body: { _user: "a7", _percentual: 70, _prazo_final: r.prazoCalendario } },
+      { rpc: "pct", body: { _user: "a1", _percentual: 40, _prazo_final: null } },
+    ]);
+    expect(r.prazoCalendario).toMatch(/^\d{4}-\d{2}-28$/);
+    expect(r.contagemDepois).toEqual(["Sem percentual (0)", "60/70 sem prazo (0)"]);
   }, 300_000);
 });
 
@@ -668,6 +872,7 @@ describe("F2 reconciliação", () => {
   it("TOTAL reconcilia matriz, comportamentos e jornada", () => {
     executados++;
     expect(executados).toBe(TOTAL_ESPERADO);
+    expect(TOTAL_ESPERADO).toBe(55);
   });
 });
 
@@ -682,15 +887,13 @@ type Jornada = {
   externas: string[];
   viewport: number;
   dentroDoAppShell: boolean;
-  lista: Medida;
-  dialogoAberto: Medida;
-  dialogoPrazo: Medida;
-  alvos: { texto: string; altura: number; largura: number }[];
-  menores: { texto: string; altura: number; largura: number }[];
-  toques: number;
-  salvoVisivel: boolean;
-  contagemDepois: string;
-  escritas: Record<string, unknown>[];
+  estados: Record<string, Medida>;
+  alvos: { estado: string; texto: string; altura: number; largura: number }[];
+  menores: { estado: string; texto: string; altura: number; largura: number }[];
+  toques: Record<string, number>;
+  prazoCalendario: string;
+  contagemDepois: string[];
+  escritas: { rpc: string; body: Record<string, unknown> }[];
 };
 const b64url = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
 function uidDoAuth(auth: string | undefined): string | null {
@@ -713,12 +916,17 @@ async function jornadaNoChrome390(): Promise<Jornada> {
     org: A,
     papeis: { [A]: ["admin"] },
   };
-  const escritasVivas: Record<string, unknown>[] = [];
+  const escritasVivas: { rpc: string; body: Record<string, unknown> }[] = [];
   const cors = {
     "access-control-allow-origin": "*",
     "access-control-allow-headers": "*",
     "access-control-allow-methods": "GET,POST,PATCH,PUT,DELETE,OPTIONS,HEAD",
     "access-control-expose-headers": "content-range",
+  };
+  const RPCS: Record<string, string> = {
+    contratos_corretores_listar: "",
+    contrato_corretor_percentual_salvar: "pct",
+    contrato_corretor_salvar: "inicio",
   };
   const servidor = http.createServer(async (req, res) => {
     let bruto = "";
@@ -770,8 +978,8 @@ async function jornadaNoChrome390(): Promise<Jornada> {
       const rpc = url.slice("/rest/v1/rpc/".length).split("?")[0];
       const corpo = bruto ? (JSON.parse(bruto) as Record<string, unknown>) : {};
       if (!s) return envia(401, { code: "42501", message: "permission denied" });
-      if (rpc === "contratos_corretores_listar" || rpc === "contrato_corretor_percentual_salvar") {
-        if (rpc === "contrato_corretor_percentual_salvar") escritasVivas.push(corpo);
+      if (rpc in RPCS) {
+        if (RPCS[rpc]) escritasVivas.push({ rpc: RPCS[rpc], body: corpo });
         const r = banco(rpc, corpo, s);
         return envia(r.status, r.body);
       }
@@ -854,7 +1062,7 @@ async function jornadaNoChrome390(): Promise<Jornada> {
         [path.join(raiz, "e2e/contratos-percentual-390/jornada.mjs")],
         {
           cwd: raiz,
-          env: { ...process.env, APP: app, SESSAO: JSON.stringify(sessao), ALVO: "a2" },
+          env: { ...process.env, APP: app, SESSAO: JSON.stringify(sessao) },
           stdio: ["ignore", "pipe", "pipe"],
         },
       );

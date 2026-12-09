@@ -3,7 +3,10 @@
 // Chamado por src/routes/_authenticated/contratos-corretores-percentual.route.test.tsx, que sobe o banco fictício
 // (com estado) e o vite. Molde: e2e/metas-cxi-390/medir.mjs. Rede externa bloqueada (só 127.0.0.1).
 // Dados 100% fictícios. Saída: só medidas e contagens (sem nomes).
-// Uso: APP=http://127.0.0.1:<vite> SESSAO='<json>' ALVO=<user_id> node e2e/contratos-percentual-390/jornada.mjs
+// Quatro caminhos medidos com toques reais (touchStart/touchEnd; o foco no campo conta como toque):
+//   comum (sem percentual: Completar → 45% → Salvar), prazo digitado, prazo pelo calendário e 70→40 com
+//   a confirmação. Mede rolagem lateral e alvos ≥ 44 px em 6 estados, depois das animações.
+// Uso: APP=http://127.0.0.1:<vite> SESSAO='<json>' node e2e/contratos-percentual-390/jornada.mjs
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,11 +14,10 @@ import path from "node:path";
 
 const APP = process.env.APP;
 const SESSAO = process.env.SESSAO;
-const ALVO = process.env.ALVO;
 const CHAVE = process.env.CHAVE_SESSAO || "sb-127-auth-token";
 const PRAZO = Number(process.env.PRAZO_MS || 180000);
-if (!APP || !SESSAO || !ALVO) {
-  console.error("faltam APP, SESSAO ou ALVO");
+if (!APP || !SESSAO) {
+  console.error("faltam APP ou SESSAO");
   process.exit(2);
 }
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -112,7 +114,7 @@ try {
   };
   // Centro do elemento (rolado para o meio da tela) só quando nada o cobre; senão null.
   const ponto = (sel) =>
-    `(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; e.scrollIntoView({block:'center'}); const r = e.getBoundingClientRect(); if (!r.width || !r.height) return null; const x = r.left + r.width/2, y = r.top + r.height/2; const t = document.elementFromPoint(x, y); return t && (t === e || e.contains(t)) ? {x, y} : null; })()`;
+    `(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e || e.disabled) return null; e.scrollIntoView({block:'center'}); const r = e.getBoundingClientRect(); if (!r.width || !r.height) return null; const x = r.left + r.width/2, y = r.top + r.height/2; const t = document.elementFromPoint(x, y); return t && (t === e || e.contains(t)) ? {x, y} : null; })()`;
   const tocarEm = async (nome, sel) => {
     let p = null;
     for (const fim = Date.now() + 60000; !p;) {
@@ -124,22 +126,65 @@ try {
     }
     await tocar(p);
   };
-  // Diálogo do Radix anima (zoom-in-95): mede só depois de transform: none e de todas as animações.
-  const assentar = `(async () => { for (let i = 0; i < 40; i++) { await Promise.all(document.getAnimations().map(a => a.finished.catch(() => null))); const d = document.querySelector('[role=dialog][data-state=open]'); if (!d || getComputedStyle(d).transform === 'none') return true; await new Promise(r => setTimeout(r, 100)); } return true; })()`;
-  const medir = (escopo) => `(() => {
-    const el = document.documentElement;
-    const raiz = ${escopo === "dialogo" ? `document.querySelector('[role=dialog][data-state=open]')` : `document.querySelector('[data-contratos-page]')`};
-    const naTela = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
-    const alvos = [...raiz.querySelectorAll('a, button, input, select')].filter(naTela).filter(e => !e.closest('[data-contratos-print-sheet]')).map(e => {
-      const r = e.getBoundingClientRect();
-      return { texto: (e.getAttribute('aria-label') || e.textContent || '').trim().replace(/\\d+/g, '#').slice(0, 40), altura: Math.round(r.height * 100) / 100, largura: Math.round(r.width * 100) / 100 };
-    });
-    return {
-      rolagemHorizontal: el.scrollWidth > el.clientWidth || document.body.scrollWidth > el.clientWidth,
-      dentroDoAppShell: !!document.getElementById('conteudo-principal')?.contains(document.querySelector('[data-contratos-page]')),
-      alvos,
-    };
-  })()`;
+  // Seletor de botão pelo texto visível (o mesmo rótulo que a pessoa lê).
+  const porTexto = (escopo, texto) =>
+    `(() => { const e = [...document.querySelectorAll(${JSON.stringify(escopo + " button")})].find(b => (b.textContent || '').trim() === ${JSON.stringify(texto)}); if (!e) return null; e.setAttribute('data-alvo-jornada', ${JSON.stringify(texto)}); return true; })()`;
+  const tocarTexto = async (nome, escopo, texto) => {
+    await ate(nome, porTexto(escopo, texto));
+    await tocarEm(nome, `[data-alvo-jornada=${JSON.stringify(texto)}]`);
+    await avaliar(
+      `document.querySelectorAll('[data-alvo-jornada]').forEach(e => e.removeAttribute('data-alvo-jornada'))`,
+    );
+  };
+  // Diálogos do Radix animam (zoom-in-95): mede só depois de transform: none e de todas as animações.
+  const assentar = `(async () => { for (let i = 0; i < 40; i++) { await Promise.all(document.getAnimations().map(a => a.finished.catch(() => null))); const d = document.querySelector('[role=dialog][data-state=open], [role=alertdialog][data-state=open]'); if (!d || getComputedStyle(d).transform === 'none') return true; await new Promise(r => setTimeout(r, 100)); } return true; })()`;
+  const estados = {};
+  const alvos = [];
+  let dentroDoAppShell = false;
+  const medir = async (estado, raizSel) => {
+    await avaliar(assentar);
+    const m = await avaliar(`(() => {
+      const el = document.documentElement;
+      const raiz = document.querySelector(${JSON.stringify(raizSel)});
+      if (!raiz) return null;
+      const naTela = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+      const alvos = [...raiz.querySelectorAll('a, button, input, select')].filter(naTela).filter(e => !e.closest('[data-contratos-print-sheet]')).map(e => {
+        const r = e.getBoundingClientRect();
+        return { texto: (e.getAttribute('aria-label') || e.textContent || '').trim().replace(/\\d+/g, '#').slice(0, 40), altura: Math.round(r.height * 100) / 100, largura: Math.round(r.width * 100) / 100 };
+      });
+      return {
+        rolagemHorizontal: el.scrollWidth > el.clientWidth || document.body.scrollWidth > el.clientWidth,
+        dentroDoAppShell: !!document.getElementById('conteudo-principal')?.contains(document.querySelector('[data-contratos-page]')),
+        alvos,
+      };
+    })()`);
+    if (!m) throw new Error(`sem raiz para medir ${estado}`);
+    estados[estado] = { rolagemHorizontal: m.rolagemHorizontal };
+    for (const a of m.alvos) alvos.push({ estado, ...a });
+    if (estado === "lista") dentroDoAppShell = m.dentroDoAppShell;
+  };
+  const DLG = "[role=dialog][data-state=open]";
+  const abrirPessoa = async (id) => {
+    toques = 0;
+    await tocarEm(`Completar ${id}`, `[data-testid="editar-${id}"]`);
+    await ate("o diálogo", `!!document.querySelector('${DLG} [data-testid="pct-70"]')`, 30000);
+  };
+  const esperarSalvo = async () => {
+    await ate(
+      "a confirmação de salvo",
+      `!!document.querySelector('[data-testid="salvo"]') && !document.querySelector('${DLG}')`,
+      30000,
+    );
+    // a lista relida volta a mostrar os botões de edição
+    await ate(
+      "a lista relida",
+      `document.querySelectorAll('[data-testid^="editar-"]').length > 0`,
+      30000,
+    );
+    await avaliar(assentar);
+  };
+  const contagemToques = {};
+
   await em("Runtime.enable");
   await em("Page.enable");
   await em("Network.enable");
@@ -154,58 +199,89 @@ try {
     source: `try{localStorage.setItem(${JSON.stringify(CHAVE)},${JSON.stringify(SESSAO)})}catch(e){}`,
   });
   await em("Page.navigate", { url: `${APP}/contratos-corretores` });
-  const botao = `[data-testid="editar-${ALVO}"]`;
   // Lembretes do layout (se houver) são dispensados antes de começar a jornada.
   await ate(
-    "o cartão da pessoa",
-    `(() => { const d = [...document.querySelectorAll('button')].find(e => /^(Agora não|Preencher depois)$/.test((e.textContent || '').trim())); if (d) { d.click(); return null; } return !!document.querySelector(${JSON.stringify(botao)}); })()`,
+    "a lista",
+    `(() => { const d = [...document.querySelectorAll('button')].find(e => /^(Agora não|Preencher depois)$/.test((e.textContent || '').trim())); if (d) { d.click(); return null; } return !!document.querySelector('[data-testid="editar-a2"]'); })()`,
   );
-  await avaliar(assentar);
-  const lista = await avaliar(medir("lista"));
-  await tocarEm("Completar", botao);
-  await ate(
-    "o diálogo",
-    `!!document.querySelector('[role=dialog][data-state=open] [data-testid="pct-70"]')`,
-    30000,
-  );
-  await avaliar(assentar);
-  const dialogoAberto = await avaliar(medir("dialogo"));
-  await tocarEm("70%", `[role=dialog][data-state=open] [data-testid="pct-70"]`);
-  await ate(
-    "o campo de prazo",
-    `!!document.querySelector('[role=dialog][data-state=open] [data-testid="campo-prazo-final"]')`,
-    30000,
-  );
-  // Toque no campo para abrir o teclado numérico não conta como passo da escolha (é digitação).
-  await avaliar(
-    `(() => { document.querySelector('[data-testid="campo-prazo-final"]').focus(); return true; })()`,
-  );
+  await medir("lista", "[data-contratos-page]");
+
+  // 1) Caminho comum: sem percentual e sem início → Completar → 45% → Salvar (o início fica para depois).
+  await abrirPessoa("a2");
+  await medir("dialogoInicio", DLG);
+  await tocarEm("45%", `${DLG} [data-testid="pct-45"]`);
+  await tocarTexto("Salvar", DLG, "Salvar");
+  await esperarSalvo();
+  contagemToques.comum = toques;
+
+  // 2) 60% sem prazo → Completar → toque no campo (abre o teclado) → digita → Salvar.
+  await abrirPessoa("a3");
+  await tocarEm("campo Prazo final", `${DLG} [data-testid="campo-prazo-final"]`);
+  const focado = await avaliar(`document.activeElement?.getAttribute('data-testid')`);
+  if (focado !== "campo-prazo-final") throw new Error("o toque não pôs o foco no prazo");
   await em("Input.insertText", { text: "31122027" });
   await ate(
     "o prazo mascarado",
     `document.querySelector('[data-testid="campo-prazo-final"]').value === '31/12/2027'`,
     10000,
   );
-  await avaliar(assentar);
-  const dialogoPrazo = await avaliar(medir("dialogo"));
-  await tocarEm("Salvar", `[role=dialog][data-state=open] [data-testid="salvar-percentual"]`);
-  await ate("a confirmação de salvo", `!!document.querySelector('[data-testid="salvo"]')`, 30000);
+  await medir("dialogoPrazo", DLG);
+  await tocarTexto("Salvar", DLG, "Salvar");
+  await esperarSalvo();
+  contagemToques.prazoDigitado = toques;
+
+  // 3) Prazo pelo calendário: Completar → 70% → calendário → dia 28 → Salvar.
+  await abrirPessoa("a7");
+  await medir("dialogoComum", DLG);
+  await tocarEm("70%", `${DLG} [data-testid="pct-70"]`);
+  await tocarEm("calendário", `${DLG} [data-testid="abrir-calendario-prazo"]`);
+  await ate(
+    "o calendário",
+    `!!document.querySelector('${DLG} [data-testid="calendario-prazo"]')`,
+    10000,
+  );
+  await medir("calendario", DLG);
+  await avaliar(
+    `(() => { const b = [...document.querySelectorAll('${DLG} [data-testid="calendario-prazo"] button')].find(e => /^Prazo 28\\//.test(e.getAttribute('aria-label') || '')); b.setAttribute('data-dia-28', '1'); return true; })()`,
+  );
+  await tocarEm("dia 28", `${DLG} [data-dia-28]`);
+  const prazoTela = await ate(
+    "o prazo pelo calendário",
+    `(() => { const v = document.querySelector('[data-testid="campo-prazo-final"]').value; return /^28\\/\\d{2}\\/\\d{4}$/.test(v) ? v : null; })()`,
+    10000,
+  );
+  const [dd, mm, aaaa] = prazoTela.split("/");
+  await tocarTexto("Salvar", DLG, "Salvar");
+  await esperarSalvo();
+  contagemToques.prazoCalendario = toques;
+
+  // 4) 70% com prazo → 40%: Editar contrato → 40% → Salvar → Apagar e salvar (confirmação medida).
+  await abrirPessoa("a1");
+  await tocarEm("40%", `${DLG} [data-testid="pct-40"]`);
+  await tocarTexto("Salvar", DLG, "Salvar");
+  await ate(
+    "a confirmação",
+    `!!document.querySelector('[role=alertdialog][data-state=open]')`,
+    10000,
+  );
+  await medir("confirmacao", "[role=alertdialog][data-state=open]");
+  await tocarTexto("Apagar e salvar", "[role=alertdialog][data-state=open]", "Apagar e salvar");
+  await esperarSalvo();
+  contagemToques.confirmacao = toques;
+
   const contagemDepois = await ate(
-    "a contagem relida",
-    `(() => { const b = [...document.querySelectorAll('[data-testid="filtros-completar"] button')].find(e => /^Sem percentual/.test(e.textContent || '')); return b && /\\(0\\)/.test(b.textContent) ? b.textContent.trim() : null; })()`,
+    "as contagens relidas",
+    `(() => { const t = [...document.querySelectorAll('[data-testid="filtros-completar"] button, [data-contratos-controls] button')].map(e => (e.textContent || '').trim()); const a = t.find(x => x.startsWith('Sem percentual')), b = t.find(x => x.startsWith('60/70 sem prazo')); return a === 'Sem percentual (0)' && b === '60/70 sem prazo (0)' ? [a, b] : null; })()`,
     30000,
   );
-  const alvos = [...lista.alvos, ...dialogoAberto.alvos, ...dialogoPrazo.alvos];
   saida = {
     viewport: await avaliar("innerWidth"),
-    dentroDoAppShell: lista.dentroDoAppShell,
-    lista: { rolagemHorizontal: lista.rolagemHorizontal },
-    dialogoAberto: { rolagemHorizontal: dialogoAberto.rolagemHorizontal },
-    dialogoPrazo: { rolagemHorizontal: dialogoPrazo.rolagemHorizontal },
+    dentroDoAppShell,
+    estados,
     alvos,
     menores: alvos.filter((a) => a.altura < 44 || a.largura < 44),
-    toques,
-    salvoVisivel: true,
+    toques: contagemToques,
+    prazoCalendario: `${aaaa}-${mm}-${dd}`,
     contagemDepois,
     errosPagina,
     externas,

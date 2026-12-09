@@ -31,6 +31,8 @@ import {
 } from "@/lib/user-impersonation.functions";
 import { writeOperationalImpersonation } from "@/lib/user-impersonation";
 import { agingInfo } from "@/lib/status";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { CompletarContratos } from "@/components/contratos-corretores/CompletarContratos";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -1157,6 +1159,13 @@ function AdminUsers() {
             </Button>
           </div>
         </section>
+      )}
+      {/* Contrato do corretor v2 (F2, t_070d6985): percentual, prazo final e início — só quem cria usuário. */}
+      {podeLerContratos && (
+        <CompletarContratos
+          db={supabase as unknown as SupabaseClient}
+          aoMudar={() => void carregarContratos()}
+        />
       )}
       <Card className="rounded-xl shadow-sm">
         <CardHeader className="gap-3">

@@ -684,15 +684,15 @@ describe("F4/F5 relatório real: matriz de acesso, filtros, datas e impressão",
     expect(meta).toContain("Entrada: até 31/12/2025 (sem data inicial)");
     expect(meta).toContain("(Administrador)");
   });
-  it("folha com Só pendentes declara o filtro, sem controles nem contato", async () => {
+  it("folha com Sem data de início declara o filtro, sem controles nem contato", async () => {
     executados++;
     await abrir({ userId: "u1", org: A, papeis: { [A]: ["super_admin"] } });
     await screen.findAllByText("Pessoa Fictícia");
-    fireEvent.click(screen.getByRole("button", { name: "Só pendentes" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Sem data de início \(\d+\)$/ }));
     await waitFor(() => expect(ultima()._so_pendentes).toBe(true));
     await waitFor(() => expect(nomesNaFolha()).toEqual(["Outra Pessoa Fictícia"]));
     const meta = screen.getByTestId("folha-meta").textContent ?? "";
-    expect(meta).toContain("Só pendentes");
+    expect(meta).toContain("Sem data de início");
     expect(meta).toContain("(Administrador principal)");
     expect(within(folha()).queryByRole("button")).toBeNull();
     expect(folha().querySelectorAll("input,select").length).toBe(0);

@@ -366,6 +366,7 @@ function ContratosCorretores() {
       user_id: c.user_id,
       nome: c.nome,
       data_contrato: c.data_contrato,
+      prazo_meses: c.prazo_meses,
       percentual: c.percentual,
       prazo_final: c.prazo_final,
     });
@@ -386,7 +387,7 @@ function ContratosCorretores() {
     renovacoes ? `Renovações: ${pt(inicioRenovacoes)} a ${pt(fimRenovacoes)}` : "",
     entrada ? `Entrada: ${entrada}` : "",
     `Equipe: ${rotuloEquipe}`,
-    pendentes ? "Só pendentes" : "",
+    pendentes ? "Sem data de início" : "",
     semPercentual ? "Sem percentual" : "",
     semPrazo ? "60/70 sem prazo final" : "",
     `Emitido em ${pt(resultado?.hoje ?? dia)} por ${nomeEmissor}${papelEmissor ? ` (${papelEmissor})` : ""}`,
@@ -424,7 +425,7 @@ function ContratosCorretores() {
             onClick={() => setPendentes((v) => !v)}
             className={`min-h-11 rounded-full border px-4 text-sm font-medium ${pendentes ? "bg-blue-700 text-white" : "bg-white"}`}
           >
-            Só pendentes
+            Sem data de início{resultado ? ` (${resultado.pendencias.sem_data_inicio})` : ""}
           </button>
         </div>
         <div className="flex flex-wrap gap-2" data-testid="filtros-completar">
@@ -559,12 +560,12 @@ function ContratosCorretores() {
                     {editor && (
                       <Button
                         type="button"
-                        variant={c.sem_percentual || c.sem_prazo_final ? "default" : "outline"}
+                        variant={falta(c) ? "default" : "outline"}
                         className="mt-3 min-h-12 w-full"
                         data-testid={`editar-${c.user_id}`}
                         onClick={() => abrirEdicao(c)}
                       >
-                        {c.sem_percentual || c.sem_prazo_final ? "Completar" : "Editar percentual"}
+                        {falta(c) ? "Completar" : "Editar contrato"}
                       </Button>
                     )}
                   </article>
@@ -582,7 +583,10 @@ function ContratosCorretores() {
           key={editando.user_id}
           alvo={editando}
           db={db}
-          aoFechar={() => setEditando(null)}
+          aoFechar={(gravou) => {
+            setEditando(null);
+            if (gravou) setTentativa((n) => n + 1); // parte gravada: relê lista e contagens
+          }}
           aoSalvar={(nome) => {
             setEditando(null);
             setSalvoNome(nome);
@@ -615,6 +619,8 @@ function ContratosCorretores() {
     </section>
   );
 }
+/** Falta algum dado do contrato (R8): sem início, sem percentual ou 60/70 sem prazo final. */
+const falta = (c: Contrato) => c.pendente || c.sem_percentual || c.sem_prazo_final;
 function campos(c: Contrato): [string, string][] {
   return [
     ["Data do contrato", pt(c.data_contrato)],
@@ -679,7 +685,7 @@ function Tabela({ linhas, aoEditar }: { linhas: Contrato[]; aoEditar?: (c: Contr
                   className="min-h-11"
                   onClick={() => aoEditar(c)}
                 >
-                  {c.sem_percentual || c.sem_prazo_final ? "Completar" : "Editar"}
+                  {falta(c) ? "Completar" : "Editar"}
                 </Button>
               </td>
             )}
