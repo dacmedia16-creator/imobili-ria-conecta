@@ -1,0 +1,21 @@
+# Catalogo de rotulos (kit v3) da suite entrar_como_vinculo (F2b, t_aa17eb0f): 20 = 1+9+1+1+5+1+1+1
+bind ok: reserva pending antes do link, vinculo grava sid, active, started_at e so o hash da prova (login normal intocado)
+bind recusa: sid de outro usuario -> sid_invalido, nada gravado
+bind recusa: sid inexistente -> sid_invalido, nada gravado
+bind recusa: sid ja usado (linha encerrada ou ativa) -> sid_em_uso, nada gravado
+bind recusa: status diferente de pending (active, ended) -> status_invalido, nada gravado
+bind recusa: prazo vencido exatamente na fronteira (expires_at = now()) -> prazo_vencido, nada gravado
+bind recusa: lider perdeu o papel -> sem_permissao, nada gravado
+bind recusa: lider perdeu a equipe -> sem_permissao, nada gravado
+bind recusa: org da linha diferente da org validada (user_org do lider) -> org_divergente, nada gravado
+bind recusa: chamada por authenticated/anon (vincular, reservar, cancelar, consumir, ler provas) -> 42501, nada gravado
+reserva: D9 arbitrado pelo banco (alvo ocupado, cadeia), plataforma e outra org recusadas, nada gravado
+cancelar: so a propria reserva pending (failed + sessao Auth dela), a ativa concorrente intacta, nova tentativa livre
+retorno: hash errado (outra prova, tamanho errado, prova de outra sessao) -> recusado, nada consumido
+retorno: consome ok (devolve so o ator, linha ended, sessao Auth do alvo apagada, login normal intocado)
+retorno: replay da mesma prova -> ja_usada, nada muda
+retorno: fora da janela de 24 h -> fora_da_janela, nada consumido
+retorno: funciona depois de auth.sessions apagada (linha ended, prova consumida)
+legado: pending/expired/failed sem sid nunca habilitam retorno (sem_prova), nada muda
+restore x expirar: um so vence, estado final coerente nas duas ordens (expired ou ended), prova usada uma vez
+plataforma (chave OFF): fluxo anterior start/finalize/end igual, sem validade; RPCs novas recusam a plataforma

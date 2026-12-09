@@ -1,0 +1,5 @@
+# Catalogo de rotulos (kit v3) da prova de rollback da F2b: 4
+rollback F2b: fotografia do antes nao vazia (F1+F2 presentes)
+rollback F2b: estado depois = estado antes (fingerprints F1/F2, gatilhos, colunas, indices, grants, cron, linhas)
+rollback F2b: tabela de provas e RPCs novas removidas
+rollback F2b: sessoes criadas com a F2b continuam (mesmas linhas e estados)
