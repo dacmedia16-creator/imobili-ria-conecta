@@ -42,8 +42,11 @@ export type Leitura = { ok: true; valor: number | null } | { ok: false; motivo: 
  * ajuste (null). Ponto = milhar; vírgula = decimal. Captações e transações só aceitam número inteiro.
  */
 export function lerNumeroBr(k: Coluna, texto: string): Leitura {
+  // Só o campo realmente vazio apaga o ajuste. "R$" sozinho (sem número) é erro: nunca vira apagar (R4/R11).
+  if (texto.trim() === "") return { ok: true, valor: null };
   const t = texto.replace(/R\$/gi, "").replace(/\s+/g, "");
-  if (t === "") return { ok: true, valor: null };
+  if (t === "")
+    return { ok: false, motivo: "Digite o valor, ou apague tudo para voltar ao original." };
   if (t.startsWith("-")) return { ok: false, motivo: "O valor não pode ser negativo." };
   // Só dígitos, pontos de milhar e no máximo uma vírgula decimal (com 1 ou 2 casas).
   if (!/^\d{1,3}(\.\d{3})*(,\d{1,2})?$|^\d+(,\d{1,2})?$/.test(t))
@@ -80,14 +83,40 @@ export function textoErroGravar(code: string | null): string {
 }
 
 /**
+ * Nome de quem fez o último ajuste, a partir da resposta da F1 (R8/R11). Só diz "Você" quando ESTA chamada gravou
+ * (alterado:true → updated_by = quem chamou). Com alterado:false a linha é de outra gravação: mantém o nome só se
+ * for a mesma autoria já lida (mesmo updated_by e updated_at); senão fica sem nome ("Alguém da imobiliária") até a
+ * releitura confirmar. Nunca atribui ao usuário atual um ajuste que ele não fez.
+ */
+export function nomeDaAutoria(
+  resp: Record<string, unknown>,
+  conhecido: { updated_by?: unknown; updated_at?: unknown; updated_by_nome?: unknown } | undefined,
+): string | null {
+  if (resp.alterado === true) return "Você";
+  if (
+    conhecido &&
+    typeof resp.updated_by === "string" &&
+    conhecido.updated_by === resp.updated_by &&
+    typeof conhecido.updated_at === "string" &&
+    typeof resp.updated_at === "string" &&
+    new Date(conhecido.updated_at).getTime() === new Date(resp.updated_at).getTime() &&
+    typeof conhecido.updated_by_nome === "string"
+  )
+    return conhecido.updated_by_nome;
+  return null;
+}
+
+/**
  * Grava UM campo de UM corretor. Lança ErroGravar. Devolve a linha gravada já conferida (mesmo contrato da leitura),
- * ou null se o banco respondeu em formato inesperado (a tela relê os ajustes).
+ * ou null se o banco respondeu em formato inesperado (a tela relê os ajustes). `conhecido` = linha de ajuste que a
+ * tela já tinha deste corretor (para não trocar a autoria por "Você" quando nada foi gravado).
  */
 export async function ajustarMeta(
   db: SupabaseClient,
   corretor: string,
   campo: Coluna,
   valor: number | null,
+  conhecido?: Record<string, unknown>,
 ): Promise<AjusteGravado | null> {
   const { data, error } = await db.rpc("metas_quadro_ajustar", {
     _corretor: corretor,
@@ -100,7 +129,9 @@ export async function ajustarMeta(
     throw { code, texto: textoErroGravar(code) } satisfies ErroGravar;
   }
   try {
-    const linha = { ...(data as Record<string, unknown>), updated_by_nome: "Você" };
+    const resp = data as Record<string, unknown>;
+    if (resp.alterado !== true && resp.alterado !== false) return null; // fora do contrato: relê
+    const linha = { ...resp, updated_by_nome: nomeDaAutoria(resp, conhecido) };
     const m = normalizarAjustesRpc({ ajustes: [linha] });
     const a = m.get(corretor);
     return a ? (a as AjusteGravado) : null;
@@ -168,6 +199,13 @@ export async function lerHistorico(db: SupabaseClient, corretor: string): Promis
   return normalizarHistorico(data, corretor);
 }
 
+const BRL_CENTAVOS = new Intl.NumberFormat("pt-BR", {
+  style: "currency",
+  currency: "BRL",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
 /** "09/12 10:14 · Diretora (Diretoria) · VGV: R$ 4.680.000 → R$ 3.640.000". Vazio = "original". */
 export function textoItemHistorico(i: ItemHistorico): {
   quando: string;
@@ -175,7 +213,13 @@ export function textoItemHistorico(i: ItemHistorico): {
   mudanca: string;
 } {
   const rotulo = COLUNAS.find((c) => c.k === i.campo)!.rotulo;
-  const v = (x: number | null) => (x == null ? "original" : formatar(i.campo, x));
+  // R8: o antes → depois mostra o valor gravado de verdade, com centavos quando houver (100,01 → 100,02).
+  const v = (x: number | null) =>
+    x == null
+      ? "original"
+      : !ehQuantidade(i.campo) && !Number.isInteger(x)
+        ? BRL_CENTAVOS.format(x)
+        : formatar(i.campo, x);
   return {
     quando: dataHoraSP(i.em),
     quem: `${i.porNome} (${PAPEL_ROTULO[i.papel]})`,

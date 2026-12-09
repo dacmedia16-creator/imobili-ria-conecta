@@ -340,6 +340,31 @@ const r2 = (v: number) => Math.round(v * 100) / 100;
 function reiniciarBanco() {
   estado.ajustes = new Map(AJUSTES_INICIAIS.map((a) => [a.user_id, { ...a, org: ORG_A }]));
   estado.historico = HIST_INICIAL.map((h, i) => ({ ...h, id: i + 1, org: ORG_A }));
+  // Outra imobiliária com dados PRÓPRIOS (distinguíveis): o isolamento não pode ser confundido com "sem dados".
+  estado.ajustes.set(U.xis, {
+    user_id: U.xis,
+    captacoes: 77,
+    transacoes: null,
+    ticket: null,
+    vgv: null,
+    vgc: null,
+    updated_by: P.adminOutra.id,
+    updated_por_papel: "diretoria",
+    updated_at: "2026-12-08T11:00:00Z",
+    org: ORG_B,
+  });
+  estado.historico.push({
+    id: estado.historico.length + 1,
+    org: ORG_B,
+    user_id: U.xis,
+    campo: "captacoes",
+    valor_antes: null,
+    valor_depois: 77,
+    por: P.adminOutra.id,
+    por_papel: "diretoria",
+    origem: "manual",
+    em: "2026-12-08T11:00:00Z",
+  });
 }
 const fotoBanco = () =>
   JSON.stringify({ a: [...estado.ajustes.entries()].sort(), h: estado.historico });
@@ -1085,6 +1110,25 @@ describe(
         fireEvent.click(within(linha(U.ana, k)).getByTestId("cancelar"));
       }
       expect(gravacoes().length).toBe(n);
+      // Só o símbolo "R$" (sem número) num campo JÁ ajustado NÃO é apagar: erro, texto mantido, nada enviado/gravado.
+      const fotoAntesSimbolo = fotoBanco();
+      for (const t of ["R$", " r$  "]) {
+        await editar(U.ana, "vgc", t);
+        expect(so(within(linha(U.ana, "vgc")).getByTestId("erro-vgc").textContent), t).toBe(
+          "Digite o valor, ou apague tudo para voltar ao original.",
+        );
+        expect(
+          (within(linha(U.ana, "vgc")).getByTestId("campo-vgc") as HTMLInputElement).value,
+        ).toBe(t);
+        fireEvent.click(within(linha(U.ana, "vgc")).getByTestId("cancelar"));
+      }
+      expect(gravacoes().length).toBe(n);
+      expect(fotoBanco()).toBe(fotoAntesSimbolo);
+      expect(so(imob(U.ana, "vgc").textContent)).toBe("● Imobiliária R$ 182.000");
+      // Com número, "R$ 100,02" continua aceito (centavos preservados no envio).
+      await editar(U.ana, "vgc", "R$ 100,02");
+      expect(gravacoes().at(-1)?.corpo?._valor).toBe(100.02);
+      expect(estado.ajustes.get(U.ana)?.vgc).toBe(100.02);
       // Mostrado em R$ sem centavos, como o resto da tela.
       expect(so(imob(U.ana, "vgv").textContent)).toMatch(/^● Imobiliária R\$ 3\.700\.00[01]$/);
     });
@@ -1131,6 +1175,48 @@ describe(
       await ate(() => !screen.queryByTestId("cxi-aviso-reler"));
       expect(screen.queryByTestId("cxi-aviso-reler")).toBeNull();
       expect(ultimo(U.bruno)).toBe("Último ajuste: Diretora Fictícia (Diretoria) · 09/12 15:05");
+
+      // Autoria (R8/R11): OUTRA pessoa (Diretor) grava no Bruno depois que a tela abriu; a Diretora digita o MESMO
+      // valor (banco responde alterado:false, updated_by = Diretor) e a releitura cai. Nada é gravado de novo e a
+      // tela NÃO atribui o ajuste a ela ("Você"/"Diretora"); depois do retry, mostra o autor verdadeiro.
+      estado.agora = "2026-12-09T19:00:00Z";
+      expect(
+        ajustar(P.superAdmin.id, { _corretor: U.bruno, _ano: 2027, _campo: "vgc", _valor: 230000 })
+          .status,
+      ).toBe(200);
+      estado.agora = "2026-12-09T20:00:00Z";
+      const fotoOutro = fotoBanco();
+      const nHist = estado.historico.length;
+      estado.falhaLerAjustes = true;
+      estado.chamadas = [];
+      await editar(U.bruno, "vgc", "230.000");
+      expect(gravacoes().map((c) => [c.uid, c.corpo?._valor])).toEqual([[P.admin.id, 230000]]);
+      expect(fotoBanco()).toBe(fotoOutro); // alterado:false: nenhuma gravação nem histórico novo
+      expect(estado.historico.length).toBe(nHist);
+      expect(estado.ajustes.get(U.bruno)).toMatchObject({
+        vgc: 230000,
+        updated_by: P.superAdmin.id,
+      });
+      expect(so(imob(U.bruno, "vgc").textContent)).toBe("● Imobiliária R$ 230.000");
+      expect(ultimo(U.bruno)).toBe(
+        "Último ajuste: Alguém da imobiliária (Diretoria) · 09/12 16:00",
+      );
+      expect(ultimo(U.bruno)).not.toMatch(/Você|Diretora/);
+      expect(screen.getByTestId("cxi-aviso-reler")).toBeTruthy();
+      estado.falhaLerAjustes = false;
+      fireEvent.click(
+        within(screen.getByTestId("cxi-aviso-reler")).getByRole("button", {
+          name: /Tentar de novo/,
+        }),
+      );
+      await ate(() => !screen.queryByTestId("cxi-aviso-reler"));
+      expect(ultimo(U.bruno)).toBe("Último ajuste: Diretor Fictício (Diretoria) · 09/12 16:00");
+      expect(fotoBanco()).toBe(fotoOutro);
+      // Autoria CONHECIDA é preservada: mesmo valor de novo, releitura caindo, autor igual ao já lido → nome mantido.
+      estado.falhaLerAjustes = true;
+      await editar(U.bruno, "vgc", "230.000");
+      expect(fotoBanco()).toBe(fotoOutro);
+      expect(ultimo(U.bruno)).toBe("Último ajuste: Diretor Fictício (Diretoria) · 09/12 16:00");
     });
 
     // ---------------------------------------------------------------- colunas (5)
@@ -1228,6 +1314,31 @@ describe(
         [P.admin.id, { _ano: 2027, _corretor: U.sol }],
         [P.admin.id, { _ano: 2027, _corretor: U.edu }],
       ]);
+      // Centavos (R8): uma alteração SÓ de centavos aparece com os dois valores reais, distintos.
+      fireEvent.keyDown(d, { key: "Escape" });
+      await ate(() => !document.querySelector('[data-testid="cxi-historico"][data-state="open"]'));
+      await editar(U.sol, "vgc", "100,01");
+      await editar(U.sol, "vgc", "100,02");
+      await editar(U.sol, "captacoes", "6"); // quantidade continua sem casas decimais
+      expect(
+        estado.historico
+          .filter((h) => h.user_id === U.sol)
+          .map((h) => [h.campo, h.valor_antes, h.valor_depois]),
+      ).toEqual([
+        ["vgc", null, 100.01],
+        ["vgc", 100.01, 100.02],
+        ["captacoes", null, 6],
+      ]);
+      d = await abrirHistorico(U.sol);
+      expect(
+        within(d)
+          .getAllByTestId("h-mudanca")
+          .map((i) => so(i.textContent)),
+      ).toEqual([
+        "Captações: original → 6",
+        "VGC: R$ 100,01 → R$ 100,02",
+        "VGC: original → R$ 100,01",
+      ]);
       // Falha ao ler o histórico: erro + Tentar de novo (nunca "nenhum ajuste").
       fireEvent.keyDown(d, { key: "Escape" });
       await ate(() => !document.querySelector('[data-testid="cxi-historico"][data-state="open"]'));
@@ -1294,8 +1405,63 @@ describe(
         });
         expect(x.error?.code, quem?.roles.join() ?? "sem login").toBe("42501");
       }
+      // Admin da OUTRA imobiliária: vê o PRÓPRIO histórico (Xis, 77) e nada da org A; pedir a Ana = 42501.
       const outra = await rpcDireto(P.adminOutra, "metas_quadro_historico_ler", { _ano: 2027 });
-      expect((outra.data as { itens: unknown[] }).itens).toEqual([]);
+      expect(outra.error).toBeNull();
+      expect(
+        (outra.data as { itens: { user_id: string; valor_depois: number }[] }).itens.map((i) => [
+          i.user_id,
+          i.valor_depois,
+        ]),
+      ).toEqual([[U.xis, 77]]);
+      const outraNaA = await rpcDireto(P.adminOutra, "metas_quadro_historico_ler", {
+        _ano: 2027,
+        _corretor: U.ana,
+      });
+      expect(outraNaA.error?.code).toBe("42501");
+      expect(outraNaA.data).toBeNull();
+      // E a diretoria da org A não enxerga o Xis (da outra imobiliária).
+      const aNaOutra = await rpcDireto(P.admin, "metas_quadro_historico_ler", {
+        _ano: 2027,
+        _corretor: U.xis,
+      });
+      expect(aNaOutra.error?.code).toBe("42501");
+      const aTodos = await rpcDireto(P.admin, "metas_quadro_historico_ler", { _ano: 2027 });
+      expect(
+        (aTodos.data as { itens: { user_id: string }[] }).itens.some((i) => i.user_id === U.xis),
+      ).toBe(false);
+
+      // TL: pela TELA vê o histórico da própria equipe (Edu, Beta); fora dela (Ana, Alfa) = 42501.
+      await abrir(P.tl);
+      const botoesTl = new Set(
+        screen.getAllByTestId("historico").map((b) =>
+          b
+            .closest("[data-testid^='cxi-corretor-'], [data-testid^='cxi-tlinha-']")
+            ?.getAttribute("data-testid")
+            ?.replace(/^cxi-(corretor|tlinha)-/, ""),
+        ),
+      );
+      expect([...botoesTl].sort()).toEqual([U.dora, U.edu].sort());
+      const dTl = await abrirHistorico(U.edu);
+      expect(
+        within(dTl)
+          .getAllByTestId("cxi-historico-item")
+          .map((i) => so(i.textContent)),
+      ).toEqual(["Transações: original → 14TL Beta (fict.) (TL) · 09/12 23:30"]);
+      cleanup();
+      const tlFora = await rpcDireto(P.tl, "metas_quadro_historico_ler", {
+        _ano: 2027,
+        _corretor: U.ana,
+      });
+      expect(tlFora.error?.code).toBe("42501");
+      const tlTodos = await rpcDireto(P.tl, "metas_quadro_historico_ler", { _ano: 2027 });
+      expect(
+        [
+          ...new Set(
+            (tlTodos.data as { itens: { user_id: string }[] }).itens.map((i) => i.user_id),
+          ),
+        ].sort(),
+      ).toEqual([U.edu]); // Dora (Beta) não tem histórico; nada da Alfa nem da outra org
     });
 
     // ---------------------------------------------------------------- 390 px no Chrome real (1)

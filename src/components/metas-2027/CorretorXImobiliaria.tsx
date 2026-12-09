@@ -93,6 +93,8 @@ const EdicaoCtx = createContext<Edicao | null>(null);
 
 export function CorretorXImobiliaria() {
   const [estado, setEstado] = useState<Estado>({ fase: "carregando" });
+  const estadoRef = useRef(estado);
+  estadoRef.current = estado;
   const [avisoReler, setAvisoReler] = useState(false);
   const seq = useRef(0);
   // Só a releitura de ajustes mais recente vale (uma gravação nova descarta a que estava em voo).
@@ -116,7 +118,10 @@ export function CorretorXImobiliaria() {
   const salvar = useCallback(
     async (uid: string, k: Coluna, valor: number | null) => {
       seqAj.current++; // invalida releitura anterior a esta gravação
-      const linha = await ajustarMeta(db, uid, k, valor); // lança ErroGravar: o campo mantém o valor digitado
+      const atual = estadoRef.current;
+      const conhecido = atual.fase === "ok" ? atual.dados.ajustes.get(uid) : undefined;
+      // lança ErroGravar: o campo mantém o valor digitado. A autoria só vira "Você" se ESTA chamada gravou.
+      const linha = await ajustarMeta(db, uid, k, valor, conhecido);
       if (linha) {
         setEstado((s) => {
           if (s.fase !== "ok") return s;
