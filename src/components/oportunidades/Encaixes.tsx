@@ -1,4 +1,12 @@
 import { useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
+import { toast } from "sonner";
+import {
+  AVISO_SEM_TELEFONE,
+  ERRO_ABRIR_WHATSAPP,
+  type ContatoPar,
+} from "@/lib/oportunidades-contato";
+import { contatoDoEncaixe } from "@/lib/oportunidades-contato.functions";
 import {
   ORDEM_NIVEL,
   faixaTexto,
@@ -40,11 +48,14 @@ export function Encaixes({
   grupo,
   equipe,
   onNaoEncaixa,
+  contatos,
 }: {
   post: OpportunityPost;
   grupo: ParGrupoTela[];
   equipe: ParEquipeTela[];
   onNaoEncaixa: (post: OpportunityPost, targetId: string) => void;
+  /** F2: só os pares de que a pessoa é parte (por id da linha). Ausente = sem botão. */
+  contatos?: Record<string, ContatoPar>;
 }) {
   const [aberto, setAberto] = useState(false);
   if (grupo.length === 0 && equipe.length === 0) return null;
@@ -109,7 +120,14 @@ export function Encaixes({
       {aberto && (
         <ul className="space-y-1 border-t pt-2 text-xs" data-testid="lista-encaixes">
           {linhas.map((l) => (
-            <Par key={l.key} texto={l.texto} onNao={l.onNao} />
+            <Par
+              key={l.key}
+              texto={l.texto}
+              onNao={l.onNao}
+              contato={contatos?.[l.key]}
+              postId={post.id}
+              targetId={l.key}
+            />
           ))}
         </ul>
       )}
@@ -117,18 +135,90 @@ export function Encaixes({
   );
 }
 
-function Par({ texto, onNao }: { texto: string; onNao: () => void }) {
+function Par({
+  texto,
+  onNao,
+  contato,
+  postId,
+  targetId,
+}: {
+  texto: string;
+  onNao: () => void;
+  contato?: ContatoPar;
+  postId: string;
+  targetId: string;
+}) {
   return (
     <li className="flex flex-wrap items-center justify-between gap-x-2">
       <span className="min-w-0 break-words">{texto}</span>
-      <Button
-        size="sm"
-        variant="ghost"
-        className="min-h-11 px-2 text-xs text-muted-foreground md:h-6 md:min-h-0 md:text-[11px]"
-        onClick={onNao}
-      >
-        🚫 Não encaixa
-      </Button>
+      <span className="flex flex-wrap items-center gap-x-1">
+        {contato && <FalarCom contato={contato} postId={postId} targetId={targetId} />}
+        <Button
+          size="sm"
+          variant="ghost"
+          className="min-h-11 px-2 text-xs text-muted-foreground md:h-6 md:min-h-0 md:text-[11px]"
+          onClick={onNao}
+        >
+          🚫 Não encaixa
+        </Button>
+      </span>
     </li>
+  );
+}
+
+/** Abre o link numa aba nova; se o navegador barrar (comum no celular), abre na mesma aba. */
+function abrirWhatsApp(url: string) {
+  const w = window.open(url, "_blank");
+  if (w) w.opener = null;
+  else window.location.assign(url);
+}
+
+/**
+ * Botão "💬 Falar com {nome}" (F2, SPEC §3.6/§4): só aparece nos pares de que a pessoa é parte
+ * (o servidor manda `contatos` só para esses). O telefone é buscado NO CLIQUE; a tela nunca o
+ * guarda: recebe a URL pronta do wa.me e abre. Estados: normal / abrindo / sem telefone / erro.
+ */
+function FalarCom({
+  contato,
+  postId,
+  targetId,
+}: {
+  contato: ContatoPar;
+  postId: string;
+  targetId: string;
+}) {
+  const buscar = useServerFn(contatoDoEncaixe);
+  const [estado, setEstado] = useState<"normal" | "abrindo" | "sem_telefone">(
+    contato.status === "grupo" ? "sem_telefone" : "normal",
+  );
+  if (estado === "sem_telefone")
+    return (
+      <span className="px-2 text-xs text-muted-foreground" role="status">
+        {AVISO_SEM_TELEFONE}
+      </span>
+    );
+  async function falar() {
+    setEstado("abrindo");
+    try {
+      const r = await buscar({ data: { postId, targetId } });
+      if (r.status === "ok") {
+        abrirWhatsApp(r.url);
+        setEstado("normal");
+      } else setEstado("sem_telefone");
+    } catch {
+      toast.error(ERRO_ABRIR_WHATSAPP);
+      setEstado("normal");
+    }
+  }
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      className="min-h-11 px-3 text-xs font-semibold text-emerald-800 md:h-7 md:min-h-0 md:text-[11px]"
+      disabled={estado === "abrindo"}
+      onClick={() => void falar()}
+    >
+      {estado === "abrindo" ? "Abrindo…" : `💬 Falar com ${contato.nome}`}
+    </Button>
   );
 }
