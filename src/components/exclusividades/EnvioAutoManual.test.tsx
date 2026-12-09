@@ -1193,31 +1193,37 @@ describe("Fatia 2 — confirmação do Enviar, frase prévia e 'A data está err
     expect(B.capture.status).toBe("aprovada");
   });
 
-  it("V16: Chrome 390 px na ROTA: botões ≥ 48 px, frase prévia acima do botão, sem rolagem horizontal", async () => {
+  it("V16: Chrome 390 px na ROTA VIVA /exclusividades/$id (AppShell real): botões ≥ 48 px, prévia acima do gestor, sem rolagem horizontal", async () => {
     executadosFatia2++;
-    // Pior caso de texto: aviso longo (e) com o rótulo de envio da rota. Dados fictícios.
+    // Pior caso de texto: aviso longo (e). Dados fictícios; o app real (vite dev) lê este banco por HTTP local.
     preparaF({ tela: telaF(avF({ avisos: ["e"], destino: "selo" })) });
-    montaRota(CAPTADOR);
-    await abrirEnvio();
-    // HTML da página REAL montada pela rota (cabeçalho, passos, cartão), dentro do <main> do AppShell.
-    const m = await medirRotaNoChrome390(document.body.innerHTML);
-    console.log("V16 medida Chrome 390px (rota, dados fictícios):", JSON.stringify(m));
-    expect(m.viewport).toBe(390);
-    expect(m.rolagemHorizontal).toBe(false);
-    expect(Object.keys(m.botoes).sort()).toEqual([
-      "auto-data-errada",
-      "auto-enviar",
-      "auto-enviar-gestor",
-    ]);
-    for (const b of Object.values(m.botoes)) {
-      expect(b.altura).toBeGreaterThanOrEqual(48);
-      expect(b.esquerda).toBeGreaterThanOrEqual(0);
-      expect(b.direita).toBeLessThanOrEqual(m.larguraUtil);
+    const r = await medirRotaVivaNoChrome390();
+    console.log("V16 medida Chrome 390px (rota viva, dados fictícios):", JSON.stringify(r));
+    expect(r.errosPagina).toEqual([]);
+    for (const m of [r.sobreposta, r.classica]) {
+      expect(m.caminho).toBe(`/exclusividades/${CAP_ID}`);
+      expect(m.dentroDoAppShell).toBe(true); // o cartão está dentro do <main id="conteudo-principal"> do AppShell
+      expect(m.viewport).toBe(390);
+      expect(m.rolagemHorizontal).toBe(false);
+      expect(Object.keys(m.botoes).sort()).toEqual([
+        "auto-data-errada",
+        "auto-enviar",
+        "auto-enviar-gestor",
+      ]);
+      for (const b of Object.values(m.botoes)) {
+        expect(b.altura).toBeGreaterThanOrEqual(48);
+        expect(b.esquerda).toBeGreaterThanOrEqual(0);
+        expect(b.direita).toBeLessThanOrEqual(m.larguraUtil);
+        expect(b.livreParaToque).toBe(true); // nada cobre o botão (cabeçalho, barra inferior)
+      }
+      expect(m.previa.texto).toBe(SPEC_PREVIA_APROVA);
+      expect(m.previa.fundoPagina).toBeLessThanOrEqual(m.botoes["auto-enviar-gestor"].topoPagina);
+      expect(m.botoes["auto-enviar"].topoPagina).toBeLessThan(m.previa.topoPagina); // Enviar, prévia, gestor
     }
-    expect(m.previaFundo).toBeGreaterThan(0);
-    expect(m.previaFundo).toBeLessThanOrEqual(m.botoes["auto-enviar-gestor"].topo);
-    expect(m.botoes["auto-enviar"].topo).toBeLessThan(m.previaTopo); // uma coluna: Enviar, prévia, gestor
-  });
+    expect(r.sobreposta.larguraUtil).toBe(390);
+    expect(r.classica.larguraUtil).toBeLessThan(390); // a barra clássica de fato ocupou largura
+    expect(r.escritas).toEqual([]); // só abrir e medir: nenhuma escrita
+  }, 300000);
 
   // Papéis que ABREM a captação (§6: gestor/Adm/MAX veem a leitura) mas NÃO têm o envio (a RPC exige o captador).
   const ABREM: [string, string, string[]][] = [
@@ -1326,90 +1332,211 @@ describe("Fatia 2 — confirmação do Enviar, frase prévia e 'A data está err
   });
 });
 
-/**
- * V16: pega o HTML da página REAL montada pela rota /exclusividades/$id (no jsdom, com o banco falso e dados
- * fictícios), coloca dentro do mesmo <main> do AppShell (mx-auto max-w-6xl p-4), compila o CSS REAL do projeto
- * (src/styles.css pelo tailwindcss do repo, com todas as classes usadas na página) e abre no Google Chrome headless
- * num iframe de 390 px (o Chrome não deixa a janela menor que 500 px). Mede getBoundingClientRect dos três botões e da
- * frase prévia, depois das transições, com a barra de rolagem clássica. Sem Chrome = o teste FALHA.
- */
-async function medirRotaNoChrome390(htmlRota: string): Promise<{
+type MedidaV16 = {
+  caminho: string;
   viewport: number;
   larguraUtil: number;
   rolagemHorizontal: boolean;
-  previaTopo: number;
-  previaFundo: number;
-  botoes: Record<string, { altura: number; topo: number; esquerda: number; direita: number }>;
+  dentroDoAppShell: boolean;
+  previa: { texto: string; topoPagina: number; fundoPagina: number };
+  botoes: Record<
+    string,
+    {
+      altura: number;
+      largura: number;
+      esquerda: number;
+      direita: number;
+      topoPagina: number;
+      livreParaToque: boolean;
+    }
+  >;
+};
+
+/**
+ * V16 (rodada 3): mede a ROTA VIVA /exclusividades/$id no Google Chrome a 390 px.
+ * 1. Sobe um Supabase falso em 127.0.0.1 que responde com o MESMO `bancoFatia2` dos outros casos (RLS por `sub` do
+ *    JWT, dados fictícios) e mais o mínimo do layout autenticado (módulo ligado, perfil ativo, sem ficha pendente).
+ * 2. Sobe o app de verdade (`vite dev` do repositório: rota _authenticated → AppShell → ExclusiveDetail, CSS real)
+ *    apontando para esse Supabase falso.
+ * 3. Roda e2e/captacao-envio-auto-390/medir.mjs: abre a URL no Chrome (DevTools Protocol, viewport 390 × 844, toque),
+ *    TOCA em "Envio e aprovação" e mede no DOM vivo os três botões, a frase prévia e a rolagem horizontal, com a
+ *    barra de rolagem sobreposta (celular) e com a clássica. Rede externa bloqueada. Sem Chrome = o teste FALHA.
+ */
+async function medirRotaVivaNoChrome390(): Promise<{
+  sobreposta: MedidaV16;
+  classica: MedidaV16;
+  errosPagina: string[];
+  escritas: string[];
 }> {
-  const { compile } = await import("tailwindcss");
-  const fs = await import("node:fs");
-  const os = await import("node:os");
+  const http = await import("node:http");
   const path = await import("node:path");
-  const { execFileSync } = await import("node:child_process");
+  const { spawn } = await import("node:child_process");
   const raiz = process.cwd();
-  const nm = (p: string) => path.join(raiz, "node_modules", p);
-  const html = `<main id="conteudo-principal" class="pb-[env(safe-area-inset-bottom)]"><div class="mx-auto max-w-6xl p-4 md:p-8">${htmlRota}</div></main>`;
-  const classes = new Set<string>();
-  for (const m of html.matchAll(/class="([^"]*)"/g))
-    for (const c of m[1].split(/\s+/)) if (c) classes.add(c.replace(/&amp;/g, "&"));
-  const estilos = path.join(raiz, "src/styles.css");
-  const compilado = await compile(fs.readFileSync(estilos, "utf8"), {
-    base: path.dirname(estilos),
-    from: estilos,
-    loadStylesheet: async (id: string, base: string) => {
-      const arq =
-        id === "tailwindcss"
-          ? nm("tailwindcss/index.css")
-          : id === "tw-animate-css"
-            ? nm("tw-animate-css/dist/tw-animate.css")
-            : path.resolve(base, id);
-      return { path: arq, base: path.dirname(arq), content: fs.readFileSync(arq, "utf8") };
-    },
-  });
-  const css = compilado.build([...classes]);
-  const tela390 = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head>
-<body class="bg-background text-foreground">${html}</body></html>`;
-  const pagina = `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0}</style></head>
-<body><iframe id="cel" style="width:390px;height:844px;border:0"></iframe>
-<script>
-document.getElementById('cel').srcdoc=${JSON.stringify(tela390).replace(/</g, "\\u003c")};
-document.getElementById('cel').addEventListener('load',()=>setTimeout(()=>{
-const w=document.getElementById('cel').contentWindow,d=w.document,el=d.documentElement;
-const botoes={};
-for(const id of ['auto-enviar','auto-data-errada','auto-enviar-gestor']){const e=d.querySelector('[data-testid="'+id+'"]');
-  if(e){const r=e.getBoundingClientRect();botoes[id]={altura:r.height,topo:r.top,esquerda:r.left,direita:r.right};}}
-const p=d.querySelector('[data-testid="auto-previa-gestor"]');
-const out=document.createElement('pre');out.id='medida';
-out.textContent=JSON.stringify({viewport:w.innerWidth,larguraUtil:el.clientWidth,
-  rolagemHorizontal:el.scrollWidth>el.clientWidth||d.body.scrollWidth>el.clientWidth,
-  previaTopo:p?p.getBoundingClientRect().top:0,previaFundo:p?p.getBoundingClientRect().bottom:0,botoes});
-document.body.appendChild(out);},500));
-</script></body></html>`;
-  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), "v16-envio-"));
-  try {
-    const arq = path.join(pasta, "v16.html");
-    fs.writeFileSync(arq, pagina);
-    const saida = execFileSync(
-      process.env.CHROME || "google-chrome",
-      [
-        "--headless=new",
-        "--no-sandbox",
-        "--disable-gpu",
-        "--no-first-run",
-        `--user-data-dir=${path.join(pasta, "perfil")}`,
-        "--window-size=500,900",
-        "--force-device-scale-factor=1",
-        "--virtual-time-budget=3000",
-        "--dump-dom",
-        `file://${arq}`,
-      ],
-      { encoding: "utf8", timeout: 45000, stdio: ["ignore", "pipe", "ignore"] },
+  const escritas: string[] = [];
+  const subDoJwt = (auth: string | undefined) => {
+    try {
+      const meio = (auth ?? "").replace(/^Bearer\s+/i, "").split(".")[1] ?? "";
+      return (
+        (JSON.parse(Buffer.from(meio, "base64url").toString("utf8")) as { sub?: string }).sub ??
+        null
+      );
+    } catch {
+      return null;
+    }
+  };
+  const cors = {
+    "access-control-allow-origin": "*",
+    "access-control-allow-headers": "*",
+    "access-control-allow-methods": "GET,POST,PATCH,PUT,DELETE,OPTIONS,HEAD",
+    "access-control-expose-headers": "content-range",
+  };
+  const banco = http.createServer(async (req, res) => {
+    const partes: Buffer[] = [];
+    for await (const p of req) partes.push(p as Buffer);
+    const envia = (status: number, body: unknown) => {
+      res.writeHead(status, { "content-type": "application/json", ...cors });
+      res.end(body === undefined ? "" : JSON.stringify(body));
+    };
+    if (req.method === "OPTIONS") return envia(204, undefined);
+    const url = req.url ?? "/";
+    const [caminho] = url.split("?");
+    const sub = subDoJwt(req.headers.authorization);
+    let corpo: unknown = null;
+    try {
+      corpo = partes.length ? JSON.parse(Buffer.concat(partes).toString("utf8")) : null;
+    } catch {
+      corpo = null;
+    }
+    if (caminho.startsWith("/auth/v1/user")) {
+      if (!sub) return envia(401, { msg: "invalid jwt" });
+      return envia(200, {
+        id: sub,
+        aud: "authenticated",
+        role: "authenticated",
+        email: "corretor@example.com",
+        app_metadata: {},
+        user_metadata: { nome: "Corretor Ficticio" },
+      });
+    }
+    if (caminho.startsWith("/auth/v1/")) return envia(200, {});
+    const rpc = caminho.startsWith("/rest/v1/rpc/") ? caminho.slice("/rest/v1/rpc/".length) : null;
+    if (rpc && ESCRITAS.includes(rpc)) escritas.push(rpc);
+    // Mínimo do layout autenticado (guardas da rota e porteiros do AppShell), só para quem tem login.
+    if (sub && rpc === "exclusive_capture_enabled") return envia(200, true);
+    if (sub && rpc === "ficha_minha_situacao") return envia(200, { aplica: false });
+    if (sub && caminho === "/rest/v1/profiles") {
+      const p = {
+        id: sub,
+        ativo: true,
+        nome: "Corretor Ficticio",
+        telefone: "(15) 90000-0000",
+        avatar_url: null,
+        organization_id: ORG,
+      };
+      return envia(200, (req.headers.accept ?? "").includes("vnd.pgrst.object") ? p : [p]);
+    }
+    const x = bancoFatia2(
+      url,
+      req.method ?? "GET",
+      sub,
+      corpo,
+      (req.headers.accept ?? "").includes("vnd.pgrst.object"),
     );
-    const m = saida.match(/<pre id="medida">([^<]*)<\/pre>/);
-    if (!m) throw new Error("Chrome não devolveu a medição");
-    return JSON.parse(m[1].replace(/&quot;/g, '"'));
+    return envia(x.status, x.body);
+  });
+  await new Promise<void>((ok) => banco.listen(0, "127.0.0.1", () => ok()));
+  const portaBanco = (banco.address() as { port: number }).port;
+  const livre = await new Promise<number>((ok) => {
+    const s = http.createServer().listen(0, "127.0.0.1", () => {
+      const p = (s.address() as { port: number }).port;
+      s.close(() => ok(p));
+    });
+  });
+  const urlBanco = `http://127.0.0.1:${portaBanco}`;
+  const app = `http://127.0.0.1:${livre}`;
+  const env = {
+    ...process.env,
+    VITE_SUPABASE_URL: urlBanco,
+    SUPABASE_URL: urlBanco,
+    VITE_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_teste_ficticio",
+    SUPABASE_PUBLISHABLE_KEY: "sb_publishable_teste_ficticio",
+    NODE_ENV: "development",
+  };
+  const vite = spawn(
+    process.execPath,
+    [
+      path.join(raiz, "node_modules/vite/bin/vite.js"),
+      "dev",
+      "--port",
+      String(livre),
+      "--strictPort",
+      "--host",
+      "127.0.0.1",
+    ],
+    { cwd: raiz, env, stdio: ["ignore", "pipe", "pipe"], detached: true },
+  );
+  let logVite = "";
+  vite.stdout?.on("data", (b) => (logVite += String(b)));
+  vite.stderr?.on("data", (b) => (logVite += String(b)));
+  try {
+    const fim = Date.now() + 180000;
+    for (;;) {
+      // `fetch` global está trocado pelo falso nesta suíte: a espera usa node:http direto.
+      const ok = await new Promise<boolean>((pronto) => {
+        const q = http.get(`${app}/exclusividades/${CAP_ID}`, (s) => {
+          s.resume();
+          pronto((s.statusCode ?? 500) < 500);
+        });
+        q.on("error", () => pronto(false));
+        q.setTimeout(60000, () => q.destroy());
+      });
+      if (ok) break;
+      if (Date.now() > fim || vite.exitCode !== null)
+        throw new Error("vite dev não subiu: " + logVite.slice(-800));
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    const exp = Math.floor(Date.now() / 1000) + 3600;
+    const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
+    const sessao = {
+      access_token: `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ sub: CAPTADOR, exp, role: "authenticated", session_id: "s-v16" })}.ficticio`,
+      refresh_token: "r-ficticio",
+      token_type: "bearer",
+      expires_in: 3600,
+      expires_at: exp,
+      user: {
+        id: CAPTADOR,
+        email: "corretor@example.com",
+        aud: "authenticated",
+        role: "authenticated",
+        app_metadata: {},
+        user_metadata: {},
+      },
+    };
+    const saida = await new Promise<string>((ok, falha) => {
+      const p = spawn(
+        process.execPath,
+        [path.join(raiz, "e2e/captacao-envio-auto-390/medir.mjs")],
+        {
+          cwd: raiz,
+          env: { ...process.env, APP: app, CAPTURA: CAP_ID, SESSAO: JSON.stringify(sessao) },
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+      let o = "";
+      let e = "";
+      p.stdout.on("data", (b) => (o += String(b)));
+      p.stderr.on("data", (b) => (e += String(b)));
+      p.on("exit", () => (o.includes("MEDIDA_V16 ") ? ok(o) : falha(new Error(o + e))));
+    });
+    const json = JSON.parse(saida.slice(saida.indexOf("MEDIDA_V16 ") + 11).split("\n")[0]);
+    if (json.erro) throw new Error(`medição no Chrome falhou: ${json.erro}`);
+    return { ...json, escritas };
   } finally {
-    fs.rmSync(pasta, { recursive: true, force: true });
+    try {
+      if (vite.pid) process.kill(-vite.pid, "SIGKILL");
+    } catch {
+      /* já saiu */
+    }
+    await new Promise<void>((ok) => banco.close(() => ok()));
   }
 }
