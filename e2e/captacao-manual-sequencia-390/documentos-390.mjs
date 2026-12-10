@@ -107,6 +107,47 @@ try {
     "documento não aponta para o Plano",
   );
 
+  // Atalhos "Ir para…" da lista de pendências (manual): todos >= 44x44 px (devolução 1, item 2).
+  const medirAtalhos = () =>
+    page.evaluate(() => {
+      const bs = [...document.querySelectorAll("[data-testid=pendencias-lista] button")];
+      return bs.map((b) => {
+        const r = b.getBoundingClientRect();
+        return {
+          t: b.innerText.trim(),
+          w: Math.round(r.width * 100) / 100,
+          h: Math.round(r.height * 100) / 100,
+        };
+      });
+    });
+  const atalhosContrato = await medirAtalhos();
+  console.log("ATALHOS(contrato)", JSON.stringify(atalhosContrato));
+  check(
+    atalhosContrato.length > 0 && atalhosContrato.every((a) => a.h >= 44 && a.w >= 44),
+    `atalhos das pendências >= 44x44 no passo Contrato (${atalhosContrato.length})`,
+  );
+  // Toque real no atalho de IPTU: abre o passo Documentos.
+  const atalhoIptu = pend
+    .locator("li", { hasText: /^IPTU/ })
+    .getByRole("button", { name: "Ir para Documentos" });
+  await atalhoIptu.scrollIntoViewIfNeeded();
+  await atalhoIptu.tap();
+  await page.getByText("Documentos (opcionais)").waitFor({ timeout: 30000 });
+  check(
+    /Documentos/.test(await nav.locator("[aria-current=step]").innerText()),
+    "toque no atalho IPTU abre Documentos",
+  );
+  const atalhosDocs = await medirAtalhos();
+  console.log("ATALHOS(documentos)", JSON.stringify(atalhosDocs));
+  check(
+    atalhosDocs.some((a) => /Conferência dos dados/.test(a.t)) &&
+      atalhosDocs.every((a) => a.h >= 44 && a.w >= 44),
+    `atalhos no passo Documentos >= 44x44, incl. "Ir para Conferência dos dados" (${atalhosDocs.length})`,
+  );
+  // Volta ao Contrato para seguir a jornada pela barra.
+  await nav.getByRole("button", { name: /Contrato assinado/ }).tap();
+  await page.waitForTimeout(500);
+
   // 1 toque: passo Documentos pela barra de etapas.
   const passoDocs = nav.getByRole("button", { name: /Documentos/ });
   const bDocs = await passoDocs.boundingBox();
@@ -158,6 +199,11 @@ try {
   check(
     medida.total > 10 && medida.pequenos.length === 0,
     `alvos do passo >= 44 px (${medida.total} medidos)`,
+  );
+  const atalhosFim = await medirAtalhos();
+  check(
+    atalhosFim.every((a) => a.h >= 44 && a.w >= 44),
+    `atalhos com proprietários abertos >= 44x44 (${atalhosFim.length})`,
   );
   const largura2 = await page.evaluate(() => document.documentElement.scrollWidth);
   check(largura2 <= 390, `sem rolagem lateral com proprietários abertos (${largura2})`);

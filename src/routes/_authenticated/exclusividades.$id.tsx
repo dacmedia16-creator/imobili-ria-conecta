@@ -1314,20 +1314,20 @@ function ExclusiveDetail() {
   // Manual sem contrato anexado: data, nome, endereço e prazo apontam para o contrato (o leitor
   // preenche ao anexar) e nenhum passo depois dele tem ✓ (t_f5d57861).
   const temContrato = !manual || docs.some((d) => d.kind === "assinado");
-  const pendenciasPasso = editable
-    ? [
-        ...pendenciasPorPasso(missing, manual, { temContrato }).map((p) => ({
+  const pendenciasTodas = [
+    ...pendenciasPorPasso(missing, manual, { temContrato }).map((p) => ({
+      ...p,
+      opcional: false,
+    })),
+    ...(manualCheck
+      ? pendenciasPorPasso(manualCheck.optional, true, { temContrato }).map((p) => ({
           ...p,
-          opcional: false,
-        })),
-        ...(manualCheck
-          ? pendenciasPorPasso(manualCheck.optional, true, { temContrato }).map((p) => ({
-              ...p,
-              opcional: true,
-            }))
-          : []),
-      ]
-    : [];
+          opcional: true,
+        }))
+      : []),
+  ];
+  // Lista visível (e atalhos) só na edição, como antes; o ✓ do manual usa a lista também em leitura.
+  const pendenciasPasso = editable ? pendenciasTodas : [];
   const pendenciasVisiveis = pendenciasPasso.filter((p) =>
     captureSteps.some((c) => c.key === p.passo),
   );
@@ -1345,7 +1345,14 @@ function ExclusiveDetail() {
             pendenciasPasso.filter((p) => !p.opcional),
             capture.status,
           )
-      : !archived && ["enviada", "em_assinatura", "aprovada"].includes(capture.status);
+      : manual && !archived && k !== "revisao"
+        ? // Manual em leitura (enviada/aprovada…): Documentos, Conferência e Plano seguem as
+          // pendências (opcionais incluídas), não o status (t_f5d57861, devolução 1). Envio = status.
+          passoCompleto(k as PassoCaptacao, pendenciasTodas, capture.status, {
+            manual: true,
+            temContrato,
+          })
+        : !archived && ["enviada", "em_assinatura", "aprovada"].includes(capture.status);
   const temPendencias =
     pendenciasVisiveis.length > 0 ||
     conflicts.length > 0 ||
@@ -2103,7 +2110,12 @@ function ExclusiveDetail() {
                   {step !== p.passo && (
                     <button
                       type="button"
-                      className="min-h-8 font-medium text-primary underline"
+                      // Manual no celular: alvo >= 44 px (t_f5d57861); captação normal como antes.
+                      className={
+                        manual
+                          ? "min-h-11 min-w-11 text-left font-medium text-primary underline"
+                          : "min-h-8 font-medium text-primary underline"
+                      }
                       onClick={() => setStep(p.passo as CaptureStep)}
                     >
                       Ir para {rotuloPasso(p.passo)}
