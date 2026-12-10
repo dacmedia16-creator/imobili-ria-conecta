@@ -35,6 +35,7 @@ import {
   avisarSessaoAtual,
   desligarSessaoEmMemoria,
   entradasVivas,
+  definirEntradaDaAba,
   liberarAvisos,
   ligarSessaoEmMemoria,
   marcarEntradaViva,
@@ -111,6 +112,8 @@ type RespostaVinculada = {
   auditId: string;
   session: { access_token: string; refresh_token: string };
   target: { id: string; name: string | null };
+  /** Vencimento canônico da reserva (expires_at do banco), ISO. */
+  expiresAt: string;
 };
 
 /** Resposta de entrada VINCULADA (o servidor só a monta depois do bind). Qualquer falta = não é. */
@@ -122,6 +125,7 @@ function respostaVinculada(r: unknown, alvo: string): RespostaVinculada | null {
   if (!s || typeof s.access_token !== "string" || typeof s.refresh_token !== "string") return null;
   if (!s.access_token || !s.refresh_token) return null;
   if (!x.target || x.target.id !== alvo || subDoToken(s.access_token) !== alvo) return null;
+  if (typeof x.expiresAt !== "string" || !Number.isFinite(Date.parse(x.expiresAt))) return null;
   return x as RespostaVinculada;
 }
 
@@ -167,7 +171,7 @@ export async function entrarComoLiderNaTela(
     if (error || data.session?.user.id !== alvo.id) throw new Error("setSession");
     // Só metadados, e só depois do sucesso: ids, nome exibido, início e o modo (a volta do líder é pela
     // credencial de retorno). Nunca token, e-mail ou a prova de retorno (que fica no cookie HttpOnly).
-    writeOperationalImpersonation({
+    const entrada = {
       auditId: v.auditId,
       actorUserId: ator,
       actorEmail: "",
@@ -175,8 +179,12 @@ export async function entrarComoLiderNaTela(
       targetName: v.target.name ?? alvo.nome ?? "",
       targetEmail: "",
       startedAt: new Date().toISOString(),
-      modo: "lider",
-    });
+      modo: "lider" as const,
+      expiresAt: v.expiresAt, // F5: prazo do SERVIDOR (reserva), não o fim do handoff
+    };
+    // F5: a entrada viva DESTA aba (a faixa e a volta usam esta, nunca o slot compartilhado do localStorage).
+    definirEntradaDaAba(entrada);
+    writeOperationalImpersonation(entrada);
   } catch {
     // Volta ao líder (a sessão dele ficou intacta no localStorage; o app nunca viu o corretor, porque os
     // avisos estavam segurados) e fecha a entrada pela credencial de retorno.
@@ -240,7 +248,9 @@ export async function voltarDaEntradaLiderNaTela(
       });
       if (error || data.session?.user.id !== entrada.actorUserId) throw new Error("x");
     }
-    writeOperationalImpersonation(null);
+    // Só apaga os metadados se forem DESTA entrada: outra aba pode ter aberto outra entrada depois.
+    if (readOperationalImpersonation()?.auditId === entrada.auditId)
+      writeOperationalImpersonation(null);
     await limparAvisoSeSozinho(entrada.auditId).catch(() => undefined);
     return { ok: true };
   } catch {

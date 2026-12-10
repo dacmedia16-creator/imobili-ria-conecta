@@ -450,6 +450,19 @@ export const iniciarEntradaLider = createServerFn({ method: "POST" })
     // Estado da tentativa, para a compensação ÚNICA (qualquer falha/exceção depois da reserva passa por ela).
     const t: Tentativa = { sessaoId, actorUserId, accessToken: null, sid: null, segredo: null };
     try {
+      // 1a) F5: vencimento CANÔNICO da reserva (expires_at, imutável, gravado pelo banco na reserva). A faixa
+      //     da tela conta até ele, não a partir do fim do handoff. Ilegível/ausente/vencido = falha fechada
+      //     (ainda sem efeito no Auth: a compensação só fecha a reserva).
+      const { data: reservaLida, error: reservaErro } = await admin
+        .from("operational_impersonation_sessions")
+        .select("expires_at")
+        .eq("id", sessaoId)
+        .maybeSingle();
+      const vence = Date.parse(String(reservaLida?.expires_at ?? ""));
+      if (reservaErro || !Number.isFinite(vence) || vence <= Date.now())
+        throw new FalhaEntrada(MSG_LIDER.falha);
+      const expiresAt = new Date(vence).toISOString();
+
       // 1b) Intenção DURÁVEL de revogar, gravada ANTES de existir sessão Auth (20270414120000). A marca vai
       //     no User-Agent do verifyOtp; o GoTrue a grava em auth.sessions junto com a sessão, e o
       //     reconciliador do banco revoga por ela mesmo que nada mais seja gravado depois. Sem intenção
@@ -525,6 +538,7 @@ export const iniciarEntradaLider = createServerFn({ method: "POST" })
           refresh_token: sessao.refresh_token,
         },
         target: { id: profile.id as string, name: (profile.nome as string | null) ?? null },
+        expiresAt,
       };
     } catch (e) {
       await compensar(service, admin, t);
