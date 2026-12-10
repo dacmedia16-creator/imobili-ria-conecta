@@ -23,7 +23,11 @@ describe("Ficha dos colaboradores — card da pessoa", () => {
     expect(card).not.toMatch(/supabase|ficha-colaborador-db|\.rpc\(|<Input|<input|<textarea/);
   });
 
-  it("mostra todos os campos pedidos, com — para vazio", () => {
+  // F3 (t_c4231a16; SPEC t_76608e99 §5, decisão de Denis 10/12): o cartão desenha a lista única `secoesFicha` e
+  // campo vazio é OMITIDO (sem traço). Os rótulos de sempre continuam na lista; o comportamento é provado na rota
+  // real em FichaColaboradorCard.completo.route.test.tsx.
+  it("mostra todos os campos pedidos pela lista única secoesFicha, sem traço para vazio", () => {
+    const lib = ler("./ficha-colaborador.ts");
     for (const r of [
       "Papel",
       "Equipe",
@@ -38,8 +42,9 @@ describe("Ficha dos colaboradores — card da pessoa", () => {
       "Preenchida em",
       "Atualizada em",
     ])
-      expect(card).toContain(`rotulo="${r}"`);
-    expect(card).toContain('const VAZIO = "—"');
+      expect(lib).toContain(`"${r}"`);
+    expect(card).toContain("secoesFicha(c, labels)");
+    expect(card).not.toContain('const VAZIO = "—"');
     expect(card).toContain("c.email");
   });
 

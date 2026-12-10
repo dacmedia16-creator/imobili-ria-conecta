@@ -18,20 +18,7 @@ import {
   DialogPortal,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  dataBr,
-  dataHoraSp,
-  filhosComFaixas,
-  fotoValida,
-  iniciaisNome,
-  rotuloPapeis,
-  textoPendencias,
-  type Colaborador,
-} from "@/lib/ficha-colaborador";
-import { textoComemora } from "@/lib/data-nascimento";
-
-const VAZIO = "—";
-const ou = (v: string | null | undefined) => (v && v.trim() ? v : VAZIO);
+import { fotoValida, iniciaisNome, secoesFicha, type Colaborador } from "@/lib/ficha-colaborador";
 
 export function FichaColaboradorCard({
   colaborador: c,
@@ -71,7 +58,10 @@ export function FichaColaboradorCard({
                 </FotoAmpliavel>
                 <div className="min-w-0 flex-1">
                   <DialogTitle className="break-words">{c.nome}</DialogTitle>
-                  <DialogDescription className="break-all">{ou(c.email)}</DialogDescription>
+                  {/* Campo vazio é omitido (Denis, 10/12): sem e-mail, a descrição fica só para leitor de tela. */}
+                  <DialogDescription className={c.email?.trim() ? "break-all" : "sr-only"}>
+                    {c.email?.trim() || "Sem e-mail cadastrado"}
+                  </DialogDescription>
                 </div>
               </div>
               <div className="flex flex-wrap gap-2 pt-1">
@@ -88,49 +78,7 @@ export function FichaColaboradorCard({
               </div>
             </DialogHeader>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <Secao titulo="Dados gerais">
-                <Item rotulo="Papel">{ou(rotuloPapeis(c.papeis, labels))}</Item>
-                <Item rotulo="Equipe">{ou(c.equipes.join(", "))}</Item>
-                <Item rotulo="Nascimento">{ou(dataBr(c.data_nascimento))}</Item>
-                <Item rotulo="Comemora aniversário">
-                  {ou(textoComemora(c.comemora_aniversario))}
-                </Item>
-                <Item rotulo="Pendências do cadastro">
-                  {c.cadastro_pendente.length ? (
-                    <span className="text-amber-700 dark:text-amber-400">
-                      {textoPendencias(c.cadastro_pendente)}
-                    </span>
-                  ) : (
-                    "Nenhuma"
-                  )}
-                </Item>
-                <Item rotulo="Religião">{ou(c.religiao)}</Item>
-              </Secao>
-
-              <Secao titulo="Família e saúde">
-                <Item rotulo="Filhos">{ou(filhosComFaixas(c))}</Item>
-                <Item rotulo="Plano de saúde">
-                  {c.tem_plano_saude == null
-                    ? VAZIO
-                    : c.tem_plano_saude
-                      ? ou(c.plano_saude)
-                      : "Não tem"}
-                </Item>
-                <Item rotulo="Hospital de preferência">{ou(c.hospital_preferencia)}</Item>
-              </Secao>
-
-              <Secao titulo="Contato de emergência">
-                <Item rotulo="Nome">{ou(c.emergencia_nome)}</Item>
-                <Item rotulo="Parentesco">{ou(c.emergencia_parentesco)}</Item>
-                <Item rotulo="Telefone">{ou(c.emergencia_telefone)}</Item>
-              </Secao>
-
-              <Secao titulo="Ficha">
-                <Item rotulo="Preenchida em">{ou(dataHoraSp(c.preenchida_em))}</Item>
-                <Item rotulo="Atualizada em">{ou(dataHoraSp(c.updated_at))}</Item>
-              </Secao>
-            </div>
+            <SecoesDoCartao colaborador={c} labels={labels} />
 
             {onPdf && (
               <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
@@ -250,22 +198,68 @@ function FotoAmpliavel({
   );
 }
 
-function Secao({ titulo, children }: { titulo: string; children: ReactNode }) {
+/**
+ * Cartão completo (F3, t_c4231a16; SPEC t_76608e99 §5): desenha SÓ o que `secoesFicha` devolve (a mesma lista vai
+ * para o PDF na F4). Campo vazio não aparece; seção vazia some; no fim, "Ainda sem preencher" diz o que falta.
+ */
+function SecoesDoCartao({
+  colaborador: c,
+  labels,
+}: {
+  colaborador: Colaborador;
+  labels: Record<string, string>;
+}) {
+  const { secoes, faltando } = secoesFicha(c, labels);
   return (
-    <section className="rounded-lg border bg-muted/30 p-3">
-      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-        {titulo}
-      </h3>
-      <dl className="space-y-2">{children}</dl>
-    </section>
-  );
-}
-
-function Item({ rotulo, children }: { rotulo: string; children: ReactNode }) {
-  return (
-    <div className="text-sm">
-      <dt className="text-xs text-muted-foreground">{rotulo}</dt>
-      <dd className="break-words font-medium">{children}</dd>
-    </div>
+    <>
+      <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
+        {secoes.map((s) => (
+          <section
+            key={s.titulo}
+            className="min-w-0 rounded-lg border bg-muted/30 p-3"
+            data-testid="ficha-card-secao"
+            aria-label={s.titulo}
+          >
+            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              {s.titulo}
+            </h3>
+            <dl className="space-y-2">
+              {s.itens.map((i) => (
+                <div key={i.rotulo} className="min-w-0 text-sm">
+                  <dt className="text-xs text-muted-foreground">{i.rotulo}</dt>
+                  <dd
+                    className={
+                      "break-words font-medium [overflow-wrap:anywhere]" +
+                      (i.alerta ? " text-amber-700 dark:text-amber-400" : "")
+                    }
+                  >
+                    {i.link ? (
+                      <a
+                        href={i.link}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-primary underline underline-offset-2"
+                      >
+                        {i.valor}
+                      </a>
+                    ) : (
+                      i.valor
+                    )}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ))}
+      </div>
+      {faltando.length > 0 && (
+        <p
+          className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 [overflow-wrap:anywhere] dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+          data-testid="ficha-card-faltando"
+        >
+          <span className="font-semibold">Ainda sem preencher:</span> {faltando.join(", ")}
+        </p>
+      )}
+    </>
   );
 }
