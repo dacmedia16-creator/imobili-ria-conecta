@@ -1,5 +1,5 @@
 -- Suíte da F1 "Ficha do colaborador": ficha_colaboradores_listar() devolve CPF, CRECI, ID RE/MAX, links e
--- posicionamento (migration 20270418120000, cartão t_762be97b, SPEC t_76608e99 §14 F1 / §4 / §8 / §16).
+-- posicionamento (migration 20270328180000, cartão t_762be97b, SPEC t_76608e99 §14 F1 / §4 / §8 / §16).
 -- Roda SÓ pelo runner do kit (run-ficha-listar-cadastro.sh), numa transação desfeita, em banco descartável.
 -- Montagem fictícia e helpers: ficha_listar_cadastro_montagem.sql. Fotos antes/migration/rollback: captura.sql.
 -- Nada impresso além de rótulo, ok/FALHA e contagem. Os valores das fixtures são marcadores (CPF-FICTICIO-01…).

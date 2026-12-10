@@ -1,4 +1,4 @@
--- Montagem da suíte ficha_listar_cadastro (migration 20270418120000, cartão t_762be97b).
+-- Montagem da suíte ficha_listar_cadastro (migration 20270328180000, cartão t_762be97b).
 -- Roda pelo runner do kit (run-ficha-listar-cadastro.sh), numa transação desfeita, em banco descartável.
 -- Dados 100% fictícios, criados aqui. Nada aqui imprime linha de tabela.
 --

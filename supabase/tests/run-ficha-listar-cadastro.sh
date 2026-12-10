@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Ficha do colaborador F1: ficha_colaboradores_listar() devolve CPF, CRECI, ID RE/MAX, links e posicionamento
-# (migration 20270418120000, cartão t_762be97b, SPEC t_76608e99 §14 F1).
+# (migration 20270328180000, cartão t_762be97b, SPEC t_76608e99 §14 F1).
 # Chama o runner do kit da fábrica COMO ESTÁ (supabase/tests/kit-runner-sql.sh = cópia byte a byte de
 # fabrica/kit-testes/runner-sql.sh v3; confira com cmp). Tudo numa ÚNICA transação desfeita, nesta ordem:
 #   montagem fictícia -> foto 1 (corpo de produção) -> migration -> foto 2 -> rollback -> foto 3
@@ -14,8 +14,8 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-MIG="$ROOT/supabase/migrations/20270418120000_ficha_listar_cadastro.sql"
-RB="$ROOT/docs/sql/rollback/20270418120000_ficha_listar_cadastro.rollback.sql"
+MIG="$ROOT/supabase/migrations/20270328180000_ficha_listar_cadastro.sql"
+RB="$ROOT/docs/sql/rollback/20270328180000_ficha_listar_cadastro.rollback.sql"
 FOTO="$HERE/ficha_listar_cadastro_captura.sql"
 exec bash "$HERE/kit-runner-sql.sh" "$HERE/ficha_listar_cadastro.sql" 40 \
   "$HERE/ficha-listar-cadastro.catalogo.txt" \

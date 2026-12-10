@@ -24,7 +24,7 @@
 --           status = 'ativa') e no catálogo (positioning_regions.ativo). O catálogo é compartilhado: sem esse
 --           filtro, local ativo só em outra imobiliária vazaria.
 --
--- Rollback: docs/sql/rollback/20270418120000_ficha_listar_cadastro.rollback.sql (recria o corpo anterior,
+-- Rollback: docs/sql/rollback/20270328180000_ficha_listar_cadastro.rollback.sql (recria o corpo anterior,
 -- md5 955b630c…). Sem BEGIN/COMMIT próprios (o teste a inclui numa transação desfeita).
 
 CREATE OR REPLACE FUNCTION public.ficha_colaboradores_listar() RETURNS jsonb

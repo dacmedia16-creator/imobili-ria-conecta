@@ -1,4 +1,4 @@
--- ROLLBACK da 20270418120000_ficha_listar_cadastro.sql (cartão t_762be97b).
+-- ROLLBACK da 20270328180000_ficha_listar_cadastro.sql (cartão t_762be97b).
 -- Recria a ficha_colaboradores_listar() EXATAMENTE como estava (corpo copiado byte a byte da
 -- 20261104150000_comemora_aniversario.sql = produção em 10/12/2026, md5(prosrc) 955b630c7b524dca14277bae8e6680ba,
 -- search_path '', STABLE, SECURITY DEFINER, mesmos grants). Só tira as chaves novas (cpf, creci, remax_id,
