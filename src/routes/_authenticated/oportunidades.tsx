@@ -9,10 +9,10 @@ import { guardOpportunitiesRoute } from "@/lib/oportunidades-module";
 import {
   isExpired,
   pairKey,
-  type EncaixesVisiveis,
   type OpportunityKind,
   type OpportunityPost,
 } from "@/lib/oportunidades";
+import type { MuralComContatos } from "@/lib/oportunidades-contato";
 import { encaixesDoMural } from "@/lib/oportunidades-encaixes.functions";
 import { contarPorAba, FAIXAS_VALOR, filtrarMural } from "@/lib/oportunidades-mural";
 import { MuralPostCard } from "@/components/oportunidades/MuralPostCard";
@@ -62,7 +62,7 @@ function OportunidadesPage() {
   const { user } = useAuth();
   const [posts, setPosts] = useState<OpportunityPost[] | null>(null);
   // Encaixes calculados no servidor: cada um recebe só os pares de que faz parte (t_6dd4a31b).
-  const [encaixes, setEncaixes] = useState<EncaixesVisiveis>({ grupo: {}, equipe: {} });
+  const [encaixes, setEncaixes] = useState<MuralComContatos>({ grupo: {}, equipe: {} });
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const buscarEncaixes = useServerFn(encaixesDoMural);
   const [orgId, setOrgId] = useState<string | null>(null);
@@ -332,6 +332,7 @@ function OportunidadesPage() {
                   grupo={grupo.get(p.id) ?? []}
                   equipe={equipe.get(p.id) ?? []}
                   onNaoEncaixa={naoEncaixa}
+                  contatos={encaixes.contatos?.[p.id]}
                 />
               }
             />

@@ -86,7 +86,13 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 vi.mock("@tanstack/react-start", () => ({
   useServerFn: (fn: unknown) => fn,
-  createServerFn: () => ({ middleware: () => ({ handler: () => () => null }) }),
+  // F2: contatoDoEncaixe também registra um .validator (a tela da F1 não o chama).
+  createServerFn: () => ({
+    middleware: () => ({
+      handler: () => () => null,
+      validator: () => ({ handler: () => () => null }),
+    }),
+  }),
   createMiddleware: () => ({ server: (f: unknown) => f }),
 }));
 vi.mock("@/lib/oportunidades-encaixes.functions", () => ({
