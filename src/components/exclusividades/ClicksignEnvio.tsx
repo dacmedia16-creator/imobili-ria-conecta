@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
@@ -125,6 +125,8 @@ export function ClicksignEnvio({
   const [erroPdf, setErroPdf] = useState<string | null>(null);
   /** PDF novo confirmado, mas a releitura da Clicksign falhou: só reabrir a janela (sem gerar). */
   const [abrirFalhou, setAbrirFalhou] = useState(false);
+  /** "Abrir envio de novo" em andamento (só relê a configuração; não gera PDF). */
+  const [abrindo, setAbrindo] = useState(false);
 
   const refresh = useCallback(
     () => clicksignCaptureConfig(db, captureId).then(setConfig),
@@ -169,6 +171,23 @@ export function ClicksignEnvio({
         : [],
     [config, form, imob, testemunhas],
   );
+
+  // Falha ambígua (t_492f6aaa): só sai do "não confirmado" com uma leitura NOVA do banco dizendo
+  // pdf_ok (ex.: o gestor gerou pelo cartão da tela). A página zera pdfOk antes do upload.
+  // A leitura de referência é a que estava na tela quando o erro apareceu (pode ser anterior ao
+  // upload); só uma leitura POSTERIOR com pdf_ok libera.
+  const twNoErro = useRef<TestemunhasCaptacao | null | undefined>(undefined);
+  useEffect(() => {
+    if (!erroPdf) {
+      twNoErro.current = undefined;
+      return;
+    }
+    if (twNoErro.current === undefined) {
+      twNoErro.current = testemunhas;
+      return;
+    }
+    if (testemunhas !== twNoErro.current && testemunhas?.pdfOk) setErroPdf(null);
+  }, [erroPdf, testemunhas]);
 
   if (!config.enabled) return null;
   const envelope = config.envelope;
@@ -246,8 +265,9 @@ export function ClicksignEnvio({
     }
   };
 
-  // Gerando, ou PDF pronto com a releitura falha: a janela só abre por "Abrir envio de novo".
-  const travadoRegerar = gerandoPdf || abrirFalhou;
+  // Gerando/abrindo, PDF novo não confirmado (erroPdf: saída = gerar de novo) ou PDF pronto com a
+  // releitura falha (saída = "Abrir envio de novo"): os botões normais ficam "Aguarde…" desabilitados.
+  const travadoRegerar = gerandoPdf || abrindo || abrirFalhou || !!erroPdf;
   const abrirEnvio = () => {
     if (travadoRegerar) return;
     if (bloqueioAbrir) toast.warning(bloqueioAbrir);
@@ -294,7 +314,12 @@ export function ClicksignEnvio({
             Gerando PDF… A janela de envio abre de novo quando terminar.
           </p>
         )}
-        {abrirFalhou && !gerandoPdf && (
+        {abrindo && (
+          <p role="status" className="text-sm font-medium" data-testid="regerar-pdf-abrindo">
+            Abrindo envio…
+          </p>
+        )}
+        {abrirFalhou && !gerandoPdf && !abrindo && (
           <div
             role="alert"
             className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
@@ -309,10 +334,10 @@ export function ClicksignEnvio({
               size="sm"
               variant="outline"
               className="min-h-11 w-full bg-white sm:w-auto"
-              disabled={busy}
+              disabled={busy || abrindo}
               onClick={() => {
-                setGerandoPdf(true);
-                void reabrirEnvio().finally(() => setGerandoPdf(false));
+                setAbrindo(true);
+                void reabrirEnvio().finally(() => setAbrindo(false));
               }}
             >
               Abrir envio de novo
@@ -332,9 +357,10 @@ export function ClicksignEnvio({
               variant="outline"
               className="min-h-11 w-full bg-white sm:w-auto"
               disabled={busy}
+              data-testid="regerar-pdf-de-novo"
               onClick={() => void regerarPdf()}
             >
-              Tentar de novo
+              Gerar PDF de novo
             </Button>
           </div>
         )}
@@ -415,6 +441,7 @@ export function ClicksignEnvio({
             ultimoPasso="aprove a captação"
             onClicksign={abrirEnvio}
             onManual={onManual}
+            clicksignAguarde={travadoRegerar}
           />
         )}
         {trocarParaClicksign && !escolha && (
@@ -429,7 +456,7 @@ export function ClicksignEnvio({
               data-testid="trocar-clicksign"
               onClick={abrirEnvio}
             >
-              Trocar para Clicksign
+              {travadoRegerar ? "Aguarde…" : "Trocar para Clicksign"}
             </Button>
             {bloqueioAbrir && <p className="text-xs text-muted-foreground">{bloqueioAbrir}</p>}
           </>
@@ -455,13 +482,13 @@ export function ClicksignEnvio({
               assinarem, o PDF assinado é anexado sozinho; a aprovação continua manual.
             </p>
             <Button disabled={busy || !!bloqueioAbrir || travadoRegerar} onClick={abrirEnvio}>
-              Enviar pela Clicksign
+              {travadoRegerar ? "Aguarde…" : "Enviar pela Clicksign"}
             </Button>
             {bloqueioAbrir && <p className="text-xs text-muted-foreground">{bloqueioAbrir}</p>}
           </>
         )}
       </CardContent>
-      <Dialog open={open && !gerandoPdf} onOpenChange={(o) => !busy && setOpen(o)}>
+      <Dialog open={open && !gerandoPdf && !abrindo} onOpenChange={(o) => !busy && setOpen(o)}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>Enviar para assinatura na Clicksign</DialogTitle>

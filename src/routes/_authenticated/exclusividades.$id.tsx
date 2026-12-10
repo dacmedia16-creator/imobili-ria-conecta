@@ -805,6 +805,9 @@ function ExclusiveDetail() {
     const file = new File([bytes as BlobPart], signaturePdfName(id), {
       type: "application/pdf",
     });
+    // t_492f6aaa: daqui em diante o PDF ativo pode ser trocado (até com a resposta perdida). Até a
+    // leitura feita depois de fixar (twDepois), a confirmação anterior NÃO vale: envio travado.
+    if (tw) setTestemunhas({ ...tw, pdfOk: false });
     // PDF para assinatura: SÓ contrato + Plano de Marketing (sem RG, matrícula etc.). É o mesmo
     // arquivo salvo na captação e o que o gestor envia ao Clicksign.
     const geradoPath = await uploadCaptureDocument(id, "gerado", 0, file);

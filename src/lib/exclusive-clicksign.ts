@@ -643,10 +643,11 @@ export function orientacaoPdfSemBotao(p: { status: string; podeDevolver: boolean
 
 /**
  * Erro do "Gerar PDF de novo" (t_492f6aaa, Plano B: a janela fecha para gerar e só reabre se der
- * certo). Não afirma qual PDF ficou valendo: ao reabrir, a janela lê tudo do zero e mostra o real.
+ * certo). Qualquer falha = PDF novo NÃO confirmado (pode ter sido gravado com a resposta perdida):
+ * não afirma qual PDF ficou valendo, o envio fica travado e a saída é gerar de novo (seguro).
  */
 export const erroRegerarPdf = (motivo: string) =>
-  `Não foi possível gerar o PDF de novo: ${motivo.trim().replace(/\.+$/, "")}. Toque em "Tentar de novo". Se continuar, use "Gerar PDF para assinatura" nesta tela ou chame o administrador.`;
+  `Não consegui confirmar o PDF novo: ${motivo.trim().replace(/\.+$/, "")}. O envio fica travado até o PDF ser confirmado. Toque em "Gerar PDF de novo". Se continuar, chame o administrador.`;
 
 /**
  * Mesmas regras do servidor (buildCaptureSigners), para travar o botão com mensagem clara antes de
