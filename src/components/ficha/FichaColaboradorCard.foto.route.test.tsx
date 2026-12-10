@@ -242,7 +242,10 @@ vi.mock("@tanstack/react-router", async () => ({
   useNavigate: () => vi.fn(),
   redirect: (destino: { to: string }) => ({ redirecionaPara: destino.to }),
 }));
-vi.mock("@/lib/user-impersonation.functions", () => ({ restoreOperationalImpersonation: vi.fn() }));
+vi.mock("@/lib/user-impersonation.functions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/user-impersonation.functions")>()),
+  restoreOperationalImpersonation: vi.fn(),
+}));
 
 // ---------------------------------------------------------------- ajudantes
 const esperar = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)));

@@ -276,7 +276,10 @@ vi.mock("@/components/ComemoraAniversarioPergunta", () => ({
   ComemoraAniversarioPergunta: () => null,
 }));
 // Função de servidor do "voltar ao super-admin": não é usada aqui e não roda no jsdom.
-vi.mock("@/lib/user-impersonation.functions", () => ({ restoreOperationalImpersonation: vi.fn() }));
+vi.mock("@/lib/user-impersonation.functions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/user-impersonation.functions")>()),
+  restoreOperationalImpersonation: vi.fn(),
+}));
 
 /** A mesma lista renderizada pelo React, com o CSS real do projeto, em Chrome 390 px. */
 async function medirAviso390(seletor = '[data-testid="distrato-erro"]') {
