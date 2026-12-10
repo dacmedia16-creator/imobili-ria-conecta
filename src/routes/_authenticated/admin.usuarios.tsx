@@ -30,13 +30,15 @@ import {
 import { podeVerRegrasPapeis } from "@/lib/regras-papeis";
 import { opcoesEquipeNovoUsuario, SEM_EQUIPE } from "@/lib/novo-usuario-equipe";
 import {
+  ALVOS_MAX_PEDIDO,
+  alvosEntrarComoLider,
   finalizeOperationalImpersonation,
   iniciarEntradaLider,
   restoreOperationalImpersonation,
   startOperationalImpersonation,
   voltarDaEntradaLider,
 } from "@/lib/user-impersonation.functions";
-import { dispararEntrarComo } from "@/lib/entrar-como-tela";
+import { dispararEntrarComo, textoConfirmarLider } from "@/lib/entrar-como-tela";
 import { agingInfo } from "@/lib/status";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { CompletarContratos } from "@/components/contratos-corretores/CompletarContratos";
@@ -274,6 +276,25 @@ function AdminUsers() {
   const restoreImpersonationFn = useServerFn(restoreOperationalImpersonation);
   const [enteringAs, setEnteringAs] = useState<string | null>(null);
 
+  const alvosLiderFn = useServerFn(alvosEntrarComoLider);
+  /**
+   * Ids em que o servidor disse que ESTE líder pode "entrar como" (só esses mostram o botão), da ÚLTIMA
+   * pergunta feita para a lista e o contexto atuais. `falha`: a leitura não terminou bem (mostra "Tentar de
+   * novo"; quem não foi confirmado fica sem botão). `chave` = ator/contexto da resposta.
+   */
+  const [elegLider, setElegLider] = useState<{
+    chave: string;
+    /** Geração da lista (referência do array `users`) a que a resposta pertence. */
+    lista: readonly AdminUser[] | null;
+    alvos: ReadonlySet<string>;
+    falha: boolean;
+  }>(() => ({ chave: "", lista: null, alvos: new Set(), falha: false }));
+  const [tentativaLider, setTentativaLider] = useState(0);
+  /** Pergunta ao servidor em curso (o aviso de falha fica com "Carregando…" até a resposta). */
+  const [perguntandoLider, setPerguntandoLider] = useState(false);
+  const seqLider = useRef(0);
+  const [confirmarLider, setConfirmarLider] = useState<AdminUser | null>(null);
+  const [erroEntrarLider, setErroEntrarLider] = useState<string | null>(null);
   const iniciarLiderFn = useServerFn(iniciarEntradaLider);
   const voltarLiderFn = useServerFn(voltarDaEntradaLider);
   const irPara = (url: string) => {
@@ -285,14 +306,16 @@ function AdminUsers() {
   // "Entrar como" (F3c): plataforma segue o fluxo anterior (start → verifyOtp → finalize); líder
   // (gestor/TL, chave ENTRAR_COMO_LIDERES no servidor) recebe a sessão só depois do vínculo no banco e
   // usa setSession só em memória da aba — sem verifyOtp nem finalize no navegador. Falha do líder: só a
-  // mensagem fixa e a espera sempre termina. O botão do líder entra na F4.
-  const enterAsUser = (target: AdminUser) =>
+  // mensagem fixa e a espera sempre termina. Botão do líder (F4): só nas linhas que o SERVIDOR devolveu
+  // (`alvosEntrarComoLider` = regra única do banco); a confirmação é o diálogo abaixo.
+  const enterAsUser = (target: AdminUser, opcoes?: { jaConfirmado: true }) =>
     dispararEntrarComo(target, {
       userId: user?.id ?? null,
       isPlatformInOrg,
-      confirmar: (texto) => window.confirm(texto),
+      confirmar: (texto) => opcoes?.jaConfirmado === true || window.confirm(texto),
       setEnteringAs,
-      erro: (mensagem) => toast.error(mensagem),
+      erro: (mensagem) =>
+        opcoes?.jaConfirmado ? setErroEntrarLider(mensagem) : toast.error(mensagem),
       plataforma: {
         supabase,
         start: startImpersonationFn,
@@ -475,6 +498,59 @@ function AdminUsers() {
     () => allowedRolesFor(myRoles, isPlatformInOrg),
     [myRoles, isPlatformInOrg],
   );
+
+  // "Entrar como" do líder (F4): a cada carga da lista (ou troca de ator/contexto, ou "Tentar de novo") pergunta
+  // de novo ao SERVIDOR (regra única do banco) por TODOS os ativos carregados, em pedidos de até
+  // ALVOS_MAX_PEDIDO. A resposta nova SUBSTITUI a anterior; resposta de uma pergunta mais antiga é descartada.
+  // A tela não decide nada: sem confirmação do servidor, nenhum botão. A plataforma no contexto da imobiliária
+  // continua com o botão anterior.
+  const chaveLider = `${user?.id ?? ""}|${platformContext?.organizationId ?? ""}|${isPlatformInOrg}`;
+  useEffect(() => {
+    const seq = ++seqLider.current;
+    if (!canManage || isPlatformInOrg || !user?.id) {
+      setElegLider({ chave: chaveLider, lista: users, alvos: new Set(), falha: false });
+      setPerguntandoLider(false);
+      return;
+    }
+    setPerguntandoLider(true);
+    // Nova geração da lista (ou novo ator/contexto, ou "Tentar de novo"): enquanto a conferência estiver
+    // pendente, NENHUM botão — a autorização anterior é descartada. Só o aviso de falha da mesma chave fica
+    // (mostrando "Carregando…") até a resposta nova.
+    setElegLider((a) => ({
+      chave: chaveLider,
+      lista: users,
+      alvos: new Set(),
+      falha: a.chave === chaveLider && a.falha,
+    }));
+    const ids = users.filter((u) => u.ativo !== false && u.id !== user.id).map((u) => u.id);
+    void (async () => {
+      const alvos = new Set<string>();
+      let falha = false;
+      for (let i = 0; i < ids.length; i += ALVOS_MAX_PEDIDO) {
+        const pedido = ids.slice(i, i + ALVOS_MAX_PEDIDO);
+        try {
+          const r = await alvosLiderFn({ data: { ids: pedido } });
+          if (seq !== seqLider.current) return; // pergunta antiga: descarta
+          (r?.alvos ?? []).forEach((id) => pedido.includes(id) && alvos.add(id));
+          if (r?.falha === true) falha = true;
+          if (r?.ligado === false) break; // chave desligada: nada a perguntar
+        } catch {
+          if (seq !== seqLider.current) return;
+          falha = true;
+        }
+      }
+      if (seq !== seqLider.current) return;
+      setElegLider({ chave: chaveLider, lista: users, alvos, falha });
+      setPerguntandoLider(false);
+    })();
+  }, [users, user?.id, canManage, isPlatformInOrg, chaveLider, alvosLiderFn, tentativaLider]);
+  // Só vale a resposta da geração ATUAL da lista e do contexto atual (inclusive no 1º render após a recarga,
+  // antes de o efeito rodar): fora disso, nenhum botão.
+  const alvosLider =
+    elegLider.chave === chaveLider && elegLider.lista === users
+      ? elegLider.alvos
+      : new Set<string>();
+  const falhaLider = elegLider.chave === chaveLider && elegLider.falha;
 
   // Agrupa por equipe (líder + líder auxiliar primeiro, depois membros) — só pra visão de
   // admin/super admin, que vê todo mundo; gestor/team leader já enxerga só a própria equipe,
@@ -798,6 +874,7 @@ function AdminUsers() {
     return (
       <div
         key={u.id}
+        data-usuario-card={u.id}
         className={`rounded-xl border bg-card p-4 shadow-sm transition-shadow hover:shadow-md ${u.ativo === false ? "border-dashed bg-muted/30" : ""}`}
       >
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -888,6 +965,21 @@ function AdminUsers() {
               >
                 <LogIn className="mr-1.5 h-4 w-4" />
                 {enteringAs === u.id ? "Entrando…" : "Entrar como usuário"}
+              </Button>
+            )}
+            {/* Líder (F4): só onde o servidor disse que pode; nos outros casos o botão não existe. */}
+            {!isPlatformInOrg && alvosLider.has(u.id) && u.id !== user?.id && u.ativo !== false && (
+              <Button
+                className="min-h-11 px-4"
+                data-testid="entrar-como-lider"
+                onClick={() => {
+                  setErroEntrarLider(null);
+                  setConfirmarLider(u);
+                }}
+                disabled={enteringAs === u.id}
+              >
+                <LogIn className="mr-1.5 h-4 w-4" />
+                {enteringAs === u.id ? "Entrando…" : "Entrar como"}
               </Button>
             )}
             {canResetPassword && (
@@ -1241,6 +1333,19 @@ function AdminUsers() {
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
+          {falhaLider && (
+            <div data-testid="entrar-como-lider-falha">
+              <ErrorState
+                retrying={perguntandoLider}
+                onRetry={() => {
+                  setPerguntandoLider(true);
+                  setTentativaLider((n) => n + 1);
+                }}
+              >
+                Não foi possível conferir em quem você pode entrar agora. Tente de novo.
+              </ErrorState>
+            </div>
+          )}
           {cargaUsuarios === "erro" && (
             <ErrorState onRetry={() => void load()}>
               Não foi possível carregar os usuários. Tente de novo antes de fazer alterações.
@@ -1404,6 +1509,51 @@ function AdminUsers() {
               }}
             >
               {deactivating ? "Desativando…" : "Desativar"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={!!confirmarLider}
+        onOpenChange={(o) => {
+          if (!o && !enteringAs) {
+            setConfirmarLider(null);
+            setErroEntrarLider(null);
+          }
+        }}
+      >
+        <AlertDialogContent data-testid="confirmar-entrar-como">
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Entrar como {confirmarLider?.nome || "esta pessoa"}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {textoConfirmarLider(confirmarLider?.nome)}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {erroEntrarLider && (
+            <p role="alert" className="text-sm font-medium text-destructive">
+              {erroEntrarLider}
+            </p>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel className="min-h-11" disabled={!!enteringAs}>
+              Cancelar
+            </AlertDialogCancel>
+            <AlertDialogAction
+              className="min-h-11"
+              data-testid="confirmar-entrar-como-entrar"
+              disabled={!!enteringAs}
+              onClick={(event) => {
+                event.preventDefault();
+                const alvo = confirmarLider;
+                if (!alvo) return;
+                setErroEntrarLider(null);
+                void enterAsUser(alvo, { jaConfirmado: true });
+              }}
+            >
+              {enteringAs ? "Entrando…" : erroEntrarLider ? "Tentar de novo" : "Entrar"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
