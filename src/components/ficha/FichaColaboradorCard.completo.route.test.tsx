@@ -20,7 +20,7 @@
 import { createElement, type ComponentType, type ReactNode } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { CHAVES_FORA_DO_CARTAO, secoesFicha, type Colaborador } from "@/lib/ficha-colaborador";
 
@@ -56,6 +56,7 @@ const NOME_CHEIO = "Pessoa Cheia";
 const NOME_VAZIO = "Pessoa Vazia";
 const NOME_JS = "Pessoa Link Estranho";
 const NOME_STAFF = "Pessoa Do Escritorio";
+const NOME_STAFF_COR = "Pessoa Do Escritorio Corretora";
 const NOME_LONGO =
   "Pessoa Com Nome Muito Comprido Para Testar Quebra De Linha No Celular Silva Souza Oliveira";
 const NOME_B = "Pessoa Somente B";
@@ -155,6 +156,14 @@ function vazia(id: string, nome: string): Record<string, unknown> {
     posicionamento: [],
   };
 }
+function trocaDePapel(id: string, nome: string): Record<string, unknown> {
+  return {
+    ...vazia(id, nome),
+    telefone: V.telefone,
+    cpf: V.cpf,
+    posicionamento: cheia(id, nome).posicionamento,
+  };
+}
 function colaboradoresDa(org: string): Record<string, unknown>[] {
   if (org === ORG_B)
     return [{ ...cheia("c0000000-0000-4000-8000-0000000000b1", NOME_B), cpf: "000.000.009-99" }];
@@ -169,11 +178,11 @@ function colaboradoresDa(org: string): Record<string, unknown>[] {
       ...cheia("c0000000-0000-4000-8000-000000000003", NOME_JS),
       pagina_pessoal_url: "javascript:alert(1)",
     },
+    // Mesma pessoa em dois papéis: os MESMOS locais preenchidos (seleção antiga de quando era corretora).
+    { ...trocaDePapel("c0000000-0000-4000-8000-000000000004", NOME_STAFF), papeis: ["staff"] },
     {
-      ...vazia("c0000000-0000-4000-8000-000000000004", NOME_STAFF),
-      papeis: ["staff"],
-      telefone: V.telefone,
-      cpf: V.cpf,
+      ...trocaDePapel("c0000000-0000-4000-8000-000000000006", NOME_STAFF_COR),
+      papeis: ["corretor"],
     },
     {
       ...cheia("c0000000-0000-4000-8000-000000000005", NOME_LONGO),
@@ -553,6 +562,33 @@ async function medirNoChrome390(pessoa: Pessoa): Promise<MedidaFicha> {
 }
 
 // ---------------------------------------------------------------- suíte
+/** Chaves da linha de cada colaborador no SQL da RPC, sem depender de quebra de linha ou espaços. */
+function chavesDoContrato(sql: string): string[] {
+  const ini = sql.indexOf("jsonb_build_object(", sql.indexOf("'colaboradores'"));
+  const fim = sql.indexOf("FROM public.organization_members", ini);
+  if (ini < 0 || fim < 0) throw new Error("corpo da RPC não encontrado");
+  const corpo = sql
+    .slice(ini, fim)
+    // o objeto interno de cada local (nome, tipo, cidade…) não é chave da linha
+    .replace(
+      /'posicionamento'\s*,\s*coalesce\s*\([\s\S]*?'\[\]'::jsonb\s*\)/,
+      "'posicionamento', x",
+    );
+  return [...corpo.matchAll(/'(\w+)'\s*,/g)].map((m) => m[1]);
+}
+/** Chaves que, trocadas sozinhas pelo valor da pessoa vazia, não mudam o que o cartão desenha. */
+function semDestinoDe(chaves: string[]): string[] {
+  const A = cheia("c0000000-0000-4000-8000-0000000000aa", NOME_CHEIO);
+  const Z = vazia("c0000000-0000-4000-8000-0000000000bb", NOME_VAZIO);
+  const desenho = (c: Record<string, unknown>) =>
+    JSON.stringify(secoesFicha(c as unknown as Colaborador, {}));
+  return chaves.filter((k) => {
+    if (k in CHAVES_FORA_DO_CARTAO) return false;
+    const outro = JSON.stringify(Z[k]) === JSON.stringify(A[k]) ? null : Z[k];
+    return desenho({ ...A, [k]: outro }) === desenho(A);
+  });
+}
+
 const TOTAL_ESPERADO = 32;
 let executados = 0;
 beforeEach(() => {
@@ -638,36 +674,45 @@ describe(
     });
 
     // ---------------------------------------------------------------- cobertura das chaves (1)
-    it("K toda chave devolvida pela RPC tem destino em secoesFicha ou está na lista explícita de excluídas", () => {
+    it("K toda chave do contrato VIGENTE da RPC tem destino em secoesFicha ou está na lista explícita de excluídas", () => {
       executados++;
-      // Chaves da linha, lidas do corpo vigente da RPC (migration da F1), sem o subselect do posicionamento.
-      const sql = readFileSync(
-        path.join(process.cwd(), "supabase/migrations/20270328180000_ficha_listar_cadastro.sql"),
-        "utf8",
-      );
-      const corpo = sql
-        .slice(sql.indexOf("'user_id'") - 20, sql.indexOf("FROM public.organization_members"))
-        .replace(/'posicionamento', coalesce\(\([\s\S]*?'\[\]'::jsonb\)/, "'posicionamento', x");
-      const chaves = [...corpo.matchAll(/^\s*'(\w+)',/gm)].map((m) => m[1]);
+      // Contrato vigente = a migration mais recente que (re)define a função, achada pelo nome do arquivo.
+      const dir = path.join(process.cwd(), "supabase/migrations");
+      const vigente = readdirSync(dir)
+        .filter((n) => n.endsWith(".sql"))
+        .sort()
+        .filter((n) =>
+          /FUNCTION\s+public\.ficha_colaboradores_listar\s*\(/i.test(
+            readFileSync(path.join(dir, n), "utf8"),
+          ),
+        )
+        .at(-1)!;
+      expect(vigente).toBeTruthy();
+      const sql = readFileSync(path.join(dir, vigente), "utf8");
+      const chaves = chavesDoContrato(sql);
       expect(chaves.length).toBeGreaterThanOrEqual(25);
       expect(new Set(chaves).size).toBe(chaves.length);
-      const A = cheia("c0000000-0000-4000-8000-0000000000aa", NOME_CHEIO);
-      const Z = vazia("c0000000-0000-4000-8000-0000000000bb", NOME_VAZIO);
-      const desenho = (c: Record<string, unknown>) =>
-        JSON.stringify(secoesFicha(c as unknown as Colaborador, {}));
-      const semDestino: string[] = [];
-      for (const k of chaves) {
-        expect(Object.keys(A)).toContain(k); // a fixture cobre a chave (teste não fica vazio)
-        if (k in CHAVES_FORA_DO_CARTAO) continue;
-        // Trocar SÓ essa chave pelo valor da pessoa vazia tem de mudar o que o cartão desenha.
-        const outro = JSON.stringify(Z[k]) === JSON.stringify(A[k]) ? null : Z[k];
-        if (desenho({ ...A, [k]: outro }) === desenho(A)) semDestino.push(k);
-      }
-      expect(semDestino).toEqual([]);
+      for (const k of [...CHAVES_NOVAS, "telefone", "religiao"]) expect(chaves).toContain(k);
+      for (const k of chaves) expect(Object.keys(cheia("x", "x"))).toContain(k); // a fixture cobre a chave
+      expect(semDestinoDe(chaves)).toEqual([]);
       // A lista de excluídas não guarda chave que a RPC não devolve mais.
       for (const k of Object.keys(CHAVES_FORA_DO_CARTAO)) expect(chaves).toContain(k);
-      // Controle do próprio teste: uma chave nova sem destino seria acusada.
-      expect(desenho({ ...A, chave_nova_ficticia: "x" })).toBe(desenho(A));
+      // Controle do próprio verificador: chave nova sem destino é acusada, na mesma linha de outra chave
+      // e em linha própria (formatação não importa).
+      const mesmaLinha = sql.replace(
+        "'cpf', p.cpf,",
+        "'cpf', p.cpf, 'chave_nova_ficticia', p.cpf,",
+      );
+      const linhaPropria = sql.replace(
+        "'cpf', p.cpf,",
+        "'cpf', p.cpf,\n          'chave_nova_ficticia', p.cpf,",
+      );
+      for (const variante of [mesmaLinha, linhaPropria]) {
+        expect(variante).not.toBe(sql);
+        const ch = chavesDoContrato(variante);
+        expect(ch).toContain("chave_nova_ficticia");
+        expect(semDestinoDe(ch)).toEqual(["chave_nova_ficticia"]);
+      }
     });
 
     // ---------------------------------------------------------------- banco antigo (1)
@@ -714,11 +759,21 @@ describe(
     });
 
     // ---------------------------------------------------------------- papel sem posicionamento (1)
-    it("R papel sem posicionamento (staff) não mostra a seção nem cobra posicionamento/CRECI/links", async () => {
+    it("R papel sem posicionamento (staff) não mostra a seção nem cobra posicionamento/CRECI/links, mesmo com seleção antiga", async () => {
       executados++;
+      // Positivo: com papel de corretor, os mesmos locais aparecem.
+      await abrir(P.staff);
+      const cor = await abrirCartaoDe(NOME_STAFF_COR);
+      expect(secoes(cor)).toContain("Meu posicionamento");
+      expect(item(cor, "Local 1")?.textContent).toBe(LOCAL_1);
+      expect(item(cor, "Local 2")?.textContent).toBe(LOCAL_2);
+      cleanup();
+      // Negativo: mesma linha, mesmos locais, papel staff → a seção some.
       await abrir(P.staff);
       const c = await abrirCartaoDe(NOME_STAFF);
       expect(secoes(c)).not.toContain("Meu posicionamento");
+      for (const r of ["Local 1", "Local 2"]) expect(item(c, r)).toBeNull();
+      expect(c.textContent).not.toContain("Bairro Fictício");
       expect(item(c, "CPF")?.textContent).toBe(V.cpf);
       const f = faltando(c) ?? "";
       for (const r of ["Meu posicionamento", "CRECI", "ID RE/MAX", "Página pessoal", "Instagram"])

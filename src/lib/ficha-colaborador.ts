@@ -863,7 +863,9 @@ export function secoesFicha(
     return [];
   };
 
-  const locais = (c.posicionamento ?? []).map(textoLocal).filter(Boolean);
+  // Posicionamento só existe para quem pode usá-lo hoje (mesma regra do Meu acesso). Seleção antiga
+  // de quando a pessoa era corretora não aparece para staff/admin, mesmo que a RPC ainda a devolva.
+  const locais = papelCorretor ? (c.posicionamento ?? []).map(textoLocal).filter(Boolean) : [];
   const pagina = txt(c.pagina_pessoal_url);
   const pendencias = c.cadastro_pendente ?? [];
   const emergencia = [c.emergencia_nome, c.emergencia_parentesco, c.emergencia_telefone].map(txt);
