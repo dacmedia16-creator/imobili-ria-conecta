@@ -59,39 +59,26 @@ export async function clicksignCaptureConfig(
   captureId: string,
 ): Promise<ClicksignCaptureConfig> {
   try {
-    return await clicksignCaptureConfigOuErro(db, captureId);
+    const { data, error } = await db.rpc("clicksign_capture_config", { _id: captureId });
+    if (error || !data || typeof data !== "object") return CLICKSIGN_DISABLED;
+    const c = data as Record<string, unknown>;
+    if (c.enabled !== true) return CLICKSIGN_DISABLED;
+    return {
+      enabled: true,
+      test_mode: c.test_mode !== false,
+      can_send: c.can_send === true,
+      witnesses: typeof c.witnesses === "number" ? c.witnesses : WITNESS_COUNT,
+      deadline_days: typeof c.deadline_days === "number" ? c.deadline_days : 30,
+      imobiliaria: Array.isArray(c.imobiliaria)
+        ? (c.imobiliaria as Array<{ id: string; nome: string }>)
+        : [],
+      corretor_email_ok: c.corretor_email_ok === true,
+      pdf_size: typeof c.pdf_size === "number" ? c.pdf_size : null,
+      envelope: (c.envelope as ClicksignEnvelopeInfo | null) ?? null,
+    };
   } catch {
     return CLICKSIGN_DISABLED;
   }
-}
-
-/**
- * Igual a clicksignCaptureConfig, mas LANÇA quando a leitura falha (rede/erro), em vez de virar
- * "desligado". Desativação confirmada pelo banco continua vindo como { enabled: false }.
- * t_492f6aaa: reabrir a janela depois de gerar o PDF sem sumir com o cartão numa falha de rede.
- */
-export async function clicksignCaptureConfigOuErro(
-  db: SupabaseClient,
-  captureId: string,
-): Promise<ClicksignCaptureConfig> {
-  const { data, error } = await db.rpc("clicksign_capture_config", { _id: captureId });
-  if (error) throw new Error(error.message || "Falha ao ler a configuração da Clicksign");
-  if (!data || typeof data !== "object") throw new Error("Configuração da Clicksign vazia");
-  const c = data as Record<string, unknown>;
-  if (c.enabled !== true) return CLICKSIGN_DISABLED;
-  return {
-    enabled: true,
-    test_mode: c.test_mode !== false,
-    can_send: c.can_send === true,
-    witnesses: typeof c.witnesses === "number" ? c.witnesses : WITNESS_COUNT,
-    deadline_days: typeof c.deadline_days === "number" ? c.deadline_days : 30,
-    imobiliaria: Array.isArray(c.imobiliaria)
-      ? (c.imobiliaria as Array<{ id: string; nome: string }>)
-      : [],
-    corretor_email_ok: c.corretor_email_ok === true,
-    pdf_size: typeof c.pdf_size === "number" ? c.pdf_size : null,
-    envelope: (c.envelope as ClicksignEnvelopeInfo | null) ?? null,
-  };
 }
 
 export type Testemunha = { nome: string; email: string };
@@ -641,13 +628,12 @@ export function orientacaoPdfSemBotao(p: { status: string; podeDevolver: boolean
   return 'Quem gera o PDF é o gestor da equipe (ou o administrador). Peça para ele gerar o PDF de novo (botão "Gerar PDF de novo" nesta janela ou "Gerar PDF para assinatura" na tela da captação). Depois volte aqui e envie.';
 }
 
-/**
- * Erro do "Gerar PDF de novo" (t_492f6aaa, Plano B: a janela fecha para gerar e só reabre se der
- * certo). Qualquer falha = PDF novo NÃO confirmado (pode ter sido gravado com a resposta perdida):
- * não afirma qual PDF ficou valendo, o envio fica travado e a saída é gerar de novo (seguro).
- */
-export const erroRegerarPdf = (motivo: string) =>
-  `Não consegui confirmar o PDF novo: ${motivo.trim().replace(/\.+$/, "")}. O envio fica travado até o PDF ser confirmado. Toque em "Gerar PDF de novo". Se continuar, chame o administrador.`;
+/** t_492f6aaa (versão mínima, decisão de Denis 10/12): depois de "Gerar PDF de novo", dando certo
+ * ou não, a página recarrega e mostra o estado real do banco. */
+export const PDF_REGERADO_MSG = "PDF gerado. Atualizando…";
+export const PDF_REGERAR_ERRO_MSG = "Não consegui confirmar o PDF. A página vai atualizar.";
+/** Recarga completa da página (separada para os testes trocarem). */
+export const recarregarPagina = () => window.location.reload();
 
 /**
  * Mesmas regras do servidor (buildCaptureSigners), para travar o botão com mensagem clara antes de

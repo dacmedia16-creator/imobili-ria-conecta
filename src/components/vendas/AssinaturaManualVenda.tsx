@@ -30,10 +30,7 @@ export function EscolhaAssinaturaVenda({
   tituloManual = "Manual – papel",
   onClicksign,
   onManual,
-  clicksignAguarde = false,
 }: {
-  /** Clicksign em recuperação (t_492f6aaa): "Continuar com a Clicksign" vira "Aguarde…" desabilitado. */
-  clicksignAguarde?: boolean;
   /** Títulos das opções (o atalho do gestor usa "Assinatura digital (Clicksign)" / "Manual (papel)"). */
   tituloClicksign?: string;
   tituloManual?: string;
@@ -91,16 +88,12 @@ export function EscolhaAssinaturaVenda({
         {opcao("manual", tituloManual, TEXTO_ORIENTACAO_PAPEL)}
       </div>
       <Button
-        disabled={bloqueado || busy || (modo === "clicksign" && clicksignAguarde)}
+        disabled={bloqueado || busy}
         title={bloqueado ? "Jurídico marcou que ainda não pode ir para assinatura" : undefined}
         onClick={() => (modo === "clicksign" ? onClicksign() : setConfirmar(true))}
       >
         <Send className="mr-2 h-4 w-4" />
-        {modo === "clicksign"
-          ? clicksignAguarde
-            ? "Aguarde…"
-            : "Continuar com a Clicksign"
-          : "Continuar com assinatura manual"}
+        {modo === "clicksign" ? "Continuar com a Clicksign" : "Continuar com assinatura manual"}
       </Button>
       <AlertDialog open={confirmar} onOpenChange={(o) => !busy && setConfirmar(o)}>
         <AlertDialogContent>
