@@ -1,0 +1,26 @@
+# Catalogo de rotulos (kit v3) da suite entrar_como_bloqueios: 25 = 8 + 2 + 3 + 3 + 9
+auth.users com sessao ativa: e-mail (inclui email_change) bloqueado e nada muda
+auth.users sem sessao (controle): e-mail e email_change gravam
+auth.users com sessao ativa: telefone (inclui phone_change) bloqueado e nada muda
+auth.users sem sessao (controle): telefone grava
+auth.users com sessao ativa: senha bloqueada e nada muda
+auth.users sem sessao (controle): senha grava
+auth.users com sessao ativa: DELETE bloqueado e a conta continua
+auth.users sem sessao (controle): DELETE apaga
+auth.users com sessao ended: alteracao permitida
+auth.users com sessao expired: alteracao permitida
+profiles telefone: sessao vigente bloqueada; encerrada ou vencida -> sessao_como_expirada; nada muda
+profiles e-mail: sessao vigente bloqueada; encerrada ou vencida -> sessao_como_expirada; nada muda
+profiles com sessao marcada: outra coluna grava
+user_roles insert: sessao vigente bloqueada; encerrada ou vencida -> sessao_como_expirada; nada muda
+user_roles update: sessao vigente bloqueada; encerrada ou vencida -> sessao_como_expirada; nada muda
+user_roles delete: sessao vigente bloqueada; encerrada ou vencida -> sessao_como_expirada; nada muda
+auditoria: escrita com sessao vencida, encerrada, lider sem equipe, alvo com outro papel ou inativo -> sessao_como_expirada e nada gravado
+auditoria: escrita no prazo registrada com ator, alvo, tabela, operacao e registro
+auditoria: changed_columns so com nomes de colunas (insert e update)
+auditoria: nenhum valor gravado na auditoria
+cobertura: oraculo independente acha zero tabelas gravaveis sem gatilho incondicional (coluna, papel herdado, desabilitado, WHEN, UPDATE OF; sem duplicar)
+hook: recusa renovar sessao encerrada ou vencida (403, sem claims)
+hook: renova sessao normal e no prazo; senha continua recusada
+auditoria: sessao da plataforma segue auditada
+RLS: quem entrou so enxerga e altera o que o alvo enxerga
