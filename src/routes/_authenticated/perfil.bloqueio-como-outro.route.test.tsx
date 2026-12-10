@@ -12,7 +12,7 @@
 //   bloqueado e "Voltar para minha conta" = volta real sem senha  6 menus de usuários/permissões ocultos
 //   7 "Excluir conta" não existe  9 controle sem sessão: senha funciona  10 controle sem sessão: telefone.
 //   src/routes/senha.bloqueio-como-outro.navegacao.test.tsx: 4 /trocar-senha e 5 /redefinir-senha pela
-//   navegação real com o login só Google.  perfil.bloqueio-como-outro.gotrue.test.tsx: 8 E2E na homologação.
+//   navegação real com o login só Google.  perfil.bloqueio-como-outro.homolog.test.tsx: 8 E2E na homologação.
 //   11 = o total conferido pelo total.mjs.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
