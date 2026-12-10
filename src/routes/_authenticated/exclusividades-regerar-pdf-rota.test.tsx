@@ -499,6 +499,74 @@ describe("t_492f6aaa — Gerar PDF de novo pela rota real (Plano B)", () => {
     expect(st.invocacoes).toEqual([]);
   });
 
+  it("R4-1a. leitura da Clicksign retida após gerar: segue 'Gerando PDF…', o cartão não abre a janela antes; solta OK e reabre", async () => {
+    st.segurarConfigAposFixar = true;
+    const dlg = await abrirJanelaGestor();
+    fireEvent.click(gerarBtn(dlg));
+    await waitFor(() => expect(st.segurar).not.toBeNull(), { timeout: 8000 });
+    await waitFor(() => expect(st.rpcs).toContain("exclusive_testemunhas_fixar"));
+    expect(screen.getByTestId("regerar-pdf-gerando")).toBeTruthy();
+    // Tentar abrir pelo cartão durante a espera não abre a janela com a configuração anterior.
+    const card = await screen.findByTestId("escolha-assinatura");
+    fireEvent.click(within(card).getByTestId("escolha-clicksign"));
+    fireEvent.click(within(card).getByText("Continuar com a Clicksign"));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    st.segurar!.soltar();
+    st.segurar = null;
+    const dlg2 = await screen.findByRole("dialog", {}, { timeout: 8000 });
+    await waitFor(() => expect(within(dlg2).queryByText(AVISO)).toBeNull());
+    expect(screen.queryByTestId("regerar-pdf-gerando")).toBeNull();
+    expect(st.invocacoes).toEqual([]);
+  });
+
+  it("R4-1b. leitura da Clicksign falha após gerar: o cartão fica, 'Abrir envio de novo' só reabre (sem gerar outro PDF)", async () => {
+    st.configFalharAposGerar = 1;
+    const dlg = await abrirJanelaGestor();
+    fireEvent.click(gerarBtn(dlg));
+    const falha = await screen.findByTestId("regerar-pdf-abrir-falhou", {}, { timeout: 8000 });
+    expect(falha.getAttribute("role")).toBe("alert");
+    expect(falha.textContent).toMatch(/PDF gerado, mas não consegui abrir o envio/);
+    expect(screen.getByTestId("clicksign-envio")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByTestId("regerar-pdf-gerando")).toBeNull();
+    // As outras entradas do cartão não abrem a janela com a configuração anterior.
+    const card = screen.getByTestId("escolha-assinatura");
+    fireEvent.click(within(card).getByTestId("escolha-clicksign"));
+    fireEvent.click(within(card).getByText("Continuar com a Clicksign"));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const registros = st.rpcs.filter((r) => r === "exclusive_register_document").length;
+    fireEvent.click(within(falha).getByRole("button", { name: "Abrir envio de novo" }));
+    const dlg2 = await screen.findByRole("dialog", {}, { timeout: 8000 });
+    await waitFor(() => expect(within(dlg2).queryByText(AVISO)).toBeNull());
+    expect(screen.queryByTestId("regerar-pdf-abrir-falhou")).toBeNull();
+    expect(st.rpcs.filter((r) => r === "exclusive_register_document").length).toBe(registros);
+    expect(st.rpcs.filter((r) => r === "exclusive_testemunhas_fixar").length).toBe(1);
+    fireEvent.click(within(dlg2).getByRole("checkbox"));
+    await waitFor(() => expect(enviarBtn(dlg2).disabled).toBe(false));
+    expect(st.invocacoes).toEqual([]);
+  });
+
+  it("R4-2. reabertura lê as testemunhas uma vez só: uma leitura atrasada com falha não volta a travar o Enviar", async () => {
+    // Índice 0 após fixar = leitura da confirmação; índice 1 = releitura paralela (se existir).
+    st.segurarTwIdx = 1;
+    const dlg = await abrirJanelaGestor();
+    fireEvent.click(gerarBtn(dlg));
+    const dlg2 = await screen.findByRole("dialog", {}, { timeout: 8000 });
+    await waitFor(() => expect(within(dlg2).queryByText(AVISO)).toBeNull());
+    fireEvent.click(within(dlg2).getByRole("checkbox"));
+    await waitFor(() => expect(enviarBtn(dlg2).disabled).toBe(false));
+    // Solta por último a falha de uma leitura antiga, se ela tiver sido disparada.
+    st.segurarTw?.soltar();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(within(dlg2).queryByText(/Não foi possível conferir as testemunhas/)).toBeNull();
+    expect(within(dlg2).queryByText(AVISO)).toBeNull();
+    expect(enviarBtn(dlg2).disabled).toBe(false);
+    expect(st.twAposFixar).toBe(1); // uma leitura só depois de fixar
+    expect(st.invocacoes).toEqual([]);
+  });
+
   it("3a. Jurídico (envia, não gera): sem o botão, aviso diz a quem pedir; envio travado", async () => {
     montar("juridico");
     await irParaRevisao();
