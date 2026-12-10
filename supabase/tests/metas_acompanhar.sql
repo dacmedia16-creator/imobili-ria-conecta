@@ -73,15 +73,34 @@ INSERT INTO matriz VALUES
   ('neg: tl equipe alheia', pg_temp.id('tl_a'), 'authenticated', pg_temp.id('eqb'), 'E:42501'),
   ('neg: diretoria outra imobiliaria pede equipe A', pg_temp.id('adm_b'), 'authenticated', pg_temp.id('eqa'), 'E:42501');
 GRANT SELECT ON matriz TO authenticated, anon;
+-- Chamadas EXTRAS dentro de linhas negativas (mesmo rótulo; a linha só passa se TODAS derem 42501 e nenhum retorno):
+--   papel não autorizado → além do financeiro, usuário só com papel Locação (loc);
+--   sem login → além do anon (sem EXECUTE), papel authenticated COM EXECUTE mas sem identidade (sub vazio), que
+--   exercita a guarda da própria função.
+CREATE TEMP TABLE matriz_extra(rotulo text, uid uuid, role text, team uuid);
+INSERT INTO matriz_extra VALUES
+  ('neg: financeiro', pg_temp.id('loc'), 'authenticated', NULL),
+  ('neg: financeiro', pg_temp.id('loc'), 'authenticated', pg_temp.id('eqa')),
+  ('neg: sem login (anon)', NULL, 'authenticated', NULL),
+  ('neg: sem login (anon)', NULL, 'authenticated', pg_temp.id('eqa'));
+GRANT SELECT ON matriz_extra TO authenticated, anon;
 
 -- Positivos e negativos (12): conjunto EXATO de pessoas por papel; negativo = 42501 (o efeito ausente é não receber
 -- dado nenhum; a função não escreve — R10). Anon: além do 42501, nem tem EXECUTE.
-DO $$ DECLARE l record; v text; BEGIN
+DO $$ DECLARE l record; x record; v text; extras_ok boolean; BEGIN
   FOR l IN SELECT * FROM matriz LOOP
     PERFORM pg_temp.as_user(l.uid, l.role);
     v := pg_temp.quem(format('SELECT public.metas_acompanhar_andamento(%L::uuid)', l.team));
     RESET ROLE;
-    PERFORM pg_temp.ok(v = l.esperado AND (l.role <> 'anon' OR (
+    extras_ok := true;
+    FOR x IN SELECT * FROM matriz_extra e WHERE e.rotulo = l.rotulo LOOP
+      PERFORM pg_temp.as_user(x.uid, x.role);
+      extras_ok := extras_ok AND pg_temp.quem(format('SELECT public.metas_acompanhar_andamento(%L::uuid)', x.team)) = 'E:42501'
+                   AND current_setting('request.jwt.claim.sub', true) IS NOT DISTINCT FROM coalesce(x.uid::text, '')
+                   AND current_user = x.role::name;
+      RESET ROLE;
+    END LOOP;
+    PERFORM pg_temp.ok(v = l.esperado AND extras_ok AND (l.role <> 'anon' OR (
                          NOT has_function_privilege('anon', 'public.metas_acompanhar_andamento(uuid)', 'EXECUTE')
                          AND has_function_privilege('authenticated', 'public.metas_acompanhar_andamento(uuid)', 'EXECUTE'))),
                        l.rotulo);
@@ -118,41 +137,84 @@ SELECT pg_temp.ok((pg_temp.v('adm', 'c_a1', 'comissao'))::numeric = 9200
                   AND (pg_temp.v('adm', 'tl_a', 'vendas'))::int = 0,
                   'R1: comissao = parte da pessoa em venda nao assinada');
 -- R2: venda assinada não entra; nenhuma venda no Concluído e no Andamento. A base do Concluído é
---     vendas_comerciais_canonicas() (metas_equipe_realizado). S2 (assinada, sem ocorrência) está nessa base e fora do
---     Andamento; e ao assinar S1 (status + evento contrato_assinado, numa subtransação desfeita) ela entra na base
---     do Concluído e sai do Andamento no mesmo instante (c_a1 fica sem venda; c_a2 perde a parte de 8.000).
-CREATE TEMP TABLE r2(s1_canon_dep bigint, c_dep jsonb);
+--     vendas_comerciais_canonicas() → metas_equipe_realizado (exige ocorrência + comissão). Três provas:
+--     (a) controle pré-assinatura: S1 (aguardando_assinatura) está no Andamento do c_a1 (1 lado, 9.200) e fora da
+--         base do Concluído; S2 (contrato_assinado com evento) está na base e fora do Andamento;
+--     (b) borda SEM EVENTO: numa subtransação desfeita, apaga só o evento de assinatura da S2 (status segue
+--         contrato_assinado, zero ocorrência → some de vendas_comerciais_validas): o Andamento do c_a1 continua
+--         1 lado / 9.200 / VGV 450.000 (não 2 / 14.200 / 850.000);
+--     (c) TRANSIÇÃO: assina S1 (status + evento) → sai do Andamento no mesmo instante e entra na base; com a
+--         ocorrência e as comissões da S1 gravadas, metas_equipe_realizado devolve a S1 para c_a1 (9.200) e c_a2
+--         (8.000), e o Andamento dos dois segue zerado.
+CREATE TEMP TABLE r2(etapa text PRIMARY KEY, j jsonb);
 GRANT ALL ON r2 TO authenticated;
 SAVEPOINT r2_assinar;
+-- (b) borda sem evento
+SET LOCAL session_replication_role = replica;
+DELETE FROM public.sale_status_history WHERE sale_id = pg_temp.id('s2');
+SET LOCAL session_replication_role = origin;
+INSERT INTO r2 SELECT 'b_base', to_jsonb((SELECT count(*) FROM public.vendas_comerciais_validas() v WHERE v.sale_id = pg_temp.id('s2')))
+                    || to_jsonb((SELECT status::text FROM public.sales WHERE id = pg_temp.id('s2')))
+                    || to_jsonb((SELECT count(*) FROM public.occurrences WHERE sale_id = pg_temp.id('s2')));
+SELECT pg_temp.as_user(pg_temp.id('adm'));
+INSERT INTO r2 SELECT 'b_andamento', public.metas_acompanhar_andamento(NULL);
+RESET ROLE;
+-- (c) transição: assina S1 e depois grava ocorrência + comissões (como o fluxo oficial faria)
 SET LOCAL session_replication_role = replica;
 UPDATE public.sales SET status = 'contrato_assinado' WHERE id = pg_temp.id('s1');
 INSERT INTO public.sale_status_history (sale_id, para, organization_id)
   VALUES (pg_temp.id('s1'), 'contrato_assinado', pg_temp.id('org_a'));
 SET LOCAL session_replication_role = origin;
-INSERT INTO r2 SELECT (SELECT count(*) FROM public.vendas_comerciais_canonicas() v WHERE v.sale_id = pg_temp.id('s1')), NULL;
+INSERT INTO r2 SELECT 'c_canon', to_jsonb((SELECT count(*) FROM public.vendas_comerciais_canonicas() v WHERE v.sale_id = pg_temp.id('s1')));
 SELECT pg_temp.as_user(pg_temp.id('adm'));
-UPDATE r2 SET c_dep = public.metas_acompanhar_andamento(NULL);
+INSERT INTO r2 SELECT 'c_andamento_assinada', public.metas_acompanhar_andamento(NULL);
 RESET ROLE;
--- O ROLLBACK TO SAVEPOINT desfaz também as linhas de r2; o resultado passa por variáveis do psql (\gset não imprime).
-SELECT s1_canon_dep::text AS canon, c_dep::text AS json FROM r2 \gset r2_
+SET LOCAL session_replication_role = replica;
+INSERT INTO public.occurrences (id, sale_id, organization_id)
+  VALUES ('a9000000-0000-4000-8000-0000000006a1', pg_temp.id('s1'), pg_temp.id('org_a'));
+INSERT INTO public.occurrence_commissions (occurrence_id, organization_id, user_id, papel, valor) VALUES
+  ('a9000000-0000-4000-8000-0000000006a1', pg_temp.id('org_a'), pg_temp.id('c_a1'), 'corretor_captador', 9200),
+  ('a9000000-0000-4000-8000-0000000006a1', pg_temp.id('org_a'), pg_temp.id('c_a2'), 'corretor_vendedor', 8000);
+SET LOCAL session_replication_role = origin;
+SELECT pg_temp.as_user(pg_temp.id('adm'));
+INSERT INTO r2 SELECT 'c_andamento_ocorrencia', public.metas_acompanhar_andamento(NULL);
+INSERT INTO r2 SELECT 'c_concluido', public.metas_equipe_realizado(current_date - 30, current_date + 1, NULL);
+RESET ROLE;
+-- O ROLLBACK TO SAVEPOINT desfaz também as linhas de r2; o resultado passa por uma variável do psql (\gset não imprime).
+SELECT jsonb_object_agg(etapa, j)::text AS json FROM r2 \gset r2_
 ROLLBACK TO SAVEPOINT r2_assinar;
-SELECT set_config('acomp.r2_canon', :'r2_canon', true) AS a, set_config('acomp.r2_json', :'r2_json', true) AS b \gset r2set_
-DO $$ DECLARE c_dep jsonb; s1_canon_dep bigint; BEGIN
-  s1_canon_dep := current_setting('acomp.r2_canon', true)::bigint;
-  c_dep := current_setting('acomp.r2_json', true)::jsonb;
+SELECT set_config('acomp.r2_json', :'r2_json', true) AS a \gset r2set_
+CREATE FUNCTION pg_temp.r2v(_j jsonb, _rotulo text, _campo text) RETURNS numeric LANGUAGE sql AS $$
+  SELECT (x ->> _campo)::numeric FROM jsonb_array_elements(_j -> 'pessoas') x
+   WHERE (x ->> 'user_id')::uuid = pg_temp.id(_rotulo) $$;
+DO $$ DECLARE j jsonb; c jsonb; BEGIN
+  j := current_setting('acomp.r2_json', true)::jsonb;
+  c := j -> 'c_concluido';
   PERFORM pg_temp.ok(
-        -- antes: S2 na base do Concluído e S1 fora; Andamento do c_a1 = só S1 (1 lado, 9.200; sem os 5.000 da S2)
+        -- (a) controle pré-assinatura
         (SELECT count(*) FROM public.vendas_comerciais_canonicas() v WHERE v.sale_id = pg_temp.id('s2')) = 1
     AND (SELECT count(*) FROM public.vendas_comerciais_canonicas() v WHERE v.sale_id = pg_temp.id('s1')) = 0
     AND (pg_temp.v('adm', 'c_a1', 'vendas'))::int = 1 AND (pg_temp.v('adm', 'c_a1', 'comissao'))::numeric = 9200
-        -- depois de assinar S1: na base do Concluído e fora do Andamento
-    AND s1_canon_dep = 1
-    AND (SELECT (x ->> 'vendas')::numeric + (x ->> 'comissao')::numeric FROM jsonb_array_elements(c_dep -> 'pessoas') x
-          WHERE (x ->> 'user_id')::uuid = pg_temp.id('c_a1')) = 0
-    AND (SELECT (x ->> 'comissao')::numeric FROM jsonb_array_elements(c_dep -> 'pessoas') x
-          WHERE (x ->> 'user_id')::uuid = pg_temp.id('c_a2')) = 0
+        -- (b) borda sem evento: S2 fora das válidas, ainda contrato_assinado e sem ocorrência; Andamento inalterado
+    AND j -> 'b_base' = '[0, "contrato_assinado", 0]'::jsonb
+    AND pg_temp.r2v(j -> 'b_andamento', 'c_a1', 'vendas') = 1
+    AND pg_temp.r2v(j -> 'b_andamento', 'c_a1', 'comissao') = 9200
+    AND pg_temp.r2v(j -> 'b_andamento', 'c_a1', 'vgv') = 450000
+        -- (c) transição: assinada → base do Concluído, fora do Andamento (antes e depois da ocorrência)
+    AND (j ->> 'c_canon')::int = 1
+    AND pg_temp.r2v(j -> 'c_andamento_assinada', 'c_a1', 'vendas') + pg_temp.r2v(j -> 'c_andamento_assinada', 'c_a1', 'comissao') = 0
+    AND pg_temp.r2v(j -> 'c_andamento_assinada', 'c_a2', 'comissao') = 0
+    AND pg_temp.r2v(j -> 'c_andamento_ocorrencia', 'c_a1', 'comissao') + pg_temp.r2v(j -> 'c_andamento_ocorrencia', 'c_a2', 'comissao') = 0
+    AND (SELECT count(*) FROM jsonb_array_elements(c -> 'vendas') x
+          WHERE (x ->> 'sale_id')::uuid = pg_temp.id('s1') AND (x ->> 'user_id')::uuid = pg_temp.id('c_a1')
+            AND (x ->> 'comissao')::numeric = 9200 AND (x ->> 'lados')::int = 1) = 1
+    AND (SELECT count(*) FROM jsonb_array_elements(c -> 'vendas') x
+          WHERE (x ->> 'sale_id')::uuid = pg_temp.id('s1') AND (x ->> 'user_id')::uuid = pg_temp.id('c_a2')
+            AND (x ->> 'comissao')::numeric = 8000) = 1
         -- a subtransação foi desfeita
-    AND (SELECT status::text FROM public.sales WHERE id = pg_temp.id('s1')) = 'aguardando_assinatura',
+    AND (SELECT status::text FROM public.sales WHERE id = pg_temp.id('s1')) = 'aguardando_assinatura'
+    AND (SELECT count(*) FROM public.sale_status_history WHERE sale_id = pg_temp.id('s2')) = 1
+    AND (SELECT count(*) FROM public.occurrences WHERE sale_id = pg_temp.id('s1')) = 0,
     'R2: venda assinada nao entra (nenhuma venda no Concluido e no Andamento)');
 END $$;
 -- R3: cancelada (S3, 7.000), arquivada (S4, 11.000) e venda com ocorrência (S5, 13.000) ficam fora: c_a1 = só S1.

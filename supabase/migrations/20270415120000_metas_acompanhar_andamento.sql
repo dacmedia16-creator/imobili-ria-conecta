@@ -5,7 +5,10 @@
 -- "Em andamento" (P1): só vendas ainda NÃO assinadas. É o conjunto do minha_parte_venda do dashboard_stats
 -- (venda ativa, status fora de ocorrencia_concluida/arquivada/cancelada, sem ocorrência), MENOS as vendas de
 -- vendas_comerciais_validas() — que é a base do "Concluído" (metas_equipe_realizado → vendas_comerciais_canonicas,
--- um subconjunto das válidas). Assim nenhuma venda aparece no Concluído e no Andamento.
+-- um subconjunto das válidas). Assim nenhuma venda aparece no Concluído e no Andamento. Além disso, venda em estado
+-- já assinado ou pós-assinatura (contrato_assinado, ocorrencia_pendente, ocorrencia_analise_financeiro,
+-- ocorrencia_devolvida_gestor, ocorrencia_concluida) fica fora mesmo se faltar o evento de histórico que a fonte
+-- canônica exige: falta de evento não prova que a venda não foi assinada.
 --   comissão = mesma fórmula do minha_parte_venda, generalizada de auth.uid() para cada pessoa do escopo:
 --              líquido do captador / do vendedor (venda_distribuicao), indicador, líder e extras da pessoa;
 --              extra "sem cadastro confirmado" (parceria externa sem cadastro) fica fora, como no Desempenho.
@@ -42,6 +45,10 @@ BEGIN
       JOIN LATERAL (SELECT vd.resultado AS r FROM public.venda_distribuicao vd WHERE vd.sale_id = s.id) d ON true
      WHERE s.organization_id = _org
        AND s.status::text NOT IN ('ocorrencia_concluida', 'arquivada', 'cancelada')
+       -- Já assinada / pós-assinatura fica fora MESMO sem o evento de histórico (a lista de status é a mesma que
+       -- vendas_comerciais_validas() exige); a exclusão pela fonte canônica continua logo abaixo.
+       AND s.status::text NOT IN ('contrato_assinado', 'ocorrencia_pendente', 'ocorrencia_analise_financeiro',
+                                  'ocorrencia_devolvida_gestor')
        AND NOT EXISTS (SELECT 1 FROM public.occurrences o WHERE o.sale_id = s.id)
        AND NOT EXISTS (SELECT 1 FROM public.vendas_comerciais_validas() v WHERE v.sale_id = s.id)),
   venda AS (                     -- VGV próprio de cada venda (líquido de parceria externa)
