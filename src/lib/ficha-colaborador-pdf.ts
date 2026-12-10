@@ -334,7 +334,16 @@ export function fichaIndividualPdfFileName(
 }
 
 export async function buildFichaIndividualPdf(input: FichaIndividualPdfInput): Promise<Uint8Array> {
-  const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib");
+  const {
+    PDFDocument,
+    StandardFonts,
+    rgb,
+    pushGraphicsState,
+    popGraphicsState,
+    rectangle,
+    clip,
+    endPath,
+  } = await import("pdf-lib");
   type Color = ReturnType<typeof rgb>;
   type Font = Awaited<ReturnType<typeof pdf.embedFont>>;
   const c = input.colaborador;
@@ -467,12 +476,21 @@ export async function buildFichaIndividualPdf(input: FichaIndividualPdfInput): P
       height: FOTO + 2,
       color: LINE,
     });
+    // Como o object-cover do cartão: preenche a caixa pelo lado menor e RECORTA o que sobra,
+    // para foto em retrato ou paisagem nunca cobrir o cabeçalho nem o nome (devolução 1 do #590).
+    page.pushOperators(
+      pushGraphicsState(),
+      rectangle(M, topo - FOTO, FOTO, FOTO),
+      clip(),
+      endPath(),
+    );
     page.drawImage(foto, {
       x: M + (FOTO - foto.width * esc) / 2,
       y: topo - FOTO + (FOTO - foto.height * esc) / 2,
       width: foto.width * esc,
       height: foto.height * esc,
     });
+    page.pushOperators(popGraphicsState());
   } else {
     page.drawCircle({
       x: M + FOTO / 2,

@@ -21,6 +21,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { deflateSync } from "node:zlib";
 import path from "node:path";
 import {
   COLUNAS_EXPORT,
@@ -177,6 +178,8 @@ const estado = {
   eventos: [] as string[],
   externas: 0,
   falharRegistro: false,
+  /** Foto servida para /avatars/ (o C12 troca por retrato e paisagem). */
+  foto: PNG as Buffer<ArrayBufferLike>,
 };
 const b64url = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
 const tokenDe = (uid: string, exp: number) =>
@@ -278,8 +281,12 @@ const fetchFalso = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
   const caminho = url.slice(URL_SB.length);
   // Logo da imobiliária e foto da pessoa (buckets públicos): PNG fictício.
   if (caminho.startsWith("/storage/v1/object/public/")) {
-    estado.eventos.push(caminho.includes("/avatars/") ? "foto" : "logo");
-    return new Response(PNG, { status: 200, headers: { "content-type": "image/png" } });
+    const ehFoto = caminho.includes("/avatars/");
+    estado.eventos.push(ehFoto ? "foto" : "logo");
+    return new Response(new Uint8Array(ehFoto ? estado.foto : PNG), {
+      status: 200,
+      headers: { "content-type": "image/png" },
+    });
   }
   const uid = uidDoAuth(new Headers(init?.headers).get("authorization"));
   estado.chamadas.push({
@@ -527,6 +534,130 @@ const texto = (ps: PaginaPdf[]) =>
     .replace(/\s+/g, " ");
 const compacto = (t: string) => t.replace(/\s+/g, "");
 const itensDe = (ps: PaginaPdf[]) => ps.flatMap((p) => p.itens.map((i) => i.str.trim()));
+/** PNG sólido de w×h (sem dependência): foto fictícia em retrato ou paisagem para o C12. */
+function pngSolido(w: number, h: number): Buffer {
+  const crc = (b: Buffer) => {
+    let c = ~0;
+    for (const x of b) {
+      c ^= x;
+      for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+    }
+    return ~c >>> 0;
+  };
+  const bloco = (tipo: string, dados: Buffer) => {
+    const t = Buffer.concat([Buffer.from(tipo, "ascii"), dados]);
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(dados.length);
+    const c = Buffer.alloc(4);
+    c.writeUInt32BE(crc(t));
+    return Buffer.concat([len, t, c]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr.set([8, 2, 0, 0, 0], 8); // 8 bits, RGB
+  const linha = Buffer.alloc(1 + w * 3, 0x80);
+  linha[0] = 0;
+  const cru = Buffer.concat(Array.from({ length: h }, () => linha));
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    bloco("IHDR", ihdr),
+    bloco("IDAT", deflateSync(cru)),
+    bloco("IEND", Buffer.alloc(0)),
+  ]);
+}
+type Caixa = { x0: number; y0: number; x1: number; y1: number };
+/**
+ * Geometria real das imagens da 1ª página: interpreta os operadores do conteúdo (q/Q, cm, re, W n, Do)
+ * e devolve, para cada imagem desenhada, o tamanho em pixels e a ÁREA VISÍVEL (desenho ∩ recorte ativo).
+ */
+async function imagensDesenhadas(bytes: Uint8Array) {
+  const { PDFDocument, PDFDict, PDFName, PDFArray, PDFNumber, decodePDFRawStream } =
+    await import("pdf-lib");
+  type Raw = Parameters<typeof decodePDFRawStream>[0];
+  const doc = await PDFDocument.load(bytes);
+  const pg = doc.getPages()[0];
+  const xo = pg.node.Resources()!.lookup(PDFName.of("XObject"), PDFDict);
+  const dims = new Map<string, [number, number]>();
+  for (const [nome, ref] of xo.entries()) {
+    const d = (doc.context.lookup(ref) as unknown as { dict: { lookup: typeof xo.lookup } }).dict;
+    dims.set(nome.asString().replace(/^\//, ""), [
+      d.lookup(PDFName.of("Width"), PDFNumber).asNumber(),
+      d.lookup(PDFName.of("Height"), PDFNumber).asNumber(),
+    ]);
+  }
+  const conteudo = pg.node.Contents()!;
+  const streams =
+    conteudo instanceof PDFArray
+      ? conteudo.asArray().map((r) => doc.context.lookup(r) as unknown as Raw)
+      : [conteudo as unknown as Raw];
+  const src = streams
+    .map((s) => Buffer.from(decodePDFRawStream(s).decode()).toString("latin1"))
+    .join("\n");
+  const tokens = src.match(/\/[^\s/<>[\]()]+|\((?:\\.|[^\\)])*\)|<[^>]*>|[^\s/<>[\]()]+/g) ?? [];
+  type M6 = number[];
+  const mul = (a: M6, b: M6): M6 => [
+    a[0] * b[0] + a[1] * b[2],
+    a[0] * b[1] + a[1] * b[3],
+    a[2] * b[0] + a[3] * b[2],
+    a[2] * b[1] + a[3] * b[3],
+    a[4] * b[0] + a[5] * b[2] + b[4],
+    a[4] * b[1] + a[5] * b[3] + b[5],
+  ];
+  const caixaDe = (m: M6, x: number, y: number, w: number, h: number): Caixa => {
+    const pts = [
+      [x, y],
+      [x + w, y],
+      [x, y + h],
+      [x + w, y + h],
+    ].map(([px, py]) => [m[0] * px + m[2] * py + m[4], m[1] * px + m[3] * py + m[5]]);
+    const xs = pts.map((p) => p[0]);
+    const ys = pts.map((p) => p[1]);
+    return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+  };
+  const inter = (a: Caixa, b: Caixa): Caixa => ({
+    x0: Math.max(a.x0, b.x0),
+    y0: Math.max(a.y0, b.y0),
+    x1: Math.min(a.x1, b.x1),
+    y1: Math.min(a.y1, b.y1),
+  });
+  const { width: PWp, height: PHp } = pg.getSize();
+  let est = { ctm: [1, 0, 0, 1, 0, 0] as M6, clip: { x0: 0, y0: 0, x1: PWp, y1: PHp } as Caixa };
+  const pilha: (typeof est)[] = [];
+  let pendente: Caixa | null = null;
+  let recortar = false;
+  let ops: number[] = [];
+  let ultimoNome = "";
+  const out: { px: [number, number]; visivel: Caixa }[] = [];
+  for (const t of tokens) {
+    const n = Number(t);
+    if (!Number.isNaN(n)) {
+      ops.push(n);
+      continue;
+    }
+    if (t.startsWith("/")) {
+      ultimoNome = t.slice(1);
+      continue;
+    }
+    if (t === "q") pilha.push({ ctm: [...est.ctm], clip: { ...est.clip } });
+    else if (t === "Q") est = pilha.pop()!;
+    else if (t === "cm") est.ctm = mul(ops.slice(-6), est.ctm);
+    else if (t === "re")
+      pendente = caixaDe(est.ctm, ...(ops.slice(-4) as [number, number, number, number]));
+    else if (t === "W" || t === "W*") recortar = true;
+    else if (["n", "f", "F", "f*", "S", "s", "B", "B*", "b", "b*"].includes(t)) {
+      if (recortar && pendente) est.clip = inter(est.clip, pendente);
+      recortar = false;
+      pendente = null;
+    } else if (t === "Do" && dims.has(ultimoNome))
+      out.push({
+        px: dims.get(ultimoNome)!,
+        visivel: inter(caixaDe(est.ctm, 0, 0, 1, 1), est.clip),
+      });
+    ops = [];
+  }
+  return out;
+}
 /** Quantas imagens diferentes as páginas desenham (XObjects /Image nos recursos das páginas; o PDF sai comprimido). */
 async function imagensNoPdf(bytes: Uint8Array): Promise<number> {
   const { PDFDocument, PDFDict, PDFName } = await import("pdf-lib");
@@ -720,6 +851,7 @@ beforeEach(async () => {
   estado.eventos = [];
   estado.externas = 0;
   estado.falharRegistro = false;
+  estado.foto = PNG;
   baixados.length = 0;
   const { toast } = await import("sonner");
   toastErro = vi.spyOn(toast, "error") as unknown as ReturnType<typeof vi.fn>;
@@ -1039,7 +1171,36 @@ describe(
     it("C12 ficha longa: 2 páginas, imobiliária e logo no topo, continuação e 'Página X de Y', nada sob o rodapé", async () => {
       executados++;
       expect(await abrir(P.staff)).toBeNull();
-      const { arq } = await pdfDoCartao(NOME_EQUIPES);
+      // Foto em RETRATO (1:3) nesta exportação; PAISAGEM (3:1) na segunda, logo abaixo.
+      estado.foto = pngSolido(60, 180);
+      const { cartao, arq } = await pdfDoCartao(NOME_EQUIPES);
+      estado.foto = pngSolido(180, 60);
+      const arqPaisagem = await exportarPor(
+        cartao.querySelector<HTMLElement>('[data-testid="ficha-card-pdf"]')!,
+      );
+      for (const [px, bytes] of [
+        [[60, 180], arq!.bytes],
+        [[180, 60], arqPaisagem!.bytes],
+      ] as const) {
+        const p1 = (await lerPdf(bytes))[0];
+        const fotos = (await imagensDesenhadas(bytes)).filter(
+          (d) => d.px[0] === px[0] && d.px[1] === px[1],
+        );
+        expect(fotos).toHaveLength(1);
+        const v = fotos[0].visivel;
+        // A parte visível da foto fica na caixa de 58 pt (x 36→94), abaixo da faixa azul (topo da página − 77).
+        expect(v.x1 - v.x0).toBeLessThanOrEqual(58.01);
+        expect(v.y1 - v.y0).toBeLessThanOrEqual(58.01);
+        expect(v.x0).toBeGreaterThanOrEqual(35.99);
+        expect(v.y1).toBeLessThanOrEqual(p1.altura - 77);
+        // Nenhum texto da 1ª página fica sob a foto (imobiliária, emissão, nome, e-mail, selos...).
+        for (const t of [AGENCIA_A, NOME_EQUIPES]) expect(p1.itens.map((i) => i.str)).toContain(t);
+        expect(p1.itens.some((i) => i.str.startsWith("Emitido em "))).toBe(true);
+        for (const i of p1.itens) {
+          const dentro = i.x < v.x1 && i.x + i.w > v.x0 && i.y < v.y1 && i.y + 6 > v.y0;
+          expect(dentro, `texto sob a foto: ${i.str}`).toBe(false);
+        }
+      }
       const ps = await lerPdf(arq!.bytes);
       expect(ps).toHaveLength(2);
       const p1 = ps[0].itens.map((i) => i.str);
