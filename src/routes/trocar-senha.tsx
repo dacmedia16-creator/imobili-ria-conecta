@@ -10,6 +10,11 @@ import { toast } from "sonner";
 import { ShieldCheck } from "lucide-react";
 import { errorMessage } from "@/lib/errors";
 import { LOGIN_SO_GOOGLE } from "@/lib/login-so-google";
+import {
+  BloqueioComoOutro,
+  sessaoAtualComoOutro,
+  useComoOutroForaDoShell,
+} from "@/components/BloqueioComoOutro";
 
 export const Route = createFileRoute("/trocar-senha")({
   ssr: false,
@@ -26,6 +31,9 @@ export const Route = createFileRoute("/trocar-senha")({
 
 function TrocarSenhaPage() {
   const router = useRouter();
+  // F6 (SPEC t_00bd5f3c §7): com sessão "como outro" a senha só muda na própria conta. Só orienta: o banco
+  // (F2) recusa o updateUser mesmo se alguém chamar a API direto.
+  const comoOutro = useComoOutroForaDoShell();
   const [senha, setSenha] = useState("");
   const [confirmacao, setConfirmacao] = useState("");
   const [loading, setLoading] = useState(false);
@@ -44,6 +52,8 @@ function TrocarSenhaPage() {
     setFieldError(null);
     setLoading(true);
     try {
+      // Reconfere na hora de gravar (não confia no que a tela mostrou).
+      if (await sessaoAtualComoOutro()) return;
       const { error } = await supabase.auth.updateUser({
         password: senha,
         data: { must_change_password: false },
@@ -70,63 +80,71 @@ function TrocarSenhaPage() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <form onSubmit={onSubmit} className="space-y-4">
-            <div>
-              <Label htmlFor="nova-senha">Nova senha</Label>
-              <Input
-                id="nova-senha"
-                aria-invalid={fieldError?.field === "nova-senha"}
-                aria-describedby={
-                  fieldError?.field === "nova-senha" ? "nova-senha-erro" : undefined
-                }
-                autoComplete="new-password"
-                type="password"
-                value={senha}
-                onChange={(e) => {
-                  setSenha(e.target.value);
-                  setFieldError(null);
-                }}
-                required
-                minLength={8}
-              />
-              {fieldError?.field === "nova-senha" && (
-                <p id="nova-senha-erro" role="alert" className="mt-1 text-sm text-destructive">
-                  {fieldError.message}
-                </p>
-              )}
-            </div>
-            <div>
-              <Label htmlFor="confirmar-senha">Confirmar nova senha</Label>
-              <Input
-                id="confirmar-senha"
-                aria-invalid={fieldError?.field === "confirmar-senha"}
-                aria-describedby={
-                  fieldError?.field === "confirmar-senha" ? "confirmar-senha-erro" : undefined
-                }
-                autoComplete="new-password"
-                type="password"
-                value={confirmacao}
-                onChange={(e) => {
-                  setConfirmacao(e.target.value);
-                  setFieldError(null);
-                }}
-                required
-                minLength={8}
-              />
-              {fieldError?.field === "confirmar-senha" && (
-                <p id="confirmar-senha-erro" role="alert" className="mt-1 text-sm text-destructive">
-                  {fieldError.message}
-                </p>
-              )}
-            </div>
-            <Button
-              type="submit"
-              className={`${maxHubPrimaryButton} h-auto w-full`}
-              disabled={loading}
-            >
-              {loading ? "Salvando…" : "Salvar e continuar"}
-            </Button>
-          </form>
+          {comoOutro === undefined ? null : comoOutro ? (
+            <BloqueioComoOutro entrada={comoOutro} />
+          ) : (
+            <form onSubmit={onSubmit} className="space-y-4">
+              <div>
+                <Label htmlFor="nova-senha">Nova senha</Label>
+                <Input
+                  id="nova-senha"
+                  aria-invalid={fieldError?.field === "nova-senha"}
+                  aria-describedby={
+                    fieldError?.field === "nova-senha" ? "nova-senha-erro" : undefined
+                  }
+                  autoComplete="new-password"
+                  type="password"
+                  value={senha}
+                  onChange={(e) => {
+                    setSenha(e.target.value);
+                    setFieldError(null);
+                  }}
+                  required
+                  minLength={8}
+                />
+                {fieldError?.field === "nova-senha" && (
+                  <p id="nova-senha-erro" role="alert" className="mt-1 text-sm text-destructive">
+                    {fieldError.message}
+                  </p>
+                )}
+              </div>
+              <div>
+                <Label htmlFor="confirmar-senha">Confirmar nova senha</Label>
+                <Input
+                  id="confirmar-senha"
+                  aria-invalid={fieldError?.field === "confirmar-senha"}
+                  aria-describedby={
+                    fieldError?.field === "confirmar-senha" ? "confirmar-senha-erro" : undefined
+                  }
+                  autoComplete="new-password"
+                  type="password"
+                  value={confirmacao}
+                  onChange={(e) => {
+                    setConfirmacao(e.target.value);
+                    setFieldError(null);
+                  }}
+                  required
+                  minLength={8}
+                />
+                {fieldError?.field === "confirmar-senha" && (
+                  <p
+                    id="confirmar-senha-erro"
+                    role="alert"
+                    className="mt-1 text-sm text-destructive"
+                  >
+                    {fieldError.message}
+                  </p>
+                )}
+              </div>
+              <Button
+                type="submit"
+                className={`${maxHubPrimaryButton} h-auto w-full`}
+                disabled={loading}
+              >
+                {loading ? "Salvando…" : "Salvar e continuar"}
+              </Button>
+            </form>
+          )}
         </CardContent>
       </Card>
     </MaxHubAuthShell>

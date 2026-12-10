@@ -58,6 +58,7 @@ import { BrandHeroBackground } from "@/components/BrandHeroBackground";
 import { LogoComPlaquinha } from "@/components/LogoComPlaquinha";
 import type { ReactNode } from "react";
 import { endOperationalImpersonation } from "@/lib/user-impersonation.functions";
+import { ocultarPermissoesComoOutro } from "@/lib/bloqueio-como-outro";
 import {
   AvisoVoltou30Min,
   FaixaEntrarComo,
@@ -673,25 +674,29 @@ export function AppShell({ children }: { children: ReactNode }) {
     }
   };
 
-  const navGroups: NavGroup[] = montarMenuLateral({
-    roles,
-    platformAdmin,
-    exclusiveVisible,
-    roomVisible,
-    feedbackVisible,
-    opportunitiesVisible,
-    achievementsVisible,
-    leadsVisible,
-    reativacaoVisible,
-    crmVisible,
-    fotosVisible,
-    carreiraVisible: exclusiveVisible,
-    locacaoVisible,
-    meuPlanoVisible,
-    inPlatformContext: Boolean(platformContext),
-    ocultarVendas,
-    portaisVisible,
-  });
+  // F6: com sessão "como outro" (líder ou plataforma), usuários/permissões somem do menu; sem sessão, igual.
+  const navGroups: NavGroup[] = ocultarPermissoesComoOutro(
+    montarMenuLateral({
+      roles,
+      platformAdmin,
+      exclusiveVisible,
+      roomVisible,
+      feedbackVisible,
+      opportunitiesVisible,
+      achievementsVisible,
+      leadsVisible,
+      reativacaoVisible,
+      crmVisible,
+      fotosVisible,
+      carreiraVisible: exclusiveVisible,
+      locacaoVisible,
+      meuPlanoVisible,
+      inPlatformContext: Boolean(platformContext),
+      ocultarVendas,
+      portaisVisible,
+    }),
+    Boolean(impersonation),
+  );
   const atalhosSistemas = atalhosSistemasMenu(sistemasOn);
   const unread = useUnreadNotifications();
   // Barra inferior do celular (t_29b7cd5e): some nas telas que já têm barra própria embaixo.

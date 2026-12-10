@@ -243,6 +243,11 @@ export function useAuth() {
   return c;
 }
 
+/** F6: o mesmo contexto, ou null fora do AuthProvider (páginas fora da área logada, ex.: /trocar-senha). */
+export function useAuthOpcional(): AuthCtx | null {
+  return useContext(Ctx) ?? null;
+}
+
 export const ROLE_LABEL: Record<AppRole, string> = {
   corretor: "Corretor",
   gestor: "Gestor",
