@@ -10,6 +10,7 @@ import { tela } from "@/lib/meu-plano-2027/telas";
 import { MeuPlano, type Vista } from "@/components/minha-carreira/meu-plano/MeuPlano";
 import { EquipePlano } from "@/components/minha-carreira/meu-plano/Equipe";
 import { PlanoDaPessoa } from "@/components/minha-carreira/meu-plano/PlanoDaPessoa";
+import { AbasMetas2027 } from "@/components/metas-2027/AbasMetas2027";
 
 // Meu Plano 2027 (cartão t_1ac2e95d). Rota própria fora do layout de Minha carreira. Só abre com o
 // módulo "meu_plano_2027" ligado na imobiliária; o banco repete a regra (RLS + RPCs).
@@ -111,6 +112,9 @@ function MeuPlanoPage() {
       </div>
       {busca.v === "equipe" && veEquipe ? (
         <>
+          {/* Aba Preenchimento do menu único "Metas 2027" (F5, t_dee500c4; SPEC t_b487d1eb D2): a mesma barra de
+              /painel-metas, só nesta visão. A rota só abre com o módulo ligado (guardMeuPlanoRoute). */}
+          <AbasMetas2027 atual="preenchimento" moduloPlanoLigado />
           <PageHeader
             icon={Users}
             title="Meu Plano 2027 — equipe"

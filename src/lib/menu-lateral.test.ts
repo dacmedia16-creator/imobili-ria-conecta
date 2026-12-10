@@ -46,10 +46,9 @@ function menuAnterior(ctx: MenuContexto): Set<string> {
     ["/financeiro", podeAcessarCentralFinanceira([...roles])],
     ["/visao-executiva", hasAny(["gestor", "team_leader", "admin", "super_admin", "financeiro"])],
     ["/painel-equipe", podeAcessarPainelEquipe(roles)],
-    // Metas 2027 · Equipes (t_863b7590): item novo, mesmos papéis do Painel da Equipe.
+    // Metas 2027 (t_863b7590; menu único desde a F5 t_dee500c4): mesmos papéis do Painel da Equipe.
+    // "Metas 2027 · Imobiliária" saiu do menu (decisão de Denis P2, 10/12/2026): a rota redireciona para Acompanhar.
     ["/painel-metas", podeAcessarPainelEquipe(roles)],
-    // Metas 2027 · Imobiliária (t_69d29df6): só administrador e dono (t_82b66d41: gestor saiu, vê só a equipe).
-    ["/painel-metas-imobiliaria", hasAny(["admin", "super_admin"])],
     ["/equipe", hasAny(["gestor", "team_leader", "admin", "super_admin"])],
     // Ficha dos colaboradores (t_618b64bc): item novo, só staff e administração.
     ["/ficha-colaboradores", hasAny(["staff", "admin", "super_admin"])],
@@ -232,9 +231,7 @@ describe("menu lateral agrupado", () => {
       "Painel da Equipe",
       "Equipes",
       "Desempenho",
-      "Metas 2027 · Equipes",
-      "Metas 2027 · Imobiliária",
-      "Planos 2027 · Preenchimento",
+      "Metas 2027",
       "Mural de Conquistas",
       "Ficha dos colaboradores",
       "Contratos dos corretores",
@@ -707,7 +704,7 @@ describe("menu lateral agrupado", () => {
       expect(corretor, to).toContain(to);
   });
 
-  it("Planos 2027 · Preenchimento (t_889fb3c1): módulo ligado e broker/TL, logo após Metas 2027 · Imobiliária", () => {
+  it("Metas 2027 (F5 t_dee500c4): um só item no grupo Equipe; Preenchimento virou aba e saiu do menu", () => {
     const base = {
       platformAdmin: false,
       exclusiveVisible: true,
@@ -715,47 +712,50 @@ describe("menu lateral agrupado", () => {
       feedbackVisible: true,
       carreiraVisible: true,
     };
-    const item = (roles: string[], meuPlanoVisible: boolean) =>
+    const metas = (roles: string[], meuPlanoVisible: boolean) =>
       montarMenuLateral({ ...base, roles, meuPlanoVisible })
         .flatMap((g) => g.items)
-        .find((i) => i.to === "/minha-carreira/plano");
-    // Admin e dono (sem "Minha carreira") voltam a ter a lista; gestor e TL também.
+        .filter((i) => i.show && /metas|plano/i.test(`${i.to} ${i.label}`));
+    // Gestor, TL, admin e dono: só "Metas 2027" (com ou sem o módulo Meu Plano ligado).
     for (const roles of [
       ["admin"],
       ["super_admin"],
       ["gestor"],
       ["team_leader"],
       ["admin", "corretor"],
-    ]) {
-      const x = item(roles, true)!;
-      expect(x.show, roles.join("+")).toBe(true);
-      expect(x.label).toBe("Planos 2027 · Preenchimento");
-      expect(x.search).toEqual({ v: "equipe" });
-      expect(x.icon).toBe(ClipboardList);
-      expect(item(roles, false)!.show, `${roles.join("+")} módulo desligado`).toBe(false);
-    }
+    ])
+      for (const modulo of [true, false]) {
+        const x = metas(roles, modulo);
+        expect(
+          x.map((i) => [i.to, i.label]),
+          `${roles.join("+")} módulo ${modulo}`,
+        ).toEqual([["/painel-metas", "Metas 2027"]]);
+        expect(x[0].search).toBeUndefined();
+      }
     for (const roles of [["corretor"], ["financeiro"], ["staff"], ["juridico"], ["lancamento"], []])
-      expect(item(roles, true)!.show, roles.join("+") || "sem papel").toBe(false);
-    // Admin não vê "Minha carreira", mas vê o atalho da equipe.
+      expect(metas(roles, true), roles.join("+") || "sem papel").toEqual([]);
+    // Admin não vê "Minha carreira"; o Preenchimento dele agora é a aba dentro de Metas 2027.
     const admin = itensVisiveis(
       montarMenuLateral({ ...base, roles: ["admin"], meuPlanoVisible: true }),
     );
     expect(admin).not.toContain("/minha-carreira");
-    expect(admin).toContain("/minha-carreira/plano");
-    // Posição: no grupo Equipe, logo depois de Metas 2027 · Imobiliária.
-    const equipe = montarMenuLateral({ ...base, roles: ["admin"], meuPlanoVisible: true })
-      .find((g) => g.label === "Equipe")!
-      .items.filter((i) => i.show)
-      .map((i) => i.to);
-    expect(equipe[equipe.indexOf("/painel-metas-imobiliaria") + 1]).toBe("/minha-carreira/plano");
-    // Ícone não repete com nenhum outro item (todos os papéis e módulos ligados).
+    expect(admin).not.toContain("/minha-carreira/plano");
+    // Nenhum item leva mais a /minha-carreira/plano nem ao painel antigo da imobiliária.
     const todos = montarMenuLateral({
       ...base,
       roles: PAPEIS,
       platformAdmin: true,
       meuPlanoVisible: true,
     }).flatMap((g) => g.items);
-    expect(todos.filter((i) => i.icon === ClipboardList)).toHaveLength(1);
+    expect(todos.filter((i) => i.to === "/minha-carreira/plano")).toEqual([]);
+    expect(todos.filter((i) => i.to === "/painel-metas-imobiliaria")).toEqual([]);
+    expect(todos.filter((i) => i.icon === ClipboardList)).toHaveLength(0);
+    // Posição: no grupo Equipe, logo depois de Desempenho (onde ficava "Metas 2027 · Equipes").
+    const equipe = montarMenuLateral({ ...base, roles: ["admin"], meuPlanoVisible: true })
+      .find((g) => g.label === "Equipe")!
+      .items.filter((i) => i.show)
+      .map((i) => i.to);
+    expect(equipe[equipe.indexOf("/visao-executiva") + 1]).toBe("/painel-metas");
   });
 
   it("iniciais do e-mail", () => {

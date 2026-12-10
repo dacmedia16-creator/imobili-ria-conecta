@@ -326,9 +326,11 @@ describe("Painel de metas 2027 · Imobiliária", () => {
 });
 
 describe("tela nova não mexe no Painel da Equipe, no Farol nem nos relatórios", () => {
-  it("rota com guarda própria (gestor/admin) e componente sem dependências das telas antigas", () => {
+  it("rota antiga redireciona para Acompanhar (F5 t_dee500c4) e componente sem dependências das telas antigas", () => {
+    // Decisão de Denis P2 (10/12/2026): /painel-metas-imobiliaria → /painel-metas?v=acompanhar (cuja guarda confere o
+    // papel). O componente PainelMetasImobiliaria segue no repositório e testado acima.
     const rota = readFileSync("src/routes/_authenticated/painel-metas-imobiliaria.tsx", "utf8");
-    expect(rota).toMatch(/requireRoles\(context\.auth, podeAcessarPainelImobiliaria\)/);
+    expect(rota).toMatch(/redirect\(\{ to: "\/painel-metas", search: \{ v: "acompanhar" \} \}\)/);
     const comp = readFileSync("src/components/metas-2027/PainelMetasImobiliaria.tsx", "utf8");
     expect(comp).not.toMatch(/FarolEquipe|painel_equipe_dados|relatorio|financeiro_/i);
   });

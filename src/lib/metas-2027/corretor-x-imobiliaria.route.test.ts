@@ -484,7 +484,8 @@ vi.mock("@/lib/user-impersonation.functions", async (importOriginal) => ({
 }));
 
 // ---------------------------------------------------------------- ajudantes
-const NOME = "Metas 2027 — Corretor × Imobiliária";
+// NOME_ABA renomeado na F5 do menu único (t_dee500c4; SPEC t_b487d1eb D5).
+const NOME = "Ajustar metas";
 const ABA = "corretor-x-imobiliaria";
 const esperar = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
 const rpcsMetas = () =>
@@ -704,11 +705,11 @@ describe(
       expect(vs({ v: ABA })).toEqual({ v: ABA });
       expect(vs({ v: "outra" })).toEqual({});
       expect(vs({})).toEqual({});
-      // Sem ?v= abre a visão geral de hoje (Painel de metas · Equipes), não a aba nova.
+      // Sem ?v= abre a aba padrão Acompanhar (menu único, F5 t_dee500c4), não Ajustar metas.
       cleanup();
       await abrir(P.admin, {});
       expect(screen.queryByTestId("cxi")).toBeNull();
-      expect(screen.getByTestId("aba-visao-geral").getAttribute("aria-current")).toBe("page");
+      expect(screen.getByTestId("aba-acompanhar").getAttribute("aria-current")).toBe("page");
     });
 
     // ---------------------------------------------------------------- sem item de menu novo (1)
@@ -726,8 +727,9 @@ describe(
           meuPlanoVisible: true,
         });
       const metas = (roles: string[]) => itensVisiveis(ver(roles)).filter((i) => /metas/.test(i));
-      expect(metas(["admin"])).toEqual(["/painel-metas", "/painel-metas-imobiliaria"]);
-      expect(metas(["super_admin"])).toEqual(["/painel-metas", "/painel-metas-imobiliaria"]);
+      // Menu único "Metas 2027" (F5 t_dee500c4): o painel da imobiliária saiu do menu (decisão de Denis P2).
+      expect(metas(["admin"])).toEqual(["/painel-metas"]);
+      expect(metas(["super_admin"])).toEqual(["/painel-metas"]);
       expect(metas(["gestor"])).toEqual(["/painel-metas"]);
       expect(metas(["team_leader"])).toEqual(["/painel-metas"]);
       expect(metas(["corretor"])).toEqual([]);

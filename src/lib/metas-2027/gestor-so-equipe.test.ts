@@ -91,7 +91,10 @@ describe("Metas 2027 · Imobiliária e Minha imobiliária: só admin e dono", ()
     expect(podeAcessarPainelImobiliaria(["gestor"])).toBe(false);
     expect(podeAcessarPainelImobiliaria(["team_leader"])).toBe(false);
     expect(podeAcessarPainelImobiliaria(["corretor"])).toBe(false);
-    expect(menu(["admin"])).toContain("/painel-metas-imobiliaria");
+    // Menu único "Metas 2027" (F5 t_dee500c4, decisão de Denis P2 10/12/2026): o painel da imobiliária saiu do menu de
+    // todos (a rota redireciona para Acompanhar); a regra de acesso acima continua para o componente que não foi apagado.
+    expect(menu(["admin"])).not.toContain("/painel-metas-imobiliaria");
+    expect(menu(["admin"])).toContain("/painel-metas");
     expect(menu(["gestor"])).not.toContain("/painel-metas-imobiliaria");
     expect(menu(["gestor"])).toContain("/painel-metas");
     expect(menu(["gestor"])).not.toContain("/minha-imobiliaria");
