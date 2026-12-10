@@ -57,6 +57,7 @@ import { CRECI_SO_ZEROS_AVISO, creciReal, creciSoZeros } from "@/lib/exclusive-c
 import { AvisosExclusividadePreferencias } from "@/components/perfil/AvisosExclusividadePreferencias";
 import { mensagemErro } from "@/lib/errors";
 import { idsValidos } from "@/lib/equipe-lider";
+import { BloqueioComoOutro } from "@/components/BloqueioComoOutro";
 
 const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
 
@@ -72,7 +73,10 @@ type TeamInfo = {
 };
 
 function MeuAcesso() {
-  const { user, roles, hasAny } = useAuth();
+  const { user, roles, hasAny, impersonation } = useAuth();
+  // F6 (SPEC t_00bd5f3c §7): com sessão "como outro" (líder ou plataforma), senha, e-mail e telefone ficam
+  // bloqueados com a saída "Voltar para minha conta". Só orienta: o banco (F2) e o servidor (F3) recusam.
+  const comoOutro = impersonation;
   const userId = user?.id;
   const [platformAdmin, setPlatformAdmin] = useState(false);
   useEffect(() => {
@@ -274,7 +278,8 @@ function MeuAcesso() {
   };
 
   const erroNascimento = nascimento ? erroCampoDataNascimento(nascimento, false) : null;
-  const mudouTelefone = perfilPronto && telefone !== salvo.telefone;
+  // Com sessão "como outro" o telefone nunca entra no que é gravado (o campo também fica travado).
+  const mudouTelefone = perfilPronto && !comoOutro && telefone !== salvo.telefone;
   // A escolha "comemora?" só conta quando há data (sem data a linha nem existe no banco).
   const mudouNascimento =
     nascimentoLido &&
@@ -466,6 +471,7 @@ function MeuAcesso() {
   };
 
   const trocarSenha = async () => {
+    if (comoOutro) return; // F6: senha só na própria conta
     if (novaSenha.length < 8) {
       toast.error("A senha precisa ter pelo menos 8 caracteres");
       return;
@@ -687,6 +693,10 @@ function MeuAcesso() {
           <div className="mb-1">
             <span className="text-muted-foreground">Email:</span> <b>{user?.email}</b>
           </div>
+          {comoOutro && (
+            // F6: um aviso só para senha, e-mail e telefone, logo acima deles (maquete, celular).
+            <BloqueioComoOutro entrada={comoOutro} id="perfil-bloqueio-como-outro" />
+          )}
           <div>
             <span className="text-muted-foreground">
               {platformAdmin ? "Acesso à plataforma / papéis da agência:" : "Papéis:"}
@@ -718,8 +728,9 @@ function MeuAcesso() {
                 autoComplete="tel"
                 inputMode="tel"
                 placeholder="(11) 91234-5678"
-                value={telefone}
-                disabled={!perfilPronto}
+                value={comoOutro ? salvo.telefone : telefone}
+                disabled={!perfilPronto || Boolean(comoOutro)}
+                aria-describedby={comoOutro ? "perfil-bloqueio-como-outro" : undefined}
                 onChange={(e) => setTelefone(e.target.value)}
               />
               <p className="mt-1.5 text-xs text-muted-foreground">
@@ -1183,41 +1194,45 @@ function MeuAcesso() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
-            <div className="grid max-w-sm gap-3">
-              <div>
-                <Label className="mb-1.5 block text-xs text-muted-foreground">Nova senha</Label>
-                <Input
-                  aria-label="Nova senha"
-                  autoComplete="new-password"
-                  type="password"
-                  minLength={8}
-                  value={novaSenha}
-                  onChange={(e) => setNovaSenha(e.target.value)}
-                  placeholder="Mínimo de 8 caracteres"
-                />
+            {comoOutro ? (
+              <BloqueioComoOutro entrada={comoOutro} />
+            ) : (
+              <div className="grid max-w-sm gap-3">
+                <div>
+                  <Label className="mb-1.5 block text-xs text-muted-foreground">Nova senha</Label>
+                  <Input
+                    aria-label="Nova senha"
+                    autoComplete="new-password"
+                    type="password"
+                    minLength={8}
+                    value={novaSenha}
+                    onChange={(e) => setNovaSenha(e.target.value)}
+                    placeholder="Mínimo de 8 caracteres"
+                  />
+                </div>
+                <div>
+                  <Label className="mb-1.5 block text-xs text-muted-foreground">
+                    Confirmar nova senha
+                  </Label>
+                  <Input
+                    aria-label="Confirmar nova senha"
+                    autoComplete="new-password"
+                    type="password"
+                    minLength={8}
+                    value={confirmarSenha}
+                    onChange={(e) => setConfirmarSenha(e.target.value)}
+                  />
+                </div>
+                <Button
+                  size="sm"
+                  className="w-fit"
+                  onClick={trocarSenha}
+                  disabled={trocandoSenha || !novaSenha || !confirmarSenha}
+                >
+                  {trocandoSenha ? "Salvando…" : "Alterar senha"}
+                </Button>
               </div>
-              <div>
-                <Label className="mb-1.5 block text-xs text-muted-foreground">
-                  Confirmar nova senha
-                </Label>
-                <Input
-                  aria-label="Confirmar nova senha"
-                  autoComplete="new-password"
-                  type="password"
-                  minLength={8}
-                  value={confirmarSenha}
-                  onChange={(e) => setConfirmarSenha(e.target.value)}
-                />
-              </div>
-              <Button
-                size="sm"
-                className="w-fit"
-                onClick={trocarSenha}
-                disabled={trocandoSenha || !novaSenha || !confirmarSenha}
-              >
-                {trocandoSenha ? "Salvando…" : "Alterar senha"}
-              </Button>
-            </div>
+            )}
           </CardContent>
         </Card>
       )}
