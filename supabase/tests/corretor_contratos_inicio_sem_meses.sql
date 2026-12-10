@@ -1,4 +1,4 @@
--- Suíte SQL: início gravável SEM prazo em meses (migration 20270415120000, cartão t_070d6985, adendo do MAX Principal
+-- Suíte SQL: início gravável SEM prazo em meses (migration 20270328170000, cartão t_070d6985, adendo do MAX Principal
 -- de 09/12/2026 à spec t_3fcef02a). Rodar SEMPRE pelo kit (fabrica/kit-testes/runner-sql.sh v3), em banco
 -- descartável; nunca em produção: supabase/tests/run-corretor-contratos-inicio-sem-meses.sh
 -- Dados 100% fictícios criados aqui, dentro da transação desfeita. Saída: só rótulo, ok/FALHA e contagens.

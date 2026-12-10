@@ -1,13 +1,13 @@
--- Suíte SQL: o rollback da 20270415120000 (t_070d6985) ABORTA e não toca em nada quando existe data de início
+-- Suíte SQL: o rollback da 20270328170000 (t_070d6985) ABORTA e não toca em nada quando existe data de início
 -- SEM prazo em meses (decisão do MAX Principal, 3ª devolução do PR #576: nunca apagar nem anular datas; a reversão
 -- oficial é reverter só a tela e manter a migration). Rodar SEMPRE pelo kit, em banco descartável, nunca produção:
 --   supabase/tests/run-corretor-contratos-ism-rollback-aborta.sh
--- O runner aplica v1 -> v2 -> foto da v2 -> 20270415120000 -> o ARQUIVO de rollback embutido como texto (rba_sql),
+-- O runner aplica v1 -> v2 -> foto da v2 -> 20270328170000 -> o ARQUIVO de rollback embutido como texto (rba_sql),
 -- e esta suíte executa esse texto (EXECUTE) capturando o erro, para conferir o estado depois da recusa.
 -- Dados 100% fictícios, dentro da transação desfeita. Saída: só rótulo, ok/FALHA e contagens.
 --
 -- TOTAL ESPERADO = 10 (lista exata em corretor-contratos-ism-rollback-aborta.catalogo.txt):
---   3 cenários x 3 (aborta P0001 com mensagem e contagem; linhas intactas por md5; regra e função da 20270415120000
+--   3 cenários x 3 (aborta P0001 com mensagem e contagem; linhas intactas por md5; regra e função da 20270328170000
 --   mantidas): só "início sem meses COM percentual"; só "início sem meses SEM percentual"; os dois juntos.
 --   + 1 controle: sem nenhuma linha assim, o MESMO texto volta regra e função ao estado da v2 (a recusa vem só da
 --   guarda; o controle é desfeito em seguida).
@@ -35,7 +35,7 @@ EXCEPTION WHEN OTHERS THEN
   RETURN SQLSTATE || '|' || SQLERRM;
 END $$;
 
--- Estado da 20270415120000 (já aplicada pelo runner), para comparar depois de cada recusa.
+-- Estado da 20270328170000 (já aplicada pelo runner), para comparar depois de cada recusa.
 CREATE TEMP TABLE rba_v3 AS SELECT pg_temp.regra() AS regra, pg_temp.fn() AS fn_salvar;
 
 SET LOCAL session_replication_role = replica;
@@ -68,7 +68,7 @@ SELECT pg_temp.ok(pg_temp.foto() = :'antes'
                          FROM public.corretor_contratos WHERE user_id = 'd0000000-0000-4000-8000-000000000003'),
                   'com percentual: linhas intactas (data, percentual, prazo final)');
 SELECT pg_temp.ok(pg_temp.regra() = (SELECT regra FROM rba_v3) AND pg_temp.fn() = (SELECT fn_salvar FROM rba_v3),
-                  'com percentual: regra e funcao da 20270415120000 mantidas');
+                  'com percentual: regra e funcao da 20270328170000 mantidas');
 
 -- Cenário 2: só X4 (início sem meses SEM percentual) ----------------------------------------------------------
 DELETE FROM public.corretor_contratos WHERE user_id = 'd0000000-0000-4000-8000-000000000003';
@@ -84,7 +84,7 @@ SELECT pg_temp.ok(pg_temp.foto() = :'antes'
                          FROM public.corretor_contratos WHERE user_id = 'd0000000-0000-4000-8000-000000000004'),
                   'sem percentual: linha intacta (nao apagada, data mantida)');
 SELECT pg_temp.ok(pg_temp.regra() = (SELECT regra FROM rba_v3) AND pg_temp.fn() = (SELECT fn_salvar FROM rba_v3),
-                  'sem percentual: regra e funcao da 20270415120000 mantidas');
+                  'sem percentual: regra e funcao da 20270328170000 mantidas');
 
 -- Cenário 3: X3 e X4 juntos ------------------------------------------------------------------------------------
 INSERT INTO public.corretor_contratos (organization_id, user_id, data_contrato, prazo_meses, percentual, prazo_final)
@@ -100,7 +100,7 @@ SELECT pg_temp.ok(pg_temp.foto() = :'antes'
                         WHERE data_contrato IS NOT NULL AND prazo_meses IS NULL) = 2,
                   'os dois: linhas intactas (4 contratos, 2 sem meses)');
 SELECT pg_temp.ok(pg_temp.regra() = (SELECT regra FROM rba_v3) AND pg_temp.fn() = (SELECT fn_salvar FROM rba_v3),
-                  'os dois: regra e funcao da 20270415120000 mantidas');
+                  'os dois: regra e funcao da 20270328170000 mantidas');
 
 -- Controle: sem nenhuma linha sem meses, o mesmo texto volta à v2. Feito num bloco desfeito de propósito
 -- (RAISE no fim), para não perder as linhas do ensaio; o resultado sai pela variável do bloco.

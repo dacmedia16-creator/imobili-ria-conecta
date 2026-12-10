@@ -1,4 +1,4 @@
--- Conferência do rollback da 20270415120000 (t_070d6985), logo depois dele. Falha FECHADA (P0001).
+-- Conferência do rollback da 20270328170000 (t_070d6985), logo depois dele. Falha FECHADA (P0001).
 --   1) contrato_corretor_salvar com o MESMO texto e atributos da v2; listar e salvar percentual intocados;
 --   2) colunas e regras da tabela iguais às da v2 (md5);
 --   3) linhas iguais às da v2 (md5): caminho limpo (sem início sem meses), nada mudou.

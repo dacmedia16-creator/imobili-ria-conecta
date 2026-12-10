@@ -1,24 +1,35 @@
--- Contrato do corretor v2 (F2, cartão t_070d6985): data de início gravável SEM o prazo legado em meses.
--- Decisão do MAX Principal em 09/12/2026 (regra de Denis): "preencher a data de início e deixar o prazo final para
--- preencher manual". O prazo em meses deixa de ser obrigatório ao completar o início, em qualquer percentual.
--- Nunca inventar meses.
+-- Rollback da 20270328170000_corretor_contratos_inicio_sem_meses (t_070d6985).
 --
--- MÍNIMA e ADITIVA sobre a 20270328160000 (já em produção). Nenhuma linha existente muda (sem UPDATE em dados):
---   1) corretor_contratos_data_prazo_juntos: antes "data e meses juntos ou nenhum"; agora "meses só com data".
---      Toda linha válida antes continua válida (a regra nova é mais fraca).
---   2) contrato_corretor_salvar(uuid, date, smallint): mesma assinatura, mesma guarda (admin/super_admin da
---      organização atual), mesmas recusas. Única mudança: (_data preenchida, _prazo NULL) passa a gravar só a
---      data de início e MANTÉM os meses que a linha já tinha (NULL se não tinha). Chamadas da v1 (data + meses) e
---      (NULL, NULL) = apagar (só super_admin) seguem idênticas. (NULL, meses) continua 22023.
--- Leitores: contrato_proxima_renovacao(data, NULL) já devolve NULL (sem renovação); "pendente" = sem data, igual.
+-- REVERSÃO OFICIAL (decisão do MAX Principal, 3ª devolução do PR #576): a migration é ADITIVA. Para desfazer a F2,
+-- reverta SÓ A TELA (só `npx wrangler rollback` do Worker; NÃO reverta o merge) e MANTENHA esta migration. A tela
+-- anterior (F1) lê e grava normalmente com ela aplicada: grava sempre data + meses juntos, que a regra nova aceita.
 --
--- Rollback: supabase/rollback/20270415120000_corretor_contratos_inicio_sem_meses.sql.
--- Sem BEGIN/COMMIT próprios: o teste a inclui numa transação desfeita. Idempotente.
+-- Este SQL só serve para voltar o BANCO ao estado da 20270328160000 quando NÃO há nenhum dado que dependa dela.
+-- Ele NUNCA apaga nem anula datas: se existir ao menos uma linha com data de início SEM prazo em meses (dado que
+-- só esta migration permite), ele ABORTA com mensagem (P0001) e não altera nada.
+-- Sem essas linhas: volta corretor_contratos_data_prazo_juntos a "data e meses juntos ou nenhum" e
+-- contrato_corretor_salvar ao texto LITERAL da 20270328160000 (mesmo search_path, SECURITY DEFINER e grants).
+-- Tudo num ÚNICO comando (DO): ou aplica inteiro, ou nada muda, mesmo sem transação/ON_ERROR_STOP no cliente.
+-- Ensaiado em supabase/tests/run-corretor-contratos-inicio-sem-meses.sh (caminho limpo = v2 idêntica) e em
+-- supabase/tests/run-corretor-contratos-ism-rollback-aborta.sh (início sem meses com e sem percentual = aborta,
+-- linhas, regra e função intactas). Idempotente.
+DO $rb_guarda$
+DECLARE
+  _n bigint;
+BEGIN
+  SELECT count(*) INTO _n FROM public.corretor_contratos
+   WHERE data_contrato IS NOT NULL AND prazo_meses IS NULL;
+  IF _n > 0 THEN
+    RAISE EXCEPTION 'Rollback 20270328170000 abortado: % contrato(s) com data de inicio sem prazo em meses. Nada foi alterado. Reversao oficial: reverter so a tela e manter esta migration (PR #576).', _n
+      USING ERRCODE = 'P0001';
+  END IF;
 
-ALTER TABLE public.corretor_contratos DROP CONSTRAINT IF EXISTS corretor_contratos_data_prazo_juntos;
-ALTER TABLE public.corretor_contratos ADD CONSTRAINT corretor_contratos_data_prazo_juntos
-  CHECK (prazo_meses IS NULL OR data_contrato IS NOT NULL);
+  ALTER TABLE public.corretor_contratos DROP CONSTRAINT IF EXISTS corretor_contratos_data_prazo_juntos;
+  ALTER TABLE public.corretor_contratos ADD CONSTRAINT corretor_contratos_data_prazo_juntos
+    CHECK ((data_contrato IS NULL) = (prazo_meses IS NULL));
 
+  -- Corpo literal da 20270328160000 (seção 4):
+  EXECUTE $fn$
 CREATE OR REPLACE FUNCTION public.contrato_corretor_salvar(_user uuid, _data date, _prazo smallint)
 RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
@@ -64,14 +75,13 @@ BEGIN
     RETURN;
   END IF;
 
-  -- Meses sem data continua recusado; data sem meses agora é aceita (início sem prazo em meses).
-  IF _data IS NULL THEN
-    RAISE EXCEPTION 'Informe a data do contrato' USING ERRCODE = '22023';
+  IF _data IS NULL OR _prazo IS NULL THEN
+    RAISE EXCEPTION 'Informe a data e o prazo do contrato juntos' USING ERRCODE = '22023';
   END IF;
   IF NOT isfinite(_data) THEN
     RAISE EXCEPTION 'Data do contrato invalida' USING ERRCODE = '22023';
   END IF;
-  IF _prazo IS NOT NULL AND (_prazo < 1 OR _prazo > 120) THEN
+  IF _prazo < 1 OR _prazo > 120 THEN
     RAISE EXCEPTION 'Prazo do contrato deve ser de 1 a 120 meses' USING ERRCODE = '22023';
   END IF;
   IF _prazo_final IS NOT NULL AND _data > _prazo_final THEN
@@ -83,13 +93,14 @@ BEGIN
   VALUES (_org, _user, _data, _prazo, _uid, _uid, now(), now())
   ON CONFLICT (organization_id, user_id) DO UPDATE SET
     data_contrato = EXCLUDED.data_contrato,
-    -- _prazo NULL = "não informado": mantém os meses que já existiam (nunca inventa, nunca apaga).
-    prazo_meses = coalesce(EXCLUDED.prazo_meses, c.prazo_meses),
+    prazo_meses = EXCLUDED.prazo_meses,
     atualizado_por = EXCLUDED.atualizado_por,
     updated_at = now();
   INSERT INTO public.activity_logs (organization_id, autor_id, sale_id, acao, payload)
   VALUES (_org, _uid, NULL, 'corretor_contrato_salvo',
           jsonb_build_object('alvo', _user, 'tinha_contrato', _tinha, 'prazo_meses', _prazo));
-END $$;
-REVOKE ALL ON FUNCTION public.contrato_corretor_salvar(uuid, date, smallint) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.contrato_corretor_salvar(uuid, date, smallint) TO authenticated;
+END $$
+$fn$;
+  REVOKE ALL ON FUNCTION public.contrato_corretor_salvar(uuid, date, smallint) FROM PUBLIC, anon;
+  GRANT EXECUTE ON FUNCTION public.contrato_corretor_salvar(uuid, date, smallint) TO authenticated;
+END $rb_guarda$;

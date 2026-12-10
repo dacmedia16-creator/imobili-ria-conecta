@@ -8,7 +8,7 @@
  *     prazo_final, sem_percentual, sem_prazo_final; `pendencias` da organização inteira;
  *   - contrato_corretor_percentual_salvar: guarda admin/super_admin; alvo da mesma organização com papel de
  *     contrato; 40/45 sem prazo; 60/70 com prazo opcional; prazo ≥ início; senão 42501/22023 sem efeito;
- *   - contrato_corretor_salvar (início, migration 20270415120000): mesma guarda; só a data basta (meses nulos =
+ *   - contrato_corretor_salvar (início, migration 20270328170000): mesma guarda; só a data basta (meses nulos =
  *     mantém os que existiam; nunca inventa); meses sem data ou fora de 1..120 = 22023; início depois do
  *     prazo final gravado = 22023; percentual e prazo final ficam como estão.
  * A organização vem SEMPRE da sessão, nunca do corpo. Dados 100% sintéticos; nenhuma saída com dado pessoal.

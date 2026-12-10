@@ -3,7 +3,7 @@
  * data de início, percentual (40/45/60/70) e prazo final (só 60/70).
  * Grava pelas funções publicadas, sem ampliar poderes:
  *   - início: `contrato_corretor_salvar(_user, _data, null)` — só a data; o prazo em meses NUNCA é pedido nem
- *     inventado (migration 20270415120000: meses não informados = mantém os que já existiam);
+ *     inventado (migration 20270328170000: meses não informados = mantém os que já existiam);
  *   - percentual/prazo final: `contrato_corretor_percentual_salvar(_user, _percentual, _prazo_final)`.
  * "Salvar de novo" compara com o que JÁ ESTÁ GRAVADO (atualizado a cada etapa que deu certo), não com a foto da
  * abertura: devolver um campo ao valor antigo depois de uma gravação parcial também é gravado.

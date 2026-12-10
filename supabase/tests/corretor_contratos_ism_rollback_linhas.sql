@@ -1,4 +1,4 @@
--- Ensaio do rollback da 20270415120000 (t_070d6985), DEPOIS dela: confere que a migration não mudou nenhuma linha.
+-- Ensaio do rollback da 20270328170000 (t_070d6985), DEPOIS dela: confere que a migration não mudou nenhuma linha.
 -- Caminho LIMPO (sem nenhuma data de início sem meses): o rollback seguinte tem de voltar tudo ao estado da v2.
 -- Com linhas de início sem meses o rollback ABORTA sem alterar nada (3ª devolução do PR #576); isso é provado em
 -- supabase/tests/run-corretor-contratos-ism-rollback-aborta.sh (com e sem percentual).

@@ -1,7 +1,7 @@
--- Ensaio do rollback da 20270415120000 (t_070d6985) com população representativa, ANTES da migration.
--- Ordem no runner: v1 (20270328150000) -> v2 (20270328160000) -> ESTE -> 20270415120000
+-- Ensaio do rollback da 20270328170000 (t_070d6985) com população representativa, ANTES da migration.
+-- Ordem no runner: v1 (20270328150000) -> v2 (20270328160000) -> ESTE -> 20270328170000
 --   -> corretor_contratos_ism_rollback_linhas.sql -> rollback -> corretor_contratos_ism_rollback_conferir.sql
---   -> 20270415120000 -> 20270415120000 (idempotente) -> suíte.
+--   -> 20270328170000 -> 20270328170000 (idempotente) -> suíte.
 -- Aqui: grava 3 contratos no formato da v2 (data+meses; só percentual; data+meses+percentual+prazo final) e
 -- fotografa (md5) as linhas, o texto de contrato_corretor_salvar e as regras da tabela.
 SET LOCAL session_replication_role = replica;
