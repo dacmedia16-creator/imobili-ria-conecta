@@ -1,20 +1,13 @@
 // @vitest-environment jsdom
 /**
- * t_492f6aaa (revisão 1 do PR #580): "Gerar PDF de novo" no aviso de testemunhas, pela ROTA REAL
- * /exclusividades/$id (ExclusiveDetail) com um banco simulado COM ESTADO (testemunhas impressas,
- * documentos, falhas sob comando). Sem rede, sem Clicksign, dados fictícios. A montagem do PDF em
- * si (modelo + compressão) é trocada por bytes fixos: o conteúdo impresso foi conferido no
+ * t_492f6aaa (Plano B, decisão de Denis 10/12): "Gerar PDF de novo" no aviso de testemunhas, pela
+ * ROTA REAL /exclusividades/$id (ExclusiveDetail) com um banco simulado COM ESTADO (testemunhas
+ * impressas, documentos, falhas sob comando). Sem rede, sem Clicksign, dados fictícios. A montagem
+ * do PDF (modelo + compressão) é trocada por bytes fixos: o conteúdo impresso é conferido no
  * navegador (pdftotext) e a regra do banco (pdf_ok) na suíte SQL clicksign_testemunhas_auto.
- * Cobre:
- * 1. upload/registro OK e exclusive_testemunhas_fixar negado: erro na janela, escolha mantida, envio
- *    travado, sem anunciar sucesso; 2ª tentativa confirmada libera.
- * 2. falha transitória ao reler a configuração da Clicksign depois da geração: a janela NÃO fecha,
- *    escolha mantida, envio travado e "Conferir de novo" recupera sem reabrir.
- * R2. (revisão 2) um único "confirmando" do clique até as releituras de testemunhas E Clicksign
- *    voltarem: envio travado enquanto a Clicksign não responde (OK ou falha) e quando só a releitura
- *    das testemunhas falha; "Conferir de novo" relê sem novo upload e libera.
- * 3. sem o botão: Jurídico (envia, não gera) e troca papel → Clicksign em em_assinatura recebem o
- *    próximo passo que existe para eles; o botão só aparece para quem já gera (gestor, enviada).
+ * O botão fecha a janela, gera com a mesma função do cartão e reabre a janela lendo tudo do zero
+ * (quem assina pela imobiliária é marcado de novo). Falhou: a janela não reabre; o cartão mostra o
+ * erro com "Tentar de novo". Quem não gera (Jurídico, em_assinatura) recebe a quem pedir.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -52,6 +45,10 @@ const st = vi.hoisted(() => ({
   twFalharAposFixar: 0,
   twFalhas: 0,
   uploadFalha: false,
+  /** Segura o upload até soltar() (para ver "Gerando PDF…"). */
+  segurarUpload: null as null | { p: Promise<void>; soltar: () => void },
+  /** exclusive_register_document grava no banco, mas a resposta se perde (erro de rede). */
+  registroPerdeResposta: false,
   /** Revisão 3: leituras de exclusive_testemunhas contadas a partir da fixação (-1 = antes). */
   twAposFixar: -1,
   /** Revisão 3: segura (e depois faz falhar) a leitura de testemunhas de índice N após fixar. */
@@ -137,6 +134,10 @@ function rpc(
       });
       // PDF novo sem testemunhas fixadas: o banco considera desatualizado até fixar.
       st.impresso = "";
+      if (st.registroPerdeResposta) {
+        st.registroPerdeResposta = false;
+        return erro("Failed to fetch", "");
+      }
       return { data: null, error: null };
     }
     case "exclusive_testemunhas_fixar": {
@@ -199,6 +200,7 @@ vi.mock("@/integrations/supabase/client", () => {
   const storage = {
     from: () => ({
       upload: async (p: string) => {
+        if (st.segurarUpload) await st.segurarUpload.p;
         if (st.uploadFalha) return { data: null, error: { message: "Falha de rede simulada" } };
         st.objetos.push(p);
         return { data: { path: p }, error: null };
@@ -349,6 +351,8 @@ function estadoInicial(status = "enviada") {
   st.twFalharAposFixar = 0;
   st.twFalhas = 0;
   st.uploadFalha = false;
+  st.segurarUpload = null;
+  st.registroPerdeResposta = false;
   st.twAposFixar = -1;
   st.segurarTwIdx = -1;
   st.segurarTw = null;
@@ -400,170 +404,99 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe("t_492f6aaa — Gerar PDF de novo pela rota real", () => {
-  it("caminho feliz: gera, fixa as testemunhas atuais, aviso some e envio libera sem fechar a janela", async () => {
+describe("t_492f6aaa — Gerar PDF de novo pela rota real (Plano B)", () => {
+  const gerarBtn = (dlg: HTMLElement) =>
+    within(dlg).getByRole("button", { name: "Gerar PDF de novo" });
+  const marcado = (dlg: HTMLElement) =>
+    within(dlg).getByRole("checkbox").getAttribute("data-state");
+
+  it("deu certo: fecha a janela, mostra 'Gerando PDF…', reabre sem o aviso e o envio libera ao marcar quem assina", async () => {
+    let soltar = () => undefined as void;
+    st.segurarUpload = { p: new Promise<void>((r) => (soltar = r)), soltar: () => soltar() };
     const dlg = await abrirJanelaGestor();
     fireEvent.click(within(dlg).getByRole("checkbox"));
     expect(within(dlg).getByText(AVISO)).toBeTruthy();
     expect(enviarBtn(dlg).disabled).toBe(true);
-    fireEvent.click(within(dlg).getByRole("button", { name: "Gerar PDF de novo" }));
-    await waitFor(() => expect(within(dlg).queryByText(AVISO)).toBeNull(), { timeout: 8000 });
+
+    fireEvent.click(gerarBtn(dlg));
+    // Durante a geração: janela fechada e "Gerando PDF…" no cartão.
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect((await screen.findByTestId("regerar-pdf-gerando")).textContent).toMatch(/^Gerando PDF…/);
+    st.segurarUpload.soltar();
+
+    // Reabre sozinha, lida do zero: sem aviso, PDF com a testemunha atual, escolha desmarcada.
+    const dlg2 = await screen.findByRole("dialog", {}, { timeout: 8000 });
+    await waitFor(() => expect(within(dlg2).queryByText(AVISO)).toBeNull());
+    expect(screen.queryByTestId("regerar-pdf-gerando")).toBeNull();
+    expect(screen.queryByTestId("regerar-pdf-erro")).toBeNull();
     expect(st.impresso).toBe(NOVO);
     expect(st.docs.filter((d) => d.kind === "gerado")).toHaveLength(1);
-    expect(screen.getByRole("dialog")).toBe(dlg);
-    expect(within(dlg).getByRole("checkbox").getAttribute("data-state")).toBe("checked");
-    await waitFor(() => expect(enviarBtn(dlg).disabled).toBe(false));
+    expect(marcado(dlg2)).toBe("unchecked");
+    expect(enviarBtn(dlg2).disabled).toBe(true);
+    fireEvent.click(within(dlg2).getByRole("checkbox"));
+    await waitFor(() => expect(enviarBtn(dlg2).disabled).toBe(false));
+    expect(st.toasts).toContain("PDF gerado de novo com as testemunhas atuais.");
     expect(st.invocacoes).toEqual([]); // nada foi à Clicksign
   });
 
-  it("1. fixar negado após upload/registro: erro na janela, sem sucesso, escolha mantida; 2ª tentativa libera", async () => {
+  it("falhou no upload: a janela NÃO reabre; erro simples no cartão e 'Tentar de novo' resolve", async () => {
+    st.uploadFalha = true;
+    const dlg = await abrirJanelaGestor();
+    fireEvent.click(gerarBtn(dlg));
+    const alerta = await screen.findByTestId("regerar-pdf-erro", {}, { timeout: 8000 });
+    expect(alerta.getAttribute("role")).toBe("alert");
+    expect(alerta.textContent).toMatch(/^Não foi possível gerar o PDF de novo: /);
+    expect(alerta.textContent).toMatch(/Toque em "Tentar de novo"/);
+    // Não afirma qual PDF ficou valendo nem reabre como se estivesse certo.
+    expect(alerta.textContent).not.toMatch(/continua o anterior|não precisa/);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(st.rpcs).not.toContain("exclusive_register_document");
+    expect(st.toasts.some((t) => /gerado/.test(t))).toBe(false);
+
+    st.uploadFalha = false;
+    fireEvent.click(within(alerta).getByRole("button", { name: "Tentar de novo" }));
+    const dlg2 = await screen.findByRole("dialog", {}, { timeout: 8000 });
+    await waitFor(() => expect(within(dlg2).queryByText(AVISO)).toBeNull());
+    expect(screen.queryByTestId("regerar-pdf-erro")).toBeNull();
+    expect(st.impresso).toBe(NOVO);
+    expect(st.invocacoes).toEqual([]);
+  });
+
+  it("fixar as testemunhas recusado depois do upload: não reabre; 'Tentar de novo' confirma e reabre", async () => {
     st.fixarFalhas = 1;
     const dlg = await abrirJanelaGestor();
-    fireEvent.click(within(dlg).getByRole("checkbox"));
-    fireEvent.click(within(dlg).getByRole("button", { name: "Gerar PDF de novo" }));
-    const alerta = await within(dlg).findByRole("alert", {}, { timeout: 8000 });
-    expect(alerta.textContent).toMatch(
-      /^Não foi possível gerar o PDF: o PDF novo foi salvo, mas as testemunhas não ficaram registradas nele/,
-    );
-    expect(alerta.textContent).toMatch(/Tente de novo\./);
+    fireEvent.click(gerarBtn(dlg));
+    const alerta = await screen.findByTestId("regerar-pdf-erro", {}, { timeout: 8000 });
+    expect(alerta.textContent).toMatch(/Apenas quem gera o PDF pode registrar as testemunhas/);
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(st.rpcs).toContain("exclusive_register_document");
-    expect(st.toasts.some((t) => /PDF para assinatura gerado e salvo/.test(t))).toBe(false);
-    expect(screen.getByRole("dialog")).toBe(dlg);
-    expect(within(dlg).getByText(AVISO)).toBeTruthy();
-    expect(within(dlg).getByRole("checkbox").getAttribute("data-state")).toBe("checked");
-    expect(enviarBtn(dlg).disabled).toBe(true);
+    expect(st.impresso).toBe(""); // o banco segue sem PDF válido: envio continua impossível
 
-    fireEvent.click(within(dlg).getByRole("button", { name: "Gerar PDF de novo" }));
-    await waitFor(() => expect(within(dlg).queryByText(AVISO)).toBeNull(), { timeout: 8000 });
-    expect(within(dlg).queryByRole("alert")).toBeNull();
+    fireEvent.click(within(alerta).getByRole("button", { name: "Tentar de novo" }));
+    const dlg2 = await screen.findByRole("dialog", {}, { timeout: 8000 });
+    await waitFor(() => expect(within(dlg2).queryByText(AVISO)).toBeNull());
     expect(st.impresso).toBe(NOVO);
-    expect(within(dlg).getByRole("checkbox").getAttribute("data-state")).toBe("checked");
-    await waitFor(() => expect(enviarBtn(dlg).disabled).toBe(false));
   });
 
-  it("2. releitura da Clicksign falha depois de gerar: janela fica, envio travado, 'Conferir de novo' recupera", async () => {
-    st.configFalharAposGerar = 1;
+  it("registro gravado mas resposta perdida: não reabre, não diz que o anterior ficou; reabrir pelo cartão mostra o estado real", async () => {
+    st.registroPerdeResposta = true;
     const dlg = await abrirJanelaGestor();
-    fireEvent.click(within(dlg).getByRole("checkbox"));
-    fireEvent.click(within(dlg).getByRole("button", { name: "Gerar PDF de novo" }));
-    const conferir = await within(dlg).findByRole(
-      "button",
-      { name: "Conferir de novo" },
-      { timeout: 8000 },
-    );
-    expect(
-      within(dlg).getByText(/Não foi possível conferir agora as testemunhas e a Clicksign/),
-    ).toBeTruthy();
-    expect(within(dlg).queryByText(AVISO)).toBeNull(); // o PDF ficou certo
-    // PDF atual confirmado: aqui (e só aqui) a janela pode dizer que não precisa refazer.
-    expect(
-      within(dlg).getByText(/O PDF já está certo e não precisa ser gerado de novo/),
-    ).toBeTruthy();
-    expect(screen.getByRole("dialog")).toBe(dlg);
-    expect(screen.getByTestId("clicksign-envio")).toBeTruthy();
-    expect(within(dlg).getByRole("checkbox").getAttribute("data-state")).toBe("checked");
-    expect(enviarBtn(dlg).disabled).toBe(true);
-
-    fireEvent.click(conferir);
-    await waitFor(() =>
-      expect(
-        within(dlg).queryByText(/Não foi possível conferir agora as testemunhas e a Clicksign/),
-      ).toBeNull(),
-    );
-    expect(screen.getByRole("dialog")).toBe(dlg);
-    expect(within(dlg).getByRole("checkbox").getAttribute("data-state")).toBe("checked");
-    await waitFor(() => expect(enviarBtn(dlg).disabled).toBe(false));
-  });
-
-  it("R2-1a. Clicksign ainda respondendo depois de gerar: envio travado com espera; libera só quando volta OK", async () => {
-    const dlg = await abrirJanelaGestor();
-    st.segurarConfigAposFixar = true;
-    fireEvent.click(within(dlg).getByRole("checkbox"));
-    fireEvent.click(within(dlg).getByRole("button", { name: "Gerar PDF de novo" }));
-    await waitFor(() => expect(st.impresso).toBe(NOVO), { timeout: 8000 });
-    await waitFor(() => expect(within(dlg).queryByText(AVISO)).toBeNull(), { timeout: 8000 });
-    // Upload, fixação e testemunhas OK; só a configuração está pendente.
-    expect(await within(dlg).findByTestId("confirmando-envio")).toBeTruthy();
-    await new Promise((r) => setTimeout(r, 50));
-    expect(enviarBtn(dlg).disabled).toBe(true);
-    expect(screen.getByRole("dialog")).toBe(dlg);
-    expect(within(dlg).getByRole("checkbox").getAttribute("data-state")).toBe("checked");
-    st.segurar!.soltar();
-    await waitFor(() => expect(enviarBtn(dlg).disabled).toBe(false));
-    expect(within(dlg).queryByTestId("confirmando-envio")).toBeNull();
-    expect(within(dlg).getByRole("checkbox").getAttribute("data-state")).toBe("checked");
+    fireEvent.click(gerarBtn(dlg));
+    const alerta = await screen.findByTestId("regerar-pdf-erro", {}, { timeout: 8000 });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(alerta.textContent).not.toMatch(/continua o anterior|não foi refeito|não precisa/);
+    // O banco trocou o caminho ativo (novo PDF, ainda sem testemunhas fixadas).
+    const gerado = st.docs.filter((d) => d.kind === "gerado");
+    expect(gerado).toHaveLength(1);
+    expect(String(gerado[0].storage_path)).not.toMatch(/gerado-antigo/);
+    // Abrindo de novo pelo cartão: a janela lê do zero e trava com o aviso real (pdf_ok=false).
+    const card = await screen.findByTestId("escolha-assinatura");
+    fireEvent.click(within(card).getByTestId("escolha-clicksign"));
+    fireEvent.click(within(card).getByText("Continuar com a Clicksign"));
+    const dlg2 = await screen.findByRole("dialog");
+    expect(within(dlg2).getByText(AVISO)).toBeTruthy();
+    expect(enviarBtn(dlg2).disabled).toBe(true);
     expect(st.invocacoes).toEqual([]);
-  });
-
-  it("R2-1b. Clicksign segura e depois falha: envio nunca libera; 'Conferir de novo' recupera na mesma janela", async () => {
-    const dlg = await abrirJanelaGestor();
-    st.segurarConfigAposFixar = true;
-    fireEvent.click(within(dlg).getByRole("checkbox"));
-    fireEvent.click(within(dlg).getByRole("button", { name: "Gerar PDF de novo" }));
-    await waitFor(() => expect(st.impresso).toBe(NOVO), { timeout: 8000 });
-    expect(await within(dlg).findByTestId("confirmando-envio")).toBeTruthy();
-    expect(enviarBtn(dlg).disabled).toBe(true);
-    st.configFalhas = 1;
-    st.segurar!.soltar();
-    const conferir = await within(dlg).findByRole("button", { name: "Conferir de novo" });
-    expect(enviarBtn(dlg).disabled).toBe(true);
-    expect(screen.getByRole("dialog")).toBe(dlg);
-    expect(within(dlg).getByRole("checkbox").getAttribute("data-state")).toBe("checked");
-    st.segurar = null;
-    const uploads = st.rpcs.filter((r) => r === "exclusive_register_document").length;
-    fireEvent.click(conferir);
-    await waitFor(() => expect(enviarBtn(dlg).disabled).toBe(false));
-    expect(st.rpcs.filter((r) => r === "exclusive_register_document").length).toBe(uploads);
-    expect(within(dlg).getByRole("checkbox").getAttribute("data-state")).toBe("checked");
-    expect(st.invocacoes).toEqual([]);
-  });
-
-  it("R2-2. só a releitura das testemunhas falha depois de fixar: sem 'Atualize a página', envio travado, 'Conferir de novo' recupera sem novo PDF", async () => {
-    const dlg = await abrirJanelaGestor();
-    // Falham as releituras de depois da fixação (geração, recarga da página e janela); só a do
-    // "Conferir de novo" responde.
-    st.twFalharAposFixar = 3;
-    fireEvent.click(within(dlg).getByRole("checkbox"));
-    fireEvent.click(within(dlg).getByRole("button", { name: "Gerar PDF de novo" }));
-    const conferir = await within(dlg).findByRole(
-      "button",
-      { name: "Conferir de novo" },
-      { timeout: 8000 },
-    );
-    expect(st.impresso).toBe(NOVO); // PDF já fixado com a testemunha atual
-    expect(within(dlg).queryByText(/Atualize a página/)).toBeNull();
-    expect(
-      within(dlg).getByText(/Não foi possível conferir agora as testemunhas e a Clicksign/),
-    ).toBeTruthy();
-    expect(within(dlg).getByText(/Tiago|Gustavo/)).toBeTruthy(); // testemunhas não foram zeradas
-    expect(enviarBtn(dlg).disabled).toBe(true);
-    expect(screen.getByRole("dialog")).toBe(dlg);
-    expect(within(dlg).getByRole("checkbox").getAttribute("data-state")).toBe("checked");
-    const registros = st.rpcs.filter((r) => r === "exclusive_register_document").length;
-    const fixacoes = st.rpcs.filter((r) => r === "exclusive_testemunhas_fixar").length;
-    fireEvent.click(conferir);
-    await waitFor(() => expect(enviarBtn(dlg).disabled).toBe(false));
-    expect(within(dlg).queryByText(AVISO)).toBeNull();
-    expect(st.rpcs.filter((r) => r === "exclusive_register_document").length).toBe(registros);
-    expect(st.rpcs.filter((r) => r === "exclusive_testemunhas_fixar").length).toBe(fixacoes);
-    expect(screen.getByRole("dialog")).toBe(dlg);
-    expect(within(dlg).getByRole("checkbox").getAttribute("data-state")).toBe("checked");
-    expect(st.invocacoes).toEqual([]);
-  });
-
-  it("2b. upload falha e a releitura também: janela fica, erro do PDF e 'Conferir de novo'", async () => {
-    const dlg = await abrirJanelaGestor();
-    st.uploadFalha = true;
-    st.configFalhas = 1;
-    fireEvent.click(within(dlg).getByRole("checkbox"));
-    fireEvent.click(within(dlg).getByRole("button", { name: "Gerar PDF de novo" }));
-    const alerta = await within(dlg).findByRole("alert", {}, { timeout: 8000 });
-    expect(alerta.textContent).toMatch(/^Não foi possível gerar o PDF: /);
-    expect(screen.getByRole("dialog")).toBe(dlg);
-    expect(within(dlg).getByRole("button", { name: "Conferir de novo" })).toBeTruthy();
-    expect(within(dlg).getByText(AVISO)).toBeTruthy();
-    expect(enviarBtn(dlg).disabled).toBe(true);
-    expect(within(dlg).getByRole("checkbox").getAttribute("data-state")).toBe("checked");
   });
 
   it("3a. Jurídico (envia, não gera): sem o botão, aviso diz a quem pedir; envio travado", async () => {
@@ -614,60 +547,5 @@ describe("t_492f6aaa — Gerar PDF de novo pela rota real", () => {
     );
     expect(txt).not.toMatch(/toque em "Devolver"/);
     expect(screen.queryByTestId("cartao-gestor-conferencia")).toBeNull();
-  });
-
-  it("R3-1. leitura antiga da recarga da página chega por último e falha: não volta a travar o envio já confirmado", async () => {
-    const dlg = await abrirJanelaGestor();
-    // Após fixar: 0 = leitura da geração, 1 = a da recarga da página (reload), 2 = confirmação da janela.
-    st.segurarTwIdx = 1;
-    fireEvent.click(within(dlg).getByRole("checkbox"));
-    fireEvent.click(within(dlg).getByRole("button", { name: "Gerar PDF de novo" }));
-    await waitFor(() => expect(st.segurarTw).not.toBeNull(), { timeout: 8000 });
-    // A confirmação da janela (testemunhas + Clicksign) termina OK com a leitura antiga pendente.
-    await waitFor(() => expect(enviarBtn(dlg).disabled).toBe(false), { timeout: 8000 });
-    expect(within(dlg).queryByText(AVISO)).toBeNull();
-    const registros = st.rpcs.filter((r) => r === "exclusive_register_document").length;
-    const leituras = st.rpcs.filter((r) => r === "exclusive_testemunhas").length;
-    // Solta por último a falha da leitura antiga.
-    st.segurarTw!.soltar();
-    await waitFor(() =>
-      expect(st.rpcs.filter((r) => r === "exclusive_testemunhas").length).toBe(leituras + 1),
-    );
-    await new Promise((r) => setTimeout(r, 50));
-    expect(enviarBtn(dlg).disabled).toBe(false);
-    expect(within(dlg).queryByRole("button", { name: "Conferir de novo" })).toBeNull();
-    expect(within(dlg).queryByText(/Não foi possível conferir agora/)).toBeNull();
-    expect(screen.getByRole("dialog")).toBe(dlg);
-    expect(within(dlg).getByRole("checkbox").getAttribute("data-state")).toBe("checked");
-    expect(st.rpcs.filter((r) => r === "exclusive_register_document").length).toBe(registros);
-    expect(st.invocacoes).toEqual([]);
-  });
-
-  it("R3-2. upload falha junto com a leitura da Clicksign: nunca diz que o PDF não precisa ser refeito; recuperar a Clicksign mantém o pedido de gerar", async () => {
-    const dlg = await abrirJanelaGestor();
-    st.uploadFalha = true;
-    st.configFalhas = 1;
-    fireEvent.click(within(dlg).getByRole("checkbox"));
-    fireEvent.click(within(dlg).getByRole("button", { name: "Gerar PDF de novo" }));
-    const alerta = await within(dlg).findByRole("alert", {}, { timeout: 8000 });
-    expect(alerta.textContent).toMatch(/O PDF não foi refeito/);
-    const conferir = await within(dlg).findByRole("button", { name: "Conferir de novo" });
-    expect(within(dlg).queryByText(/não precisa ser gerado de novo/)).toBeNull();
-    expect(within(dlg).getByText(AVISO)).toBeTruthy();
-    expect(within(dlg).getByRole("button", { name: "Gerar PDF de novo" })).toBeTruthy();
-    expect(enviarBtn(dlg).disabled).toBe(true);
-    expect(st.rpcs).not.toContain("exclusive_register_document");
-    // Só a Clicksign volta: o PDF antigo continua pedindo para gerar de novo.
-    fireEvent.click(conferir);
-    await waitFor(() =>
-      expect(within(dlg).queryByText(/Não foi possível conferir agora/)).toBeNull(),
-    );
-    expect(within(dlg).queryByText(/não precisa ser gerado de novo/)).toBeNull();
-    expect(within(dlg).getByText(AVISO)).toBeTruthy();
-    expect(within(dlg).getByRole("button", { name: "Gerar PDF de novo" })).toBeTruthy();
-    expect(enviarBtn(dlg).disabled).toBe(true);
-    expect(screen.getByRole("dialog")).toBe(dlg);
-    expect(within(dlg).getByRole("checkbox").getAttribute("data-state")).toBe("checked");
-    expect(st.invocacoes).toEqual([]);
   });
 });
