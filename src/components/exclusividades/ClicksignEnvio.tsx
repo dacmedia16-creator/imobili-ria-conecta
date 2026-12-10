@@ -30,6 +30,11 @@ import {
   resumoExtras,
   sendDialogErrors,
   sendToClicksign,
+  AVISO_PDF_TESTEMUNHAS,
+  orientacaoPdfSemBotao,
+  PDF_REGERADO_MSG,
+  PDF_REGERAR_ERRO_MSG,
+  recarregarPagina,
   type ClicksignCaptureConfig,
   type TestemunhasCaptacao,
   cancelCaptureClicksignPapel,
@@ -73,7 +78,17 @@ export function ClicksignEnvio({
   onTestemunhas,
   podeCorrigirContato = false,
   ehCaptador = false,
+  onRegerarPdf,
+  podeDevolver = false,
 }: {
+  /**
+   * t_492f6aaa (versão mínima, decisão de Denis 10/12): regera o PDF para assinatura com as
+   * testemunhas atuais (a mesma geração do cartão "Gerar PDF para assinatura"). Dando certo ou não,
+   * a página recarrega e mostra o estado real do banco. Ausente = sem o botão no aviso.
+   */
+  onRegerarPdf?: () => Promise<void>;
+  /** Mesma condição do cartão "Conferência do gestor" (com "Devolver"): orienta quem não gera. */
+  podeDevolver?: boolean;
   /** Quem vê é o corretor captador: também pode "Cancelar envio e corrigir" (t_56fe674e, decisão 1). */
   ehCaptador?: boolean;
   /** Corretor captador ou gestor da captação: "Corrigir contato" em Signatários (t_867f464c). */
@@ -106,6 +121,20 @@ export function ClicksignEnvio({
   const [imob, setImob] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [algumAssinou, setAlgumAssinou] = useState<boolean | null>(null);
+  /** "Gerar PDF de novo": gerando → ok/erro (e a página recarrega). */
+  const [regerar, setRegerar] = useState<"gerando" | "ok" | "erro" | null>(null);
+  const regerarPdf = async () => {
+    if (!onRegerarPdf || regerar) return;
+    setRegerar("gerando");
+    try {
+      await onRegerarPdf();
+      setRegerar("ok");
+    } catch {
+      setRegerar("erro");
+    }
+    // Tudo volta a ser lido do zero; o servidor só aceita o envio com o PDF atual (pdf_ok).
+    setTimeout(recarregarPagina, 1200);
+  };
 
   const refresh = useCallback(
     () => clicksignCaptureConfig(db, captureId).then(setConfig),
@@ -354,7 +383,7 @@ export function ClicksignEnvio({
           </>
         )}
       </CardContent>
-      <Dialog open={open} onOpenChange={(o) => !busy && setOpen(o)}>
+      <Dialog open={open} onOpenChange={(o) => !busy && !regerar && setOpen(o)}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>Enviar para assinatura na Clicksign</DialogTitle>
@@ -416,17 +445,54 @@ export function ClicksignEnvio({
                 className="list-disc rounded-md border border-amber-300 bg-amber-50 py-2 pl-6 pr-3 text-sm text-amber-900"
               >
                 {errors.map((e) => (
-                  <li key={e}>{e}</li>
+                  <li key={e}>
+                    {e}
+                    {e === AVISO_PDF_TESTEMUNHAS &&
+                      (onRegerarPdf ? (
+                        <div className="mt-2 space-y-1">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="min-h-11 w-full border-amber-400 bg-white sm:w-auto"
+                            disabled={busy || !!regerar}
+                            data-testid="regerar-pdf"
+                            onClick={() => void regerarPdf()}
+                          >
+                            {regerar === "gerando" ? "Gerando PDF…" : "Gerar PDF de novo"}
+                          </Button>
+                        </div>
+                      ) : (
+                        <p className="mt-1 font-medium" data-testid="pdf-orientacao-sem-botao">
+                          {orientacaoPdfSemBotao({ status, podeDevolver })}
+                        </p>
+                      ))}
+                  </li>
                 ))}
               </ul>
             )}
+            {/* Fora da lista de avisos: com o PDF novo certo o aviso some, e a mensagem continua. */}
+            {regerar === "ok" && (
+              <p role="status" className="text-sm font-medium" data-testid="regerar-pdf-ok">
+                {PDF_REGERADO_MSG}
+              </p>
+            )}
+            {regerar === "erro" && (
+              <p
+                role="alert"
+                className="rounded-md border border-red-300 bg-red-50 p-3 text-sm font-medium text-red-800"
+                data-testid="regerar-pdf-erro"
+              >
+                {PDF_REGERAR_ERRO_MSG}
+              </p>
+            )}
           </div>
           <DialogFooter>
-            <Button variant="outline" disabled={busy} onClick={() => setOpen(false)}>
+            <Button variant="outline" disabled={busy || !!regerar} onClick={() => setOpen(false)}>
               Cancelar
             </Button>
             <Button
-              disabled={busy || errors.length > 0}
+              disabled={busy || errors.length > 0 || !!regerar}
               title={errors[0]}
               onClick={() => void enviar()}
             >

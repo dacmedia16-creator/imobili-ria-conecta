@@ -608,6 +608,33 @@ export function corretorContratoAssina(t: TestemunhasCaptacao | null): boolean {
   return !!t && (t.modo === "sem_creci" || t.modo === "captador_corretor") && !!t.contrato?.id;
 }
 
+/** Aviso da janela de envio quando a testemunha mudou depois de gerar o PDF (t_492f6aaa: ganha o
+ * botão "Gerar PDF de novo" ali mesmo). */
+export const AVISO_PDF_TESTEMUNHAS =
+  "As testemunhas impressas no PDF não são as atuais. Gere o PDF para assinatura de novo.";
+
+/**
+ * Aviso de testemunhas para quem NÃO tem o botão "Gerar PDF de novo" (t_492f6aaa): o próximo passo
+ * que essa pessoa consegue dar. Não concede nada: só aponta a saída que já existe para ela.
+ * - em_assinatura (troca do papel para a Clicksign): o banco não aceita PDF novo nesta etapa; a saída
+ *   é devolver a captação (cartão "Conferência do gestor") para o PDF ser refeito.
+ * - enviada, sem papel de gestor/TL/ADM (ex.: Jurídico, captador): quem gera é o gestor.
+ */
+export function orientacaoPdfSemBotao(p: { status: string; podeDevolver: boolean }): string {
+  if (p.status === "em_assinatura")
+    return p.podeDevolver
+      ? 'Nesta etapa o PDF não pode ser gerado de novo. Feche esta janela, escreva o motivo e toque em "Devolver" no cartão "Conferência do gestor". Quando a captação voltar, gere o PDF e envie.'
+      : "Nesta etapa o PDF não pode ser gerado de novo. Peça ao gestor da equipe (ou ao administrador) para devolver a captação e gerar o PDF de novo.";
+  return 'Quem gera o PDF é o gestor da equipe (ou o administrador). Peça para ele gerar o PDF de novo (botão "Gerar PDF de novo" nesta janela ou "Gerar PDF para assinatura" na tela da captação). Depois volte aqui e envie.';
+}
+
+/** t_492f6aaa (versão mínima, decisão de Denis 10/12): depois de "Gerar PDF de novo", dando certo
+ * ou não, a página recarrega e mostra o estado real do banco. */
+export const PDF_REGERADO_MSG = "PDF gerado. Atualizando…";
+export const PDF_REGERAR_ERRO_MSG = "Não consegui confirmar o PDF. A página vai atualizar.";
+/** Recarga completa da página (separada para os testes trocarem). */
+export const recarregarPagina = () => window.location.reload();
+
 /**
  * Mesmas regras do servidor (buildCaptureSigners), para travar o botão com mensagem clara antes de
  * enviar. O servidor confere de novo; isto é só a experiência da tela.
@@ -648,10 +675,7 @@ export function sendDialogErrors(input: SendDialogInput): string[] {
   )
     // Ele já assina como Corretor; marcado também "pela imobiliária" sai uma vez só.
     errors.push(corretorContratoSozinhoMsg(t.contrato!.nome, t.modo === "sem_creci"));
-  else if (!t.pdfOk)
-    errors.push(
-      "As testemunhas impressas no PDF não são as atuais. Gere o PDF para assinatura de novo.",
-    );
+  else if (!t.pdfOk) errors.push(AVISO_PDF_TESTEMUNHAS);
   const seen = new Map<string, string>();
   for (const [email, label] of emails) {
     const prev = seen.get(email);

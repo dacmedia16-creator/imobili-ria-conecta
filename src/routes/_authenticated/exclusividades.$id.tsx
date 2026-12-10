@@ -771,7 +771,10 @@ function ExclusiveDetail() {
       await saveCapture(id, form, cpf, creci);
       toast.success("Rascunho salvo.");
     });
-  const generate = () => run(() => gerarPdfAssinatura(editable));
+  const generate = () =>
+    run(async () => {
+      await gerarPdfAssinatura(editable);
+    });
   // `salvar`: grava o formulário antes (só enquanto editável). Depois do envio não salva: o
   // exclusive_save só aceita rascunho/devolvida e apagaria o PDF gerado.
   // `baixar`: false na geração automática (sem clique o navegador pode bloquear o download; o PDF
@@ -812,6 +815,14 @@ function ExclusiveDetail() {
     if (baixar) await baixarDocumentosComoPdf([], signaturePdfName(id), bytes);
     toast.success("PDF para assinatura gerado e salvo: contrato + Plano de Marketing.");
     if (avisoTw) toast.warning(avisoTw, { duration: 12000 });
+    return avisoTw;
+  };
+  // t_492f6aaa: "Gerar PDF de novo" da janela de envio. Mesma geração do cartão da tela, sem baixar.
+  // Lança se as testemunhas não ficaram registradas no PDF; a janela recarrega a página de qualquer
+  // jeito, e a trava real do envio continua no servidor (clicksign-send: 422 "testemunhas:pdf").
+  const regerarPdfNaJanela = async () => {
+    const avisoTw = await gerarPdfAssinatura(false, { baixar: false });
+    if (avisoTw) throw new Error(avisoTw);
   };
   // Monta (sem salvar) o contrato + Plano de Marketing exatamente como sai para assinatura.
   // Usado pela geração do gestor e pela prévia do corretor (t_41c8f65a).
@@ -2893,6 +2904,16 @@ function ExclusiveDetail() {
                 onTestemunhas={setTestemunhas}
                 podeCorrigirContato={capture.captor_id === user?.id || manager}
                 ehCaptador={!!user?.id && capture.captor_id === user.id}
+                onRegerarPdf={
+                  // Mesma permissão do cartão "Gerar PDF para assinatura" (gestor/TL/ADM, enviada).
+                  manager && capture.status === "enviada" ? regerarPdfNaJanela : undefined
+                }
+                // Sem o botão: o aviso diz o próximo passo. Mesma condição do cartão "Conferência
+                // do gestor" (com "Devolver").
+                podeDevolver={mostraConferenciaGestor({
+                  mostraCartao: mostraCartaoGestor({ manager, status: capture.status, manual }),
+                  proprioGestor: propriaTexto,
+                })}
               />
             )}
           {/* B1 (t_2f8dfddf): assinatura no papel -> o captador ou o gestor anexa o assinado com a data e aprova. */}
