@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { apagarArquivoSemUso, type DependenciasArquivo } from "@/lib/captacao-remover-documento";
+import { assertSessaoPodeAgir } from "@/lib/impersonation-guard";
 
 const BUCKET = "exclusive-captures";
 const KINDS = [
@@ -61,6 +62,7 @@ export const removerDocumentoCaptacao = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => RemoverInput.parse(input))
   .handler(async ({ data, context }) => {
+    await assertSessaoPodeAgir(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data: path, error } = await user.rpc("exclusive_remove_document", {
       _id: data.captureId,
@@ -92,6 +94,7 @@ export const removerProprietarioCaptacao = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => RemoverProprietarioInput.parse(input))
   .handler(async ({ data, context }) => {
+    await assertSessaoPodeAgir(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data: paths, error } = await user.rpc("exclusive_remove_owner", {
       _id: data.captureId,
@@ -121,6 +124,7 @@ export const limparArquivoSubstituido = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => LimparInput.parse(input))
   .handler(async ({ data, context }) => {
+    await assertSessaoPodeAgir(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data: pode, error } = await user.rpc("exclusive_is_editor", {
       _id: data.captureId,

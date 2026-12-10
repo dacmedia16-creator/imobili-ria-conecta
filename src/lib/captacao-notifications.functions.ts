@@ -17,6 +17,7 @@ import {
   type DestinoAviso,
   type EventoCaptacao,
 } from "@/lib/captacao-auditoria";
+import { assertSessaoPodeAgir } from "@/lib/impersonation-guard";
 
 const Input = z.object({
   captureId: z.string().uuid(),
@@ -44,6 +45,7 @@ export const notifyCaptureTransition = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => Input.parse(input))
   .handler(async ({ data, context }) => {
+    await assertSessaoPodeAgir(context);
     const vazio = { notified: 0, sent: 0 };
     try {
       const { supabase, userId } = context;

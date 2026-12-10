@@ -1,0 +1,16 @@
+# Catalogo de rotulos (kit v3) da suite entrar_como_revogacao (F3, t_881460a7, decisoes #3424/#3433): 15 = 1+1+1+1+1+1+1+1+1+1+1+1+1+1+1
+registrar: intencao duravel gravada para a reserva pending do proprio lider ANTES de qualquer sessao Auth, marca aleatoria devolvida
+registrar recusa: reserva alheia, duplicada, parametros nulos, inexistente e linha da plataforma -> codigo fixo, nada gravado
+papeis: authenticated/anon nao registram nem reconciliam; tabela de intencoes fechada ate para service_role -> 42501, nada gravado
+reconciliar: reserva pending com menos de 2 min nao e tocada (start em andamento); intencao segue aberta, sem tentativa contada
+reconciliar: bind nao persistido (failed, sem sid) -> sessao marcada do alvo revogada e conferida no Auth; login independente e marca em outro usuario intactos
+reconciliar: pending com 2 min ou mais -> revoga a sessao marcada mas so conclui com a linha terminal; apos o vencimento conclui na retentativa
+reconciliar: reserva vencida pelo cron da F1 antes da compensacao (sem sid na linha) -> sessao marcada revogada e conferida; login independente intacto
+reconciliar: sessao vinculada (active no prazo) preservada; depois do retorno (ended) a intencao conclui sem tocar o login independente
+reconciliar: sem intencao aberta, repeticao nao grava nada (idempotente)
+reconciliar: user_agent com marca sem intencao registrada e sessao da plataforma nao sao tocados
+registrar recusa: reserva failed ou expired -> status_invalido, nada gravado
+cron: impersonation-revogar a cada minuto (retentativa duravel) e impersonation-expirar da F1 intacto
+sessao marcada criada apos a conclusao (commit atrasado): cron e chamada imediata a revogam; login independente intacto
+transito no vencimento: reserva expirada sem sessao recebe so o marcador; sessao que chega depois e revogada pela varredura
+transito no rollback: recusa sem chave OFF; nao destrutivo, reconciliador e cron revogam a sessao tardia; nova intencao recusada sem gravar

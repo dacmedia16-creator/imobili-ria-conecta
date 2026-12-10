@@ -13,6 +13,7 @@ import {
   PRINT_TIPOS,
 } from "@/lib/ajuda-sugestoes";
 import { TEXTO_MAX, TEXTO_MIN, textoDoEnvio } from "@/lib/ajuda-max-locacao-sugestoes";
+import { assertSessaoPodeAgir } from "@/lib/impersonation-guard";
 
 const BUCKET = "support-attachments";
 
@@ -49,6 +50,7 @@ export const registrarEnvioLocacao = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => RegistrarInput.parse(input))
   .handler(async ({ data, context }) => {
+    await assertSessaoPodeAgir(context);
     const user = context.supabase as unknown as SupabaseClient;
     const userId = context.userId as string;
 

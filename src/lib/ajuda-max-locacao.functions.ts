@@ -18,6 +18,7 @@ import {
   type RetornoIA,
 } from "@/lib/ajuda-max-locacao-fluxo";
 import { origemDaTela, textoDoEnvio } from "@/lib/ajuda-max-locacao-sugestoes";
+import { assertSessaoPodeAgir } from "@/lib/impersonation-guard";
 
 const MODEL = "gemini-flash-latest";
 const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
@@ -79,6 +80,7 @@ export const perguntarAjudaMaxLocacao = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => Input.parse(input))
   .handler(async ({ data, context }) => {
+    await assertSessaoPodeAgir(context);
     const db = context.supabase as unknown as SupabaseClient;
     const userId = context.userId as string;
     const apiKey = process.env.GEMINI_API_KEY;

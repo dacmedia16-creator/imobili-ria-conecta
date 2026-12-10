@@ -22,6 +22,7 @@ import {
   type PaidTrafficSummary,
 } from "@/lib/paid-traffic";
 import { AI_TIMEOUT_MESSAGE, AI_TIMEOUT_MS, isAiTimeoutError } from "@/lib/ai-timeout";
+import { assertSessaoPodeAgir } from "@/lib/impersonation-guard";
 
 const MODEL = "gemini-flash-latest";
 const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
@@ -152,6 +153,7 @@ export const suggestOwnerRecommendation = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => Input.parse(input))
   .handler(async ({ data, context }) => {
+    await assertSessaoPodeAgir(context);
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) return { ok: false as const, error: "IA indisponível no momento." };
 

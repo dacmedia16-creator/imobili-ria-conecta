@@ -6,6 +6,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import type { BannerAtivo, BannerCadastro } from "@/lib/home-banners";
+import { assertSessaoPodeAgir } from "@/lib/impersonation-guard";
 
 const BUCKET = "home-banners";
 const LEITURA_SEG = 3600;
@@ -76,6 +77,7 @@ export const prepararEnvioBanner = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => z.object({ ext: z.enum(["jpg", "png", "webp"]) }).parse(input))
   .handler(async ({ data, context }) => {
+    await assertSessaoPodeAgir(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data: prep, error } = await rpc(user, "home_banner_preparar_envio", { _ext: data.ext });
     if (error) erroDoBanco(error, "Não foi possível preparar o envio.");

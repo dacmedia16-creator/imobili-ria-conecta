@@ -8,6 +8,7 @@ import {
   executarExclusaoVenda,
   type DependenciasExclusao,
 } from "@/lib/excluir-venda";
+import { assertSessaoPodeAgir, comoOutroNestaChamada } from "@/lib/impersonation-guard";
 
 const Input = z.object({ saleId: z.string().uuid() });
 const BUCKET = "sale-documents";
@@ -27,7 +28,13 @@ const BUCKET = "sale-documents";
 export const excluirVenda = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => Input.parse(input))
+  // Dentro de "entrar como" (chave ON), a guarda lê status/prazo, mas isso não acompanha o direito do líder
+  // até o fim da operação. Por isso a venda é excluída PRIMEIRO com o JWT (o gatilho da F2 revalida sessão,
+  // prazo e direito no instante da escrita) e só depois o Storage é limpo: se o direito caiu no meio, o
+  // banco recusa e nenhum arquivo é tocado. Conta normal e chave OFF: ordem anterior, sem mudança.
   .handler(async ({ data, context }) => {
+    await assertSessaoPodeAgir(context);
+    const comoOutro = comoOutroNestaChamada(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const admin = supabaseAdmin as unknown as SupabaseClient;
@@ -89,5 +96,5 @@ export const excluirVenda = createServerFn({ method: "POST" })
       },
     };
 
-    return executarExclusaoVenda(deps, context.userId, data.saleId);
+    return executarExclusaoVenda(deps, context.userId, data.saleId, { vendaPrimeiro: comoOutro });
   });

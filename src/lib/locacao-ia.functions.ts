@@ -13,6 +13,7 @@ import {
   type ErroLeitura,
   type GrupoDoc,
 } from "@/lib/locacao-ia";
+import { assertSessaoPodeAgir } from "@/lib/impersonation-guard";
 
 /**
  * Leitura de um documento da locação por IA (t_127811ca). MESMA IA e MESMA chave do módulo de Vendas
@@ -90,6 +91,7 @@ export const lerDocumentoLocacao = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => z.object({ documentoId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }): Promise<ResultadoLeitura> => {
+    await assertSessaoPodeAgir(context);
     const user = context.supabase as unknown as SupabaseClient;
     const { data: prep, error } = await user.rpc("locacao_leitura_preparar", {
       _doc: data.documentoId,

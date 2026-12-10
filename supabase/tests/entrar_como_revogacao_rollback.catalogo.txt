@@ -1,0 +1,5 @@
+# Catalogo de rotulos (kit v3) da prova de rollback NAO destrutivo da 20270414120000 (t_881460a7, decisao #3443): 4
+rollback revogacao: fotografia do antes nao vazia (F1+F2+F2b presentes, sem esta migration)
+rollback revogacao: F1/F2/F2b intactos (fingerprints, gatilhos, colunas, indices, grants, cron, linhas); a mais so a recuperacao
+rollback revogacao: nao destrutivo - tabela, reconciliador e cron ficam; registrar sem EXECUTE (sem novas intencoes)
+rollback revogacao: sessoes marcadas revogadas (tardia antes e depois do rollback); rastro mantido; login independente intacto

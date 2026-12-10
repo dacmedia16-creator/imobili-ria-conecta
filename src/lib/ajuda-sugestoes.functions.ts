@@ -27,6 +27,7 @@ import {
   SUPORTE_WHATSAPP_LIGADO,
   textoAvisoSuporte,
 } from "@/lib/ajuda-sugestoes";
+import { assertSessaoPodeAgir } from "@/lib/impersonation-guard";
 
 const BUCKET = "support-attachments";
 
@@ -175,6 +176,7 @@ export const criarChamado = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => CriarInput.parse(input))
   .handler(async ({ data, context }) => {
+    await assertSessaoPodeAgir(context);
     const user = context.supabase as SupabaseClient;
     const { userId } = context;
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -224,6 +226,7 @@ export const responderChamado = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => ResponderInput.parse(input))
   .handler(async ({ data, context }) => {
+    await assertSessaoPodeAgir(context);
     const user = context.supabase as SupabaseClient;
     const { data: status, error } = await rpc(user, "support_ticket_reply", {
       _ticket: data.ticketId,
