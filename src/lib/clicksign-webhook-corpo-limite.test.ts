@@ -56,7 +56,10 @@ beforeAll(async () => {
   };
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
-  await import("../../supabase/functions/clicksign-webhook/index.ts");
+  // index.ts é código Deno (Deno.serve, import https://esm.sh): o tsc do app não tem esses tipos.
+  // Caminho em variável para o tsc não puxar o arquivo para o projeto; o vitest resolve igual.
+  const indexDeno = "../../supabase/functions/clicksign-webhook/index.ts";
+  await import(/* @vite-ignore */ indexDeno);
 });
 afterAll(() => {
   (globalThis as { Deno?: unknown }).Deno = DenoAntes;
