@@ -1,0 +1,10 @@
+com percentual: rollback aborta P0001 com mensagem (1 contrato)
+com percentual: linhas intactas (data, percentual, prazo final)
+com percentual: regra e funcao da 20270328170000 mantidas
+sem percentual: rollback aborta P0001 com mensagem (1 contrato)
+sem percentual: linha intacta (nao apagada, data mantida)
+sem percentual: regra e funcao da 20270328170000 mantidas
+os dois: rollback aborta P0001 com mensagem (2 contratos)
+os dois: linhas intactas (4 contratos, 2 sem meses)
+os dois: regra e funcao da 20270328170000 mantidas
+controle: sem inicio sem meses o rollback volta regra e funcao da v2

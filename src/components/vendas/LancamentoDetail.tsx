@@ -23,7 +23,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { StatusBadge } from "@/components/StatusBadge";
-import { useTiposEncerramento } from "@/hooks/use-tipos-encerramento";
+import { useTiposEncerramentoEstado } from "@/hooks/use-tipos-encerramento";
 import { toast } from "sonner";
 import {
   ArrowLeft,
@@ -226,7 +226,7 @@ export function LancamentoDetail({
 }) {
   const { user, hasAny } = useAuth();
   const router = useRouter();
-  const tiposEncerramento = useTiposEncerramento([sale]);
+  const { tipos: tiposEncerramento, erro: erroDistrato } = useTiposEncerramentoEstado([sale]);
   // Lançamento: quem cadastrou é o operador do fluxo (responsaveisDaVenda), sem atribuição comercial.
   const isOwner = !!user?.id && responsaveisDaVenda(sale, commissionExtras).includes(user.id);
   const isFinanceiro = hasAny(["financeiro", "admin", "super_admin"]);
@@ -1033,7 +1033,15 @@ export function LancamentoDetail({
           <ArrowLeft className="mr-2 h-4 w-4" />
           Voltar
         </Button>
-        <StatusBadge status={sale.status} tipoEncerramento={tiposEncerramento[sale.id]} />
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+          <StatusBadge status={sale.status} tipoEncerramento={tiposEncerramento[sale.id]} />
+          {erroDistrato && (
+            <span role="alert" className="text-xs text-muted-foreground">
+              Não consegui conferir quais cancelamentos são distratos. As vendas canceladas aparecem
+              como Cancelada por enquanto.
+            </span>
+          )}
+        </div>
       </div>
 
       <div className="print:hidden">

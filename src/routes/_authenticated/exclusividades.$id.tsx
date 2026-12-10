@@ -261,7 +261,7 @@ import {
   tituloCartaoEnvio,
 } from "@/lib/captacao-textos-proprio";
 import { TransferirCaptacaoDialog } from "@/components/exclusividades/TransferirCaptacaoDialog";
-import { EnvioAutoManual } from "@/components/exclusividades/EnvioAutoManual";
+import { EnvioAutoManual, PreviaGestor } from "@/components/exclusividades/EnvioAutoManual";
 import {
   encaminharAoGestorAuto,
   enviarAoGestorAuto,
@@ -283,6 +283,8 @@ import {
   TEXTO_ERRO_TELA_AUTO,
   TEXTO_ERRO_TELA_AUTO_VALENDO,
   TEXTO_MANUAL_ENVIO_VALENDO,
+  leituraContestada,
+  textoConfirmaEnviar,
   type TelaAuto,
 } from "@/lib/captacao-auto-textos";
 import {
@@ -1103,8 +1105,15 @@ function ExclusiveDetail() {
       if (t === "erro" || t === "erro_valendo") throw new Error(TEXTO_ERRO_TELA_AUTO);
     });
   // F2 (valendo) Enviar: só o id. O banco reavalia, recusa a–d e grava a data da leitura (servidor).
-  const enviarValendo = () =>
-    run(async () => {
+  // Fatia 2 (SPEC t_1877a57d §4 item 1, P2): SEMPRE pede confirmação antes, como o caminho antigo. Cancelar = nada
+  // é chamado e nenhum aviso aparece (por isso fica fora do run, que recarrega a tela).
+  const enviarValendo = () => {
+    if (
+      !dossieMissing &&
+      !window.confirm(textoConfirmaEnviar(autoValendo(telaAuto) ? telaAuto.avaliacao : null))
+    )
+      return;
+    return run(async () => {
       if (dossieMissing) {
         setStep("dossie");
         throw new Error("Marque ao menos 1 ação no Plano de Marketing antes de continuar.");
@@ -1114,6 +1123,7 @@ function ExclusiveDetail() {
       void avisarTransicao("enviar", id, notifyCaptureTransition, r.status === "aprovada");
       toast.success(r.status === "aprovada" ? TEXTO_APROVADA : TEXTO_ENVIADO_GESTOR_AGUARDA);
     });
+  };
   // F2 caso (a): a leitura não tem data; o corretor digita a do documento (vai com selo G7).
   const informarData = (data: string) =>
     run(async () => {
@@ -2737,9 +2747,12 @@ function ExclusiveDetail() {
                     </div>
                   </div>
                 ) : manual ? (
-                  <p className="text-sm" data-testid="texto-envio-manual">
-                    {valendo ? TEXTO_MANUAL_ENVIO_VALENDO : TEXTO_MANUAL_ENVIO}
-                  </p>
+                  // P1 (Fatia 2): leitura contestada não promete aprovação; a frase da §4 fica no cartão de envio.
+                  autoValendo(telaAuto) && leituraContestada(telaAuto.avaliacao) ? null : (
+                    <p className="text-sm" data-testid="texto-envio-manual">
+                      {valendo ? TEXTO_MANUAL_ENVIO_VALENDO : TEXTO_MANUAL_ENVIO}
+                    </p>
+                  )
                 ) : (
                   <p className="text-sm">
                     Campos e documentos completos. O gestor confere e gera o contrato. Se for
@@ -2774,7 +2787,10 @@ function ExclusiveDetail() {
                     </Button>
                   </div>
                 )}
-                {valendo ? (
+                {/* Fatia 2 (§6): o envio automático é só do captador (mesma guarda captor_id = auth.uid() da RPC),
+                    também na saída de erro: gestor/Adm/MAX abrem a captação, mas não recebem botão de envio. */}
+                {(valendo || telaAutoErroValendo) &&
+                capture.captor_id !== user?.id ? null : valendo ? (
                   <EnvioAutoManual
                     tela={telaAuto}
                     busy={busy}
@@ -2797,6 +2813,7 @@ function ExclusiveDetail() {
                     >
                       {BOTAO_TENTAR_DE_NOVO}
                     </Button>
+                    {telaAutoErroValendo && <PreviaGestor aguarda />}
                     {telaAutoErroValendo && (
                       // `valendo` confirmado: saída segura. Pedido explícito: o banco deixa em 'enviada', nunca aprova.
                       <Button

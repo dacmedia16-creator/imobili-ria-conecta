@@ -41,10 +41,13 @@ const FLAGS = [
 // e tem teste próprio abaixo. Nenhuma tela antiga entra ou sai.
 // Telas adicionadas depois da maquete: comparadas em seus testes próprios.
 const NOVA = "/meus-sistemas";
+const CONTRATOS = "/contratos-corretores";
 const PORTAIS = "/conexoes-portais";
 const telas = (groups: { items: { to: string; show: boolean; search?: object }[] }[]) =>
   groups
-    .flatMap((g) => g.items.filter((i) => i.show && i.to !== NOVA && i.to !== PORTAIS))
+    .flatMap((g) =>
+      g.items.filter((i) => i.show && i.to !== NOVA && i.to !== PORTAIS && i.to !== CONTRATOS),
+    )
     .map((i) => `${i.to}${i.search ? JSON.stringify(i.search) : ""}`)
     .sort();
 
@@ -60,7 +63,7 @@ function chaveTelas(groups: { items: { to: string; show: boolean; search?: objec
   const v: string[] = [];
   for (const g of groups)
     for (const i of g.items)
-      if (i.show && i.to !== NOVA && i.to !== PORTAIS)
+      if (i.show && i.to !== NOVA && i.to !== PORTAIS && i.to !== CONTRATOS)
         v.push(i.search ? i.to + JSON.stringify(i.search) : i.to);
   return v.sort().join("|");
 }
@@ -130,6 +133,8 @@ describe("menu reorganizado (t_90da7ff0): quem vê cada tela continua igual", ()
     depois.delete(`${NOVA}{}`);
     expect(depois.get(`${PORTAIS}{}`)).toBe("Conexões dos portais");
     depois.delete(`${PORTAIS}{}`);
+    expect(depois.get(`${CONTRATOS}{}`)).toBe("Contratos dos corretores");
+    depois.delete(`${CONTRATOS}{}`);
     // "/reativacao" (t_a740a3a1) é tela NOVA, só do dono do Reativo (reativacaoVisible, fora de FLAGS:
     // por isso nunca aparece na comparação de conjuntos acima). Teste próprio em leads-reativacao-pagina.test.ts.
     expect(depois.get("/reativacao{}")).toBe("Reativação");

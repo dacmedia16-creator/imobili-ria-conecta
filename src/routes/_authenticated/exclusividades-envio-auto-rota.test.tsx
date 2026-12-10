@@ -287,7 +287,7 @@ async function irParaEnvio() {
 }
 
 describe("T25 + jornada do celular: anexar (1) -> Enviar (2), payload só com o id", () => {
-  it("captação nova em valendo: anexa, vai direto ao envio, Enviar manda só _id; sem save de data nem confirm", async () => {
+  it("captação nova em valendo: anexa, vai direto ao envio, Enviar (com confirmação) manda só _id; sem save de data", async () => {
     // Sem contrato ainda: o banco avalia "sem leitura" (a avaliação em `valendo` nunca vem nula).
     prepara({
       comContrato: false,
@@ -322,7 +322,8 @@ describe("T25 + jornada do celular: anexar (1) -> Enviar (2), payload só com o 
     fireEvent.click(enviar);
     await waitFor(() => expect(db.toasts).toContain(TEXTO_APROVADA));
     expect(toques).toBeLessThanOrEqual(3);
-    expect(confirmar).not.toHaveBeenCalled();
+    // Fatia 2 (t_ea1d49ed, P2): o Enviar em valendo SEMPRE confirma antes (toque 3 = Sim): 3 toques, dentro da meta.
+    expect(confirmar).toHaveBeenCalledTimes(1);
     expect(chamadas("exclusive_auto_enviar")).toEqual([{ _id: ID }]);
     expect(escritas()).toEqual(["exclusive_auto_enviar"]);
     // O formulário antigo (2025-01-15) nunca vira data do envio: nenhum exclusive_save leva data diferente dele.

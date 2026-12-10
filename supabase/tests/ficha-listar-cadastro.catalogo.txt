@@ -1,0 +1,47 @@
+# Catálogo da suíte ficha_listar_cadastro.sql (kit v3). TOTAL_ESPERADO = 40 = 18 + 11 + 2 + 3 + 5 + 1.
+# 18 positivos (3 papéis × 6 dados)
+ve cpf: staff
+ve creci: staff
+ve remax_id: staff
+ve links: staff
+ve posicionamento: staff
+ve telefone: staff
+ve cpf: admin
+ve creci: admin
+ve remax_id: admin
+ve links: admin
+ve posicionamento: admin
+ve telefone: admin
+ve cpf: super_admin
+ve creci: super_admin
+ve remax_id: super_admin
+ve links: super_admin
+ve posicionamento: super_admin
+ve telefone: super_admin
+# 11 negativos (5 papéis × erro e efeito ausente + Entrar como)
+nao ve (42501): corretor
+nao ve (nada devolvido): corretor
+nao ve (42501): gestor
+nao ve (nada devolvido): gestor
+nao ve (42501): team_leader
+nao ve (nada devolvido): team_leader
+nao ve (42501): financeiro
+nao ve (nada devolvido): financeiro
+nao ve (42501): anonimo
+nao ve (nada devolvido): anonimo
+nao ve: sessao Entrar como (42501, nada devolvido)
+# 2 outra imobiliária
+outra imobiliaria: admin_b nao recebe a pessoa da A
+outra imobiliaria: staff_b nao recebe a pessoa da A
+# 3 posicionamento
+posicionamento: local ativo na org aparece com nome, tipo, cidade e zona
+posicionamento: local ativo so em outra org nao aparece
+posicionamento: local inativo nao aparece
+# 5 regras
+regra: chaves antigas e atributos iguais ao corpo anterior
+regra: dono da plataforma continua fora
+regra: usuario inativo continua fora
+regra: campo vazio vem null
+regra: anon sem EXECUTE
+# 1 rollback
+rollback: md5(prosrc) igual ao anterior

@@ -1,0 +1,119 @@
+# Catálogo exato da suíte supabase/tests/corretor_contratos.sql (kit v3; migration 20270328150000, t_61daf1dc).
+# TOTAL = 115 = 10 listar + 9 pendência + 7 filtros + 5 saída + 11 salvar + 2 apagar + 2 auditoria
+#   + 8 acesso direto + 8 valores + 10 renovação + 9 data inválida + 7 alvo elegível + 5 mesma pessoa em 2 orgs
+#   + 5 plataforma (D8) + 5 fuso + 12 imobiliária/equipes_opcoes (t_6d58d4aa). Um rótulo por linha, igual ao 2º argumento de pg_temp.ok.
+listar ve: super_admin (so a propria org)
+listar ve: admin (so a propria org)
+listar ve: staff (so a propria org)
+listar nega 42501: gestor
+listar nega 42501: team_leader
+listar nega 42501: coordenador
+listar nega 42501: corretor (com contrato proprio)
+listar nega 42501: corretor de outra org
+listar admin de outra org nao ve a org A
+listar nega 42501: anon (sem login)
+pendente: corretor ativo sem linha
+pendente: corretor com linha nao fica pendente
+pendente: gestor sem linha (resposta 1 de Denis)
+pendente: team_leader sem linha (resposta 1 de Denis)
+pendente: super_admin/admin/staff/coordenador/juridico fora
+pendente: corretor com perfil inativo fora
+pendente: corretor com vinculo inativo na org fora
+pendente: dono da plataforma fora
+pendente: total_pendentes = 3 (sem outra org, sem filtros)
+filtro de: so contrato a partir da data
+filtro ate: so contrato ate a data
+filtro equipe: lider e membro
+filtro equipe: co-lider e membros
+filtro equipe de outra org: nada
+filtro so pendentes
+filtro: 2 equipes aparece uma vez
+saida: tempo de casa em meses
+saida: contrato futuro sem tempo de casa e renovacao = data + prazo
+saida: pendente sem data, prazo e renovacao
+saida: so as colunas do relatorio (sem email/telefone/cpf)
+saida: hoje = dia de Sao Paulo
+salvar nega 42501 sem efeito: staff
+salvar nega 42501 sem efeito: gestor
+salvar nega 42501 sem efeito: team_leader
+salvar nega 42501 sem efeito: coordenador
+salvar nega 42501 sem efeito: corretor (o proprio)
+salvar nega 42501 sem efeito: corretor de outra org
+salvar nega 42501 sem efeito: admin de outra org
+salvar nega 42501 sem efeito: anon (sem login)
+salvar nega 42501 sem efeito: alvo de outra org
+salvar pode: super_admin grava a linha
+salvar pode: admin altera a linha
+apagar nega 42501: admin e linha mantida
+apagar pode: super_admin volta a pendente
+auditoria: salvar registrado sem a data
+auditoria: apagar registrado e negados nao gravam
+direto SELECT nega: corretor
+direto SELECT nega: gestor
+direto SELECT nega: staff
+direto SELECT nega: admin
+direto SELECT nega: anon
+direto INSERT nega: admin
+direto UPDATE nega: admin
+direto DELETE nega: admin
+valores funcao: prazo 0 recusado
+valores funcao: prazo 121 recusado
+valores funcao: data sem prazo recusada
+valores funcao: prazo sem data recusado
+valores tabela: prazo 0 recusado
+valores tabela: prazo 121 recusado
+valores tabela: data sem prazo recusada
+valores tabela: prazo sem data recusado
+renovacao: 15/03/2026 + 12 = 15/03/2027
+renovacao: 1a ja passou vai para a 2a da serie
+renovacao: hoje e o dia da renovacao = hoje
+renovacao: contrato futuro = data + prazo
+renovacao: 31/01 + 1 mes = 28/02
+renovacao: serie conta da data original (31/01 + 2 meses = 31/03)
+renovacao: prazo 6
+renovacao: prazo 36
+renovacao: prazo 1 mes a mes
+renovacao: hoje padrao = dia de Sao Paulo
+data invalida funcao: infinity recusada 22023 sem linha nem auditoria
+data invalida funcao: -infinity recusada 22023 sem linha nem auditoria
+data invalida tabela: infinity recusada (service_role)
+data invalida tabela: -infinity recusada (service_role)
+data invalida auxiliar: data infinity/-infinity = sem renovacao (NULL, sem erro)
+data invalida auxiliar: hoje infinito ou prazo fora de 1-120 = NULL
+data invalida auxiliar: data no limite do calendario = NULL sem erro
+data invalida controle: listagem segue normal depois das recusas
+data valida futura: admin grava 2030 e a lista mostra a renovacao
+alvo pode: admin grava para gestor
+alvo pode: super_admin grava para team_leader
+alvo nega 42501 sem efeito: juridico da org
+alvo nega 42501 sem efeito: papel corretor so na outra org
+alvo nega 42501 sem efeito: perfil inativo
+alvo nega 42501 sem efeito: vinculo inativo
+alvo nega 42501 sem efeito: staff (papel nao elegivel)
+multiorg leitura: admin A ve so o contrato da A da pessoa dupla
+multiorg leitura: admin B ve so o contrato da B da mesma pessoa
+multiorg alteracao: admin A altera so a linha da A, B preservada
+multiorg alteracao: admin B altera so a linha da B, A preservada
+multiorg apagar: super_admin A apaga so a linha da A, B preservada
+plataforma (D8) listar pode: contexto valido na A ve a A
+plataforma (D8) listar nega 42501: sem contexto
+plataforma (D8) listar nega 42501: contexto encerrado
+plataforma (D8) salvar nega 42501 sem efeito: sem contexto
+plataforma (D8) salvar pode: contexto valido grava na A com auditoria na A
+fuso: hoje do relatorio = dia SP (oraculo UTC-3) com sessao em UTC+14
+fuso: hoje do relatorio = dia SP (oraculo UTC-3) com sessao em UTC-12
+fuso: virada garantida (uma das sessoes tem dia diferente do SP)
+fuso: renovacao padrao usa o dia SP com sessao em UTC+14 e UTC-12
+fuso: 01h30 UTC de 10/12 = 09/12 em SP, renovacao no proprio dia SP
+equipes opcoes: staff recebe imobiliaria e equipes da propria org
+equipes opcoes: admin recebe imobiliaria e equipes da propria org
+equipes opcoes: super_admin recebe imobiliaria e equipes da propria org
+equipes opcoes: plataforma (D8) com contexto valido recebe a A
+equipes opcoes: admin da B recebe so o nome e as equipes da B
+equipes opcoes: A e B nao veem equipes nem nome uma da outra (mesmo nome de equipe)
+equipes opcoes: homonimas aparecem com ids distintos
+equipes opcoes: filtro pelo id de cada homonima separa as pessoas
+equipes opcoes: pessoa em 2 equipes aparece uma vez e casa com o filtro de qualquer uma
+equipes opcoes: iguais com e sem filtros (de, ate, equipe, so pendentes)
+equipes opcoes: so id, nome e lider_nome (sem email/telefone/cpf)
+saida topo: campos antigos mantidos + imobiliaria e equipes_opcoes

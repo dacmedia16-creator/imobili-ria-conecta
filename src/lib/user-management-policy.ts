@@ -116,6 +116,38 @@ const hasAnyOf = (roles: ManagedRole[], set: ManagedRole[]) => roles.some((r) =>
 
 export const isAdminLevel = (roles: ManagedRole[]) => hasAnyOf(roles, ADMIN_LEVEL);
 export const isLeadLevel = (roles: ManagedRole[]) => hasAnyOf(roles, LEAD_LEVEL);
+export const CONTRACT_ROLES: ManagedRole[] = ["corretor", "gestor", "team_leader"];
+export type ContratoInput = { dataContrato?: string | null; prazoMeses?: number | null };
+
+/** Antes de criar o login: papel, não e-mail, determina a exigência. */
+export function decideContratoNaCriacao(
+  roles: ManagedRole[],
+  papelNovo: ManagedRole,
+  contrato: ContratoInput,
+): Decision {
+  const data = contrato.dataContrato ?? null;
+  const prazo = contrato.prazoMeses ?? null;
+  const completo = Boolean(data) && Number.isInteger(prazo) && prazo! >= 1 && prazo! <= 120;
+  if ((data === null) !== (prazo === null))
+    return deny("Informe a data e o prazo do contrato juntos.");
+  if (data !== null && !/^\d{4}-\d{2}-\d{2}$/.test(data))
+    return deny("Informe a data do contrato em dd/mm/aaaa.");
+  if (data !== null) {
+    const [ano, mes, dia] = data.split("-").map(Number);
+    const verificada = new Date(Date.UTC(ano, mes - 1, dia));
+    if (
+      verificada.getUTCFullYear() !== ano ||
+      verificada.getUTCMonth() !== mes - 1 ||
+      verificada.getUTCDate() !== dia
+    )
+      return deny("Informe uma data do contrato válida.");
+  }
+  if (data !== null && !completo) return deny("Falta o prazo do contrato (de 1 a 120 meses).");
+  if (!CONTRACT_ROLES.includes(papelNovo) && completo) return deny("Este papel não pede contrato.");
+  if (CONTRACT_ROLES.includes(papelNovo) && !roles.includes("super_admin") && !completo)
+    return deny("Falta a data do contrato e o prazo.");
+  return allow;
+}
 const isOnlyCorretor = (roles: ManagedRole[]) =>
   roles.length > 0 && roles.every((r) => r === "corretor");
 

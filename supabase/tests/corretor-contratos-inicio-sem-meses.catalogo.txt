@@ -1,0 +1,34 @@
+inicio sem meses nega 42501 sem efeito: staff
+inicio sem meses nega 42501 sem efeito: gestor
+inicio sem meses nega 42501 sem efeito: team_leader
+inicio sem meses nega 42501 sem efeito: coordenador
+inicio sem meses nega 42501 sem efeito: corretor (o proprio)
+inicio sem meses nega 42501 sem efeito: corretor de outra org
+inicio sem meses nega 42501 sem efeito: admin de outra org
+inicio sem meses nega 42501 sem efeito: anon (sem login)
+inicio sem meses nega 42501 sem efeito: alvo de outra org
+inicio sem meses nega 42501 sem efeito: alvo estagiario
+inicio sem meses plataforma (D8) nega 42501 sem efeito: sem contexto
+inicio sem meses pode: super_admin grava so a data
+inicio sem meses pode: admin grava so a data
+inicio sem meses plataforma (D8) pode: com Entrar como valido
+valor: so data em linha com percentual mantem percentual e nao inventa meses
+valor: pessoa sem linha ganha so a data de inicio
+valor: mudar so a data mantem os meses que ja existiam
+valor: meses sem data recusado 22023 sem efeito
+valor: meses fora de 1 a 120 recusado 22023 sem efeito
+valor: data infinita recusada 22023 sem efeito
+valor: inicio sem meses depois do prazo final recusado 22023 sem efeito
+valor: data e meses juntos (chamada da v1) seguem iguais
+apagar nega 42501: admin e linha mantida
+apagar pode: super_admin limpa a data sem meses e mantem o percentual
+apagar pode: super_admin apaga linha so com data e sem percentual
+tabela: meses sem data recusado 23514 pela regra data_prazo_juntos
+tabela: data sem meses aceita
+tabela: regra data_prazo_juntos = meses so com data
+lista: inicio sem meses sai de sem data de inicio
+lista: inicio sem meses nao tem renovacao em meses
+lista: contagem sem data de inicio vem do banco (8 -> 6)
+lista: inicio sem meses mantem percentual e pendencias de prazo final
+auditoria: inicio sem meses registra sem data e prazo_meses null
+multiorg: admin A grava inicio so na linha da A, B preservada
