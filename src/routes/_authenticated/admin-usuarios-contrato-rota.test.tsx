@@ -83,6 +83,23 @@ vi.mock("@/lib/user-impersonation.functions", () => ({
   startOperationalImpersonation: vi.fn(),
   finalizeOperationalImpersonation: vi.fn(),
   restoreOperationalImpersonation: vi.fn(),
+  // "Entrar como" de líderes (F1–F6): createServerFn é mock aqui, então as novas exportações vêm declaradas.
+  MSG_LIDER: {
+    negado: "x",
+    desligado: "x",
+    emSessao: "x",
+    siMesmo: "x",
+    unidade: "x",
+    ocupado: "x",
+    falha: "x",
+    voltar: "x",
+  },
+  ALVOS_MAX_PEDIDO: 200,
+  alvosEntrarComoLider: vi.fn(async () => ({ ligado: false, alvos: [], falha: false })),
+  iniciarEntradaLider: vi.fn(),
+  voltarDaEntradaLider: vi.fn(),
+  encerrarEntradasInterrompidas: vi.fn(async () => ({})),
+  endOperationalImpersonation: vi.fn(),
 }));
 // F3 v2 (t_64a1823a): avisos de prazo têm leitura própria; aqui sem avisos (fora do escopo deste teste).
 vi.mock("@/lib/contrato-avisos.functions", () => ({

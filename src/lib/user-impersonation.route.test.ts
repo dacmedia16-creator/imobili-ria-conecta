@@ -508,6 +508,10 @@ describe("F3 — rota real, TOTAL=33", () => {
           G,
         ),
         ...lista("agency-profile.functions.ts", ["uploadAgencyLogo"], G),
+        // Contrato do corretor v2 (main, #572/#576): só leem pelo JWT a RPC contratos_corretores_listar,
+        // depois de conferir nível admin; nenhuma escrita nem efeito do servidor.
+        ...lista("admin-users.functions.ts", ["listUserContracts"], NORMAL),
+        ...lista("contrato-avisos.functions.ts", ["listContractDeadlineAlerts"], NORMAL),
         // F4 (t_49e02a31): quais linhas mostram o botão do líder; só lê a regra única do banco.
         ...lista("user-impersonation.functions.ts", ["alvosEntrarComoLider"], G),
         ...lista(

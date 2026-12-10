@@ -183,6 +183,23 @@ vi.mock("@/lib/user-impersonation.functions", () => ({
   startOperationalImpersonation: vi.fn(),
   finalizeOperationalImpersonation: vi.fn(),
   restoreOperationalImpersonation: vi.fn(),
+  // "Entrar como" de líderes (F1–F6): createServerFn é mock aqui, então as novas exportações vêm declaradas.
+  MSG_LIDER: {
+    negado: "x",
+    desligado: "x",
+    emSessao: "x",
+    siMesmo: "x",
+    unidade: "x",
+    ocupado: "x",
+    falha: "x",
+    voltar: "x",
+  },
+  ALVOS_MAX_PEDIDO: 200,
+  alvosEntrarComoLider: vi.fn(async () => ({ ligado: false, alvos: [], falha: false })),
+  iniciarEntradaLider: vi.fn(),
+  voltarDaEntradaLider: vi.fn(),
+  encerrarEntradasInterrompidas: vi.fn(async () => ({})),
+  endOperationalImpersonation: vi.fn(),
 }));
 // F3 (#575, integrada nesta branch): a faixa de vencimento lê pela server function própria. Aqui ela lê o MESMO
 // banco fictício (60/70 com prazo final, pessoa ativa e com papel), para provar que gravar em Completar atualiza

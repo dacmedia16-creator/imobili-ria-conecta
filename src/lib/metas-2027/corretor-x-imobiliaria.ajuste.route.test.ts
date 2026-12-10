@@ -730,7 +730,10 @@ vi.mock("@/components/ficha/FichaColaboradorGate", () => ({
 vi.mock("@/components/ComemoraAniversarioPergunta", () => ({
   ComemoraAniversarioPergunta: () => null,
 }));
-vi.mock("@/lib/user-impersonation.functions", () => ({ restoreOperationalImpersonation: vi.fn() }));
+vi.mock("@/lib/user-impersonation.functions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/user-impersonation.functions")>()),
+  restoreOperationalImpersonation: vi.fn(),
+}));
 
 // ---------------------------------------------------------------- ajudantes
 const ABA = "corretor-x-imobiliaria";
