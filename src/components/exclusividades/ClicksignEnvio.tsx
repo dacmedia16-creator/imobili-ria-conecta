@@ -461,16 +461,6 @@ export function ClicksignEnvio({
                           >
                             {regerar === "gerando" ? "Gerando PDF…" : "Gerar PDF de novo"}
                           </Button>
-                          {regerar === "ok" && (
-                            <p role="status" className="font-medium" data-testid="regerar-pdf-ok">
-                              {PDF_REGERADO_MSG}
-                            </p>
-                          )}
-                          {regerar === "erro" && (
-                            <p role="alert" className="font-medium" data-testid="regerar-pdf-erro">
-                              {PDF_REGERAR_ERRO_MSG}
-                            </p>
-                          )}
                         </div>
                       ) : (
                         <p className="mt-1 font-medium" data-testid="pdf-orientacao-sem-botao">
@@ -481,13 +471,28 @@ export function ClicksignEnvio({
                 ))}
               </ul>
             )}
+            {/* Fora da lista de avisos: com o PDF novo certo o aviso some, e a mensagem continua. */}
+            {regerar === "ok" && (
+              <p role="status" className="text-sm font-medium" data-testid="regerar-pdf-ok">
+                {PDF_REGERADO_MSG}
+              </p>
+            )}
+            {regerar === "erro" && (
+              <p
+                role="alert"
+                className="rounded-md border border-red-300 bg-red-50 p-3 text-sm font-medium text-red-800"
+                data-testid="regerar-pdf-erro"
+              >
+                {PDF_REGERAR_ERRO_MSG}
+              </p>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" disabled={busy || !!regerar} onClick={() => setOpen(false)}>
               Cancelar
             </Button>
             <Button
-              disabled={busy || errors.length > 0}
+              disabled={busy || errors.length > 0 || !!regerar}
               title={errors[0]}
               onClick={() => void enviar()}
             >
