@@ -16,7 +16,15 @@ import {
   type PessoaAcompanhar,
 } from "./acompanhar";
 import type { RealizadoRpc } from "./painel-gestor";
-import { INDICADORES, posicaoNoAno, type MetaPlano, type Valores } from "./regra";
+import { planoComSelo } from "./consolidado";
+import {
+  avaliarIndicador,
+  INDICADORES,
+  posicaoNoAno,
+  somaMeses,
+  type MetaPlano,
+  type Valores,
+} from "./regra";
 import { planoVigente } from "@/lib/meu-plano-2027/vigencia";
 
 // Curva NÃO linear: jan–jun 1/12 da metade fraca, jul–dez forte. Comissão 120 mil = 6×5 mil + 6×15 mil.
@@ -67,6 +75,11 @@ const venda = (
 const andamento = (...xs: AndamentoPessoa[]) => new Map(xs.map((x) => [x.user_id, x]));
 const NADA = andamento();
 const JUN30 = "2027-06-30";
+// Corte pelo dia civil de São Paulo (UTC−3): em 15/06, 16/06 02:59:59Z (= 15/06 23:59:59 em SP) entra;
+// 16/06 03:00:00Z (= 16/06 00:00 em SP) fica fora. Rodar também com TZ=UTC (o host não muda o corte).
+const JUN15 = "2027-06-15";
+const ULTIMO_SEG_15 = "2027-06-16T02:59:59Z";
+const PRIMEIRO_SEG_16 = "2027-06-16T03:00:00Z";
 
 describe("Acompanhar — meta usada (ajuste × original)", () => {
   it("C1 meta = ajuste da imobiliária", () => {
@@ -137,6 +150,28 @@ describe("Acompanhar — ritmo (P3)", () => {
     expect(r.cartoes.comissao.esperado).toBe(50000);
     expect(r.cartoes.comissao.ritmo).toBe(0.25);
     expect(r.cartoes.comissao.pctEsperado).toBe(1);
+
+    // Plano OFICIAL real (planoComSelo): 1 CRE no ano → meses arredondados (0,08 × 12 = 0,96 ≠ 1). Denominador =
+    // meta anual oficial (1), não a soma dos meses: em 30/06 a original esperava 0,48 → ajuste 100 espera 48.
+    const oficial = planoComSelo({
+      metaOficial: { meta_comissao: 120000, meta_captacoes: 1, meta_vendas: 12, meta_vgv: 1200000 },
+      metaOficialEm: "2026-12-10",
+    });
+    expect(oficial.selo).toBe("conta_falta_assinar");
+    const orig = oficial.meta!;
+    expect(orig.ano.captacoes).toBe(1);
+    expect(somaMeses(orig.meses, "captacoes", 12)).not.toBe(1);
+    const canon = avaliarIndicador(orig, "captacoes", [], posicaoNoAno(JUN30)).esperado!;
+    expect(canon).toBeCloseTo(0.48, 9);
+    const p = pessoa({ userId: "a", original: orig, ajuste: { captacoes: 100 } });
+    const ver = (hoje: string) => [
+      acompanharPessoa(p, SEM_REAL, NADA, hoje).cartoes.captacoes,
+      acompanharGrupo([p], SEM_REAL, NADA, hoje).cartoes.captacoes,
+    ];
+    for (const c of ver(JUN30)) expect(c).toMatchObject({ esperado: 48, ritmo: 0.48 });
+    // Fechamento: último dia do ano e depois = 100% da meta ajustada (pessoa e grupo).
+    for (const hoje of ["2027-12-31", "2028-01-01"])
+      for (const c of ver(hoje)) expect(c).toMatchObject({ esperado: 100, ritmo: 1 });
   });
 
   it("C6 sem plano (só ajuste): ritmo linear pelos dias do ano", () => {
@@ -211,16 +246,24 @@ describe("Acompanhar — antes de 01/01/2027", () => {
 });
 
 describe("Acompanhar — concluído, em andamento e falta", () => {
-  it("C11 'se fechar' = (concluído + em andamento) ÷ meta", () => {
+  it("C11 'se fechar' = (concluído + em andamento) ÷ meta; concluído até hoje pelo dia de SP", () => {
     const r = acompanharPessoa(
       pessoa({ userId: "a", original: ORIG, ajuste: { comissao: 200000 } }),
-      { ...SEM_REAL, vendas: [venda("s1", "a", "2027-02-01", 60000, 1)] },
+      {
+        ...SEM_REAL,
+        vendas: [
+          venda("s1", "a", "2027-02-01", 50000, 1),
+          venda("s2", "a", ULTIMO_SEG_15, 10000, 1), // 15/06 23:59:59 em SP: entra
+          venda("s3", "a", PRIMEIRO_SEG_16, 40000, 1), // 16/06 00:00 em SP: amanhã, fica fora
+        ],
+      },
       andamento({ user_id: "a", comissao: 90000, vendas: 2, vgv: 800000, captacoes: 3 }),
-      JUN30,
+      JUN15,
     );
     expect(r.cartoes.comissao).toMatchObject({ concluido: 60000, andamento: 90000 });
     expect(r.cartoes.comissao.pctConcluido).toBe(0.3);
     expect(r.cartoes.comissao.seFechar).toBe(0.75);
+    expect(r.cartoes.comissao.falta).toBe(140000);
   });
 
   it("C12 falta = max(meta − concluído, 0), sem descontar o em andamento", () => {
@@ -252,8 +295,15 @@ describe("Acompanhar — grupo", () => {
         venda("s1", "b", "2027-03-01", 20000, 500000),
         // Venda de quem não tem meta: fica fora do concluído do grupo.
         venda("s2", "c", "2027-03-02", 99000, 900000),
+        // Fronteira do dia de SP: s3 (15/06 23:59:59 em SP, a e b) entra com VGV 1 vez; s4 (16/06 00:00) fica fora.
+        venda("s3", "a", ULTIMO_SEG_15, 300, 5000),
+        venda("s3", "b", ULTIMO_SEG_15, 200, 5000),
+        venda("s4", "a", PRIMEIRO_SEG_16, 900, 4000),
       ],
-      captacoes: [],
+      captacoes: [
+        { capture_id: "k1", user_id: "b", aprovada_em: JUN15 }, // hoje: entra
+        { capture_id: "k2", user_id: "b", aprovada_em: "2027-06-16" }, // amanhã, mesmo mês: fora
+      ],
     };
     const g = acompanharGrupo(
       [
@@ -266,16 +316,21 @@ describe("Acompanhar — grupo", () => {
         { user_id: "a", comissao: 1000, vendas: 1, vgv: 100000, captacoes: 0 },
         { user_id: "c", comissao: 7777, vendas: 1, vgv: 777777, captacoes: 0 },
       ),
-      JUN30,
+      JUN15,
     );
     expect(g.qtdSemMeta).toBe(1);
     expect(g.cartoes.comissao.meta).toBe(485000);
-    expect(g.cartoes.comissao.concluido).toBe(30000);
+    expect(g.cartoes.comissao.concluido).toBe(30500);
     expect(g.cartoes.comissao.andamento).toBe(1000);
-    // Esperado = 181.000 (a, linear) + 30.000 (b, curva do plano).
-    expect(g.cartoes.comissao.esperado).toBe(211000);
-    expect(g.cartoes.vendas.concluido).toBe(2);
-    expect(g.cartoes.vgv).toMatchObject({ meta: 8450000, concluido: 500000, andamento: 100000 });
+    // Esperado = 166.000 (a, linear: dia 166 de 365) + 27.500 (b, curva: 5×5.000 + 5.000×15/30).
+    expect(g.cartoes.comissao.esperado).toBe(193500);
+    expect(g.cartoes.vendas.concluido).toBe(4);
+    expect(g.cartoes.vgv).toMatchObject({ meta: 8450000, concluido: 505000, andamento: 100000 });
+    expect(g.cartoes.captacoes).toMatchObject({ meta: 24, concluido: 1 });
+    // A pessoa usa o mesmo recorte do grupo.
+    const a = g.pessoas.find((x) => x.userId === "a")!;
+    expect(a.cartoes.comissao.concluido).toBe(10300);
+    expect(a.cartoes.vgv.concluido).toBe(505000);
   });
 
   it("C14 'Todos os corretores': mais atrasado primeiro, sem meta no fim, empate por nome", () => {
@@ -317,26 +372,36 @@ describe("Acompanhar — grupo", () => {
 });
 
 describe("Acompanhar — formato do resultado", () => {
-  it("C16 Captações (CRE) = exclusivas aprovadas da RPC; sem V1/V2; módulo desligado = sem número", () => {
+  it("C16 CRE = exclusivas aprovadas, competência = assinatura (SP); sem V1/V2; módulo desligado = sem número", () => {
+    // A chave LEGADA `aprovada_em` da RPC metas_equipe_realizado carrega a data de COMPETÊNCIA canônica
+    // (exclusive_aprovada_em = coalesce(signed_on, dia do 'aprovar'), migration 20270222120000). k0 foi assinada em
+    // 31/01 e aprovada em 01/02: a RPC entrega 2027-01-31 (prova da origem: ensaio SQL descartável no PR #588).
     const real: RealizadoRpc = {
       captacoes_ligadas: true,
       vendas: [],
       captacoes: [
+        { capture_id: "k0", user_id: "a", aprovada_em: "2027-01-31" },
         { capture_id: "k1", user_id: "a", aprovada_em: "2027-02-01" },
-        { capture_id: "k2", user_id: "a", aprovada_em: "2027-03-01" },
-        { capture_id: "k3", user_id: "a", aprovada_em: "2027-08-01" }, // depois de hoje: ainda não conta
+        { capture_id: "k2", user_id: "a", aprovada_em: JUN15 }, // hoje: entra
+        { capture_id: "k3", user_id: "a", aprovada_em: "2027-06-16" }, // amanhã, mesmo mês: fora
+        { capture_id: "k4", user_id: "a", aprovada_em: "2027-08-01" }, // depois de hoje: ainda não conta
       ],
     };
     const and = andamento({ user_id: "a", comissao: 0, vendas: 0, vgv: 0, captacoes: 4 });
-    const r = acompanharPessoa(pessoa({ userId: "a", original: ORIG }), real, and, JUN30);
-    expect(r.cartoes.captacoes).toMatchObject({ concluido: 2, andamento: 4, meta: 24 });
+    const p = pessoa({ userId: "a", original: ORIG });
+    // Em 31/01 (antes da aprovação de 01/02) k0 já conta: entra em JANEIRO, não em fevereiro.
+    expect(acompanharPessoa(p, real, and, "2027-01-31").cartoes.captacoes.concluido).toBe(1);
+    expect(acompanharGrupo([p], real, and, "2027-01-31").cartoes.captacoes.concluido).toBe(1);
+    const r = acompanharPessoa(p, real, and, JUN15);
+    expect(r.cartoes.captacoes).toMatchObject({ concluido: 3, andamento: 4, meta: 24 });
+    expect(acompanharGrupo([p], real, and, JUN15).cartoes.captacoes.concluido).toBe(3);
     expect(Object.keys(r.cartoes)).toEqual(["comissao", "captacoes", "vendas", "vgv"]);
     expect(JSON.stringify(r)).not.toMatch(/v1|v2|visita/i);
     const desligado = acompanharPessoa(
       pessoa({ userId: "a", original: ORIG }),
       { ...real, captacoes_ligadas: false },
       andamento({ user_id: "a", comissao: 0, vendas: 0, vgv: 0, captacoes: null }),
-      JUN30,
+      JUN15,
     );
     expect(desligado.cartoes.captacoes).toMatchObject({ concluido: null, andamento: null });
   });

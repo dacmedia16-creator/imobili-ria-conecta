@@ -5,18 +5,23 @@
  * Regras:
  * - Meta usada = ajuste da imobiliária (metas_quadro_ajustes_ler). Ajuste NULL = sem ajuste → meta original do
  *   corretor (meta oficial gravada, planoComSelo). Ajuste 0 vale 0 (não é "sem ajuste").
- * - ✅ Concluído = realizado de 2027 até hoje pela regra única (realizadoDoGrupo/realizado.ts): venda na assinatura,
- *   comissão = parte da pessoa, VGV próprio, transações = lados, CRE (Captações) = exclusivas APROVADAS.
+ * - ✅ Concluído = realizado de 2027 até HOJE (dia civil de São Paulo, inclusivo) pela regra única
+ *   (realizadoDoGrupo/realizado.ts): venda na assinatura, comissão = parte da pessoa, VGV próprio, transações = lados,
+ *   CRE (Captações) = exclusivas APROVADAS contadas pela data de competência = ASSINATURA (signed_on; adendo SPEC
+ *   §5 de 10/12). A RPC metas_equipe_realizado entrega essa data na chave legada `aprovada_em`
+ *   (exclusive_aprovada_em, migration 20270222120000_captacao_mes_assinatura); aqui só se consome a chave.
  * - ⏳ Em andamento = números prontos da RPC metas_acompanhar_andamento (vendas ainda NÃO assinadas; P1).
  * - ❗ Falta = max(meta − concluído, 0) (não desconta o em andamento).
  * - "Se fechar o que está em andamento" = (concluído + em andamento) ÷ meta.
- * - Ritmo (P3): meta usada × fração da curva do plano original até hoje (esperado da original ÷ meta original do
- *   ano, medidos na mesma curva mês a mês); sem plano/curva: linear pelos dias do ano. Depois do ano: 100%.
+ * - Ritmo (P3): meta usada × (esperado da original até hoje ÷ meta ORIGINAL OFICIAL do ano). O esperado da
+ *   original é o mesmo de avaliarIndicador (curva mês a mês do plano, já arredondada). Sem plano/curva: linear pelos
+ *   dias do ano. No último dia do ano e depois: 100%.
  * - Farol (farolAcompanhar): concluído ÷ esperado, arredondado em 9 casas: 🟢 ≥ 100% · 🟡 80–99,99% · 🔴 < 80%.
  *   Não exige plano assinado. Sem meta (ou meta 0): ⚪. Antes de 01/01/2027 (planoVigente): ⚪ "começa em jan",
  *   sem %, sem barra e sem "se fechar" — só a meta (e a original).
  * - Sem V1/V2 e sem ticket médio neste painel.
  */
+import { dataCivilSaoPaulo } from "@/lib/hoje-sao-paulo";
 import { ANO_PLANO } from "@/lib/meu-plano-2027/telas";
 import { planoVigente } from "@/lib/meu-plano-2027/vigencia";
 import {
@@ -28,7 +33,7 @@ import {
   type MetaPlano,
   type Posicao,
 } from "./regra";
-import { realizadoDoGrupo, type RealizadoRpc } from "./painel-gestor";
+import { assinadaEm, realizadoDoGrupo, type RealizadoRpc } from "./painel-gestor";
 
 // --- Tipos ---------------------------------------------------------------------------------------------
 
@@ -177,8 +182,8 @@ function fracaoLinear(hoje: string, pos: Posicao, ano: number): number {
 
 /**
  * Fração da meta que já deveria estar feita até hoje (0..1). Com curva do plano original (P3): esperado da
- * original até hoje ÷ meta original do ano, os dois medidos na mesma curva mês a mês (o mesmo cálculo de
- * avaliarIndicador); sem curva: linear pelos dias do ano.
+ * original até hoje (mesma conta de avaliarIndicador, curva mensal arredondada) ÷ meta original OFICIAL do ano
+ * (não a soma dos meses arredondados). Último dia do ano e depois = 1 (fechamento). Sem curva: linear pelos dias.
  */
 export function fracaoEsperada(
   original: MetaPlano | null,
@@ -188,14 +193,14 @@ export function fracaoEsperada(
 ): number {
   const pos = posicaoNoAno(hoje, ano);
   if (pos.fase === "antes") return 0;
-  if (pos.fase === "depois") return 1;
+  if (pos.fase === "depois" || (pos.mes === 12 && pos.dia >= pos.diasMes)) return 1;
   const metaOrig = finito(original?.ano[k] ?? null);
   const totalCurva = original ? (somaMeses(original.meses, k, 12) ?? 0) : 0;
   if (!original || metaOrig == null || metaOrig <= 0 || totalCurva <= 0)
     return fracaoLinear(hoje, pos, ano);
   const ateAnterior = somaMeses(original.meses, k, pos.mes - 1) ?? 0;
   const esperadoOrig = ateAnterior + (original.meses[pos.mes - 1]?.[k] ?? 0) * pos.fracMes;
-  return Math.min(1, Math.max(0, esperadoOrig / totalCurva));
+  return Math.min(1, Math.max(0, esperadoOrig / metaOrig));
 }
 
 function cartao(
@@ -253,6 +258,25 @@ function ateMes(pos: Posicao): number {
   return pos.fase === "antes" ? 0 : pos.mes;
 }
 
+type RealLido = Pick<RealizadoRpc, "vendas" | "captacoes" | "captacoes_ligadas">;
+
+/**
+ * Corte pelo dia civil de São Paulo, INCLUSIVO: só fica o que aconteceu até `hoje` (aaaa-mm-dd de SP). Timestamp
+ * vira o dia de SP (16/06 02:59:59Z = 15/06 em SP, entra em 15/06; 16/06 03:00:00Z = 16/06, fica fora); data civil
+ * vale como está. Data inválida fica fora. Feito antes da agregação, para pessoa e grupo usarem o mesmo recorte.
+ */
+export function recortarAteHoje<R extends RealLido>(real: R, hoje: string): R {
+  const ate = (v: string | null | undefined) => {
+    const d = dataCivilSaoPaulo(v);
+    return d != null && d <= hoje;
+  };
+  return {
+    ...real,
+    vendas: real.vendas.filter((v) => ate(v.venda_em)),
+    captacoes: real.captacoes.filter((c) => ate(assinadaEm(c))),
+  };
+}
+
 const andamentoDe = (a: AndamentoPessoa | undefined, k: Indicador): number | null => {
   if (!a) return 0;
   const v = a[k];
@@ -269,7 +293,7 @@ export function acompanharPessoa(
 ): AcompanharPessoa {
   const pos = posicaoNoAno(hoje, ano);
   const vigente = planoVigente(hoje);
-  const meses = realizadoDoGrupo(real, new Set([p.userId]), ano);
+  const meses = realizadoDoGrupo(recortarAteHoje(real, hoje), new Set([p.userId]), ano);
   const and = andamento.get(p.userId);
   const cartoes = {} as Cartoes;
   for (const k of ORDEM_CARTOES) {
@@ -309,6 +333,7 @@ export function acompanharGrupo(
     vistos.has(p.userId) ? false : (vistos.add(p.userId), true),
   );
   const lista = unicas.map((p) => acompanharPessoa(p, real, andamento, hoje, ano));
+  const realAteHoje = recortarAteHoje(real, hoje);
   const pos = posicaoNoAno(hoje, ano);
   const vigente = planoVigente(hoje);
   const cartoes = {} as Cartoes;
@@ -336,7 +361,7 @@ export function acompanharGrupo(
     const ids = new Set(comMeta.map((x) => x.userId));
     const concluido =
       real.captacoes_ligadas || k !== "captacoes"
-        ? (somaMeses(realizadoDoGrupo(real, ids, ano, true), k, ateMes(pos)) ?? 0)
+        ? (somaMeses(realizadoDoGrupo(realAteHoje, ids, ano, true), k, ateMes(pos)) ?? 0)
         : null;
     const andamentoSoma = comMeta.reduce<number | null>((t, x) => {
       const v = andamentoDe(andamento.get(x.userId), k);
