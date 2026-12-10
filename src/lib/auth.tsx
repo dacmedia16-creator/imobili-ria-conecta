@@ -20,6 +20,7 @@ import {
   voltarDaEntradaLiderNaTela,
   type Resultado,
 } from "@/lib/entrar-como-tela";
+import { entradaDaAba } from "@/lib/sessao-lider-memoria";
 import { toast } from "sonner";
 import { effectiveRoles, fetchPlatformState, type PlatformContext } from "@/lib/platform-context";
 import { clearRouteAccessCache } from "@/lib/route-access";
@@ -62,7 +63,7 @@ type AuthCtx = {
    * (`voltarDaEntradaLider`, cookie HttpOnly). Nunca lança; chamadas simultâneas (botão + prazo) viram uma.
    * Só para entradas `modo: "lider"`; a plataforma segue em `restoreSuperAdmin`.
    */
-  voltarDoLider: () => Promise<Resultado>;
+  voltarDoLider: (entrada: OperationalImpersonation) => Promise<Resultado>;
   /** Super-admin da PLATAFORMA (platform_admins). Só controla a tela; o banco decide. */
   platformAdmin: boolean;
   /** Contexto ativo do super-admin da plataforma numa imobiliária (null = fora). */
@@ -75,6 +76,17 @@ type AuthCtx = {
 const Ctx = createContext<AuthCtx | undefined>(undefined);
 /** Só para testes montarem a tela com um login falso (nada muda no app). */
 export const AuthContextParaTeste = Ctx;
+
+/**
+ * Entrada que esta aba está usando: a de líder vem SÓ da memória da aba (F5); metadados de líder no localStorage
+ * sem a sessão em memória desta aba não contam (são de outra aba ou sobra). Plataforma: o slot de sempre.
+ */
+function lerEntradaAtual(): OperationalImpersonation | null {
+  const daAba = entradaDaAba();
+  if (daAba) return daAba;
+  const m = readOperationalImpersonation();
+  return m?.modo === "lider" ? null : m;
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
@@ -143,7 +155,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const sync = () => setImpersonation(readOperationalImpersonation());
+    const sync = () => setImpersonation(lerEntradaAtual());
     sync();
     window.addEventListener(IMPERSONATION_EVENT, sync);
     return () => window.removeEventListener(IMPERSONATION_EVENT, sync);
@@ -162,15 +174,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setImpersonation(null);
   };
 
-  const voltarDoLider = (): Promise<Resultado> => {
+  const voltarDoLider = (entrada: OperationalImpersonation): Promise<Resultado> => {
+    // Só a entrada VIVA desta aba (memória), e só se for a mesma que a faixa mostra. Nunca relê o slot
+    // compartilhado do localStorage (outra aba pode ter aberto outra entrada).
+    const viva = entradaDaAba();
+    if (entrada.modo !== "lider" || !viva || viva.auditId !== entrada.auditId)
+      return Promise.resolve({ ok: false, mensagem: MSG_LIDER.voltar });
     if (voltandoLider.current) return voltandoLider.current;
-    const state = readOperationalImpersonation();
-    if (state?.modo !== "lider") return Promise.resolve({ ok: false, mensagem: MSG_LIDER.voltar });
     const p = voltarDaEntradaLiderNaTela(
-      { auditId: state.auditId, actorUserId: state.actorUserId },
+      { auditId: viva.auditId, actorUserId: viva.actorUserId },
       { supabase, voltar: voltarLiderFn },
     )
       .catch((): Resultado => ({ ok: false, mensagem: MSG_LIDER.voltar }))
+      .then((r) => {
+        if (r.ok) setImpersonation(lerEntradaAtual());
+        return r;
+      })
       .finally(() => {
         voltandoLider.current = null;
       });

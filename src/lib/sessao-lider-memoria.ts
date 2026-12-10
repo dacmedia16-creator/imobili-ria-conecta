@@ -28,7 +28,11 @@ type AuthInterno = {
   _notifyAllSubscribers: Aviso;
 };
 
+import type { OperationalImpersonation } from "@/lib/user-impersonation";
+
 let ativo: {
+  /** F5: a entrada VIVA desta aba (só depois do sucesso). Some junto com a memória (recarga, volta, falha). */
+  entrada?: OperationalImpersonation;
   auth: AuthInterno;
   storage: Armazenamento;
   canal: unknown;
@@ -98,6 +102,17 @@ export function desligarSessaoEmMemoria(): void {
 }
 
 export const sessaoEmMemoriaLigada = () => ativo !== null;
+
+/**
+ * F5: entrada de líder VIVA nesta aba. Os metadados do localStorage são compartilhados entre abas (outra aba
+ * pode ter aberto outra entrada depois); a faixa e a volta desta aba usam só esta entrada, que existe apenas
+ * enquanto a sessão do corretor estiver na memória DESTA aba.
+ */
+export function definirEntradaDaAba(entrada: OperationalImpersonation): void {
+  if (!ativo) throw new Error("sem sessão em memória nesta aba");
+  ativo.entrada = entrada;
+}
+export const entradaDaAba = (): OperationalImpersonation | null => ativo?.entrada ?? null;
 
 /** Depois de voltar ao líder: avisa o app (só esta aba) da sessão que está valendo agora. */
 export async function avisarSessaoAtual(auth: object): Promise<void> {

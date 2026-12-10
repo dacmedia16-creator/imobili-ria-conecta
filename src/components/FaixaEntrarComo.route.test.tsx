@@ -6,9 +6,11 @@
 // papel de PostgREST + GoTrue. Simulados além da rede: roteador (Link/estado da rota), Web Locks (o jsdom não
 // tem) e a recarga da página (objeto de navegação da faixa). Nomes, ids e e-mails sintéticos; nada impresso.
 // A medida real de toque e o texto a 390 px também são conferidos no Chrome (e2e/entrar-como-faixa/).
-// TOTAL = 11 = 1 texto (computador) + 1 texto 390 px (gaveta/2 linhas) + 1 três rotas + 1 "Voltar" = volta
-//            real sem senha + 1 contagem + 1 expira → volta com aviso + 1 localStorage só metadados
-//            + 1 plataforma igual + 1 sem faixa sem sessão + 1 toque ≥ 44 px + 1 total.
+// TOTAL = 11 = 1 texto (computador) + 1 texto 390 px (gaveta/nome inteiro) + 1 três rotas + 1 "Voltar" = volta
+//            real sem senha, só a entrada DESTA aba, com falha transitória e nova tentativa + 1 contagem pelo
+//            prazo do SERVIDOR (handoff atrasado) + 1 expira pelo temporizador (sem foco) → volta com aviso
+//            + 1 localStorage só metadados + 1 plataforma igual + 1 sem faixa (sem entrada, outra aba, sem
+//            login) + 1 toque ≥ 44 px + 1 total.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
@@ -22,11 +24,25 @@ let o = criarOraculo();
 type Passo = { lado: "navegador" | "servidor"; method: string; path: string; body: string };
 let trilha: Passo[] = [];
 let noServidor = 0;
+/** ms que o relógio (Date falso) anda durante o bind: handoff atrasado (servidor lento). */
+let atrasoHandoffMs = 0;
+/** Quantas vezes a RPC da volta responde 500 (falha transitória do banco/transporte). */
+let falharVolta = 0;
 vi.stubGlobal("fetch", async (i: RequestInfo | URL, init?: RequestInit) => {
   const full = String(i instanceof Request ? i.url : i);
   if (!full.startsWith(BASE)) return new Response("{}", { status: 404 });
   const path = full.slice(BASE.length).split("?")[0];
   const method = init?.method ?? (i instanceof Request ? i.method : "GET");
+  if (path === "/rest/v1/rpc/impersonation_vincular" && atrasoHandoffMs > 0)
+    vi.setSystemTime(Date.now() + atrasoHandoffMs);
+  if (path === "/rest/v1/rpc/impersonation_retorno_consumir" && falharVolta > 0) {
+    falharVolta--;
+    trilha.push({ lado: "servidor", method, path, body: "falha-sintetica" });
+    return new Response(JSON.stringify({ code: "XX000", message: "falha sintética" }), {
+      status: 500,
+      headers: { "content-type": "application/json" },
+    });
+  }
   trilha.push({
     lado: noServidor > 0 ? "servidor" : "navegador",
     method,
@@ -141,9 +157,10 @@ const { supabase: navegador } = await import("@/integrations/supabase/client");
 const route = await import("@/lib/user-impersonation.functions");
 const tela = await import("@/lib/entrar-como-tela");
 const memoria = await import("@/lib/sessao-lider-memoria");
-const { IMPERSONATION_STORAGE_KEY, textoRestante, proximaMudancaMs } =
+const { IMPERSONATION_STORAGE_KEY, IMPERSONATION_EVENT, textoRestante, proximaMudancaMs } =
   await import("@/lib/user-impersonation");
 const faixa = await import("@/components/FaixaEntrarComo");
+const { Route: RotaAutenticada } = await import("@/routes/_authenticated/route");
 const { AuthProvider } = await import("@/lib/auth");
 const { AppShell } = await import("@/components/AppShell");
 
@@ -201,6 +218,78 @@ async function entrarComoLider(lider: string = U.G1, alvo: string = U.C1) {
   expect(r.ok).toBe(true);
   return await screen.findByTestId("faixa-entrar-como", {}, { timeout: 5000 });
 }
+/**
+ * Outra aba (B) do MESMO navegador com uma entrada viva DIFERENTE: linha ativa, sessão Auth do alvo, prova no
+ * cookie HttpOnly próprio, trava Web Locks e os metadados do localStorage (o slot compartilhado) apontando
+ * para B. Ids sintéticos distintos dos da aba A.
+ */
+const ID_B = "b0000000-0000-4000-8000-0000000000b5";
+const SEGREDO_B = Buffer.alloc(32, 7).toString("base64url");
+function abrirEntradaNaOutraAba() {
+  const agora = Date.now();
+  const sid = "b0000000-0000-4000-8000-00000000051d";
+  o.st.authSessions.set(sid, U.C2);
+  o.st.linhas.push({
+    id: ID_B,
+    organization_id: o.st.linhas[0]?.organization_id ?? "",
+    actor_user_id: U.TL1,
+    target_user_id: U.C2,
+    auth_session_id: sid,
+    status: "active",
+    requested_at: new Date(agora).toISOString(),
+    started_at: new Date(agora).toISOString(),
+    ended_at: null,
+    expires_at: new Date(agora + 30 * 60_000).toISOString(),
+    legado: false,
+  });
+  o.st.retorno.set(ID_B, {
+    prova: o.prova(SEGREDO_B),
+    sid,
+    ator: U.TL1,
+    alvo: U.C2,
+    ini: agora,
+    consumido: false,
+  });
+  cookies.set(route.cookieRetorno(ID_B), `${ID_B}.${SEGREDO_B}`);
+  travas.set(memoria.TRAVA_ENTRADA + ID_B, 1);
+  const metaB = JSON.stringify({
+    auditId: ID_B,
+    actorUserId: U.TL1,
+    actorEmail: "",
+    targetUserId: U.C2,
+    targetName: "Pessoa sintética 2",
+    targetEmail: "",
+    startedAt: new Date(agora).toISOString(),
+    modo: "lider",
+  });
+  window.localStorage.setItem(IMPERSONATION_STORAGE_KEY, metaB);
+  // Qualquer releitura do app (o aviso de mudança nos metadados) passa a ver o slot de B.
+  window.dispatchEvent(new CustomEvent(IMPERSONATION_EVENT));
+  return { sid, metaB };
+}
+/** B continua inteira: linha ativa, sessão Auth, prova não consumida, cookie, trava e metadados. */
+function confereOutraAbaIntacta(b: { sid: string; metaB: string }) {
+  const l = o.st.linhas.find((x) => x.id === ID_B)!;
+  expect(l.status).toBe("active");
+  expect(o.st.authSessions.get(b.sid)).toBe(U.C2);
+  expect(o.st.retorno.get(ID_B)!.consumido).toBe(false);
+  expect(cookies.get(route.cookieRetorno(ID_B))).toBe(`${ID_B}.${SEGREDO_B}`);
+  expect(travas.has(memoria.TRAVA_ENTRADA + ID_B)).toBe(true);
+  expect(metadados()).toBe(b.metaB);
+  expect(
+    trilha.some(
+      (p) => p.path === "/rest/v1/rpc/impersonation_retorno_consumir" && p.body.includes(ID_B),
+    ),
+  ).toBe(false);
+}
+const consumos = () =>
+  trilha
+    .filter(
+      (p) =>
+        p.path === "/rest/v1/rpc/impersonation_retorno_consumir" && p.body !== "falha-sintetica",
+    )
+    .map((p) => (JSON.parse(p.body) as { _sessao: string })._sessao);
+
 const recarregou: string[] = [];
 const acordar = () =>
   act(async () => {
@@ -221,6 +310,8 @@ beforeEach(() => {
   recarregou.length = 0;
   avisosErro.length = 0;
   rotaAtual = "/dashboard";
+  atrasoHandoffMs = 0;
+  falharVolta = 0;
   window.localStorage.clear();
   window.sessionStorage.clear();
   for (const c of document.cookie.split(";")) {
@@ -254,25 +345,31 @@ describe("F5 — faixa do líder no AppShell real (rota real + supabase-js do na
       expect(f.className).toContain("md:flex-row");
       expect(f.getAttribute("role")).toBe("status");
       expect(screen.queryByTestId("impersonation-banner")).toBeNull();
+      // O conteúdo desce a altura REAL da faixa (variável medida), com 3 rem/5,75 rem como padrão.
+      expect(f.className).toContain("md:min-h-[calc(3rem+env(safe-area-inset-top))]");
       expect(document.querySelector("main")!.className).toContain(
-        "md:pt-[calc(3rem+env(safe-area-inset-top))]",
+        "pt-[var(--faixa-lider-h,calc(5.75rem+env(safe-area-inset-top)))]",
       );
       expect(await usuarioNoNavegador()).toBe(U.C1);
     }),
   );
 
   it(
-    "2. celular (390 px): mesma faixa em 2 linhas no topo e a mesma faixa dentro da gaveta",
+    "2. celular (390 px): nome INTEIRO (sem reticências) no topo e a mesma faixa dentro da gaveta",
     caso(async () => {
       const f = await entrarComoLider();
-      // Topo: 2 linhas (coluna) com 5,75 rem reservados; cabeçalho e conteúdo descem o mesmo tanto.
+      // Topo: coluna com altura mínima de 5,75 rem que CRESCE com o nome; cabeçalho e conteúdo descem a altura
+      // medida. Nenhum corte do nome (a medida do texto visível é no Chrome real, e2e).
       expect(f.className).toContain("flex-col");
-      expect(f.className).toContain("h-[calc(5.75rem+env(safe-area-inset-top))]");
+      expect(f.className).toContain("min-h-[calc(5.75rem+env(safe-area-inset-top))]");
+      expect(f.className.split(/\s+/)).not.toContain("h-[calc(5.75rem+env(safe-area-inset-top))]");
+      expect(f.querySelector(".truncate, .line-clamp-1, .text-ellipsis")).toBeNull();
+      expect(screen.getByTestId("faixa-entrar-como-texto").className).toContain("break-words");
       expect(screen.getByTestId("cabecalho-celular").className).toContain(
-        "top-[calc(5.75rem+env(safe-area-inset-top))]",
+        "top-[var(--faixa-lider-h,calc(5.75rem+env(safe-area-inset-top)))]",
       );
       expect(document.querySelector("main")!.className).toContain(
-        "pt-[calc(5.75rem+env(safe-area-inset-top))]",
+        "pt-[var(--faixa-lider-h,calc(5.75rem+env(safe-area-inset-top)))]",
       );
       // Gaveta: abre pelo botão do cabeçalho e mostra a mesma frase, contagem e botão.
       fireEvent.click(screen.getByRole("button", { name: "Abrir menu" }));
@@ -306,48 +403,73 @@ describe("F5 — faixa do líder no AppShell real (rota real + supabase-js do na
   );
 
   it(
-    '4. "Voltar para minha conta" chama a volta real (credencial HttpOnly), sem senha, e volta ao líder',
+    '4. "Voltar para minha conta": volta real (HttpOnly) sem senha, SÓ da entrada desta aba; falha transitória → tenta de novo',
     caso(async () => {
       await entrarComoLider();
-      const linha = o.st.linhas[0];
+      const linhaA = o.st.linhas[0];
+      // Outra aba abre OUTRA entrada depois: o slot compartilhado do localStorage passa a ser dela.
+      const b = abrirEntradaNaOutraAba();
+      await acordar();
+      // A faixa desta aba continua sendo a da entrada A (memória da aba), não a de B.
+      expect(screen.getByTestId("faixa-entrar-como-texto").textContent).toBe(TEXTO_FAIXA);
+      // 1ª tentativa: o banco não responde (500). Nada de sucesso, nada apagado, botão volta a ficar ativo.
+      falharVolta = 1;
       trilha = [];
       fireEvent.click(screen.getByTestId("faixa-entrar-como-voltar"));
+      await waitFor(() => expect(avisosErro).toEqual([route.MSG_LIDER.voltar]));
+      const botao = screen.getByTestId("faixa-entrar-como-voltar") as HTMLButtonElement;
+      await waitFor(() => expect(botao.disabled).toBe(false));
+      expect(botao.textContent).toBe("Voltar para minha conta");
+      expect(recarregou).toEqual([]);
+      expect(linhaA.status).toBe("active");
+      expect(cookies.has(route.cookieRetorno(linhaA.id))).toBe(true); // prova mantida para a nova tentativa
+      expect(await usuarioNoNavegador()).toBe(U.C1);
+      expect(screen.getByTestId("faixa-entrar-como")).toBeTruthy();
+      confereOutraAbaIntacta(b);
+      // 2ª tentativa (rede de volta): volta pela prova de A, sem senha, e B continua ativa.
+      trilha = [];
+      fireEvent.click(botao);
       await waitFor(() => expect(recarregou).toEqual(["/dashboard"]));
-      // Servidor: a volta do líder consumiu a prova one-shot (não o restore da plataforma, nem finalize).
+      expect(consumos()).toEqual([linhaA.id]);
       const servidor = trilha.filter((p) => p.lado === "servidor").map((p) => p.path);
-      expect(servidor).toContain("/rest/v1/rpc/impersonation_retorno_consumir");
       expect(servidor).not.toContain("/rest/v1/operational_impersonation_sessions");
-      // Sem senha: nenhum pedido de token por senha, nenhum campo de senha na tela.
       expect(trilha.some((p) => p.path === "/auth/v1/token" && /password/.test(p.body))).toBe(
         false,
       );
       expect(document.querySelector('input[type="password"]')).toBeNull();
-      expect(linha.status).toBe("ended");
-      expect(o.st.authSessions.has(linha.auth_session_id!)).toBe(false);
+      expect(linhaA.status).toBe("ended");
+      expect(o.st.authSessions.has(linhaA.auth_session_id!)).toBe(false);
+      expect(cookies.has(route.cookieRetorno(linhaA.id))).toBe(false);
       expect(await usuarioNoNavegador()).toBe(U.G1);
-      expect(metadados()).toBeNull();
-      expect(cookies.size).toBe(0); // prova consumida e apagada
-      expect(avisosErro).toEqual([]);
-      // A mesma porta pela gaveta e pelo menu da conta (outra entrada, mesma volta real).
+      expect(avisosErro).toEqual([route.MSG_LIDER.voltar]); // só o da 1ª tentativa
+      confereOutraAbaIntacta(b);
+      // A mesma porta pela gaveta (outra entrada nesta aba, mesma volta real, sem outra aba).
       cleanup();
       recarregou.length = 0;
-      await entrarComoLider(U.TL1, U.C2);
+      window.localStorage.clear();
+      await entrarComoLider(U.G1, U.C1);
+      const linhaA2 = o.st.linhas.at(-1)!;
       fireEvent.click(screen.getByRole("button", { name: "Abrir menu" }));
       fireEvent.click(await screen.findByTestId("faixa-entrar-como-gaveta-voltar"));
       await waitFor(() => expect(recarregou).toEqual(["/dashboard"]));
-      expect(await usuarioNoNavegador()).toBe(U.TL1);
-      expect(o.st.linhas[1].status).toBe("ended");
+      expect(await usuarioNoNavegador()).toBe(U.G1);
+      expect(linhaA2.status).toBe("ended");
     }),
   );
 
   it(
-    "5. contagem regressiva: 30 → 20 → 1 → menos de 1 min, com a hora do aparelho",
+    "5. contagem pelo prazo do SERVIDOR (reserva): handoff atrasado 4 min → começa em 26 min; 20 → 1 → menos de 1",
     caso(async () => {
       const inicio = Date.now();
       vi.useFakeTimers({ toFake: ["Date"], now: inicio });
+      atrasoHandoffMs = 4 * 60_000; // reserva às `inicio`; o bind e a resposta chegam 4 min depois
       await entrarComoLider();
+      atrasoHandoffMs = 0;
+      const linha = o.st.linhas[0];
+      expect(Date.parse(linha.expires_at!)).toBe(inicio + 30 * 60_000); // prazo nasce na reserva
+      expect(memoria.entradaDaAba()!.expiresAt).toBe(linha.expires_at); // a aba conta até ele
       const tempo = () => screen.getByTestId("faixa-entrar-como-tempo").textContent;
-      expect(tempo()).toBe("restam 30 min");
+      expect(tempo()).toBe("restam 26 min"); // não "30": o relógio do servidor já andou
       vi.setSystemTime(inicio + 10 * 60_000 + 1_000);
       await acordar();
       expect(tempo()).toBe("restam 20 min");
@@ -369,38 +491,65 @@ describe("F5 — faixa do líder no AppShell real (rota real + supabase-js do na
   );
 
   it(
-    '6. aos 30 min volta sozinho para a conta do líder e mostra "Passou de 30 minutos. Você voltou para a sua conta."',
+    '6. no vencimento do servidor volta SOZINHO pelo temporizador (sem foco) e mostra "Passou de 30 minutos. Você voltou para a sua conta."',
     caso(async () => {
+      // Relógio e temporizadores falsos que também andam sozinhos (a rede falsa e o SDK continuam vivos).
       const inicio = Date.parse("2027-01-15T02:50:00.000Z"); // atravessa a meia-noite de SP
-      vi.useFakeTimers({ toFake: ["Date"], now: inicio });
+      vi.useFakeTimers({
+        toFake: ["Date", "setTimeout", "clearTimeout"],
+        now: inicio,
+        shouldAdvanceTime: true,
+      });
+      atrasoHandoffMs = 3 * 60_000; // handoff atrasado: o vencimento é o da reserva, não o do fim da troca
       await entrarComoLider();
+      atrasoHandoffMs = 0;
       const linha = o.st.linhas[0];
-      // 1 ms antes: nada acontece.
-      vi.setSystemTime(inicio + 30 * 60_000 - 1);
-      await acordar();
+      const vence = Date.parse(linha.expires_at!);
+      expect(vence).toBe(inicio + 30 * 60_000);
+      // Outra aba abre outra entrada: a volta automática desta aba não pode consumir a dela.
+      const b = abrirEntradaNaOutraAba();
+      const foco = vi.fn();
+      window.addEventListener("focus", foco);
+      document.addEventListener("visibilitychange", foco);
+      // 1 ms antes do vencimento do servidor: nada acontece.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(vence - 1 - Date.now());
+      });
+      expect(Date.now()).toBe(vence - 1);
       expect(recarregou).toEqual([]);
+      expect(consumos()).toEqual([]);
       expect(await usuarioNoNavegador()).toBe(U.C1);
-      // No instante exato: o servidor vence a entrada e a faixa volta pela credencial, sem senha.
-      vi.setSystemTime(inicio + 30 * 60_000);
-      await acordar();
+      // No instante exato: só o temporizador (nenhum evento de foco) dispara a volta pela credencial.
+      trilha = [];
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
       await waitFor(() => expect(recarregou).toEqual(["/dashboard"]));
+      expect(foco).not.toHaveBeenCalled();
+      window.removeEventListener("focus", foco);
+      document.removeEventListener("visibilitychange", foco);
+      expect(consumos()).toEqual([linha.id]);
+      // A sessão do corretor já foi removida pelo vencimento no servidor; a volta autorizada funcionou assim mesmo.
       expect(linha.status).toBe("expired");
+      expect(o.st.authSessions.has(linha.auth_session_id!)).toBe(false);
       expect(await usuarioNoNavegador()).toBe(U.G1);
-      expect(metadados()).toBeNull();
       expect(window.sessionStorage.getItem(faixa.AVISO_30_MIN_KEY)).toBe("1");
-      // Depois da recarga: o app abre na conta do líder, sem faixa, com o aviso (uma vez só).
+      confereOutraAbaIntacta(b);
+      vi.useRealTimers();
+      // Depois da recarga: o app abre na conta do líder, sem faixa, com o aviso exato (uma vez só).
       cleanup();
+      memoria.desligarSessaoEmMemoria(); // a recarga zera a memória da aba
       montarApp("Tela Início");
       const aviso = await screen.findByTestId("aviso-voltou-30min");
       expect(aviso.textContent).toBe(`${MSG_30}Ok`);
       expect(screen.queryByTestId("faixa-entrar-como")).toBeNull();
+      expect(await usuarioNoNavegador()).toBe(U.G1);
       fireEvent.click(screen.getByRole("button", { name: "Ok" }));
       expect(screen.queryByTestId("aviso-voltou-30min")).toBeNull();
       cleanup();
       montarApp("Tela Início");
       await screen.findByText("Tela Início");
       expect(screen.queryByTestId("aviso-voltou-30min")).toBeNull();
-      // Volta pelo botão (antes dos 30 min) NÃO mostra o aviso de tempo.
       expect(window.sessionStorage.getItem(faixa.AVISO_30_MIN_KEY)).toBeNull();
     }),
   );
@@ -431,6 +580,7 @@ describe("F5 — faixa do líder no AppShell real (rota real + supabase-js do na
         targetEmail: "",
         modo: "lider",
       });
+      expect(meta).not.toHaveProperty("expiresAt"); // o prazo fica só na memória da aba
       const emitida = o.st.emitidos.find((e) => e.user === U.C1)!;
       const tudo = armazenamentoTodo();
       for (const proibido of [
@@ -496,7 +646,7 @@ describe("F5 — faixa do líder no AppShell real (rota real + supabase-js do na
   );
 
   it(
-    "9. sem entrada: nenhuma faixa (login normal, e metadados de outra pessoa não contam)",
+    "9. sem faixa: login normal, metadados de líder de OUTRA aba (sem a sessão nesta aba) e sem login (redireciona)",
     caso(async () => {
       await loginNavegador(U.G1);
       montarApp("Tela Início");
@@ -505,26 +655,46 @@ describe("F5 — faixa do líder no AppShell real (rota real + supabase-js do na
       expect(screen.queryByTestId("faixa-entrar-como")).toBeNull();
       expect(screen.queryByTestId("impersonation-banner")).toBeNull();
       expect(screen.queryByText(/Você está como/)).toBeNull();
-      // Metadados de líder sobrando, mas a sessão é do próprio líder (não do alvo): sem faixa e sem volta.
+      // Metadados de líder no slot compartilhado, vivos em OUTRA aba: esta aba (o próprio líder) não mostra
+      // faixa nem volta nada.
       cleanup();
-      window.localStorage.setItem(
-        IMPERSONATION_STORAGE_KEY,
-        JSON.stringify({
-          auditId: "c0000000-0000-4000-8000-0000000000f5",
-          actorUserId: U.TL1,
-          actorEmail: "",
-          targetUserId: U.C2,
-          targetName: "Pessoa sintética 2",
-          targetEmail: "",
-          startedAt: new Date(Date.now() - 40 * 60_000).toISOString(),
-          modo: "lider",
-        }),
-      );
+      const b = abrirEntradaNaOutraAba();
+      trilha = [];
       montarApp("Tela Início");
       await screen.findByText("Tela Início");
       await act(async () => new Promise((r) => setTimeout(r, 30)));
       expect(screen.queryByTestId("faixa-entrar-como")).toBeNull();
+      expect(screen.queryByText(/Você está como/)).toBeNull();
       expect(recarregou).toEqual([]);
+      confereOutraAbaIntacta(b);
+      // O próprio corretor logado normalmente nesta aba, com a entrada de outra aba apontando para ele: os
+      // metadados batem com a sessão, mas a entrada não é desta aba → sem faixa e sem volta.
+      cleanup();
+      await loginNavegador(U.C2);
+      montarApp("Tela Início");
+      await screen.findByText("Tela Início");
+      await act(async () => new Promise((r) => setTimeout(r, 30)));
+      expect(await usuarioNoNavegador()).toBe(U.C2);
+      expect(screen.queryByTestId("faixa-entrar-como")).toBeNull();
+      expect(screen.queryByTestId("impersonation-banner")).toBeNull();
+      expect(screen.queryByText(/Você está como/)).toBeNull();
+      expect(recarregou).toEqual([]);
+      confereOutraAbaIntacta(b);
+      // Sem login: a rota autenticada REAL manda para /auth antes de montar a casca; nenhuma volta é chamada.
+      cleanup();
+      await navegador.auth.signOut({ scope: "local" });
+      trilha = [];
+      const beforeLoad = (
+        RotaAutenticada as unknown as {
+          options: { beforeLoad: (a: { location: { pathname: string } }) => Promise<void> };
+        }
+      ).options.beforeLoad;
+      await expect(beforeLoad({ location: { pathname: "/dashboard" } })).rejects.toEqual({
+        to: "/auth",
+      });
+      expect(trilha.filter((p) => p.lado === "servidor")).toEqual([]);
+      expect(consumos()).toEqual([]);
+      expect(screen.queryByTestId("faixa-entrar-como")).toBeNull();
     }),
   );
 

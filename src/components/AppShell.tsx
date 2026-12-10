@@ -807,7 +807,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       )}
       <aside
-        className={`fixed inset-y-0 left-0 hidden flex-col overflow-hidden border-r border-white/10 text-white transition-[width] duration-200 md:flex print:hidden ${collapsed ? "w-16" : "w-64"} ${topBar ? "pt-[calc(3rem+env(safe-area-inset-top))]" : ""}`}
+        className={`fixed inset-y-0 left-0 hidden flex-col overflow-hidden border-r border-white/10 text-white transition-[width] duration-200 md:flex print:hidden ${collapsed ? "w-16" : "w-64"} ${entradaLider ? "pt-[var(--faixa-lider-h,calc(3rem+env(safe-area-inset-top)))]" : topBar ? "pt-[calc(3rem+env(safe-area-inset-top))]" : ""}`}
       >
         <BrandHeroBackground />
         <div className="pointer-events-none absolute inset-0 z-[1] bg-[#030a23]/85" />
@@ -832,7 +832,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         // padding empurra título e botões para baixo do relógio/bateria e o fundo branco do
         // cabeçalho cobre a barra de status (ícones escuros, legíveis). No navegador comum o
         // env() vale 0 e nada muda.
-        className={`sticky z-30 flex items-center justify-between gap-2 border-b bg-background pb-3 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] md:hidden print:hidden ${entradaLider ? "top-[calc(5.75rem+env(safe-area-inset-top))] pt-3" : topBar ? "top-[calc(3rem+env(safe-area-inset-top))] pt-3" : "top-0 pt-[calc(0.75rem+env(safe-area-inset-top))]"}`}
+        className={`sticky z-30 flex items-center justify-between gap-2 border-b bg-background pb-3 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] md:hidden print:hidden ${entradaLider ? "top-[var(--faixa-lider-h,calc(5.75rem+env(safe-area-inset-top)))] pt-3" : topBar ? "top-[calc(3rem+env(safe-area-inset-top))] pt-3" : "top-0 pt-[calc(0.75rem+env(safe-area-inset-top))]"}`}
       >
         <div className="flex min-w-0 items-center gap-2">
           <img
@@ -869,7 +869,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </Button>
             <SheetContent
               side="left"
-              className={`w-80 max-w-[88vw] overflow-hidden border-0 p-0 text-white [&>button]:z-20 [&>button]:text-white ${entradaLider ? "pt-[calc(5.75rem+env(safe-area-inset-top))] [&>button]:top-[calc(6.75rem+env(safe-area-inset-top))]" : topBar ? "pt-[calc(3rem+env(safe-area-inset-top))] [&>button]:top-[calc(4rem+env(safe-area-inset-top))]" : "pt-[env(safe-area-inset-top)]"} pb-[env(safe-area-inset-bottom)]`}
+              className={`w-80 max-w-[88vw] overflow-hidden border-0 p-0 text-white [&>button]:z-20 [&>button]:text-white ${entradaLider ? "pt-[var(--faixa-lider-h,calc(5.75rem+env(safe-area-inset-top)))] [&>button]:top-[calc(var(--faixa-lider-h,calc(5.75rem+env(safe-area-inset-top)))+1rem)]" : topBar ? "pt-[calc(3rem+env(safe-area-inset-top))] [&>button]:top-[calc(4rem+env(safe-area-inset-top))]" : "pt-[env(safe-area-inset-top)]"} pb-[env(safe-area-inset-bottom)]`}
             >
               <BrandHeroBackground />
               <div className="pointer-events-none absolute inset-0 z-[1] bg-[#030a23]/85" />
@@ -899,7 +899,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <main
         id="conteudo-principal"
         tabIndex={-1}
-        className={`transition-[padding] duration-200 print:pl-0 ${collapsed ? "md:pl-16" : "md:pl-64"} ${entradaLider ? "pt-[calc(5.75rem+env(safe-area-inset-top))] md:pt-[calc(3rem+env(safe-area-inset-top))]" : topBar ? "pt-[calc(3rem+env(safe-area-inset-top))]" : ""} ${barraInferior ? "max-md:pb-[calc(3.5rem+env(safe-area-inset-bottom))] md:pb-[env(safe-area-inset-bottom)]" : "pb-[env(safe-area-inset-bottom)]"}`}
+        className={`transition-[padding] duration-200 print:pl-0 ${collapsed ? "md:pl-16" : "md:pl-64"} ${entradaLider ? "pt-[var(--faixa-lider-h,calc(5.75rem+env(safe-area-inset-top)))]" : topBar ? "pt-[calc(3rem+env(safe-area-inset-top))]" : ""} ${barraInferior ? "max-md:pb-[calc(3.5rem+env(safe-area-inset-bottom))] md:pb-[env(safe-area-inset-bottom)]" : "pb-[env(safe-area-inset-bottom)]"}`}
       >
         <div className="mx-auto max-w-6xl p-4 md:p-8 print:max-w-none print:p-0">
           <div className="mb-4 hidden items-center justify-end gap-2 md:flex print:hidden">

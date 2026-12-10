@@ -14,6 +14,9 @@ export type OperationalImpersonation = {
   /** "lider" = entrada de gestor/TL (F3c): a volta é só pela credencial de retorno (cookie HttpOnly).
    *  Ausente = plataforma (fluxo anterior, JSON idêntico ao de antes). */
   modo?: "lider";
+  /** F5: vencimento CANÔNICO da entrada de líder (expires_at da reserva no servidor, ISO). Só na MEMÓRIA da
+   *  aba (entrada viva); nunca gravado no localStorage (lá só ids, nomes e e-mail). */
+  expiresAt?: string;
 };
 
 function parseState(raw: string | null): OperationalImpersonation | null {
@@ -70,17 +73,17 @@ export function writeOperationalImpersonation(value: OperationalImpersonation | 
 }
 
 /**
- * F5 (SPEC t_00bd5f3c §7): validade FIXA da entrada de líder (Q5: 30 min, sem renovar). O servidor é quem
- * vence a entrada (expires_at = pedido + 30 min); aqui é só a faixa: contagem e volta automática. Conta a
- * partir do `startedAt` já guardado nos metadados (nenhum campo novo no localStorage).
+ * F5 (SPEC t_00bd5f3c §7): validade FIXA da entrada de líder (Q5: 30 min, sem renovar). Quem vence a entrada é
+ * o servidor (expires_at = requested_at + 30 min, gravado na RESERVA, antes do handoff). A faixa conta até esse
+ * vencimento canônico (`expiresAt` da entrada viva da aba, vindo do servidor), nunca a partir do fim do handoff.
  */
 export const LIDER_VALIDADE_MS = 30 * 60 * 1000;
 
-/** ms que faltam para a entrada de líder vencer; 0 = venceu (ou início ilegível: falha fechada). */
-export function liderRestanteMs(value: Pick<OperationalImpersonation, "startedAt">, agora: number) {
-  const inicio = Date.parse(value.startedAt);
-  if (!Number.isFinite(inicio)) return 0;
-  return Math.max(0, Math.min(LIDER_VALIDADE_MS, inicio + LIDER_VALIDADE_MS - agora));
+/** ms que faltam para a entrada de líder vencer; 0 = venceu (ou vencimento ausente/ilegível: falha fechada). */
+export function liderRestanteMs(value: Pick<OperationalImpersonation, "expiresAt">, agora: number) {
+  const vence = Date.parse(value.expiresAt ?? "");
+  if (!Number.isFinite(vence)) return 0;
+  return Math.max(0, Math.min(LIDER_VALIDADE_MS, vence - agora));
 }
 
 /** Texto da contagem na faixa (só minutos: muda uma vez por minuto, sem tagarelar no leitor de tela). */
