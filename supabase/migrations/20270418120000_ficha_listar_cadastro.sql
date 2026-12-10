@@ -16,10 +16,13 @@
 --     validar; sem valor = null. Nunca "": as CHECKs de profiles (exclusive_profile_cpf_valid,
 --     exclusive_profile_creci_valid, profiles_remax_id_format, profiles_pagina_pessoal_url_http,
 --     profiles_instagram_url_https) já recusam texto vazio nessas 5 colunas (provado na suíte);
---   posicionamento: array [{nome, tipo, cidade, uf, zona}] (até 2 locais), [] se nenhum. Só locais ATIVOS
---     PARA A IMOBILIÁRIA ATUAL (positioning_region_orgs.organization_id = _org AND status = 'ativa') e com
---     positioning_regions.ativo. O catálogo de locais é compartilhado: sem esse filtro, local ativo só em
---     outra imobiliária vazaria.
+--   posicionamento: array [{nome, tipo, cidade, uf, zona}] (até 2 locais), [] se nenhum. Dois filtros de
+--     unidade, independentes:
+--       (1) a SELEÇÃO foi feita na imobiliária atual (corretor_positioning_regions.organization_id = _org):
+--           quem tem vínculo em A e B e escolheu o local só em B não leva essa escolha para a ficha de A;
+--       (2) o LOCAL está ativo para a imobiliária atual (positioning_region_orgs.organization_id = _org AND
+--           status = 'ativa') e no catálogo (positioning_regions.ativo). O catálogo é compartilhado: sem esse
+--           filtro, local ativo só em outra imobiliária vazaria.
 --
 -- Rollback: docs/sql/rollback/20270418120000_ficha_listar_cadastro.rollback.sql (recria o corpo anterior,
 -- md5 955b630c…). Sem BEGIN/COMMIT próprios (o teste a inclui numa transação desfeita).
@@ -78,7 +81,7 @@ BEGIN
               JOIN public.positioning_regions r ON r.id = cpr.region_id AND r.ativo
               JOIN public.positioning_region_orgs l ON l.region_id = r.id
                                                    AND l.organization_id = _org AND l.status = 'ativa'
-             WHERE cpr.corretor_id = p.id), '[]'::jsonb)) AS j
+             WHERE cpr.corretor_id = p.id AND cpr.organization_id = _org), '[]'::jsonb)) AS j
         FROM public.organization_members m
         JOIN public.profiles p ON p.id = m.user_id AND p.ativo IS TRUE
         LEFT JOIN public.colaborador_fichas f ON f.user_id = p.id AND f.organization_id = _org

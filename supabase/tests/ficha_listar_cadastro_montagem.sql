@@ -138,4 +138,39 @@ INSERT INTO public.positioning_region_orgs (region_id, organization_id, status, 
   (990000003, :'org_a', 'ativa', now());
 INSERT INTO public.corretor_positioning_regions (corretor_id, region_id, organization_id) VALUES
   (:'alvo', 990000001, :'org_a'), (:'alvo', 990000002, :'org_a'), (:'alvo2', 990000003, :'org_a');
+
+-- Devolução 1 do revisor -----------------------------------------------------------------------------------
+-- (a) Papéis "não vê" do §8 que não eram instanciados: coordenador, juridico (contratos), locacao, lancamento,
+--     fotografo. "Vistoria", "gestora" e "quem pediu" não existem como papel no banco (enum app_role): ficam
+--     "não vê" por não terem o porteiro (SPEC §8 *), coberto pelo conjunto de papéis acima.
+-- (b) DUPLO: vínculo ativo em A e em B (multiunidade). Escolheu R1 na A e R4 só na B. R4 está ativo no
+--     catálogo e 'ativa' NA A E NA B: só a unidade da SELEÇÃO (corretor_positioning_regions.organization_id)
+--     separa as duas fichas.
+\set coord 'a1000000-0000-4000-8000-00000000000d'
+\set jur 'a1000000-0000-4000-8000-00000000000e'
+\set loc 'a1000000-0000-4000-8000-00000000000f'
+\set lanc 'a1000000-0000-4000-8000-000000000010'
+\set foto 'a1000000-0000-4000-8000-000000000011'
+\set duplo 'a1000000-0000-4000-8000-000000000012'
+INSERT INTO auth.users (id) SELECT unnest(ARRAY[:'coord', :'jur', :'loc', :'lanc', :'foto', :'duplo']::uuid[]);
+INSERT INTO public.profiles (id, nome, email, ativo, organization_id) VALUES
+  (:'coord', 'Ficticio Coordenador', 'co@ficticio.test', true, :'org_a'),
+  (:'jur', 'Ficticio Juridico', 'ju@ficticio.test', true, :'org_a'),
+  (:'loc', 'Ficticio Locacao', 'lo@ficticio.test', true, :'org_a'),
+  (:'lanc', 'Ficticio Lancamento', 'la@ficticio.test', true, :'org_a'),
+  (:'foto', 'Ficticio Fotografo', 'fo@ficticio.test', true, :'org_a'),
+  (:'duplo', 'Ficticio Duplo', 'du@ficticio.test', true, :'org_a');
+INSERT INTO public.organization_members (organization_id, user_id, ativo) VALUES
+  (:'org_a', :'coord', true), (:'org_a', :'jur', true), (:'org_a', :'loc', true), (:'org_a', :'lanc', true),
+  (:'org_a', :'foto', true), (:'org_a', :'duplo', true), (:'org_b', :'duplo', true);
+INSERT INTO public.user_roles (user_id, role, organization_id) VALUES
+  (:'coord', 'coordenador', :'org_a'), (:'jur', 'juridico', :'org_a'), (:'loc', 'locacao', :'org_a'),
+  (:'lanc', 'lancamento', :'org_a'), (:'foto', 'fotografo', :'org_a'),
+  (:'duplo', 'corretor', :'org_a'), (:'duplo', 'corretor', :'org_b');
+INSERT INTO public.positioning_regions (id, cidade, uf, zona, nome, tipo, ativo, organization_id) VALUES
+  (990000004, 'Cidade Ficticia', 'SP', 'Zona Ficticia Leste', 'Bairro Ficticio Quatro', 'bairro', true, :'org_b');
+INSERT INTO public.positioning_region_orgs (region_id, organization_id, status, decidido_em) VALUES
+  (990000004, :'org_a', 'ativa', now()), (990000004, :'org_b', 'ativa', now());
+INSERT INTO public.corretor_positioning_regions (corretor_id, region_id, organization_id) VALUES
+  (:'duplo', 990000001, :'org_a'), (:'duplo', 990000004, :'org_b');
 SET LOCAL session_replication_role = origin;
