@@ -402,16 +402,23 @@ export const normalizarNome = (s: string) =>
     .trim();
 
 /**
- * Ordem da lista única: % de ritmo da COMISSÃO (concluído ÷ esperado) do menor (mais atrasado) ao maior; quem
- * não tem esse % (sem meta de comissão, meta 0 ou antes de jan) vai para o fim; empate por nome.
+ * Ordem da lista única:
+ * 1. quem TEM meta de comissão (> 0) vem antes de quem não tem (sem meta de comissão ou meta 0) — inclusive antes
+ *    de 01/01, quando ninguém tem % ainda (ausência de meta ≠ % indisponível);
+ * 2. entre quem tem meta: % de ritmo da COMISSÃO (concluído ÷ esperado) do menor (mais atrasado) ao maior; % ainda
+ *    indisponível (antes de jan) vai depois de quem tem %;
+ * 3. empate por nome.
  */
 export function ordenarTodos<T extends Pick<AcompanharPessoa, "nome" | "cartoes">>(
   lista: readonly T[],
 ): T[] {
-  const chave = (x: T) => x.cartoes.comissao.pctEsperado;
+  const semMetaComissao = (x: T) => x.cartoes.comissao.situacao !== "com_meta";
   return [...lista].sort((a, b) => {
-    const pa = chave(a);
-    const pb = chave(b);
+    const sa = semMetaComissao(a);
+    const sb = semMetaComissao(b);
+    if (sa !== sb) return sa ? 1 : -1;
+    const pa = a.cartoes.comissao.pctEsperado;
+    const pb = b.cartoes.comissao.pctEsperado;
     if (pa == null && pb != null) return 1;
     if (pb == null && pa != null) return -1;
     if (pa != null && pb != null && pa !== pb) return pa - pb;

@@ -22,6 +22,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/visual/base";
 import { CartoesAcompanhar, Farol } from "./AcompanharCartoes";
+import { ListaTodos, type LinhaTodos } from "./AcompanharTodos";
 
 const pct = (x: number | null) => (x == null ? "–" : `${Math.round(x * 100)}%`);
 import { ErroLeitura, lerAcompanhar, type DadosAcompanhar } from "./AcompanharDados";
@@ -38,8 +39,13 @@ type Estado =
   | { fase: "erro"; texto: string; tentando: boolean }
   | { fase: "ok"; dados: DadosAcompanhar };
 
-/** Onde a pessoa está: imobiliária inteira, uma equipe, ou um corretor (dentro de uma equipe). */
-type Caminho = { equipe: string | null; corretor: string | null };
+/**
+ * Onde a pessoa está: imobiliária inteira, uma equipe, ou um corretor (dentro de uma equipe). `deTodos` = o corretor
+ * foi aberto pela lista "Todos os corretores" (F4): Voltar devolve para a lista, com a mesma busca.
+ */
+type Caminho = { equipe: string | null; corretor: string | null; deTodos?: boolean };
+/** "Ver por" (F4): equipes/corretores da equipe (padrão) ou a lista única "Todos os corretores". */
+type Visao = "equipes" | "todos";
 
 function textoErro(e: unknown): string {
   if (e instanceof ErroLeitura && e.code === "42501")
@@ -50,6 +56,9 @@ function textoErro(e: unknown): string {
 export function Acompanhar() {
   const [estado, setEstado] = useState<Estado>({ fase: "carregando" });
   const [caminho, setCaminho] = useState<Caminho>({ equipe: null, corretor: null });
+  // Visão e busca ficam aqui, acima dos níveis, para continuarem iguais quando a pessoa volta do corretor.
+  const [visao, setVisao] = useState<Visao>("equipes");
+  const [busca, setBusca] = useState("");
   const seq = useRef(0);
 
   const carregar = useCallback(async () => {
@@ -98,7 +107,15 @@ export function Acompanhar() {
             </ErrorState>
           </div>
         ) : (
-          <Conteudo dados={estado.dados} caminho={caminho} setCaminho={setCaminho} />
+          <Conteudo
+            dados={estado.dados}
+            caminho={caminho}
+            setCaminho={setCaminho}
+            visao={visao}
+            setVisao={setVisao}
+            busca={busca}
+            setBusca={setBusca}
+          />
         )}
       </CardContent>
     </Card>
@@ -111,10 +128,18 @@ function Conteudo({
   dados,
   caminho,
   setCaminho,
+  visao,
+  setVisao,
+  busca,
+  setBusca,
 }: {
   dados: DadosAcompanhar;
   caminho: Caminho;
   setCaminho: (c: Caminho) => void;
+  visao: Visao;
+  setVisao: (v: Visao) => void;
+  busca: string;
+  setBusca: (t: string) => void;
 }) {
   const { hoje, todas } = dados;
   const grupos = useMemo<Grupo[]>(() => {
@@ -139,6 +164,62 @@ function Conteudo({
   const fixa = !todas && grupos.length === 1 ? grupos[0].id : null;
   const equipeId = caminho.equipe ?? fixa;
   const grupo = equipeId ? (grupos.find((g) => g.id === equipeId) ?? null) : null;
+
+  // "Todos os corretores" (F4): uma linha por pessoa do escopo devolvido pelo banco, com o nome da equipe dela. Os
+  // números saem de acompanharGrupo (a mesma conta dos outros níveis); ordem e busca, de acompanhar.ts (ListaTodos).
+  const linhasTodos = useMemo<LinhaTodos[]>(() => {
+    const pessoas = grupos.flatMap((g) => g.pessoas);
+    const grupoDe = new Map(grupos.flatMap((g) => g.pessoas.map((p) => [p.userId, g] as const)));
+    return acompanharGrupo(pessoas, dados.real, dados.andamento, hoje).pessoas.map((p) => ({
+      pessoa: p,
+      equipe: grupoDe.get(p.userId)?.nome ?? "Sem equipe",
+      grupoId: grupoDe.get(p.userId)?.id ?? SEM_EQUIPE,
+    }));
+  }, [grupos, dados, hoje]);
+  const verPor = (
+    <div className="grid grid-cols-2 gap-2 pt-2" role="group" aria-label="Ver por">
+      {(
+        [
+          ["equipes", fixa ? "Corretores da equipe" : "Equipes"],
+          ["todos", "Todos os corretores"],
+        ] as const
+      ).map(([v, rotulo]) => (
+        <button
+          key={v}
+          type="button"
+          aria-pressed={visao === v}
+          data-testid={`acomp-ver-${v}`}
+          onClick={() => setVisao(v)}
+          className={`min-h-11 rounded-lg border px-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+            visao === v
+              ? "border-primary bg-primary text-primary-foreground"
+              : "bg-background hover:bg-muted"
+          }`}
+        >
+          {rotulo}
+        </button>
+      ))}
+    </div>
+  );
+  const listaTodos = (
+    <ListaTodos
+      linhas={linhasTodos}
+      busca={busca}
+      setBusca={setBusca}
+      renderItem={(l, marca) => (
+        <Item
+          id={`acomp-todos-item-${l.pessoa.userId}`}
+          nome={l.pessoa.nome}
+          r={l.pessoa}
+          extra={marca}
+          vigente={dados.vigente}
+          onClick={() =>
+            setCaminho({ equipe: l.grupoId, corretor: l.pessoa.userId, deTodos: true })
+          }
+        />
+      )}
+    />
+  );
 
   const topo = (
     <>
@@ -180,9 +261,16 @@ function Conteudo({
           type="button"
           className={VOLTAR}
           data-testid="acomp-voltar"
-          onClick={() => setCaminho({ equipe: grupo.id, corretor: null })}
+          onClick={() =>
+            setCaminho(
+              caminho.deTodos
+                ? { equipe: fixa ? grupo.id : null, corretor: null }
+                : { equipe: grupo.id, corretor: null },
+            )
+          }
         >
-          <ChevronLeft className="h-4 w-4" aria-hidden /> Voltar para {grupo.nome}
+          <ChevronLeft className="h-4 w-4" aria-hidden />{" "}
+          {caminho.deTodos ? "Voltar para Todos os corretores" : `Voltar para ${grupo.nome}`}
         </button>
         <Nivel titulo={r?.nome ?? "Corretor"} nivel="corretor" />
         {!r ? (
@@ -236,26 +324,30 @@ function Conteudo({
           <>
             <Legenda g={g} />
             <CartoesAcompanhar cartoes={g.cartoes} />
-            <h3 className="pt-2 text-sm font-semibold">Corretores da equipe</h3>
-            <div className="space-y-2">
-              {g.pessoas.map((p) => (
-                <Item
-                  key={p.userId}
-                  id={`acomp-corretor-${p.userId}`}
-                  nome={p.nome}
-                  r={p}
-                  extra={
-                    p.semMeta
-                      ? "Sem meta"
-                      : p.ajustado
-                        ? "Meta ajustada pela imobiliária"
-                        : "Sem ajuste: usa a meta que ele colocou"
-                  }
-                  vigente={dados.vigente}
-                  onClick={() => setCaminho({ equipe: grupo.id, corretor: p.userId })}
-                />
-              ))}
-            </div>
+            {fixa ? verPor : <h3 className="pt-2 text-sm font-semibold">Corretores da equipe</h3>}
+            {fixa && visao === "todos" ? (
+              listaTodos
+            ) : (
+              <div className="space-y-2">
+                {g.pessoas.map((p) => (
+                  <Item
+                    key={p.userId}
+                    id={`acomp-corretor-${p.userId}`}
+                    nome={p.nome}
+                    r={p}
+                    extra={
+                      p.semMeta
+                        ? "Sem meta"
+                        : p.ajustado
+                          ? "Meta ajustada pela imobiliária"
+                          : "Sem ajuste: usa a meta que ele colocou"
+                    }
+                    vigente={dados.vigente}
+                    onClick={() => setCaminho({ equipe: grupo.id, corretor: p.userId })}
+                  />
+                ))}
+              </div>
+            )}
           </>
         )}
         <ComoLer />
@@ -279,23 +371,27 @@ function Conteudo({
           </>
         )
       ) : null}
-      <h3 className="pt-2 text-sm font-semibold">Equipes</h3>
-      <div className="space-y-2">
-        {grupos.map((gr) => {
-          const g = calc(gr.pessoas);
-          return (
-            <Item
-              key={gr.id}
-              id={`acomp-equipe-${gr.id}`}
-              nome={gr.nome}
-              r={g}
-              extra={`${gr.pessoas.length} ${gr.pessoas.length === 1 ? "corretor" : "corretores"}`}
-              vigente={dados.vigente}
-              onClick={() => setCaminho({ equipe: gr.id, corretor: null })}
-            />
-          );
-        })}
-      </div>
+      {verPor}
+      {visao === "todos" ? (
+        listaTodos
+      ) : (
+        <div className="space-y-2">
+          {grupos.map((gr) => {
+            const g = calc(gr.pessoas);
+            return (
+              <Item
+                key={gr.id}
+                id={`acomp-equipe-${gr.id}`}
+                nome={gr.nome}
+                r={g}
+                extra={`${gr.pessoas.length} ${gr.pessoas.length === 1 ? "corretor" : "corretores"}`}
+                vigente={dados.vigente}
+                onClick={() => setCaminho({ equipe: gr.id, corretor: null })}
+              />
+            );
+          })}
+        </div>
+      )}
       <ComoLer />
     </>
   );
