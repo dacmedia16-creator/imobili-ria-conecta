@@ -112,6 +112,7 @@ import {
   fixarTestemunhasPdf,
   hasSignedStep,
   testemunhasCaptacao,
+  ErroPdfSemTestemunhas,
   testemunhasParaPdf,
   usarTestemunhasAuto,
   type ClicksignSignedInfo,
@@ -353,6 +354,14 @@ function ExclusiveDetail() {
   const [history, setHistory] = useState<CaptureEvent[]>([]);
   // Testemunhas automáticas da Clicksign (corretor + gestor da equipe, t_e8078685).
   const [testemunhas, setTestemunhas] = useState<TestemunhasCaptacao | null>(null);
+  // t_492f6aaa (revisão 3): cada leitura das testemunhas ganha um número; só a mais recente vale.
+  // Uma resposta antiga (ex.: a da recarga da página) que chega depois da confirmação da janela de
+  // envio não sobrescreve o resultado mais novo nem volta a travar o envio.
+  const twSeq = useRef(0);
+  const aplicarTestemunhas = useCallback((t: TestemunhasCaptacao | null) => {
+    twSeq.current++;
+    setTestemunhas(t);
+  }, []);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   // Falha de rede/servidor (não "não encontrada"): mostra "Tentar de novo" (item 1 t_8730be75).
@@ -568,7 +577,10 @@ function ExclusiveDetail() {
       .then(setVendaInfo)
       .catch(() => setVendaInfo({ pode_virar: false, venda: null }));
     // Falha aqui = null: a tela mostra o aviso e o envio pela Clicksign fica bloqueado.
-    testemunhasCaptacao(supabase as unknown as SupabaseClient, id).then(setTestemunhas);
+    const twN = ++twSeq.current;
+    void testemunhasCaptacao(supabase as unknown as SupabaseClient, id).then((t) => {
+      if (twN === twSeq.current) setTestemunhas(t);
+    });
     // Só o cadastro manual consulta o modo; falha = null = tela de hoje.
     if (result.capture.manual)
       setTelaAuto(
@@ -813,12 +825,13 @@ function ExclusiveDetail() {
       avisoTw =
         "O PDF saiu com as testemunhas digitadas na captação. Para enviar pela Clicksign, complete as testemunhas automáticas e gere o PDF de novo.";
     }
+    const twN = ++twSeq.current;
     const twDepois = await testemunhasCaptacao(supabase as unknown as SupabaseClient, id);
     // Atalho da janela: falha só na leitura não apaga as testemunhas da tela; a janela relê e
     // oferece "Conferir de novo" (sem regravar o PDF já fixado).
-    if (twDepois || !confirmar) setTestemunhas(twDepois);
+    if ((twDepois || !confirmar) && twN === twSeq.current) setTestemunhas(twDepois);
     if (confirmar && (avisoTw || (twDepois && !twDepois.pdfOk)))
-      throw new Error(
+      throw new ErroPdfSemTestemunhas(
         `o PDF novo foi salvo, mas as testemunhas não ficaram registradas nele (${(
           avisoTw ?? "o sistema ainda não confirmou"
         ).replace(/\.+$/, "")})`,
@@ -850,8 +863,9 @@ function ExclusiveDetail() {
     // Data impressa no contrato = dia em que ele é gerado (calendário de SP).
     // Testemunhas automáticas (t_e8078685), lidas agora: com Clicksign e cadastro completo, o PDF sai
     // com nome e CPF do corretor e do gestor (RG em branco). Senão, as digitadas, como antes.
+    const twN = ++twSeq.current;
     const tw = await testemunhasCaptacao(supabase as unknown as SupabaseClient, id);
-    setTestemunhas(tw);
+    if (twN === twSeq.current) setTestemunhas(tw);
     // Captador sem CRECI (t_e75b58c5): bloco corretor = gestor/TL com CRECI; sem ele, não gera
     // (lança com o motivo). Com CRECI: o captador, como antes.
     const bloco = blocoCorretorContrato(tw, { nome: capture.broker_name, cpf, creci });
@@ -2553,7 +2567,7 @@ function ExclusiveDetail() {
                 (testemunhas.modo === "sem_creci" && !creciReal(creci)) ||
                 testemunhas.captadorProprietario === true
               }
-              onChange={setTestemunhas}
+              onChange={aplicarTestemunhas}
             />
           ) : (
             <Card>
@@ -2919,7 +2933,7 @@ function ExclusiveDetail() {
                 onManual={() => action("assinatura")}
                 onModo={setClicksignModo}
                 testemunhas={testemunhas}
-                onTestemunhas={setTestemunhas}
+                onTestemunhas={aplicarTestemunhas}
                 podeCorrigirContato={capture.captor_id === user?.id || manager}
                 ehCaptador={!!user?.id && capture.captor_id === user.id}
                 onRegerarPdf={

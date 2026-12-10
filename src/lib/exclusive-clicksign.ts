@@ -649,11 +649,21 @@ export function orientacaoPdfSemBotao(p: { status: string; podeDevolver: boolean
 /** Falha ao reler testemunhas/Clicksign com a janela aberta (t_492f6aaa): trava o envio, sem
  * fechar a janela nem gerar outro PDF. */
 export const AVISO_LEITURA_CLICKSIGN =
-  'Não foi possível conferir agora as testemunhas e a Clicksign (conexão instável). Suas escolhas continuam aqui e o PDF não precisa ser gerado de novo. Toque em "Conferir de novo".';
+  'Não foi possível conferir agora as testemunhas e a Clicksign (conexão instável). Suas escolhas continuam aqui. Toque em "Conferir de novo".';
 
-/** Erro ao regerar o PDF pela janela de envio: motivo + o que fazer. */
-export const erroRegerarPdf = (motivo: string) =>
-  `Não foi possível gerar o PDF: ${motivo.trim().replace(/\.+$/, "")}. Tente de novo. Se continuar, feche esta janela e use "Gerar PDF para assinatura" na tela da captação.`;
+/** Complemento do aviso de leitura, SÓ quando o PDF atual está confirmado (testemunhas lidas agora
+ * com pdf_ok). Revisão 3: falha de consulta não pode afirmar que o PDF está certo. */
+export const AVISO_LEITURA_PDF_OK = "O PDF já está certo e não precisa ser gerado de novo.";
+
+/** O PDF novo foi salvo, mas o banco não confirmou as testemunhas nele (atalho da janela). */
+export class ErroPdfSemTestemunhas extends Error {}
+
+/** Erro ao regerar o PDF pela janela de envio: motivo + o que fazer. `pdfSalvo`: o arquivo novo
+ * chegou a ser salvo (só faltou confirmar as testemunhas); senão o PDF antigo continua. */
+export const erroRegerarPdf = (motivo: string, { pdfSalvo = false }: { pdfSalvo?: boolean } = {}) =>
+  `Não foi possível gerar o PDF: ${motivo.trim().replace(/\.+$/, "")}.${
+    pdfSalvo ? "" : " O PDF não foi refeito: continua o anterior, com as testemunhas antigas."
+  } Tente de novo. Se continuar, feche esta janela e use "Gerar PDF para assinatura" na tela da captação.`;
 
 /**
  * Mesmas regras do servidor (buildCaptureSigners), para travar o botão com mensagem clara antes de

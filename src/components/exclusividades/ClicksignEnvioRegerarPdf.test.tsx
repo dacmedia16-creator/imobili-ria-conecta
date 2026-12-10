@@ -147,7 +147,7 @@ describe("Gerar PDF de novo no aviso de testemunhas (t_492f6aaa)", () => {
     fireEvent.click(within(dlg).getByRole("button", { name: "Gerar PDF de novo" }));
     const erro = await within(dlg).findByRole("alert");
     expect(erro.textContent).toBe(
-      'Não foi possível gerar o PDF: Marque ao menos 1 ação no Plano de Marketing antes de gerar o contrato. Tente de novo. Se continuar, feche esta janela e use "Gerar PDF para assinatura" na tela da captação.',
+      'Não foi possível gerar o PDF: Marque ao menos 1 ação no Plano de Marketing antes de gerar o contrato. O PDF não foi refeito: continua o anterior, com as testemunhas antigas. Tente de novo. Se continuar, feche esta janela e use "Gerar PDF para assinatura" na tela da captação.',
     );
     expect(within(dlg).getByText(AVISO_PDF_TESTEMUNHAS)).toBeTruthy();
     const botao = within(dlg).getByRole("button", {

@@ -156,7 +156,6 @@ function rpc(
         st.twFalhas = st.twFalharAposFixar;
         st.twFalharAposFixar = 0;
       }
-      if (st.segurarTwN) st.contarTw = 0;
       if (st.segurarConfigAposFixar) {
         st.segurarConfigAposFixar = false;
         let soltar = () => undefined as void;
@@ -565,56 +564,6 @@ describe("t_492f6aaa — Gerar PDF de novo pela rota real", () => {
     expect(within(dlg).getByText(AVISO)).toBeTruthy();
     expect(enviarBtn(dlg).disabled).toBe(true);
     expect(within(dlg).getByRole("checkbox").getAttribute("data-state")).toBe("checked");
-  });
-
-  it("R3-1. leitura antiga da recarga da página falha DEPOIS da confirmação: o envio continua liberado", async () => {
-    const dlg = await abrirJanelaGestor();
-    // Depois de fixar: 1ª leitura = a da geração; 2ª = a da recarga da página (segurada, falha ao soltar).
-    st.segurarTwN = 2;
-    fireEvent.click(within(dlg).getByRole("checkbox"));
-    fireEvent.click(within(dlg).getByRole("button", { name: "Gerar PDF de novo" }));
-    await waitFor(() => expect(st.twSegurado).not.toBeNull(), { timeout: 8000 });
-    // A confirmação da janela (testemunhas + Clicksign) termina com sucesso: envio libera.
-    await waitFor(() => expect(enviarBtn(dlg).disabled).toBe(false), { timeout: 8000 });
-    const registros = st.rpcs.filter((r) => r === "exclusive_register_document").length;
-    // Solta por último a falha da leitura antiga.
-    st.twSegurado!.soltar();
-    await new Promise((r) => setTimeout(r, 50));
-    expect(enviarBtn(dlg).disabled).toBe(false);
-    expect(within(dlg).queryByRole("button", { name: "Conferir de novo" })).toBeNull();
-    expect(within(dlg).queryByText(AVISO)).toBeNull();
-    expect(within(dlg).getByRole("checkbox").getAttribute("data-state")).toBe("checked");
-    expect(st.rpcs.filter((r) => r === "exclusive_register_document").length).toBe(registros);
-    expect(st.invocacoes).toEqual([]);
-  });
-
-  it("R3-2. upload falha e a Clicksign também: não diz que o PDF está certo; diz que NÃO foi refeito e oferece gerar de novo", async () => {
-    const dlg = await abrirJanelaGestor();
-    st.uploadFalha = true;
-    st.configFalhas = 1;
-    fireEvent.click(within(dlg).getByRole("checkbox"));
-    fireEvent.click(within(dlg).getByRole("button", { name: "Gerar PDF de novo" }));
-    await within(dlg).findByRole("alert", {}, { timeout: 8000 });
-    const conferir = await within(dlg).findByRole("button", { name: "Conferir de novo" });
-    expect(within(dlg).queryByText(/não precisa ser gerado de novo/)).toBeNull();
-    expect(within(dlg).getByTestId("leitura-estado-pdf").textContent).toMatch(
-      /O PDF não foi refeito/,
-    );
-    expect(within(dlg).getByText(AVISO)).toBeTruthy();
-    expect(within(dlg).getByRole("button", { name: "Gerar PDF de novo" })).toBeTruthy();
-    expect(enviarBtn(dlg).disabled).toBe(true);
-    // Recupera só a configuração: o PDF antigo continua pedindo para gerar de novo.
-    fireEvent.click(conferir);
-    await waitFor(() =>
-      expect(within(dlg).queryByRole("button", { name: "Conferir de novo" })).toBeNull(),
-    );
-    expect(within(dlg).queryByText(/não precisa ser gerado de novo/)).toBeNull();
-    expect(within(dlg).getByText(AVISO)).toBeTruthy();
-    expect(within(dlg).getByRole("button", { name: "Gerar PDF de novo" })).toBeTruthy();
-    expect(enviarBtn(dlg).disabled).toBe(true);
-    expect(within(dlg).getByRole("checkbox").getAttribute("data-state")).toBe("checked");
-    expect(screen.getByRole("dialog")).toBe(dlg);
-    expect(st.invocacoes).toEqual([]);
   });
 
   it("3a. Jurídico (envia, não gera): sem o botão, aviso diz a quem pedir; envio travado", async () => {

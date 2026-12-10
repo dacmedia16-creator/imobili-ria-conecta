@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
@@ -33,6 +33,8 @@ import {
   sendToClicksign,
   AVISO_PDF_TESTEMUNHAS,
   AVISO_LEITURA_CLICKSIGN,
+  AVISO_LEITURA_PDF_OK,
+  ErroPdfSemTestemunhas,
   erroRegerarPdf,
   orientacaoPdfSemBotao,
   type ClicksignCaptureConfig,
@@ -139,19 +141,26 @@ export function ClicksignEnvio({
   // das testemunhas E da Clicksign voltarem. Enquanto isso o envio fica travado.
   const [confirmando, setConfirmando] = useState(false);
 
+  // Revisão 3: cada leitura da configuração ganha um número; só a mais recente vale. Uma resposta
+  // antiga que chega depois da confirmação não sobrescreve o resultado nem volta a travar o envio.
+  const configSeq = useRef(0);
   const refresh = useCallback(async () => {
+    const n = ++configSeq.current;
     const r = await lerClicksignCaptureConfig(db, captureId);
+    if (n !== configSeq.current) return;
     setFalhaConfig(!r.ok);
     if (r.ok) setConfig(r.config);
   }, [captureId]);
   /** Relê testemunhas + Clicksign (sem novo upload). Falha não apaga o que já está na tela. */
   const releituras = async () => {
+    const n = ++configSeq.current;
     const [t, c] = await Promise.all([
       testemunhasCaptacao(db, captureId),
       lerClicksignCaptureConfig(db, captureId),
     ]);
     if (t) onTestemunhas(t);
     setFalhaTestemunhas(!t);
+    if (n !== configSeq.current) return;
     setFalhaConfig(!c.ok);
     if (c.ok) setConfig(c.config);
   };
@@ -257,7 +266,11 @@ export function ClicksignEnvio({
       try {
         await onRegerarPdf();
       } catch (e) {
-        setErroPdf(erroRegerarPdf(errorMessage(e, "erro desconhecido")));
+        setErroPdf(
+          erroRegerarPdf(errorMessage(e, "erro desconhecido"), {
+            pdfSalvo: e instanceof ErroPdfSemTestemunhas,
+          }),
+        );
       } finally {
         setGerandoPdf(false);
       }
@@ -499,6 +512,11 @@ export function ClicksignEnvio({
                 {errors.map((e) => (
                   <li key={e}>
                     {e}
+                    {/* Só afirma que o PDF está certo com as testemunhas lidas agora e pdf_ok. */}
+                    {e === AVISO_LEITURA_CLICKSIGN &&
+                      !falhaTestemunhas &&
+                      !erroPdf &&
+                      testemunhas?.pdfOk === true && <> {AVISO_LEITURA_PDF_OK}</>}
                     {e === AVISO_LEITURA_CLICKSIGN && (
                       <div className="mt-2">
                         <Button
