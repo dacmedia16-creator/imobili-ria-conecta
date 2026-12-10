@@ -94,7 +94,8 @@ describe("item 19 — Pendências da captação", () => {
     expect(passoDaPendencia("CPF do captador", false)).toBe("dados");
     expect(passoDaPendencia("Plano de Marketing: marque ao menos 1 ação", false)).toBe("dossie");
     expect(passoDaPendencia("Contrato assinado", true)).toBe("contrato");
-    expect(passoDaPendencia("IPTU", true)).toBe("dossie");
+    // Manual (t_f5d57861): documentos têm passo próprio "Documentos", antes da conferência.
+    expect(passoDaPendencia("IPTU", true)).toBe("documentos");
   });
   it("✓ só no passo sem pendência; envio ✓ depois de enviada", () => {
     const p = pendenciasPorPasso(["CPF do captador"], false);
