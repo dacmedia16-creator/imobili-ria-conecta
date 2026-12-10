@@ -127,8 +127,10 @@ try {
   // JORNADA REAL (§5 "lista → Entrar como → Entrar = 3 toques"), contada no navegador. Ponto inicial
   // explícito: o Início (/dashboard) já logado como o gestor. Todo toque é Input.dispatchTouchEvent no centro
   // medido do alvo (nenhum clique por script, nenhuma navegação por URL depois do Início).
-  //   toque 0 (navegação geral, comum a toda tela, contado à parte): "Abrir menu" do celular;
-  //   toque 1: "Usuários" no menu (abre a lista);  toque 2: "Entrar como" na linha;  toque 3: "Entrar".
+  // TODOS os toques entram em `toques` (nada é descontado aqui). Desde o Início são 4:
+  //   "Abrir menu" (navegação geral do celular, comum a qualquer tela) → "Usuários" no menu (abre a lista)
+  //   → "Entrar como" na linha → "Entrar". Critério oficial (MAX Principal, 2ª devolução): até 3 toques a
+  //   partir de "Usuários" no menu aberto — a asserção do teste conta os dois números às claras.
   await em("Page.navigate", { url: `${APP}/dashboard` });
   const toques = [];
   // Mede um alvo (expressão JS que devolve o elemento) depois de as animações pararem. Lembretes do layout
@@ -178,9 +180,9 @@ try {
   await espera(400);
   const inicio = await avaliar("location.pathname");
 
-  // toque 0: abrir o menu do celular.
+  // toque 1 desde o Início: abrir o menu do celular.
   await tocarEm("Abrir menu", abrirMenu);
-  // toque 1: "Usuários" no menu lateral aberto.
+  // toque 2 desde o Início (1º do recurso): "Usuários" no menu lateral aberto.
   const itemUsuarios = `[...document.querySelectorAll('[role="dialog"][data-state="open"] a[href="/admin/usuarios"]')][0]`;
   await tocarEm("Usuários (menu)", itemUsuarios, 30000);
   const sel = `[data-usuario-card="${ALVO}"] [data-testid="entrar-como-lider"]`;
@@ -207,7 +209,7 @@ try {
     const { data } = await em("Page.captureScreenshot", { format: "png" });
     writeFileSync(PRINT.replace(/\.png$/, "-lista.png"), Buffer.from(data, "base64"));
   }
-  // toque 2: "Entrar como" na linha do corretor.
+  // toque 3 desde o Início (2º do recurso): "Entrar como" na linha do corretor.
   await tocarEm("Entrar como (linha)", `document.querySelector('${sel}')`);
   const dialogo = `(async () => {
     const d = document.querySelector('[role="alertdialog"][data-state="open"]');
@@ -229,7 +231,7 @@ try {
     writeFileSync(PRINT, Buffer.from(data, "base64"));
   }
   const errosAntesDeEntrar = [...errosPagina];
-  // toque 3: "Entrar" na confirmação → efeito: rota real do líder e o app vai para o Início como o corretor.
+  // toque 4 desde o Início (3º do recurso): "Entrar" na confirmação → efeito: rota real do líder e o app vai para o Início como o corretor.
   await tocarEm(
     "Entrar (confirmação)",
     `document.querySelector('[role="alertdialog"][data-state="open"] [data-testid="confirmar-entrar-como-entrar"]')`,

@@ -245,9 +245,11 @@ function AdminUsers() {
    */
   const [elegLider, setElegLider] = useState<{
     chave: string;
+    /** Geração da lista (referência do array `users`) a que a resposta pertence. */
+    lista: readonly AdminUser[] | null;
     alvos: ReadonlySet<string>;
     falha: boolean;
-  }>(() => ({ chave: "", alvos: new Set(), falha: false }));
+  }>(() => ({ chave: "", lista: null, alvos: new Set(), falha: false }));
   const [tentativaLider, setTentativaLider] = useState(0);
   /** Pergunta ao servidor em curso (o aviso de falha fica com "Carregando…" até a resposta). */
   const [perguntandoLider, setPerguntandoLider] = useState(false);
@@ -401,15 +403,20 @@ function AdminUsers() {
   useEffect(() => {
     const seq = ++seqLider.current;
     if (!canManage || isPlatformInOrg || !user?.id) {
-      setElegLider({ chave: chaveLider, alvos: new Set(), falha: false });
+      setElegLider({ chave: chaveLider, lista: users, alvos: new Set(), falha: false });
       setPerguntandoLider(false);
       return;
     }
     setPerguntandoLider(true);
-    // Ator/contexto mudou: nada da resposta anterior vale enquanto a nova não chega.
-    setElegLider((a) =>
-      a.chave === chaveLider ? a : { chave: chaveLider, alvos: new Set(), falha: false },
-    );
+    // Nova geração da lista (ou novo ator/contexto, ou "Tentar de novo"): enquanto a conferência estiver
+    // pendente, NENHUM botão — a autorização anterior é descartada. Só o aviso de falha da mesma chave fica
+    // (mostrando "Carregando…") até a resposta nova.
+    setElegLider((a) => ({
+      chave: chaveLider,
+      lista: users,
+      alvos: new Set(),
+      falha: a.chave === chaveLider && a.falha,
+    }));
     const ids = users.filter((u) => u.ativo !== false && u.id !== user.id).map((u) => u.id);
     void (async () => {
       const alvos = new Set<string>();
@@ -428,11 +435,16 @@ function AdminUsers() {
         }
       }
       if (seq !== seqLider.current) return;
-      setElegLider({ chave: chaveLider, alvos, falha });
+      setElegLider({ chave: chaveLider, lista: users, alvos, falha });
       setPerguntandoLider(false);
     })();
   }, [users, user?.id, canManage, isPlatformInOrg, chaveLider, alvosLiderFn, tentativaLider]);
-  const alvosLider = elegLider.chave === chaveLider ? elegLider.alvos : new Set<string>();
+  // Só vale a resposta da geração ATUAL da lista e do contexto atual (inclusive no 1º render após a recarga,
+  // antes de o efeito rodar): fora disso, nenhum botão.
+  const alvosLider =
+    elegLider.chave === chaveLider && elegLider.lista === users
+      ? elegLider.alvos
+      : new Set<string>();
   const falhaLider = elegLider.chave === chaveLider && elegLider.falha;
 
   // Agrupa por equipe (líder + líder auxiliar primeiro, depois membros) — só pra visão de

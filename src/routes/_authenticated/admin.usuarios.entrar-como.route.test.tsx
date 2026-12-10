@@ -520,10 +520,22 @@ describe('F4 — botão "Entrar como" + confirmação na lista (página real + r
       };
 
       // (A) C1 sai da equipe e continua listado (o gestor vê corretores da imobiliária): PERDE o botão.
+      // A 1ª resposta de revogação fica RETIDA: com a nova lista já na tela (mesma linha de C1) e a
+      // conferência pendente, nenhum botão aparece — a autorização da lista anterior não vale mais.
       sairDaEquipe();
+      const soltarRevogacao = reterRespostas();
       ativarCI();
       await waitFor(() => expect(cartao(U.CI)?.textContent).not.toContain("Inativo"));
-      await waitFor(() => expect(botoesLider()).toEqual([]));
+      await waitFor(() => expect(retidas).toBe(8)); // 8 ativos além do gestor (CI agora ativo), retidos
+      fx.reter = null;
+      expect(cartao(U.C1)).not.toBeNull();
+      expect(botoesLider()).toEqual([]); // ANTES de soltar a negativa
+      soltarRevogacao();
+      await waitFor(() => expect(noServidor).toBe(0));
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 50));
+      });
+      expect(botoesLider()).toEqual([]); // DEPOIS de soltar a negativa
       expect(cartao(U.C1)).not.toBeNull();
 
       // (B) Pergunta RETIDA com o estado "fora da equipe" (resposta não) …
@@ -755,12 +767,11 @@ describe('F4 — botão "Entrar como" + confirmação na lista (página real + r
 
   // ── 1 toque ≥ 44 px no Chrome real a 390 px ─────────────────────────────────────────────────────────────
   it(
-    "14. CELULAR: Chrome 390 px, jornada real do Início ao efeito — menu + 3 toques (Usuários → Entrar como → Entrar), todos ≥ 44 px",
+    "14. CELULAR: Chrome 390 px, jornada real do Início ao efeito — 4 toques desde o Início, 3 a partir de Usuários no menu (Usuários → Entrar como → Entrar), todos ≥ 44 px",
     caso(async () => {
       const m = await medirRotaVivaNoChrome390();
       console.log("F4 medida Chrome 390px (rota viva, dados fictícios):", JSON.stringify(m.resumo));
-      // Jornada: ponto inicial = Início logado; 1 toque de navegação geral (abrir o menu do celular) + os
-      // 3 toques da §5. Nenhum outro toque nem navegação por URL no meio.
+      // Jornada: ponto inicial = Início logado. TODOS os toques são registrados; nenhuma navegação por URL.
       expect(m.inicio).toBe("/dashboard");
       expect(m.toques.map((t) => t.nome)).toEqual([
         "Abrir menu",
@@ -768,7 +779,12 @@ describe('F4 — botão "Entrar como" + confirmação na lista (página real + r
         "Entrar como (linha)",
         "Entrar (confirmação)",
       ]);
-      expect(m.toques.slice(1)).toHaveLength(3);
+      // Contagem honesta: 4 toques desde o Início (abrir o menu é navegação geral do celular)…
+      expect(m.toques).toHaveLength(4);
+      // …e o critério oficial (decisão MAX Principal): até 3 toques a partir de "Usuários" no menu aberto.
+      const daLista = m.toques.length - m.toques.findIndex((t) => t.nome === "Usuários (menu)");
+      expect(daLista).toBe(3);
+      expect(daLista).toBeLessThanOrEqual(3);
       for (const t of m.toques) {
         expect(t.altura).toBeGreaterThanOrEqual(44);
         expect(t.largura).toBeGreaterThanOrEqual(44);
