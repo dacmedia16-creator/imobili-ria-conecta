@@ -33,7 +33,12 @@ import { realizadoDoGrupo, type RealizadoRpc } from "./painel-gestor";
 // --- Tipos ---------------------------------------------------------------------------------------------
 
 /** Ordem dos 4 cartões na tela: Comissão, Captações (CRE), Transações, VGV. */
-export const ORDEM_CARTOES = ["comissao", "captacoes", "vendas", "vgv"] as const satisfies readonly Indicador[];
+export const ORDEM_CARTOES = [
+  "comissao",
+  "captacoes",
+  "vendas",
+  "vgv",
+] as const satisfies readonly Indicador[];
 
 export const ROTULO_CARTAO: Record<Indicador, string> = {
   comissao: "Comissão",
@@ -201,7 +206,8 @@ function cartao(
   esperadoBruto: number | null,
   vigente: boolean,
 ): CartaoAcompanhar {
-  const situacao: SituacaoMeta = m.meta == null ? "sem_meta" : m.meta > 0 ? "com_meta" : "meta_zero";
+  const situacao: SituacaoMeta =
+    m.meta == null ? "sem_meta" : m.meta > 0 ? "com_meta" : "meta_zero";
   const base = {
     indicador: k,
     meta: m.meta,
@@ -235,8 +241,7 @@ function cartao(
     pctConcluido: temMeta && concluido != null ? fr(concluido / m.meta!) : null,
     andamento,
     falta: m.meta == null || concluido == null ? null : Math.max(0, r2(m.meta - concluido)),
-    seFechar:
-      temMeta && concluido != null ? fr((concluido + (andamento ?? 0)) / m.meta!) : null,
+    seFechar: temMeta && concluido != null ? fr((concluido + (andamento ?? 0)) / m.meta!) : null,
     esperado: esperado == null ? null : r2(esperado),
     ritmo: esperado == null ? null : fr(esperado / m.meta!),
     pctEsperado,
@@ -269,9 +274,8 @@ export function acompanharPessoa(
   const cartoes = {} as Cartoes;
   for (const k of ORDEM_CARTOES) {
     const m = metaUsada(p.original, p.ajuste, k);
-    const concluido = real.captacoes_ligadas || k !== "captacoes"
-      ? (somaMeses(meses, k, ateMes(pos)) ?? 0)
-      : null;
+    const concluido =
+      real.captacoes_ligadas || k !== "captacoes" ? (somaMeses(meses, k, ateMes(pos)) ?? 0) : null;
     const esperado = m.meta == null ? null : m.meta * fracaoEsperada(p.original, k, hoje, ano);
     cartoes[k] = cartao(k, m, concluido, andamentoDe(and, k), esperado, vigente);
   }
@@ -301,7 +305,9 @@ export function acompanharGrupo(
   ano: number = ANO_PLANO,
 ): AcompanharGrupo {
   const vistos = new Set<string>();
-  const unicas = pessoas.filter((p) => (vistos.has(p.userId) ? false : (vistos.add(p.userId), true)));
+  const unicas = pessoas.filter((p) =>
+    vistos.has(p.userId) ? false : (vistos.add(p.userId), true),
+  );
   const lista = unicas.map((p) => acompanharPessoa(p, real, andamento, hoje, ano));
   const pos = posicaoNoAno(hoje, ano);
   const vigente = planoVigente(hoje);
@@ -309,7 +315,14 @@ export function acompanharGrupo(
   for (const k of ORDEM_CARTOES) {
     const comMeta = lista.filter((x) => x.cartoes[k].meta != null);
     if (comMeta.length === 0) {
-      cartoes[k] = cartao(k, { meta: null, original: null, ajustado: false }, null, null, null, vigente);
+      cartoes[k] = cartao(
+        k,
+        { meta: null, original: null, ajustado: false },
+        null,
+        null,
+        null,
+        vigente,
+      );
       continue;
     }
     const soma = (f: (c: CartaoAcompanhar) => number | null) =>
@@ -330,10 +343,20 @@ export function acompanharGrupo(
       return v == null || t == null ? null : t + v;
     }, 0);
     const esperado = comMeta.reduce(
-      (t, x) => t + (x.cartoes[k].meta ?? 0) * fracaoEsperada(unicas.find((p) => p.userId === x.userId)!.original, k, hoje, ano),
+      (t, x) =>
+        t +
+        (x.cartoes[k].meta ?? 0) *
+          fracaoEsperada(unicas.find((p) => p.userId === x.userId)!.original, k, hoje, ano),
       0,
     );
-    cartoes[k] = cartao(k, { meta, original, ajustado }, concluido, andamentoSoma, esperado, vigente);
+    cartoes[k] = cartao(
+      k,
+      { meta, original, ajustado },
+      concluido,
+      andamentoSoma,
+      esperado,
+      vigente,
+    );
   }
   return {
     cartoes,

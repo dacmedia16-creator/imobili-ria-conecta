@@ -49,7 +49,14 @@ const pessoa = (p: Partial<PessoaAcompanhar> & { userId: string }): PessoaAcompa
   ...p,
 });
 const SEM_REAL: RealizadoRpc = { captacoes_ligadas: true, vendas: [], captacoes: [] };
-const venda = (sale: string, user: string, em: string, comissao: number, vgv: number, lados = 1) => ({
+const venda = (
+  sale: string,
+  user: string,
+  em: string,
+  comissao: number,
+  vgv: number,
+  lados = 1,
+) => ({
   sale_id: sale,
   user_id: user,
   venda_em: em,
@@ -360,7 +367,8 @@ describe("Acompanhar — formato do resultado", () => {
     ]);
     expect(c.falta).toBe(0);
     expect(c.farol).toBe("sem_meta");
-    for (const v of Object.values(c)) if (typeof v === "number") expect(Number.isFinite(v)).toBe(true);
+    for (const v of Object.values(c))
+      if (typeof v === "number") expect(Number.isFinite(v)).toBe(true);
   });
 
   it("C19 ajuste 0 ≠ sem ajuste: 0 vale 0, NULL herda a original", () => {
