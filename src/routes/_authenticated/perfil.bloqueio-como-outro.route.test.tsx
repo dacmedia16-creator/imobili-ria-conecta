@@ -7,13 +7,13 @@
 // Simulados além da rede: roteador (Link/estado da rota), Web Locks (o jsdom não tem), a recarga da página e a
 // chave LOGIN_SO_GOOGLE (para a tela de senha existir; no ar ela está ligada e a senha nem aparece).
 // Nomes, ids e e-mails sintéticos; nada impresso.
-// TOTAL = 11 (SPEC §9 F6), em 3 arquivos, conferido por e2e/entrar-como-bloqueios/total.mjs (passou ≠ pulou):
+// Gate local = 10 (casos 1–7, 9, 10 + total), em 2 arquivos, conferido por e2e/entrar-como-bloqueios/total.mjs
+// (passou ≠ pulou). O caso 8 (homologação) é evidência histórica no cartão t_76fcf7ef, fora do gate:
 //   ESTE arquivo: 1 perfil: senha bloqueada  2 perfil: telefone bloqueado (nada gravado)  3 perfil: e-mail
 //   bloqueado e "Voltar para minha conta" = volta real sem senha  6 menus de usuários/permissões ocultos
 //   7 "Excluir conta" não existe  9 controle sem sessão: senha funciona  10 controle sem sessão: telefone.
 //   src/routes/senha.bloqueio-como-outro.navegacao.test.tsx: 4 /trocar-senha e 5 /redefinir-senha pela
-//   navegação real com o login só Google.  perfil.bloqueio-como-outro.homolog.test.tsx: 8 E2E na homologação.
-//   11 = o total conferido pelo total.mjs.
+//   navegação real com o login só Google.  11 = o total conferido pelo total.mjs.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createElement, type ComponentType, type ReactNode } from "react";
