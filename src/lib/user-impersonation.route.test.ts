@@ -672,6 +672,7 @@ describe("F3 — rota real, TOTAL=33", () => {
           ],
           NORMAL,
         ),
+        ...lista("oportunidades-contato.functions.ts", ["contatoDoEncaixe"], NORMAL),
         ...lista("oportunidades-encaixes.functions.ts", ["encaixesDoMural"], NORMAL),
         ...lista("owner-feedback.functions.ts", ["suggestOwnerRecommendation"], AGIR),
         ...lista("photo-notifications.functions.ts", ["notifyPhotoSession"], AGIR),
