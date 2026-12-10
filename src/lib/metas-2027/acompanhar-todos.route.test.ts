@@ -6,7 +6,9 @@
  *
  * TOTAL = 16 = 12 tela (L1–L12) + 3 matriz (Cor negado, OI só dados B, SL redireciona) + 1 total conferido.
  * Ordem esperada (30/06/2027; % de ritmo da COMISSÃO = concluído ÷ esperado): Edu 0%, Érico 0%, Sol 0% (empate →
- * nome), Dora 40%, Bruno 80%, Ana 100%, e Caio (sem meta) no fim.
+ * nome), Bruno 80%, Ana 100%, Dora 120%, e Caio (sem meta de comissão) no fim. A Dora tem curva mês a mês concentrada
+ * no 2º semestre (1/6 da meta esperado em 30/06): pela comissão em R$ (Dora 20 mil < Bruno 40 < Ana 100) e pelo %
+ * anual (20% < 40% < 50%) a ordem seria outra — só o % de ritmo dá Bruno → Ana → Dora.
  *
  * Texto herdado da F3:
  * Molde do kit da fábrica (kit-testes/modelo-rota-real.test.ts): a ROTA REAL /painel-metas?v=acompanhar (guarda do
@@ -70,6 +72,16 @@ const gravada = (vgc: number, capt: number, vendas: number, vgv: number) => ({
   meta_oficial: { meta_captacoes: capt, meta_vendas: vendas, meta_vgv: vgv, meta_comissao: vgc },
   meta_oficial_em: "2026-12-01T13:00:00Z",
 });
+/** Respostas do plano com a comissão mês a mês: jan–jun 1.000, jul–dez 5.000 → em 30/06 esperado = 6/36 = 1/6. */
+const CURVA_2O_SEMESTRE: Record<string, string> = {
+  "mt.tCapt": "12",
+  "mt.tVenda": "12",
+  "mt.comMedia": "3000",
+  "m.ticket": "200000",
+  ...Object.fromEntries(
+    Array.from({ length: 12 }, (_, i) => [`mt.mes.com.${i + 1}`, i < 6 ? "1000" : "5000"]),
+  ),
+};
 const PESSOAS_A = [
   {
     user_id: U.ana,
@@ -100,6 +112,7 @@ const PESSOAS_A = [
     team_id: T2,
     papeis: ["corretor"],
     ...gravada(100000, 20, 10, 2000000),
+    respostas: CURVA_2O_SEMESTRE, // ritmo: esperado 1/6 em 30/06 → 20 mil ÷ 16.666,67 = 120%
   },
   {
     // F4: na entrada ANTES do Edu, mas pelo nome vem DEPOIS (empate em 0% → desempate por nome; acento na busca).
@@ -163,7 +176,7 @@ type CorpoRealizado = {
   captacoes: Record<string, unknown>[];
 };
 // Concluído até 30/06: Ana 100 mil (100% do esperado de 100 mil → 🟢), Bruno 40 mil (80% de 50 mil → 🟡),
-// Dora 20 mil (40% → 🔴). A venda de julho só volta se o período pedido passar de 30/06; a do ex-colaborador fica
+// Dora 20 mil (120% do esperado de 16.666,67 pela curva dela → 🟢). A venda de julho só volta se o período pedido passar de 30/06; a do ex-colaborador fica
 // fora do realizado do grupo (só quem tem meta no escopo).
 const VENDAS_A = [
   venda("s-ana", U.ana, "2027-03-10", 100000, 1000000),
@@ -237,6 +250,8 @@ const estado = {
   /** Mexe no corpo do realizado (contrato do Concluído, T22). null = corpo normal. */
   mexerRealizado: null as null | ((b: CorpoRealizado) => CorpoRealizado),
   segurar: null as Promise<void> | null, // segura a resposta do andamento (estado "carregando")
+  /** Ajustes a mais só para um caso (ex.: ajuste só de VGV). */
+  ajustesExtra: [] as Record<string, unknown>[],
 };
 const RPCS_METAS = [
   "metas_equipe_planos",
@@ -333,7 +348,12 @@ function banco(
         if (e === "B") return { status: 200, body: { ano: 2027, ajustes: [] } };
         return {
           status: 200,
-          body: { ano: 2027, ajustes: AJUSTES_A.filter((a) => e.ids.has(a.user_id)) },
+          body: {
+            ano: 2027,
+            ajustes: [...AJUSTES_A, ...estado.ajustesExtra].filter((a) =>
+              e.ids.has(String(a.user_id)),
+            ),
+          },
         };
       }
       if (rpc === "metas_equipe_realizado") {
@@ -660,6 +680,7 @@ beforeEach(() => {
     andamentoCorpo: undefined,
     mexerRealizado: null,
     segurar: null,
+    ajustesExtra: [],
   });
   buscaCrua = { v: ABA };
   fixarHoje(JUN30);
@@ -681,27 +702,49 @@ describe(
     it("L1 ordem pela % de ritmo da comissão, do mais atrasado ao mais adiantado; empate por nome", async () => {
       executados++;
       await abrirTodos(P.admin);
-      // Edu/Érico/Sol 0%, Dora 40%, Bruno 80%, Ana 100% (30/06/2027). Érico vem ANTES do Edu nos dados do banco:
+      // Edu/Érico/Sol 0%, Bruno 80%, Ana 100%, Dora 120% (30/06/2027). Érico vem ANTES do Edu nos dados do banco:
       // a ordem por nome no empate é da lista, não da entrada.
-      expect(nomesTodos().slice(0, 6)).toEqual([N.edu, N.erico, N.sol, N.dora, N.bruno, N.ana]);
+      const ritmo = [N.edu, N.erico, N.sol, N.bruno, N.ana, N.dora];
+      expect(nomesTodos().slice(0, 6)).toEqual(ritmo);
+      // Controle: pela comissão em R$ (Dora 20 mil, Bruno 40, Ana 100) ou pelo % anual (20%, 40%, 50%) — os números
+      // que o próprio item mostra — Dora viria antes de Bruno e Ana. Só o % de ritmo põe a Dora por último.
+      const comissaoAno = (uid: string) =>
+        Number(/Comissão\s*:\s*(\d+)%/.exec(lido(item(uid)))?.[1] ?? NaN);
+      expect([comissaoAno(U.dora), comissaoAno(U.bruno), comissaoAno(U.ana)]).toEqual([20, 40, 50]);
       // O farol de cada item é o da comissão, coerente com a ordem.
       const farol = (uid: string) => so(within(item(uid)).getByTestId("item-farol").textContent);
       expect(farol(U.edu)).toContain("Atrás");
-      expect(farol(U.dora)).toContain("Atrás");
       expect(farol(U.bruno)).toContain("Atenção");
       expect(farol(U.ana)).toContain("No ritmo");
+      expect(farol(U.dora)).toContain("No ritmo");
       expect(screen.getByTestId("acomp-todos-ordem").textContent).toContain(
         "do mais atrasado para o mais adiantado (pela comissão)",
       );
     });
 
-    it("L2 sem meta de comissão vai para o fim (Caio, sem Meu Plano e sem ajuste)", async () => {
+    it("L2 sem meta de comissão vai para o fim — sem plano, com ajuste só de VGV e também antes de janeiro", async () => {
       executados++;
       await abrirTodos(P.admin);
       const nomes = nomesTodos();
       expect(nomes).toHaveLength(7);
       expect(nomes[nomes.length - 1]).toBe(N.caio);
       expect(so(within(item(U.caio)).getByTestId("item-farol").textContent)).toContain("Sem meta");
+      // Caio passa a ter ajuste SÓ de VGV (tem meta, mas não de comissão): continua no fim.
+      cleanup();
+      estado.ajustesExtra = [{ ...ajuste(U.caio, null, "diretoria"), vgv: 500000 }];
+      await abrirTodos(P.admin);
+      expect(nomesTodos()[6]).toBe(N.caio);
+      expect(lido(item(U.caio))).toContain("meta ajustada pela imobiliária");
+      // 10/12/2026 (antes de janeiro): ninguém tem % de ritmo. Quem tem meta de comissão vem por nome e o Caio
+      // (só VGV) continua no fim — pelo nome ele seria o 2º ("Corretor " vem antes de "Corretora").
+      cleanup();
+      fixarHoje(DEZ10);
+      await abrirTodos(P.admin);
+      expect(screen.getByTestId("acomp-antes-jan")).toBeTruthy();
+      expect(nomesTodos()).toEqual([N.bruno, N.edu, N.erico, N.ana, N.dora, N.sol, N.caio]);
+      // Sem percentuais na lista antes de janeiro.
+      expect(lido(screen.getByTestId("acomp-todos"))).not.toMatch(/\d+%/);
+      expect(escritas()).toEqual([]);
     });
 
     it("L3 busca por nome filtra a lista e mantém a ordem", async () => {
@@ -710,7 +753,7 @@ describe(
       await buscar("Dora");
       expect(nomesTodos()).toEqual([N.dora]);
       await buscar("Corretora");
-      expect(nomesTodos()).toEqual([N.sol, N.dora, N.ana]); // 0% → 40% → 100%
+      expect(nomesTodos()).toEqual([N.sol, N.ana, N.dora]); // 0% → 100% → 120%
       await buscar("");
       expect(nomesTodos()).toHaveLength(7);
     });
@@ -841,7 +884,7 @@ describe(
       expect(r.escritas).toEqual([]);
       const [inteira, filtrada, depois] = r.medidas;
       expect(r.medidas).toHaveLength(3);
-      expect(inteira.nomes).toEqual([N.edu, N.erico, N.sol, N.dora, N.bruno, N.ana, N.caio]);
+      expect(inteira.nomes).toEqual([N.edu, N.erico, N.sol, N.bruno, N.ana, N.dora, N.caio]);
       expect(filtrada.busca).toBe("dora");
       expect(filtrada.nomes).toEqual([N.dora]);
       expect(r.corretor).toEqual({ nome: N.dora, voltar: "Voltar para Todos os corretores" });
