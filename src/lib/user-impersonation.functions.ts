@@ -660,8 +660,11 @@ export const voltarDaEntradaLider = createServerFn({ method: "POST" })
     const r = await rpcJson(service, "impersonation_retorno_consumir", {
       _sessao: sessaoId,
       _prova: await provaDe(segredo),
-    });
-    limpar(); // one-shot: consumida ou recusada, este cookie não serve mais.
+    }).catch(() => ({ ok: false, motivo: "erro" }) as Awaited<ReturnType<typeof rpcJson>>);
+    // Falha transitória (RPC/transporte sem resposta do banco): NÃO é resultado. A prova continua no cookie
+    // para a próxima tentativa (volta ou recuperação da inicialização); nada é dado como encerrado.
+    if (!r.ok && r.motivo === "erro") throw new Error(MSG_LIDER.voltar);
+    limpar(); // one-shot: consumida ou recusada pelo banco (terminal), este cookie não serve mais.
     if (!r.ok || typeof r.ator !== "string") throw new Error(MSG_LIDER.voltar);
 
     const admin = supabaseAdmin as ImpersonationClient;
@@ -673,4 +676,67 @@ export const voltarDaEntradaLider = createServerFn({ method: "POST" })
     const tokenHash = link.error ? null : link.data?.properties?.hashed_token;
     if (!tokenHash) throw new Error(MSG_LIDER.voltar);
     return { tokenHash };
+  });
+
+/**
+ * F3c (devolução 1): fecha, pela credencial de retorno, as entradas de líder deste navegador que foram
+ * INTERROMPIDAS (recarga/aba fechada/falha local durante a troca), sem precisar dos metadados da tela. Lê só
+ * os cookies `__Host-` desta origem; pula os auditIds em `manter` (entradas vivas em outra aba). Cada prova é
+ * consumida no banco (one-shot) e o cookie é apagado. Não emite link nem token: o navegador já está na conta
+ * do líder (a sessão do corretor ficava só na memória da aba). Origin do próprio site, como a volta.
+ */
+const encerrarSchema = z.object({ manter: z.array(z.string().uuid()).max(20) });
+export const encerrarEntradasInterrompidas = createServerFn({ method: "POST" })
+  .validator((input: unknown) => encerrarSchema.parse(input))
+  .handler(async ({ data }) => {
+    const { getRequest, getCookies, setCookie } = await import("@tanstack/react-start/server");
+    if (!mesmaOrigem(getRequest())) throw new Error(MSG_LIDER.voltar);
+    const manter = new Set(data.manter);
+    const todos = Object.entries(getCookies() ?? {}).filter(([n]) =>
+      n.startsWith(COOKIE_RETORNO_PREFIXO),
+    );
+    const fechadas: string[] = [];
+    let pendentes = 0;
+    let restam = Math.max(0, todos.length - 20); // além do teto desta chamada: ficam para a próxima
+    let service: OrgAdminClient | null = null;
+    for (const [nome, bruto] of todos.slice(0, 20)) {
+      const auditId = nome.slice(COOKIE_RETORNO_PREFIXO.length);
+      if (manter.has(auditId)) {
+        restam++;
+        continue;
+      }
+      const [sessaoId, segredoB64, ...resto] = String(bruto ?? "").split(".");
+      const segredo = segredoB64 ? b64urlDecode(segredoB64) : null;
+      if (
+        !UUID_RE.test(auditId) ||
+        resto.length ||
+        sessaoId !== auditId ||
+        segredo?.length !== 32
+      ) {
+        setCookie(nome, "", { ...COOKIE_OPTS, maxAge: 0 });
+        continue;
+      }
+      if (!service) {
+        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+        service = supabaseAdmin as unknown as OrgAdminClient;
+      }
+      const prova = await provaDe(segredo);
+      const r = await rpcJson(service, "impersonation_retorno_consumir", {
+        _sessao: sessaoId,
+        _prova: prova,
+      }).catch(() => ({ ok: false, motivo: "erro" }));
+      // Transporte falhou: NÃO é resultado. Mantém o cookie e avisa a tela (pendentes) para que ela
+      // mantenha os gatilhos e a próxima carga tente de novo.
+      if (!r.ok && r.motivo === "erro") {
+        pendentes++;
+        restam++;
+        continue;
+      }
+      // Terminal: consumida (ok) ou recusada pelo banco (já usada/vencida/inválida).
+      setCookie(nome, "", { ...COOKIE_OPTS, maxAge: 0 });
+      if (r.ok) fechadas.push(auditId);
+    }
+    // `pendentes` > 0 = recuperação INCOMPLETA (a tela mantém os gatilhos). `restantes` = credenciais que
+    // continuam neste navegador (entradas vivas, pendentes ou além do teto); 0 = nada mais a fechar aqui.
+    return { encerradas: fechadas.length, fechadas, pendentes, restantes: restam };
   });

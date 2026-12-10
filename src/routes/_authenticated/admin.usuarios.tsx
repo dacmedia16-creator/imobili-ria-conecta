@@ -31,10 +31,12 @@ import { podeVerRegrasPapeis } from "@/lib/regras-papeis";
 import { opcoesEquipeNovoUsuario, SEM_EQUIPE } from "@/lib/novo-usuario-equipe";
 import {
   finalizeOperationalImpersonation,
+  iniciarEntradaLider,
   restoreOperationalImpersonation,
   startOperationalImpersonation,
+  voltarDaEntradaLider,
 } from "@/lib/user-impersonation.functions";
-import { writeOperationalImpersonation } from "@/lib/user-impersonation";
+import { dispararEntrarComo } from "@/lib/entrar-como-tela";
 import { agingInfo } from "@/lib/status";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { CompletarContratos } from "@/components/contratos-corretores/CompletarContratos";
@@ -272,64 +274,35 @@ function AdminUsers() {
   const restoreImpersonationFn = useServerFn(restoreOperationalImpersonation);
   const [enteringAs, setEnteringAs] = useState<string | null>(null);
 
-  const enterAsUser = async (target: AdminUser) => {
-    if (!user || !isPlatformInOrg || target.id === user.id || target.ativo === false) return;
-    const confirmed = window.confirm(
-      `Entrar como ${target.nome || target.email}?\n\nVocê terá exatamente as permissões desse usuário. Criações, edições e exclusões afetarão dados reais e serão auditadas.`,
-    );
-    if (!confirmed) return;
-    setEnteringAs(target.id);
-    let saved = false;
-    let switchedToTarget = false;
-    let auditId: string | null = null;
-    try {
-      const { data: current } = await supabase.auth.getSession();
-      if (!current.session) throw new Error("Sua sessão da plataforma expirou.");
-      const result = await startImpersonationFn({ data: { targetUserId: target.id } });
-      auditId = result.auditId;
-      writeOperationalImpersonation({
-        auditId: result.auditId,
-        actorUserId: current.session.user.id,
-        actorEmail: current.session.user.email ?? "Plataforma",
-        targetUserId: result.target.id,
-        targetName: result.target.name,
-        targetEmail: result.target.email,
-        startedAt: new Date().toISOString(),
-      });
-      saved = true;
-      const { error } = await supabase.auth.verifyOtp({
-        token_hash: result.tokenHash,
-        type: "magiclink",
-      });
-      if (error) throw error;
-      switchedToTarget = true;
-      await finalizeImpersonationFn({ data: { auditId: result.auditId } });
-      window.location.href = "/dashboard";
-    } catch (error: unknown) {
-      let restored = false;
-      if (saved && switchedToTarget && auditId) {
-        // Finalization can fail after the target session is established. Use
-        // the same server-side handoff to recover without browser credentials.
-        try {
-          const result = await restoreImpersonationFn({ data: { auditId } });
-          const { error: restoreError } = await supabase.auth.verifyOtp({
-            token_hash: result.tokenHash,
-            type: "magiclink",
-          });
-          if (restoreError) throw restoreError;
-          restored = true;
-        } catch {
-          // Keep the metadata when restoration fails so the target session can
-          // retry the server-side handoff instead of silently continuing.
-        }
-      }
-      if (!saved || !switchedToTarget || restored) {
-        writeOperationalImpersonation(null);
-      }
-      toast.error(errorMessage(error, "Não foi possível entrar como esse usuário."));
-      setEnteringAs(null);
-    }
+  const iniciarLiderFn = useServerFn(iniciarEntradaLider);
+  const voltarLiderFn = useServerFn(voltarDaEntradaLider);
+  const irPara = (url: string) => {
+    window.location.href = url;
   };
+  const navegar = useNavigate();
+  const irSemRecarregar = (url: string) => void navegar({ to: url });
+
+  // "Entrar como" (F3c): plataforma segue o fluxo anterior (start → verifyOtp → finalize); líder
+  // (gestor/TL, chave ENTRAR_COMO_LIDERES no servidor) recebe a sessão só depois do vínculo no banco e
+  // usa setSession só em memória da aba — sem verifyOtp nem finalize no navegador. Falha do líder: só a
+  // mensagem fixa e a espera sempre termina. O botão do líder entra na F4.
+  const enterAsUser = (target: AdminUser) =>
+    dispararEntrarComo(target, {
+      userId: user?.id ?? null,
+      isPlatformInOrg,
+      confirmar: (texto) => window.confirm(texto),
+      setEnteringAs,
+      erro: (mensagem) => toast.error(mensagem),
+      plataforma: {
+        supabase,
+        start: startImpersonationFn,
+        finalize: finalizeImpersonationFn,
+        restore: restoreImpersonationFn,
+        irPara,
+      },
+      // Líder: navegação SEM recarregar a página (a sessão do corretor vive só na memória da aba).
+      lider: { supabase, iniciar: iniciarLiderFn, voltar: voltarLiderFn, irPara: irSemRecarregar },
+    });
 
   // Contratos à parte da lista (t_fc156fd5 devolução 1): leitura lenta ou com erro não atrasa a
   // lista nem a edição dos outros dados; só os campos de contrato ficam fechados, com "Tentar de novo".
