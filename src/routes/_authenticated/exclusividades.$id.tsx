@@ -110,9 +110,9 @@ import {
   clicksignManualInstructions,
   currentSignedDoc,
   fixarTestemunhasPdf,
+  AVISO_PDF_TESTEMUNHAS,
   hasSignedStep,
   testemunhasCaptacao,
-  ErroPdfSemTestemunhas,
   testemunhasParaPdf,
   usarTestemunhasAuto,
   type ClicksignSignedInfo,
@@ -354,14 +354,6 @@ function ExclusiveDetail() {
   const [history, setHistory] = useState<CaptureEvent[]>([]);
   // Testemunhas automáticas da Clicksign (corretor + gestor da equipe, t_e8078685).
   const [testemunhas, setTestemunhas] = useState<TestemunhasCaptacao | null>(null);
-  // t_492f6aaa (revisão 3): cada leitura das testemunhas ganha um número; só a mais recente vale.
-  // Uma resposta antiga (ex.: a da recarga da página) que chega depois da confirmação da janela de
-  // envio não sobrescreve o resultado mais novo nem volta a travar o envio.
-  const twSeq = useRef(0);
-  const aplicarTestemunhas = useCallback((t: TestemunhasCaptacao | null) => {
-    twSeq.current++;
-    setTestemunhas(t);
-  }, []);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   // Falha de rede/servidor (não "não encontrada"): mostra "Tentar de novo" (item 1 t_8730be75).
@@ -577,10 +569,7 @@ function ExclusiveDetail() {
       .then(setVendaInfo)
       .catch(() => setVendaInfo({ pode_virar: false, venda: null }));
     // Falha aqui = null: a tela mostra o aviso e o envio pela Clicksign fica bloqueado.
-    const twN = ++twSeq.current;
-    void testemunhasCaptacao(supabase as unknown as SupabaseClient, id).then((t) => {
-      if (twN === twSeq.current) setTestemunhas(t);
-    });
+    testemunhasCaptacao(supabase as unknown as SupabaseClient, id).then(setTestemunhas);
     // Só o cadastro manual consulta o modo; falha = null = tela de hoje.
     if (result.capture.manual)
       setTelaAuto(
@@ -783,21 +772,19 @@ function ExclusiveDetail() {
       await saveCapture(id, form, cpf, creci);
       toast.success("Rascunho salvo.");
     });
-  const generate = () => run(() => gerarPdfAssinatura(editable));
+  const generate = () =>
+    run(async () => {
+      await gerarPdfAssinatura(editable);
+    });
   // `salvar`: grava o formulário antes (só enquanto editável). Depois do envio não salva: o
   // exclusive_save só aceita rascunho/devolvida e apagaria o PDF gerado.
   // `baixar`: false na geração automática (sem clique o navegador pode bloquear o download; o PDF
   // fica salvo na captação e aparece em "Documentos").
-  // `confirmar` (atalho da janela da Clicksign, t_492f6aaa): só conta como pronto se o banco
-  // confirmar as testemunhas no PDF novo (pdf_ok); senão lança, para a janela mostrar o erro.
   const gerarPdfAssinatura = async (
     salvar: boolean,
-    { baixar = true, confirmar = false }: { baixar?: boolean; confirmar?: boolean } = {},
+    { baixar = true, avisar = true }: { baixar?: boolean; avisar?: boolean } = {},
   ) => {
-    if (!capture || !form) {
-      if (confirmar) throw new Error("A captação ainda está carregando");
-      return;
-    }
+    if (!capture || !form) return null;
     if (dossieMissing) {
       setStep("dossie");
       throw new Error("Marque ao menos 1 ação no Plano de Marketing antes de gerar o contrato.");
@@ -825,33 +812,33 @@ function ExclusiveDetail() {
       avisoTw =
         "O PDF saiu com as testemunhas digitadas na captação. Para enviar pela Clicksign, complete as testemunhas automáticas e gere o PDF de novo.";
     }
-    const twN = ++twSeq.current;
     const twDepois = await testemunhasCaptacao(supabase as unknown as SupabaseClient, id);
-    // Atalho da janela: falha só na leitura não apaga as testemunhas da tela; a janela relê e
-    // oferece "Conferir de novo" (sem regravar o PDF já fixado).
-    if ((twDepois || !confirmar) && twN === twSeq.current) setTestemunhas(twDepois);
-    if (confirmar && (avisoTw || (twDepois && !twDepois.pdfOk)))
-      throw new ErroPdfSemTestemunhas(
-        `o PDF novo foi salvo, mas as testemunhas não ficaram registradas nele (${(
-          avisoTw ?? "o sistema ainda não confirmou"
-        ).replace(/\.+$/, "")})`,
-      );
+    setTestemunhas(twDepois);
     if (baixar) await baixarDocumentosComoPdf([], signaturePdfName(id), bytes);
-    toast.success("PDF para assinatura gerado e salvo: contrato + Plano de Marketing.");
-    if (avisoTw) toast.warning(avisoTw, { duration: 12000 });
+    if (avisar) {
+      toast.success("PDF para assinatura gerado e salvo: contrato + Plano de Marketing.");
+      if (avisoTw) toast.warning(avisoTw, { duration: 12000 });
+    }
+    return { avisoTw, twDepois };
   };
-  // t_492f6aaa: "Gerar PDF de novo" dentro da janela de envio da Clicksign. Mesma geração do botão
-  // da tela, sem baixar e sem trocar de passo (a janela fica aberta). O erro volta para a janela.
+  // t_492f6aaa (Plano B): "Gerar PDF de novo" da janela de envio da Clicksign. Mesma geração do
+  // cartão da tela, sem baixar. Só dá certo se o banco confirmar as testemunhas atuais no PDF novo
+  // (pdf_ok); senão lança, e a janela NÃO reabre: o cartão mostra o erro com "Tentar de novo".
   const regerarPdfNaJanela = async () => {
-    // Antes de gerarPdfAssinatura: ela trocaria para o passo "dossie" e a janela sumiria.
+    // Antes de gerarPdfAssinatura: ela trocaria para o passo "dossie" e o cartão sumiria.
     if (dossieMissing)
-      throw new Error("Marque ao menos 1 ação no Plano de Marketing antes de gerar o contrato");
+      throw new Error("marque ao menos 1 ação no Plano de Marketing antes de gerar o contrato");
     setBusy(true);
     try {
-      await gerarPdfAssinatura(false, { baixar: false, confirmar: true });
-      // Só atualiza a lista de documentos; o PDF já está confirmado. Falha aqui não desfaz nada.
-      await reload().catch(() => undefined);
+      const r = await gerarPdfAssinatura(false, { baixar: false, avisar: false });
+      if (!r) throw new Error("a captação ainda está carregando");
+      if (r.avisoTw) throw new Error(r.avisoTw);
+      if (!r.twDepois) throw new Error("não deu para conferir as testemunhas no PDF novo");
+      if (!r.twDepois.pdfOk) throw new Error(AVISO_PDF_TESTEMUNHAS);
+      toast.success("PDF gerado de novo com as testemunhas atuais.");
     } finally {
+      // Atualiza documentos e testemunhas lidos do zero (falha aqui não desfaz o PDF).
+      await reload().catch(() => undefined);
       setBusy(false);
     }
   };
@@ -863,9 +850,8 @@ function ExclusiveDetail() {
     // Data impressa no contrato = dia em que ele é gerado (calendário de SP).
     // Testemunhas automáticas (t_e8078685), lidas agora: com Clicksign e cadastro completo, o PDF sai
     // com nome e CPF do corretor e do gestor (RG em branco). Senão, as digitadas, como antes.
-    const twN = ++twSeq.current;
     const tw = await testemunhasCaptacao(supabase as unknown as SupabaseClient, id);
-    if (twN === twSeq.current) setTestemunhas(tw);
+    setTestemunhas(tw);
     // Captador sem CRECI (t_e75b58c5): bloco corretor = gestor/TL com CRECI; sem ele, não gera
     // (lança com o motivo). Com CRECI: o captador, como antes.
     const bloco = blocoCorretorContrato(tw, { nome: capture.broker_name, cpf, creci });
@@ -2567,7 +2553,7 @@ function ExclusiveDetail() {
                 (testemunhas.modo === "sem_creci" && !creciReal(creci)) ||
                 testemunhas.captadorProprietario === true
               }
-              onChange={aplicarTestemunhas}
+              onChange={setTestemunhas}
             />
           ) : (
             <Card>
@@ -2933,7 +2919,7 @@ function ExclusiveDetail() {
                 onManual={() => action("assinatura")}
                 onModo={setClicksignModo}
                 testemunhas={testemunhas}
-                onTestemunhas={aplicarTestemunhas}
+                onTestemunhas={setTestemunhas}
                 podeCorrigirContato={capture.captor_id === user?.id || manager}
                 ehCaptador={!!user?.id && capture.captor_id === user.id}
                 onRegerarPdf={
@@ -2941,7 +2927,7 @@ function ExclusiveDetail() {
                   manager && capture.status === "enviada" ? regerarPdfNaJanela : undefined
                 }
                 // Sem o botão: o aviso diz o próximo passo. Mesma condição do cartão "Conferência
-                // do gestor" (com "Devolver"), como no cartão do papel.
+                // do gestor" (com "Devolver").
                 podeDevolver={mostraConferenciaGestor({
                   mostraCartao: mostraCartaoGestor({ manager, status: capture.status, manual }),
                   proprioGestor: propriaTexto,

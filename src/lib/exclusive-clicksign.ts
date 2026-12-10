@@ -58,45 +58,27 @@ export async function clicksignCaptureConfig(
   db: SupabaseClient,
   captureId: string,
 ): Promise<ClicksignCaptureConfig> {
-  const r = await lerClicksignCaptureConfig(db, captureId);
-  return r.ok ? r.config : CLICKSIGN_DISABLED;
-}
-
-/**
- * Igual a clicksignCaptureConfig, mas separa "não deu para ler" (ok:false: rede/erro da RPC) de
- * "desligada" (ok:true, enabled:false). t_492f6aaa: com a janela de envio já aberta, uma falha de
- * leitura não pode fechar a janela nem apagar as escolhas; o envio fica travado até ler de novo.
- */
-export async function lerClicksignCaptureConfig(
-  db: SupabaseClient,
-  captureId: string,
-): Promise<{ ok: true; config: ClicksignCaptureConfig } | { ok: false }> {
   try {
     const { data, error } = await db.rpc("clicksign_capture_config", { _id: captureId });
-    if (error) return { ok: false };
-    return { ok: true, config: parseClicksignCaptureConfig(data) };
+    if (error || !data || typeof data !== "object") return CLICKSIGN_DISABLED;
+    const c = data as Record<string, unknown>;
+    if (c.enabled !== true) return CLICKSIGN_DISABLED;
+    return {
+      enabled: true,
+      test_mode: c.test_mode !== false,
+      can_send: c.can_send === true,
+      witnesses: typeof c.witnesses === "number" ? c.witnesses : WITNESS_COUNT,
+      deadline_days: typeof c.deadline_days === "number" ? c.deadline_days : 30,
+      imobiliaria: Array.isArray(c.imobiliaria)
+        ? (c.imobiliaria as Array<{ id: string; nome: string }>)
+        : [],
+      corretor_email_ok: c.corretor_email_ok === true,
+      pdf_size: typeof c.pdf_size === "number" ? c.pdf_size : null,
+      envelope: (c.envelope as ClicksignEnvelopeInfo | null) ?? null,
+    };
   } catch {
-    return { ok: false };
+    return CLICKSIGN_DISABLED;
   }
-}
-
-function parseClicksignCaptureConfig(data: unknown): ClicksignCaptureConfig {
-  if (!data || typeof data !== "object") return CLICKSIGN_DISABLED;
-  const c = data as Record<string, unknown>;
-  if (c.enabled !== true) return CLICKSIGN_DISABLED;
-  return {
-    enabled: true,
-    test_mode: c.test_mode !== false,
-    can_send: c.can_send === true,
-    witnesses: typeof c.witnesses === "number" ? c.witnesses : WITNESS_COUNT,
-    deadline_days: typeof c.deadline_days === "number" ? c.deadline_days : 30,
-    imobiliaria: Array.isArray(c.imobiliaria)
-      ? (c.imobiliaria as Array<{ id: string; nome: string }>)
-      : [],
-    corretor_email_ok: c.corretor_email_ok === true,
-    pdf_size: typeof c.pdf_size === "number" ? c.pdf_size : null,
-    envelope: (c.envelope as ClicksignEnvelopeInfo | null) ?? null,
-  };
 }
 
 export type Testemunha = { nome: string; email: string };
@@ -646,24 +628,12 @@ export function orientacaoPdfSemBotao(p: { status: string; podeDevolver: boolean
   return 'Quem gera o PDF é o gestor da equipe (ou o administrador). Peça para ele gerar o PDF de novo (botão "Gerar PDF de novo" nesta janela ou "Gerar PDF para assinatura" na tela da captação). Depois volte aqui e envie.';
 }
 
-/** Falha ao reler testemunhas/Clicksign com a janela aberta (t_492f6aaa): trava o envio, sem
- * fechar a janela nem gerar outro PDF. */
-export const AVISO_LEITURA_CLICKSIGN =
-  'Não foi possível conferir agora as testemunhas e a Clicksign (conexão instável). Suas escolhas continuam aqui. Toque em "Conferir de novo".';
-
-/** Complemento do aviso de leitura, SÓ quando o PDF atual está confirmado (testemunhas lidas agora
- * com pdf_ok). Revisão 3: falha de consulta não pode afirmar que o PDF está certo. */
-export const AVISO_LEITURA_PDF_OK = "O PDF já está certo e não precisa ser gerado de novo.";
-
-/** O PDF novo foi salvo, mas o banco não confirmou as testemunhas nele (atalho da janela). */
-export class ErroPdfSemTestemunhas extends Error {}
-
-/** Erro ao regerar o PDF pela janela de envio: motivo + o que fazer. `pdfSalvo`: o arquivo novo
- * chegou a ser salvo (só faltou confirmar as testemunhas); senão o PDF antigo continua. */
-export const erroRegerarPdf = (motivo: string, { pdfSalvo = false }: { pdfSalvo?: boolean } = {}) =>
-  `Não foi possível gerar o PDF: ${motivo.trim().replace(/\.+$/, "")}.${
-    pdfSalvo ? "" : " O PDF não foi refeito: continua o anterior, com as testemunhas antigas."
-  } Tente de novo. Se continuar, feche esta janela e use "Gerar PDF para assinatura" na tela da captação.`;
+/**
+ * Erro do "Gerar PDF de novo" (t_492f6aaa, Plano B: a janela fecha para gerar e só reabre se der
+ * certo). Não afirma qual PDF ficou valendo: ao reabrir, a janela lê tudo do zero e mostra o real.
+ */
+export const erroRegerarPdf = (motivo: string) =>
+  `Não foi possível gerar o PDF de novo: ${motivo.trim().replace(/\.+$/, "")}. Toque em "Tentar de novo". Se continuar, use "Gerar PDF para assinatura" nesta tela ou chame o administrador.`;
 
 /**
  * Mesmas regras do servidor (buildCaptureSigners), para travar o botão com mensagem clara antes de
