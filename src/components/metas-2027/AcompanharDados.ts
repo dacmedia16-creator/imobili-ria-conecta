@@ -58,17 +58,36 @@ const numeroOk = (v: unknown) =>
 const texto = (v: unknown) => typeof v === "string" && v !== "";
 const num = (v: unknown): number | null => (v == null || v === "" ? null : Number(v));
 
-/** Confere metas_equipe_realizado antes do normalizador legado (que transforma null em listas vazias). */
+/** Data civil aaaa-mm-dd que existe no calendário (o banco devolve `date`). Qualquer outra coisa = fora do contrato. */
+export const dataCivilOk = (v: unknown): boolean => {
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const [a, m, d] = v.split("-").map(Number);
+  const t = new Date(Date.UTC(a, m - 1, d));
+  return t.getUTCFullYear() === a && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
+};
+
+/**
+ * Confere metas_equipe_realizado antes do normalizador legado (que transforma null em listas vazias, chave ausente em
+ * zero e `conta_equipe` ausente em true). Contrato da RPC canônica:
+ * - `comissao`: chave OBRIGATÓRIA; número ou null. Null é legítimo (sum de occurrence_commissions.valor só com valores
+ *   nulos) e conta como comissão zero, como no consumidor legado — a venda continua valendo em Transações e VGV.
+ * - `venda_em` / `aprovada_em`: data civil válida (aaaa-mm-dd). Data inválida seria descartada em silêncio no recorte.
+ * - `conta_equipe`: booleano obrigatório (false = coordenador de lançamento, fora do total da equipe).
+ */
 export function validarRealizadoRpc(x: unknown): RealizadoRpc {
   const errado = () => new FormatoInesperado("do realizado");
   if (!ehObj(x) || typeof x.captacoes_ligadas !== "boolean") throw errado();
   if (!Array.isArray(x.vendas) || !Array.isArray(x.captacoes)) throw errado();
   for (const v of x.vendas) {
-    if (!ehObj(v) || !texto(v.sale_id) || !texto(v.user_id) || !texto(v.venda_em)) throw errado();
-    if (!numeroOk(v.comissao) || !numeroOk(v.vgv) || !numeroOk(v.lados)) throw errado();
+    if (!ehObj(v) || !texto(v.sale_id) || !texto(v.user_id) || !dataCivilOk(v.venda_em))
+      throw errado();
+    // Só null explícito é aceito: chave ausente (undefined) cai em !numeroOk e vira erro, nunca zero.
+    if (v.comissao !== null && !numeroOk(v.comissao)) throw errado();
+    if (!numeroOk(v.vgv) || !numeroOk(v.lados)) throw errado();
+    if (typeof v.conta_equipe !== "boolean") throw errado();
   }
   for (const c of x.captacoes)
-    if (!ehObj(c) || !texto(c.capture_id) || !texto(c.user_id) || !texto(c.aprovada_em))
+    if (!ehObj(c) || !texto(c.capture_id) || !texto(c.user_id) || !dataCivilOk(c.aprovada_em))
       throw errado();
   return normalizarRealizadoRpc(x);
 }

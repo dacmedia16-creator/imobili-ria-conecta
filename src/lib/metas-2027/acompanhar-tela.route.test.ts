@@ -138,7 +138,13 @@ const venda = (
   comissao,
   vgv,
   lados: 1,
+  conta_equipe: true, // como a RPC canônica: bool_or(papel <> 'coordenador_lancamento'), nunca ausente
 });
+type CorpoRealizado = {
+  captacoes_ligadas: boolean;
+  vendas: Record<string, unknown>[];
+  captacoes: Record<string, unknown>[];
+};
 // Concluído até 30/06: Ana 100 mil (100% do esperado de 100 mil → 🟢), Bruno 40 mil (80% de 50 mil → 🟡),
 // Dora 20 mil (40% → 🔴). A venda de julho só volta se o período pedido passar de 30/06; a do ex-colaborador fica
 // fora do realizado do grupo (só quem tem meta no escopo).
@@ -210,6 +216,8 @@ const estado = {
   externas: 0,
   falha: null as string | null, // nome da RPC que falha (500)
   andamentoCorpo: undefined as unknown,
+  /** Mexe no corpo do realizado (contrato do Concluído, T22). null = corpo normal. */
+  mexerRealizado: null as null | ((b: CorpoRealizado) => CorpoRealizado),
   segurar: null as Promise<void> | null, // segura a resposta do andamento (estado "carregando")
 };
 const RPCS_METAS = [
@@ -325,13 +333,18 @@ function banco(
           };
         // A diretoria recebe também a venda do ex-colaborador (como o banco real); a tela tem de deixá-la de fora.
         const dentro = (d: string) => d >= ini && d <= fim;
+        const corpoReal: CorpoRealizado = {
+          captacoes_ligadas: true,
+          vendas: VENDAS_A.filter(
+            (v) => dentro(v.venda_em) && (e.todas || e.ids.has(v.user_id)),
+          ).map((v) => ({ ...v })),
+          captacoes: CAPS_A.filter((c) => dentro(c.aprovada_em) && e.ids.has(c.user_id)).map(
+            (c) => ({ ...c }),
+          ),
+        };
         return {
           status: 200,
-          body: {
-            captacoes_ligadas: true,
-            vendas: VENDAS_A.filter((v) => dentro(v.venda_em) && (e.todas || e.ids.has(v.user_id))),
-            captacoes: CAPS_A.filter((c) => dentro(c.aprovada_em) && e.ids.has(c.user_id)),
-          },
+          body: estado.mexerRealizado ? estado.mexerRealizado(corpoReal) : corpoReal,
         };
       }
       // metas_acompanhar_andamento
@@ -599,6 +612,7 @@ beforeEach(() => {
     externas: 0,
     falha: null,
     andamentoCorpo: undefined,
+    mexerRealizado: null,
     segurar: null,
   });
   buscaCrua = { v: ABA };
@@ -927,6 +941,59 @@ describe(
       for (let i = 0; i < 60 && !screen.queryByTestId("cartoes"); i++) await esperar(50);
       expect(screen.queryByTestId("acomp-erro")).toBeNull();
       expect(dentro("comissao", "concluido")).toContain("R$ 160.000");
+      cleanup();
+
+      // ---- Contrato do Concluído (metas_equipe_realizado): um campo por vez, demais linhas válidas.
+      const naVendaDoBruno =
+        (f: (v: Record<string, unknown>) => void) =>
+        (b: CorpoRealizado): CorpoRealizado => {
+          const v = b.vendas.find((x) => x.user_id === U.bruno);
+          if (!v) throw new Error("fixture sem a venda do Bruno");
+          f(v);
+          return b;
+        };
+      // (a) Nulo legítimo: comissão null (participação só com valores nulos) = comissão 0; a venda segue em
+      // Transações/VGV e as demais linhas continuam. Bruno: sai R$ 40.000 da comissão; ficam 3 transações e R$ 1,6 mi.
+      estado.mexerRealizado = naVendaDoBruno((v) => (v.comissao = null));
+      await abrir(P.admin);
+      expect(screen.queryByTestId("acomp-erro")).toBeNull();
+      expect(dentro("comissao", "concluido")).toContain("R$ 120.000");
+      expect(dentro("vgv", "concluido")).toContain("R$ 1.600.000");
+      expect(dentro("vendas", "concluido")).toMatch(/^✅ Concluído 3\b/);
+      cleanup();
+      // (b) Controle: coordenador (conta_equipe:false, data válida) fica fora do total do grupo, sem erro.
+      estado.mexerRealizado = naVendaDoBruno((v) => (v.conta_equipe = false));
+      await abrir(P.admin);
+      expect(screen.queryByTestId("acomp-erro")).toBeNull();
+      expect(dentro("comissao", "concluido")).toContain("R$ 120.000");
+      cleanup();
+      // (c) Fora do contrato: "Tentar de novo" e nenhum cartão — nunca zero nem soma silenciosa.
+      const invalidos: ((v: Record<string, unknown>) => void)[] = [
+        (v) => delete v.comissao, // chave ausente ≠ nulo legítimo
+        (v) => (v.comissao = "abc"),
+        (v) => (v.venda_em = "2027-02-30"), // data que não existe
+        (v) => (v.venda_em = "ontem"),
+        (v) => delete v.conta_equipe, // virava true no normalizador
+        (v) => (v.conta_equipe = "false"),
+        (v) => (v.conta_equipe = null),
+      ];
+      for (const mexer of invalidos) {
+        estado.mexerRealizado = naVendaDoBruno(mexer);
+        await abrir(P.admin);
+        const erro = screen.getByTestId("acomp-erro");
+        expect(within(erro).getByRole("button", { name: /Tentar de novo/ })).toBeTruthy();
+        expect(screen.queryAllByTestId(/^cartao-/)).toHaveLength(0);
+        expect(txtTela()).not.toMatch(/R\$|\b0%|Concluído/);
+        cleanup();
+      }
+      // Captação com data de assinatura inválida também é erro.
+      estado.mexerRealizado = (b) => {
+        b.captacoes[0].aprovada_em = "2027-13-01";
+        return b;
+      };
+      await abrir(P.admin);
+      expect(screen.getByTestId("acomp-erro")).toBeTruthy();
+      expect(screen.queryAllByTestId(/^cartao-/)).toHaveLength(0);
     });
 
     it("T23: carregando — esqueleto com aria-busy e nenhum número até a resposta chegar", async () => {
