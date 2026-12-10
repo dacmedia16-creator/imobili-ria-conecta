@@ -23,8 +23,8 @@ import {
   type PessoaRpc,
 } from "@/lib/metas-2027/painel-gestor";
 
-/** Nome único em todo lugar (SPEC D9). */
-export const NOME_ABA = "Metas 2027 — Corretor × Imobiliária";
+/** Nome único em todo lugar (SPEC t_5dadbee1 D9). Aba do menu único "Metas 2027" (SPEC t_b487d1eb D5, F5 t_dee500c4). */
+export const NOME_ABA = "Ajustar metas";
 /** Valor de ?v= da aba dentro de /painel-metas (SPEC §4). */
 export const ABA_CXI = "corretor-x-imobiliaria" as const;
 

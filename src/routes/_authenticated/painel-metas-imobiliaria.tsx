@@ -1,17 +1,11 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { requireRoles } from "@/lib/route-access";
-import { podeAcessarPainelImobiliaria } from "@/lib/metas-2027/acesso";
-import { PainelMetasImobiliaria } from "@/components/metas-2027/PainelMetasImobiliaria";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
-// Painel de metas 2027 · Imobiliária (cartão t_69d29df6). Tela NOVA, separada do Painel da Equipe e do Farol.
-// Três camadas: rota (aqui: gestor, admin, super_admin), menu e RPC (o banco só devolve a imobiliária inteira para
-// o broker; a bruta e o estoque só saem para admin/gestor; a meta da direção só é gravada pelo admin).
+// Antigo "Metas 2027 · Imobiliária" (cartão t_69d29df6). Decisão de Denis P2 (10/12/2026, F5 do cartão t_dee500c4;
+// SPEC t_b487d1eb §3 decisão 1): o item saiu do menu e o link antigo cai na aba Acompanhar do menu único "Metas 2027".
+// O layout _authenticated confere o login antes; a guarda de /painel-metas confere o papel depois do redirecionamento.
+// O componente PainelMetasImobiliaria NÃO foi apagado (continua no repositório e compilando).
 export const Route = createFileRoute("/_authenticated/painel-metas-imobiliaria")({
-  head: () => ({ meta: [{ title: "Metas 2027 · Imobiliária" }] }),
-  beforeLoad: ({ context }) => requireRoles(context.auth, podeAcessarPainelImobiliaria),
-  component: () => (
-    <div className="mx-auto max-w-6xl space-y-4 sm:p-2">
-      <PainelMetasImobiliaria />
-    </div>
-  ),
+  beforeLoad: () => {
+    throw redirect({ to: "/painel-metas", search: { v: "acompanhar" } });
+  },
 });

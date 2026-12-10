@@ -44,9 +44,7 @@ import {
   AppWindow,
   GalleryHorizontal,
   Target,
-  Goal,
   Warehouse,
-  ClipboardList,
   RotateCcw,
 } from "lucide-react";
 import { podeAtenderLeads, podeVerPainelLeads } from "@/lib/leads";
@@ -54,11 +52,9 @@ import { podeAcessarCentralFinanceira } from "@/lib/financeiro-dashboard-calc";
 import { podeVerOcorrenciasConcluidas } from "@/lib/ocorrencias-concluidas";
 import { podeAcessarVendasPorRegiao } from "@/lib/vendas-por-regiao";
 import { podeAcessarPainelEquipe } from "@/lib/painel-equipe-calc";
-import { podeAcessarPainelImobiliaria } from "@/lib/metas-2027/acesso";
 import { podeVerMinhaCarreira, podeVerMinhaImobiliaria } from "@/lib/minha-imobiliaria/acesso";
 import { ehSoFotografo } from "@/lib/fotografo";
 import { ehSoLocacao } from "@/lib/papel-locacao";
-import { ehBroker, ehLider } from "@/lib/meu-plano-2027/modulo";
 
 // Menu lateral agrupado (maquete aprovada por Denis em 12/10/2026, card t_7f4f77c8; reorganizado
 // pela maquete t_e42c08ff, card t_90da7ff0, 29/11/2026). Só organiza: cada condição `show` é a
@@ -276,27 +272,15 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
         // Metas e Planos mantêm o ano no nome: as telas usam o ano fixo (ANO_PLANO), sem seletor
         // de ano (regra do card t_90da7ff0: só tirar o ano quando a tela já tiver seletor).
         {
+          // Menu ÚNICO "Metas 2027" (F5 t_dee500c4; SPEC t_b487d1eb §3 decisão 1): abas Acompanhar (padrão), Ajustar
+          // metas e Preenchimento dentro da tela. Saíram "Metas 2027 · Equipes", "Metas 2027 · Imobiliária" e
+          // "Planos 2027 · Preenchimento" (decisão de Denis P2, 10/12/2026): o link antigo da imobiliária redireciona
+          // para Acompanhar e Preenchimento virou aba (só com o módulo ligado e para broker/líder, AbasMetas2027).
+          // Mesmos papéis do Painel da Equipe; corretor e financeiro não veem. O banco recorta a equipe.
           to: "/painel-metas",
-          label: "Metas 2027 · Equipes",
+          label: "Metas 2027",
           icon: Target,
-          // Painel de metas 2027 (t_863b7590): mesmos papéis do Painel da Equipe; a RPC restringe o TL à equipe dele.
           show: podeAcessarPainelEquipe(roles),
-        },
-        {
-          to: "/painel-metas-imobiliaria",
-          label: "Metas 2027 · Imobiliária",
-          icon: Goal,
-          // Painel da imobiliária (t_69d29df6): só gestor e administrador; a bruta só sai do banco para eles.
-          show: podeAcessarPainelImobiliaria(roles),
-        },
-        {
-          to: "/minha-carreira/plano",
-          search: { v: "equipe" },
-          label: "Planos 2027 · Preenchimento",
-          icon: ClipboardList,
-          // Lista dos planos 2027 com % de preenchimento (t_889fb3c1): módulo ligado e broker ou TL.
-          // A RPC carreira_plano_equipe repete a regra (TL vê só a própria equipe).
-          show: ctx.meuPlanoVisible === true && (ehBroker(roles) || ehLider(roles)),
         },
         {
           to: "/mural-conquistas",

@@ -44,20 +44,16 @@ import {
   KeyRound,
   GalleryHorizontal,
   Target,
-  Goal,
   Warehouse,
-  ClipboardList,
 } from "lucide-react";
 import { podeAtenderLeads, podeVerPainelLeads } from "@/lib/leads";
 import { podeAcessarCentralFinanceira } from "@/lib/financeiro-dashboard-calc";
 import { podeVerOcorrenciasConcluidas } from "@/lib/ocorrencias-concluidas";
 import { podeAcessarVendasPorRegiao } from "@/lib/vendas-por-regiao";
 import { podeAcessarPainelEquipe } from "@/lib/painel-equipe-calc";
-import { podeAcessarPainelImobiliaria } from "@/lib/metas-2027/acesso";
 import { podeVerMinhaCarreira, podeVerMinhaImobiliaria } from "@/lib/minha-imobiliaria/acesso";
 import { ehSoFotografo } from "@/lib/fotografo";
 import { ehSoLocacao } from "@/lib/papel-locacao";
-import { ehBroker, ehLider } from "@/lib/meu-plano-2027/modulo";
 
 // Menu lateral agrupado (maquete aprovada por Denis em 12/10/2026, card t_7f4f77c8).
 // Só organiza e muda ícones: cada condição `show` é a MESMA que existia no AppShell antes
@@ -224,28 +220,14 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
           show: podeAcessarPainelEquipe(roles),
         },
         {
+          // Menu único "Metas 2027" (F5 t_dee500c4; SPEC t_b487d1eb §3, decisão de Denis P2 de 10/12/2026): os itens
+          // "Metas 2027 · Equipes", "Metas 2027 · Imobiliária" e "Planos 2027 · Preenchimento" viraram um só (as outras
+          // duas telas são abas da mesma tela). Aplicado aqui para a equivalência seguir valendo para o resto do menu;
+          // a mudança em si é provada em src/lib/metas-2027/menu-unico.route.test.ts (M1–M21).
           to: "/painel-metas",
-          label: "Metas 2027 · Equipes",
+          label: "Metas 2027",
           icon: Target,
-          // Painel de metas 2027 (t_863b7590): mesmos papéis do Painel da Equipe; a RPC restringe o TL à equipe dele.
           show: podeAcessarPainelEquipe(roles),
-        },
-        {
-          to: "/painel-metas-imobiliaria",
-          label: "Metas 2027 · Imobiliária",
-          icon: Goal,
-          // Painel da imobiliária (t_69d29df6): só gestor e administrador; a bruta só sai do banco para eles.
-          show: podeAcessarPainelImobiliaria(roles),
-        },
-        {
-          to: "/minha-carreira/plano",
-          search: { v: "equipe" },
-          label: "Planos 2027 · Preenchimento",
-          icon: ClipboardList,
-          // Lista dos planos 2027 com % de preenchimento (t_889fb3c1): o admin/dono perdeu o acesso quando
-          // "Minha carreira" saiu do menu dele. Mesma regra do botão do cartão: módulo ligado e broker ou TL.
-          // A RPC carreira_plano_equipe repete a regra (TL vê só a própria equipe).
-          show: ctx.meuPlanoVisible === true && (ehBroker(roles) || ehLider(roles)),
         },
         {
           to: "/visao-executiva",
