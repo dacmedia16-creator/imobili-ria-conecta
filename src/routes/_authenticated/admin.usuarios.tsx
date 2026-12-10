@@ -16,6 +16,11 @@ import {
   updateUser,
 } from "@/lib/admin-users.functions";
 import {
+  FaixaAvisosPrazoContrato,
+  SeloAvisoPrazoContrato,
+} from "@/components/contratos/AvisosPrazoContrato";
+import { useAvisosPrazoContrato } from "@/components/contratos/useAvisosPrazoContrato";
+import {
   decideUserAction,
   grantableRoles,
   type Actor,
@@ -31,6 +36,8 @@ import {
 } from "@/lib/user-impersonation.functions";
 import { writeOperationalImpersonation } from "@/lib/user-impersonation";
 import { agingInfo } from "@/lib/status";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { CompletarContratos } from "@/components/contratos-corretores/CompletarContratos";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -191,6 +198,9 @@ function AdminUsers() {
   };
   const [users, setUsers] = useState<AdminUser[]>([]);
   const podeLerContratos = hasAny(["admin", "super_admin"]);
+  /** Avisos de vencimento do prazo final (F3 v2, t_64a1823a): só quem cria usuário; os demais nem leem. */
+  const avisosPrazo = useAvisosPrazoContrato(podeLerContratos);
+  const recarregarAvisosPrazo = avisosPrazo.recarregar;
   const [contratos, setContratos] = useState<Record<string, ContratoUsuarioLinha>>({});
   const [contratosStatus, setContratosStatus] = useState<"carregando" | "ok" | "erro">(
     "carregando",
@@ -471,10 +481,14 @@ function AdminUsers() {
     }
     return resultado === LISTA_OBSOLETA ? null : resultado;
   }, [carregarLista]);
+  // F2 (t_070d6985): ativar/desativar/trocar papel muda quem entra em "Completar contratos" → relê esse bloco.
+  const [versaoCompletar, setVersaoCompletar] = useState(0);
   const recarregarTudo = useCallback(() => {
     void load();
     void carregarContratos();
-  }, [load, carregarContratos]);
+    void recarregarAvisosPrazo();
+    setVersaoCompletar((v) => v + 1);
+  }, [load, carregarContratos, recarregarAvisosPrazo]);
   useEffect(() => {
     load();
   }, [load]);
@@ -846,6 +860,11 @@ function AdminUsers() {
                     Contrato pendente
                   </span>
                 )}
+                <SeloAvisoPrazoContrato
+                  avisos={avisosPrazo}
+                  userId={u.id}
+                  elegivel={aindaElegivel(u.id)}
+                />
               </div>
               <div className="text-xs text-muted-foreground">{u.email}</div>
               <div className="mt-1 text-xs text-muted-foreground">
@@ -1157,6 +1176,19 @@ function AdminUsers() {
             </Button>
           </div>
         </section>
+      )}
+      <FaixaAvisosPrazoContrato avisos={avisosPrazo} elegivel={aindaElegivel} />
+      {/* Contrato do corretor v2 (F2, t_070d6985): percentual, prazo final e início — só quem cria usuário. */}
+      {podeLerContratos && (
+        <CompletarContratos
+          db={supabase as unknown as SupabaseClient}
+          aoMudar={() => {
+            // Gravou (inteiro ou em parte): relê a faixa v1 e também a faixa/selo de vencimento da F3.
+            void carregarContratos();
+            void recarregarAvisosPrazo();
+          }}
+          versao={versaoCompletar}
+        />
       )}
       <Card className="rounded-xl shadow-sm">
         <CardHeader className="gap-3">
