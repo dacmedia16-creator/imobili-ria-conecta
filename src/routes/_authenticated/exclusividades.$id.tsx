@@ -138,7 +138,13 @@ import { encerradaPelaVenda } from "@/lib/captacao-vendida";
 import { podeFinalizar, podeReabrir, rotuloMotivo, seloFinalizada } from "@/lib/captacao-finalizar";
 import { FinalizarCaptacaoDialog } from "@/components/exclusividades/FinalizarCaptacaoDialog";
 import { PropostasCaptacao } from "@/components/proposta-compra/PropostasCaptacao";
-import { passoCompleto, pendenciasPorPasso, type PassoCaptacao } from "@/lib/captacao-pendencias";
+import {
+  PASSOS_MANUAL,
+  passoCompleto,
+  pendenciasPorPasso,
+  textoDocumentoLido,
+  type PassoCaptacao,
+} from "@/lib/captacao-pendencias";
 import {
   appendDossieToContract,
   buildDossiePdf,
@@ -329,16 +335,11 @@ const normalSteps = [
 ] as const;
 // Passo 5 só existe depois que o contrato assinado chega (Clicksign ou upload manual).
 const signedStepItem = { key: "assinado", label: "Documento assinado" } as const;
-// Cadastro manual (contrato já assinado no papel): contrato → conferência → Plano de Marketing.
-const manualSteps = [
-  { key: "contrato", label: "Contrato assinado" },
-  { key: "dados", label: "Conferência dos dados" },
-  { key: "dossie", label: "Plano de Marketing" },
-  { key: "revisao", label: ROTULO_PASSO_MANUAL_ENVIO },
-] as const;
+// Cadastro manual (contrato já assinado no papel): contrato → documentos → conferência → Plano de
+// Marketing → envio (PASSOS_MANUAL em captacao-pendencias, t_f5d57861).
 type CaptureStep =
   | (typeof normalSteps)[number]["key"]
-  | (typeof manualSteps)[number]["key"]
+  | (typeof PASSOS_MANUAL)[number]["key"]
   | typeof signedStepItem.key;
 
 function ExclusiveDetail() {
@@ -410,7 +411,7 @@ function ExclusiveDetail() {
   const currentSigned = currentSignedDoc(manual, capture?.status, docs);
   const signedStep = hasSignedStep(manual, docs, capture?.status);
   const captureSteps: ReadonlyArray<{ key: CaptureStep; label: string }> = manual
-    ? manualSteps
+    ? PASSOS_MANUAL
     : signedStep
       ? [...normalSteps, signedStepItem]
       : normalSteps;
@@ -1062,9 +1063,7 @@ function ExclusiveDetail() {
         setForm(next);
         await saveCapture(id, next, cpf, creci);
         setDirty(false);
-        toast.success(
-          `Documento lido • ${filled.length} ${filled.length === 1 ? "campo preenchido" : "campos preenchidos"}. Confira em "Dados do contrato".`,
-        );
+        toast.success(textoDocumentoLido(filled.length, manual));
       } catch {
         toast.info("Leitura indisponível; o documento foi anexado. Preencha manualmente.");
       }
@@ -1312,26 +1311,48 @@ function ExclusiveDetail() {
       "CRECI inválido (4 a 50 caracteres, letras, números, espaço, ponto, barra ou hífen)",
     );
   // Bloco "Pendências" e ✓ nos passos (FASE 2 item 19, t_7fcda931): só tela, mesmas listas acima.
-  const pendenciasPasso = editable
-    ? [
-        ...pendenciasPorPasso(missing, manual).map((p) => ({ ...p, opcional: false })),
-        ...(manualCheck
-          ? pendenciasPorPasso(manualCheck.optional, true).map((p) => ({ ...p, opcional: true }))
-          : []),
-      ]
-    : [];
+  // Manual sem contrato anexado: data, nome, endereço e prazo apontam para o contrato (o leitor
+  // preenche ao anexar) e nenhum passo depois dele tem ✓ (t_f5d57861).
+  const temContrato = !manual || docs.some((d) => d.kind === "assinado");
+  const pendenciasTodas = [
+    ...pendenciasPorPasso(missing, manual, { temContrato }).map((p) => ({
+      ...p,
+      opcional: false,
+    })),
+    ...(manualCheck
+      ? pendenciasPorPasso(manualCheck.optional, true, { temContrato }).map((p) => ({
+          ...p,
+          opcional: true,
+        }))
+      : []),
+  ];
+  // Lista visível (e atalhos) só na edição, como antes; o ✓ do manual usa a lista também em leitura.
+  const pendenciasPasso = editable ? pendenciasTodas : [];
   const pendenciasVisiveis = pendenciasPasso.filter((p) =>
     captureSteps.some((c) => c.key === p.passo),
   );
   const rotuloPasso = (k: string) => captureSteps.find((c) => c.key === k)?.label ?? k;
   const passoOk = (k: string) =>
     editable
-      ? passoCompleto(
-          k as PassoCaptacao,
-          pendenciasPasso.filter((p) => !p.opcional),
-          capture.status,
-        )
-      : !archived && ["enviada", "em_assinatura", "aprovada"].includes(capture.status);
+      ? manual
+        ? // Manual: as opcionais também tiram o ✓ e nada depois do contrato tem ✓ sem ele.
+          passoCompleto(k as PassoCaptacao, pendenciasPasso, capture.status, {
+            manual: true,
+            temContrato,
+          })
+        : passoCompleto(
+            k as PassoCaptacao,
+            pendenciasPasso.filter((p) => !p.opcional),
+            capture.status,
+          )
+      : manual && !archived && k !== "revisao"
+        ? // Manual em leitura (enviada/aprovada…): Documentos, Conferência e Plano seguem as
+          // pendências (opcionais incluídas), não o status (t_f5d57861, devolução 1). Envio = status.
+          passoCompleto(k as PassoCaptacao, pendenciasTodas, capture.status, {
+            manual: true,
+            temContrato,
+          })
+        : !archived && ["enviada", "em_assinatura", "aprovada"].includes(capture.status);
   const temPendencias =
     pendenciasVisiveis.length > 0 ||
     conflicts.length > 0 ||
@@ -2089,7 +2110,12 @@ function ExclusiveDetail() {
                   {step !== p.passo && (
                     <button
                       type="button"
-                      className="min-h-8 font-medium text-primary underline"
+                      // Manual no celular: alvo >= 44 px (t_f5d57861); captação normal como antes.
+                      className={
+                        manual
+                          ? "min-h-11 min-w-11 text-left font-medium text-primary underline"
+                          : "min-h-8 font-medium text-primary underline"
+                      }
                       onClick={() => setStep(p.passo as CaptureStep)}
                     >
                       Ir para {rotuloPasso(p.passo)}
@@ -2135,15 +2161,54 @@ function ExclusiveDetail() {
                 ) : (
                   <p>Contrato lido. Os campos encontrados já estavam preenchidos.</p>
                 )}
-                <Button size="sm" onClick={() => setStep("dados")}>
-                  Conferir os dados <ArrowRight className="ml-1 h-4 w-4" />
+                <Button size="sm" className="min-h-11" onClick={() => setStep("documentos")}>
+                  Próximo: Documentos <ArrowRight className="ml-1 h-4 w-4" />
                 </Button>
               </CardContent>
             </Card>
           )}
         </>
       )}
-      {step === "documentos" && (
+      {step === "documentos" && manual && (
+        // Celular (390 px): alvos de toque >= 44 px só neste passo do manual; os componentes
+        // compartilhados com a captação normal (fileInput, OwnerBlocks, outrosCard) não mudam.
+        <div
+          className="space-y-5 [&_button]:min-h-11 [&_button]:min-w-11 [&_label:has(input[type=file])]:min-h-11 [&_input:not([type=file])]:min-h-11"
+          data-testid="passo-documentos-manual"
+        >
+          <Card className="border-violet-300 bg-violet-50/60">
+            <CardContent className="p-4 text-sm">
+              <p>
+                Anexe o que tiver: o sistema lê cada documento e preenche a conferência. O que
+                faltar fica pendente, sem impedir o envio.
+              </p>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Documentos (opcionais)</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <OwnerBlocks
+                {...ownerBlocksCommon}
+                badges="docs"
+                docsOptional
+                renderBody={ownerDocs}
+              />
+              {fileInput("Comprovante de residência", "residencia", 0, {})}
+              {fileInput("IPTU", "iptu", 0)}
+              {fileInput("Matrícula", "matricula", 0, {})}
+            </CardContent>
+          </Card>
+          {outrosCard()}
+          <div className="flex flex-wrap gap-2">
+            <Button className="min-h-11" onClick={() => setStep("dados")}>
+              Próximo: Conferência dos dados <ArrowRight className="ml-1 h-4 w-4" />
+            </Button>
+          </div>
+        </div>
+      )}
+      {step === "documentos" && !manual && (
         <>
           <Card className="border-primary/40 bg-primary/5">
             <CardContent className="space-y-1 p-4 text-sm">
@@ -2606,28 +2671,6 @@ function ExclusiveDetail() {
               semanasPadrao={semanasInfo.padrao}
             />
           )}
-          {manual && (
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">Documentos (opcionais)</CardTitle>
-                <p className="text-sm text-muted-foreground">
-                  Anexe o que tiver. O que faltar aparece como pendente, sem impedir o envio.
-                </p>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <OwnerBlocks
-                  {...ownerBlocksCommon}
-                  badges="docs"
-                  docsOptional
-                  renderBody={ownerDocs}
-                />
-                {fileInput("Comprovante de residência", "residencia", 0, {})}
-                {fileInput("IPTU", "iptu", 0)}
-                {fileInput("Matrícula", "matricula", 0, {})}
-              </CardContent>
-            </Card>
-          )}
-          {manual && outrosCard()}
           {editable && (
             <div className="flex flex-wrap gap-2">
               <Button disabled={busy || !dirty} onClick={save}>
