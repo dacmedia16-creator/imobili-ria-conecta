@@ -1,4 +1,5 @@
-// F4 "Entrar como" líderes (t_49e02a31): mede o botão "Entrar como" e a confirmação na ROTA VIVA /admin/usuarios,
+// F4 "Entrar como" líderes (t_49e02a31): JORNADA REAL no Chrome a 390 px, do Início até o efeito do "Entrar",
+// contando cada toque (menu → Usuários → "Entrar como" → "Entrar") e medindo os alvos na ROTA VIVA /admin/usuarios,
 // no Google Chrome headless a 390 px, com o layout autenticado real (AppShell) servido pelo `vite dev` do repositório.
 // Chamado por src/routes/_authenticated/admin.usuarios.entrar-como.route.test.tsx (caso 14), que sobe o Supabase
 // falso e o vite. Molde: e2e/captacao-envio-auto-390/medir.mjs (DevTools Protocol pelo WebSocket nativo do Node 24).
@@ -123,33 +124,75 @@ try {
   await em("Page.addScriptToEvaluateOnNewDocument", {
     source: `try{localStorage.setItem(${JSON.stringify(CHAVE)},${JSON.stringify(SESSAO)})}catch(e){}`,
   });
-  await em("Page.navigate", { url: `${APP}/admin/usuarios` });
-
-  const sel = `[data-usuario-card="${ALVO}"] [data-testid="entrar-como-lider"]`;
-  // Dispensa lembretes do layout autenticado, espera o botão (a tela pergunta ao servidor) e a tela parar.
-  const estavel = `(async () => {
-    const d = [...document.querySelectorAll('button')].find(e => /^(Agora não|Preencher depois)$/.test((e.textContent || '').trim()));
-    if (d) { d.click(); return null; }
-    const e = document.querySelector('${sel}');
+  // JORNADA REAL (§5 "lista → Entrar como → Entrar = 3 toques"), contada no navegador. Ponto inicial
+  // explícito: o Início (/dashboard) já logado como o gestor. Todo toque é Input.dispatchTouchEvent no centro
+  // medido do alvo (nenhum clique por script, nenhuma navegação por URL depois do Início).
+  //   toque 0 (navegação geral, comum a toda tela, contado à parte): "Abrir menu" do celular;
+  //   toque 1: "Usuários" no menu (abre a lista);  toque 2: "Entrar como" na linha;  toque 3: "Entrar".
+  await em("Page.navigate", { url: `${APP}/dashboard` });
+  const toques = [];
+  // Mede um alvo (expressão JS que devolve o elemento) depois de as animações pararem. Lembretes do layout
+  // ("Agora não"/"Preencher depois") são fechados antes — não fazem parte da jornada e não contam como toque.
+  const medirAlvo = (exprElemento) => `(async () => {
+    const lembrete = [...document.querySelectorAll('button')].find(b => /^(Agora não|Preencher depois)$/.test((b.textContent || '').trim()));
+    if (lembrete) { lembrete.click(); return null; }
+    const e = ${exprElemento};
     if (!e) return null;
     await Promise.all(document.getAnimations().map(a => a.finished.catch(() => null)));
     e.scrollIntoView({ block: 'center' });
     await new Promise(r => setTimeout(r, 200));
+    let p = e; while (p) { if (getComputedStyle(p).transform !== 'none' && p !== document.documentElement) {
+      const m = new DOMMatrix(getComputedStyle(p).transform); if (m.a !== 1 || m.d !== 1) return null; } p = p.parentElement; }
     const r = e.getBoundingClientRect();
     const topo = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     return { x: r.left + r.width / 2, y: r.top + r.height / 2, altura: r.height, largura: r.width,
-      esquerda: r.left, direita: r.right,
-      livreParaToque: !!topo && (topo === e || e.contains(topo)), texto: e.textContent.trim() };
+      esquerda: r.left, direita: r.right, caminho: location.pathname,
+      livreParaToque: !!topo && (topo === e || e.contains(topo)), texto: (e.textContent || e.getAttribute('aria-label') || '').trim() };
   })()`;
-  await ate("o botão Entrar como", estavel);
-  // 1ª carga do `vite dev` pode otimizar dependências e recarregar no meio (erro de import dinâmico efêmero).
-  // Mede numa carga LIMPA: recarrega com o servidor já aquecido e só conta os erros desta carga.
+  const tocarEm = async (nome, exprElemento, prazo = PRAZO) => {
+    const alvo = await ate(nome, medirAlvo(exprElemento), prazo);
+    await tocar(alvo);
+    toques.push({
+      nome,
+      altura: alvo.altura,
+      largura: alvo.largura,
+      livreParaToque: alvo.livreParaToque,
+      caminho: alvo.caminho,
+    });
+    return alvo;
+  };
+  // 1ª carga do `vite dev` pode otimizar dependências e recarregar no meio: espera o Início assentar e
+  // recarrega com o servidor aquecido (continua no MESMO ponto inicial) antes de contar os toques.
+  const abrirMenu = `document.querySelector('button[aria-label="Abrir menu"]')`;
+  await ate(
+    "o Início com o botão do menu",
+    `(() => location.pathname === '/dashboard' && !!${abrirMenu})()`,
+  );
   errosPagina.length = 0;
   await em("Page.reload", { ignoreCache: false });
   await espera(500);
-  await ate("o botão Entrar como (2ª carga)", estavel);
+  await ate(
+    "o Início (2ª carga)",
+    `(() => location.pathname === '/dashboard' && !!${abrirMenu})()`,
+  );
   await espera(400);
-  const botao = await avaliar(estavel);
+  const inicio = await avaliar("location.pathname");
+
+  // toque 0: abrir o menu do celular.
+  await tocarEm("Abrir menu", abrirMenu);
+  // toque 1: "Usuários" no menu lateral aberto.
+  const itemUsuarios = `[...document.querySelectorAll('[role="dialog"][data-state="open"] a[href="/admin/usuarios"]')][0]`;
+  await tocarEm("Usuários (menu)", itemUsuarios, 30000);
+  const sel = `[data-usuario-card="${ALVO}"] [data-testid="entrar-como-lider"]`;
+  await ate(
+    "a lista /admin/usuarios com o botão (resposta do servidor)",
+    `(() => location.pathname === '/admin/usuarios' && !document.querySelector('[role="dialog"][data-state="open"]') && !!document.querySelector('${sel}'))()`,
+  );
+  await espera(300);
+  const botao = await ate(
+    "o botão Entrar como medido",
+    medirAlvo(`document.querySelector('${sel}')`),
+  );
   const lista = await avaliar(`(() => {
     const p = document.getElementById('conteudo-principal');
     return {
@@ -164,8 +207,8 @@ try {
     const { data } = await em("Page.captureScreenshot", { format: "png" });
     writeFileSync(PRINT.replace(/\.png$/, "-lista.png"), Buffer.from(data, "base64"));
   }
-  // Toque de verdade no centro medido do botão da linha.
-  await tocar(botao);
+  // toque 2: "Entrar como" na linha do corretor.
+  await tocarEm("Entrar como (linha)", `document.querySelector('${sel}')`);
   const dialogo = `(async () => {
     const d = document.querySelector('[role="alertdialog"][data-state="open"]');
     if (!d) return null;
@@ -185,7 +228,20 @@ try {
     const { data } = await em("Page.captureScreenshot", { format: "png" });
     writeFileSync(PRINT, Buffer.from(data, "base64"));
   }
-  saida = { lista, botao, confirmacao, errosPagina };
+  const errosAntesDeEntrar = [...errosPagina];
+  // toque 3: "Entrar" na confirmação → efeito: rota real do líder e o app vai para o Início como o corretor.
+  await tocarEm(
+    "Entrar (confirmação)",
+    `document.querySelector('[role="alertdialog"][data-state="open"] [data-testid="confirmar-entrar-como-entrar"]')`,
+    30000,
+  );
+  const efeito = await ate(
+    "o efeito do Entrar (Início, sem diálogo nem erro)",
+    `(() => location.pathname === '/dashboard' && !document.querySelector('[role="alertdialog"][data-state="open"]')
+      ? { caminho: location.pathname, erroNaTela: document.body.innerText.includes('Não foi possível entrar agora') } : null)()`,
+    60000,
+  );
+  saida = { inicio, toques, lista, botao, confirmacao, efeito, errosPagina: errosAntesDeEntrar };
 } catch (e) {
   saida = { erro: e.message, errosPagina };
 } finally {

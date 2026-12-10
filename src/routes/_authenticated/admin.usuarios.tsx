@@ -23,6 +23,7 @@ import {
 import { podeVerRegrasPapeis } from "@/lib/regras-papeis";
 import { opcoesEquipeNovoUsuario, SEM_EQUIPE } from "@/lib/novo-usuario-equipe";
 import {
+  ALVOS_MAX_PEDIDO,
   alvosEntrarComoLider,
   finalizeOperationalImpersonation,
   iniciarEntradaLider,
@@ -237,9 +238,20 @@ function AdminUsers() {
   const [enteringAs, setEnteringAs] = useState<string | null>(null);
 
   const alvosLiderFn = useServerFn(alvosEntrarComoLider);
-  /** Ids em que o servidor disse que ESTE líder pode "entrar como" (só esses mostram o botão). */
-  const [alvosLider, setAlvosLider] = useState<ReadonlySet<string>>(() => new Set());
-  const perguntadosLider = useRef(new Set<string>());
+  /**
+   * Ids em que o servidor disse que ESTE líder pode "entrar como" (só esses mostram o botão), da ÚLTIMA
+   * pergunta feita para a lista e o contexto atuais. `falha`: a leitura não terminou bem (mostra "Tentar de
+   * novo"; quem não foi confirmado fica sem botão). `chave` = ator/contexto da resposta.
+   */
+  const [elegLider, setElegLider] = useState<{
+    chave: string;
+    alvos: ReadonlySet<string>;
+    falha: boolean;
+  }>(() => ({ chave: "", alvos: new Set(), falha: false }));
+  const [tentativaLider, setTentativaLider] = useState(0);
+  /** Pergunta ao servidor em curso (o aviso de falha fica com "Carregando…" até a resposta). */
+  const [perguntandoLider, setPerguntandoLider] = useState(false);
+  const seqLider = useRef(0);
   const [confirmarLider, setConfirmarLider] = useState<AdminUser | null>(null);
   const [erroEntrarLider, setErroEntrarLider] = useState<string | null>(null);
   const iniciarLiderFn = useServerFn(iniciarEntradaLider);
@@ -380,25 +392,48 @@ function AdminUsers() {
     [myRoles, isPlatformInOrg],
   );
 
-  // "Entrar como" do líder (F4): pergunta ao SERVIDOR (regra única do banco) só pelos usuários ativos já
-  // carregados que ainda não perguntou. A tela não decide nada: sem resposta, erro ou chave desligada, nenhum
-  // botão. A plataforma no contexto da imobiliária continua com o botão anterior.
+  // "Entrar como" do líder (F4): a cada carga da lista (ou troca de ator/contexto, ou "Tentar de novo") pergunta
+  // de novo ao SERVIDOR (regra única do banco) por TODOS os ativos carregados, em pedidos de até
+  // ALVOS_MAX_PEDIDO. A resposta nova SUBSTITUI a anterior; resposta de uma pergunta mais antiga é descartada.
+  // A tela não decide nada: sem confirmação do servidor, nenhum botão. A plataforma no contexto da imobiliária
+  // continua com o botão anterior.
+  const chaveLider = `${user?.id ?? ""}|${platformContext?.organizationId ?? ""}|${isPlatformInOrg}`;
   useEffect(() => {
-    if (!canManage || isPlatformInOrg || !user?.id) return;
-    const novos = users
-      .filter((u) => u.ativo !== false && u.id !== user.id)
-      .map((u) => u.id)
-      .filter((id) => !perguntadosLider.current.has(id))
-      .slice(0, 500);
-    if (novos.length === 0) return;
-    novos.forEach((id) => perguntadosLider.current.add(id));
-    alvosLiderFn({ data: { ids: novos } })
-      .then((r) => {
-        const sim = (r?.alvos ?? []).filter((id) => novos.includes(id));
-        if (sim.length) setAlvosLider((atual) => new Set([...atual, ...sim]));
-      })
-      .catch(() => undefined);
-  }, [users, user?.id, canManage, isPlatformInOrg, alvosLiderFn]);
+    const seq = ++seqLider.current;
+    if (!canManage || isPlatformInOrg || !user?.id) {
+      setElegLider({ chave: chaveLider, alvos: new Set(), falha: false });
+      setPerguntandoLider(false);
+      return;
+    }
+    setPerguntandoLider(true);
+    // Ator/contexto mudou: nada da resposta anterior vale enquanto a nova não chega.
+    setElegLider((a) =>
+      a.chave === chaveLider ? a : { chave: chaveLider, alvos: new Set(), falha: false },
+    );
+    const ids = users.filter((u) => u.ativo !== false && u.id !== user.id).map((u) => u.id);
+    void (async () => {
+      const alvos = new Set<string>();
+      let falha = false;
+      for (let i = 0; i < ids.length; i += ALVOS_MAX_PEDIDO) {
+        const pedido = ids.slice(i, i + ALVOS_MAX_PEDIDO);
+        try {
+          const r = await alvosLiderFn({ data: { ids: pedido } });
+          if (seq !== seqLider.current) return; // pergunta antiga: descarta
+          (r?.alvos ?? []).forEach((id) => pedido.includes(id) && alvos.add(id));
+          if (r?.falha === true) falha = true;
+          if (r?.ligado === false) break; // chave desligada: nada a perguntar
+        } catch {
+          if (seq !== seqLider.current) return;
+          falha = true;
+        }
+      }
+      if (seq !== seqLider.current) return;
+      setElegLider({ chave: chaveLider, alvos, falha });
+      setPerguntandoLider(false);
+    })();
+  }, [users, user?.id, canManage, isPlatformInOrg, chaveLider, alvosLiderFn, tentativaLider]);
+  const alvosLider = elegLider.chave === chaveLider ? elegLider.alvos : new Set<string>();
+  const falhaLider = elegLider.chave === chaveLider && elegLider.falha;
 
   // Agrupa por equipe (líder + líder auxiliar primeiro, depois membros) — só pra visão de
   // admin/super admin, que vê todo mundo; gestor/team leader já enxerga só a própria equipe,
@@ -938,6 +973,19 @@ function AdminUsers() {
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
+          {falhaLider && (
+            <div data-testid="entrar-como-lider-falha">
+              <ErrorState
+                retrying={perguntandoLider}
+                onRetry={() => {
+                  setPerguntandoLider(true);
+                  setTentativaLider((n) => n + 1);
+                }}
+              >
+                Não foi possível conferir em quem você pode entrar agora. Tente de novo.
+              </ErrorState>
+            </div>
+          )}
           {cargaUsuarios === "erro" && (
             <ErrorState onRetry={() => void load()}>
               Não foi possível carregar os usuários. Tente de novo antes de fazer alterações.

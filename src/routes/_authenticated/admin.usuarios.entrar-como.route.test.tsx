@@ -60,12 +60,23 @@ const PAPEIS: Record<string, string[]> = {
   [U.FIN]: ["financeiro"],
 };
 const ORG_DE = (uid: string) => (uid === U.CB ? ORG_B : ORG_A);
+/** Estado mutável das fixtures da página (zerado a cada caso): quem está inativo, membros, linhas extras. */
+const fx = {
+  inativos: new Set<string>([U.CI]),
+  membros: [] as { membro_id: string; team_id: string }[],
+  /** Corretores sintéticos extras, listados ANTES dos demais (prova de alvo além do 1º pedido). */
+  extras: [] as string[],
+  /** Alvos cuja pergunta `impersonation_pode_entrar` falha (erro de leitura isolado). */
+  falharPode: new Set<string>(),
+  /** Enquanto definido, as respostas de `impersonation_pode_entrar` (calculadas na hora) ficam retidas. */
+  reter: null as null | { soltos: Promise<void> },
+};
 const perfil = (uid: string) => ({
   id: uid,
   nome: NOME[uid] ?? "Pessoa sintética",
   email: emailDe(uid),
   telefone: "(15) 90000-0000",
-  ativo: uid !== U.CI,
+  ativo: !fx.inativos.has(uid),
   avatar_url: null,
   remax_id: null,
   organization_id: ORG_DE(uid),
@@ -75,7 +86,7 @@ const TIMES = [
   { id: T2, nome: "Equipe sintética B", lider_id: U.TL1, parent_team_id: null },
   { id: T3, nome: "Equipe sintética C", lider_id: U.TL2, parent_team_id: null },
 ];
-const MEMBROS = [
+const MEMBROS_INICIAIS = [
   { membro_id: U.C1, team_id: T1 },
   { membro_id: U.CI, team_id: T1 },
   { membro_id: U.TL1, team_id: T1 },
@@ -84,24 +95,56 @@ const MEMBROS = [
   { membro_id: U.C3, team_id: T3 },
 ];
 const PERFIS_ORG_A = Object.keys(NOME);
+const extraId = (n: number) => `e0000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const lideraEquipeDe = (lider: string, membro: string) =>
+  fx.membros.some(
+    (m) => m.membro_id === membro && TIMES.find((t) => t.id === m.team_id)?.lider_id === lider,
+  );
 
 /**
  * Rotas da CARGA DA PÁGINA e do layout (o resto é o oráculo da F3, sem mudança). `user_roles` com papel por
  * usuário (o oráculo da F3 devolve sempre "corretor"). Usada pelo `fetch` do jsdom e pelo servidor HTTP do caso 14.
  */
-function rotasDaPagina(method: string, full: string): Response | null {
+function rotasDaPagina(
+  method: string,
+  full: string,
+  pendenteCorpo: unknown = null,
+): Response | null {
   const url = new URL(full);
   const path = url.pathname;
   const q = url.searchParams;
+  // Ativar/desativar (setUserActive real) — o que recarrega a lista na MESMA tela, sem remontar.
+  if (method === "PATCH" && path === "/rest/v1/profiles") {
+    const uid = q.get("id")?.slice(3) ?? "";
+    const corpo = pendenteCorpo as { ativo?: boolean } | null;
+    if (corpo && typeof corpo.ativo === "boolean") {
+      if (corpo.ativo) fx.inativos.delete(uid);
+      else fx.inativos.add(uid);
+    }
+    return new Response(null, { status: 204 });
+  }
+  if (method === "POST" && path === "/rest/v1/activity_logs")
+    return new Response(null, { status: 201 });
   if (method !== "GET") return null;
   if (path === "/rest/v1/profiles" && !q.get("id") && !q.get("organization_id"))
-    return Response.json(PERFIS_ORG_A.map(perfil));
+    return Response.json([
+      ...fx.extras.map((id) => ({ ...perfil(id), nome: `Extra sintético ${id.slice(-3)}` })),
+      ...PERFIS_ORG_A.map(perfil),
+    ]);
   if (path === "/rest/v1/profiles" && q.get("id")?.startsWith("eq.") && !q.get("organization_id")) {
     const uid = q.get("id")!.slice(3);
     return Response.json(PERFIS_ORG_A.includes(uid) ? [perfil(uid)] : []);
   }
+  // Leitura de organização do alvo pela política (assertUserActionAllowed).
+  if (path === "/rest/v1/profiles" && q.get("select") === "id,organization_id") {
+    const uid = q.get("id")?.slice(3) ?? "";
+    const org = q.get("organization_id")?.slice(3);
+    return Response.json(
+      PERFIS_ORG_A.includes(uid) && ORG_DE(uid) === org ? [{ id: uid, organization_id: org }] : [],
+    );
+  }
   if (path === "/rest/v1/teams") return Response.json(TIMES);
-  if (path === "/rest/v1/team_members") return Response.json(MEMBROS);
+  if (path === "/rest/v1/team_members") return Response.json(fx.membros);
   if (path === "/rest/v1/team_co_leaders") return Response.json([]);
   if (path === "/rest/v1/user_roles") {
     const uid = q.get("user_id")?.slice(3);
@@ -140,8 +183,44 @@ vi.stubGlobal("fetch", async (i: RequestInfo | URL, init?: RequestInit) => {
   trilha.push({ lado, method, path, body });
   if (path.startsWith("/rest/v1/rpc/") && path.slice(13) in RPC_LAYOUT)
     return Response.json(RPC_LAYOUT[path.slice(13)]);
-  return rotasDaPagina(method, full) ?? o.fetchFalso(i, init);
+  return (
+    (await rotasExtras(path, body, i, init)) ??
+    rotasDaPagina(method, full, body) ??
+    o.fetchFalso(i, init)
+  );
 });
+
+/**
+ * Rede da regra única com os ganchos desta suíte: falha de leitura isolada por alvo (500 sem detalhe útil) e
+ * resposta RETIDA (calculada na hora da pergunta, entregue só quando o teste soltar). `is_lead_of` segue as
+ * equipes atuais das fixtures (usado pela política real de ativar/desativar).
+ */
+async function rotasExtras(
+  path: string,
+  body: unknown,
+  i: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response | null> {
+  const b = (body ?? {}) as Record<string, string>;
+  if (path === "/rest/v1/rpc/is_lead_of") return Response.json(lideraEquipeDe(b._lider, b._membro));
+  if (path !== "/rest/v1/rpc/impersonation_pode_entrar") return null;
+  if (fx.falharPode.has(b._alvo))
+    return Response.json({ code: "XX000", message: "falha sintética interna" }, { status: 500 });
+  const retida = fx.reter;
+  if (!retida) return null;
+  const resposta = await o.fetchFalso(i, init);
+  retidas++;
+  await retida.soltos;
+  return resposta;
+}
+let retidas = 0;
+/** Passa a reter as próximas respostas da regra; devolve a função que solta todas as retidas. */
+function reterRespostas() {
+  let soltar = () => undefined as void;
+  fx.reter = { soltos: new Promise<void>((r) => (soltar = r)) };
+  retidas = 0;
+  return soltar;
+}
 
 // Transporte do TanStack: encadeia os middlewares REAIS e chama validador e handler REAIS. Como o attacher do
 // app (auth-attacher.ts), cada chamada leva o Bearer da sessão ATUAL do navegador (sem sessão: sem Bearer).
@@ -228,6 +307,8 @@ const { toast } = await import("sonner");
 type Fn = (a: { data: unknown }) => Promise<unknown>;
 const alvosFn = route.alvosEntrarComoLider as unknown as Fn;
 const MSG_FALHA = "Não foi possível entrar agora. Tente de novo.";
+/** Resposta do servidor com a chave ligada e nenhum alvo confirmado (recusa legítima, sem falha). */
+const NAO = { ligado: true, alvos: [] as string[], falha: false };
 const TEXTO_CONFIRMAR = (nome: string) =>
   `Você vai usar o sistema como ${nome} por até 30 minutos. O que você fizer fica registrado.`;
 
@@ -283,7 +364,9 @@ async function abrirPagina(uid: string, opts: { plataforma?: boolean } = {}) {
     ["admin", "super_admin", "gestor", "team_leader"].includes(r),
   );
   // Lista carregada: a linha de quem vê (todo gestor/TL/admin vê a si; a plataforma vê o corretor C1).
-  if (gere) await waitFor(() => expect(cartao(opts.plataforma ? U.C1 : uid)).not.toBeNull());
+  // (com muitas linhas a página 1 pode não ter o próprio ator: basta a lista ter aparecido).
+  if (gere)
+    await waitFor(() => expect(document.querySelector("[data-usuario-card]")).not.toBeNull());
   // A pergunta ao servidor sai depois da carga; espera ela (se houver) responder e a tela assentar.
   await act(async () => {
     await new Promise((r) => setTimeout(r, 60));
@@ -306,6 +389,11 @@ const perguntasPodeEntrar = () =>
   trilha
     .filter((p) => p.lado === "servidor" && p.path === "/rest/v1/rpc/impersonation_pode_entrar")
     .map((p) => p.body as { _ator: string; _alvo: string });
+/** Quantas vezes a lista (profiles completa) foi lida desde o último `trilha = []`. */
+const cargaDaLista = () =>
+  trilha.filter(
+    (p) => p.lado === "navegador" && p.method === "GET" && p.path === "/rest/v1/profiles",
+  ).length;
 const chamouRotaLider = () =>
   trilha.some(
     (p) =>
@@ -325,6 +413,11 @@ beforeEach(() => {
   // A "função do banco" para estas fixtures: só líder → corretor puro da própria equipe.
   o.st.pode = new Set([`${U.G1}>${U.C1}`, `${U.TL1}>${U.C2}`, `${U.TL2}>${U.C3}`]);
   o.st.userOrg.set(U.TL2, ORG_A);
+  fx.inativos = new Set([U.CI]);
+  fx.membros = MEMBROS_INICIAIS.map((m) => ({ ...m }));
+  fx.extras = [];
+  fx.falharPode = new Set();
+  fx.reter = null;
   trilha = [];
   cookies = new Map();
   navegou.length = 0;
@@ -357,17 +450,43 @@ describe('F4 — botão "Entrar como" + confirmação na lista (página real + r
   );
 
   it(
-    '2. VISÍVEL: team leader vê "Entrar como" no corretor da própria equipe (e só nele)',
+    '2. VISÍVEL: team leader vê "Entrar como" no corretor da própria equipe — também além dos primeiros 500',
     caso(async () => {
+      // 520 corretores sintéticos extras na equipe do TL, listados ANTES dos demais; só o 515º pode (banco).
+      fx.extras = Array.from({ length: 520 }, (_, k) => extraId(k + 1));
+      fx.extras.forEach((id) => fx.membros.push({ membro_id: id, team_id: T2 }));
+      o.st.pode.add(`${U.TL1}>${extraId(515)}`);
       await abrirPagina(U.TL1);
+      await waitFor(() => expect(perguntasPodeEntrar().length).toBeGreaterThanOrEqual(520 + 7));
+      await waitFor(() => expect(noServidor).toBe(0));
+      const busca = screen.getByPlaceholderText("Buscar por nome ou e-mail…");
+      const buscar = async (texto: string) => {
+        fireEvent.change(busca, { target: { value: texto } });
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 20));
+        });
+      };
+      await buscar(NOME[U.C2]);
       expect(botoesLider()).toEqual([U.C2]);
-      expect(perguntasPodeEntrar()).toContainEqual({ _ator: U.TL1, _alvo: U.C2 });
+      // Alvo depois do 500º (fora do 1º pedido): a tela perguntou e o servidor disse sim → botão.
+      await buscar("Extra sintético 515");
+      await waitFor(() => expect(botoesLider()).toEqual([extraId(515)]));
+      expect(perguntasPodeEntrar()).toContainEqual({ _ator: U.TL1, _alvo: extraId(515) });
+      // Controle vizinho: perguntado, o servidor disse não → sem botão.
+      await buscar("Extra sintético 514");
+      expect(cartao(extraId(514))).not.toBeNull();
+      expect(botoesLider()).toEqual([]);
+      expect(perguntasPodeEntrar()).toContainEqual({ _ator: U.TL1, _alvo: extraId(514) });
+      // Todos os ativos carregados foram perguntados (cada um uma vez nesta carga).
+      const perguntados = new Set(perguntasPodeEntrar().map((p) => p._alvo));
+      expect(fx.extras.every((id) => perguntados.has(id))).toBe(true);
+      expect(screen.queryByTestId("entrar-como-lider-falha")).toBeNull();
     }),
   );
 
   // ── 9 ausente ───────────────────────────────────────────────────────────────────────────────────────────
   it(
-    "3. AUSENTE: corretor de outra equipe (linha visível ao gestor, sem botão); outra imobiliária também negada",
+    "3. AUSENTE: corretor de outra equipe — inclusive quem SAI da equipe com a tela aberta (mesmo id perde e ganha o botão pela resposta atual; resposta antiga descartada); outra imobiliária negada",
     caso(async () => {
       await abrirPagina(U.G1);
       expect(cartao(U.C3)).not.toBeNull(); // o gestor vê a linha (corretor da imobiliária)…
@@ -377,7 +496,56 @@ describe('F4 — botão "Entrar como" + confirmação na lista (página real + r
       expect(perguntasPodeEntrar()).toContainEqual({ _ator: U.G1, _alvo: U.C3 }); // …e o servidor negou
       // Outra imobiliária: a página nem lista; perguntado direto, o servidor nega igual (nada revelado).
       expect(cartao(U.CB)).toBeNull();
-      expect(await alvosFn({ data: { ids: [U.C3, U.CB] } })).toEqual({ alvos: [] });
+      expect(await alvosFn({ data: { ids: [U.C3, U.CB] } })).toEqual(NAO);
+      expect(botoesLider()).toEqual([U.C1]);
+
+      // Recargas da lista NA MESMA TELA (sem remontar), disparadas pelas ações reais da linha do CI.
+      const sairDaEquipe = () => {
+        fx.membros = fx.membros.filter((m) => m.membro_id !== U.C1);
+        fx.membros.push({ membro_id: U.C1, team_id: T3 });
+        o.st.pode.delete(`${U.G1}>${U.C1}`); // a "função do banco" acompanha a equipe
+      };
+      const voltarParaEquipe = () => {
+        fx.membros = fx.membros.filter((m) => m.membro_id !== U.C1);
+        fx.membros.push({ membro_id: U.C1, team_id: T1 });
+        o.st.pode.add(`${U.G1}>${U.C1}`);
+      };
+      fireEvent.click(screen.getByRole("button", { name: /Mostrar 1 inativo/ }));
+      const ativarCI = () =>
+        fireEvent.click(within(cartao(U.CI)!).getByRole("button", { name: "Ativar" }));
+      const desativarCI = async () => {
+        fireEvent.click(within(cartao(U.CI)!).getByRole("button", { name: "Desativar" }));
+        const d = await screen.findByRole("alertdialog");
+        fireEvent.click(within(d).getByRole("button", { name: "Desativar" }));
+      };
+
+      // (A) C1 sai da equipe e continua listado (o gestor vê corretores da imobiliária): PERDE o botão.
+      sairDaEquipe();
+      ativarCI();
+      await waitFor(() => expect(cartao(U.CI)?.textContent).not.toContain("Inativo"));
+      await waitFor(() => expect(botoesLider()).toEqual([]));
+      expect(cartao(U.C1)).not.toBeNull();
+
+      // (B) Pergunta RETIDA com o estado "fora da equipe" (resposta não) …
+      const soltar = reterRespostas();
+      await desativarCI();
+      await waitFor(() => expect(retidas).toBe(7)); // 7 ativos além do gestor, todos retidos
+      fx.reter = null;
+      // (C) … C1 volta para a equipe e outra recarga pergunta de novo: GANHA o botão (mesmo id).
+      voltarParaEquipe();
+      await waitFor(() =>
+        expect(within(cartao(U.CI)!).getByRole("button", { name: "Ativar" })).toBeTruthy(),
+      );
+      ativarCI();
+      await waitFor(() => expect(botoesLider()).toEqual([U.C1]));
+      // A resposta antiga (B, "não") chega por último e é descartada: o botão continua.
+      soltar();
+      await waitFor(() => expect(noServidor).toBe(0));
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 50));
+      });
+      expect(botoesLider()).toEqual([U.C1]);
+      expect(screen.queryByTestId("entrar-como-lider-falha")).toBeNull();
     }),
   );
 
@@ -409,7 +577,7 @@ describe('F4 — botão "Entrar como" + confirmação na lista (página real + r
       expect(cartao(U.CI)).not.toBeNull();
       expect(within(cartao(U.CI)!).queryByRole("button", { name: /^Entrar como$/ })).toBeNull();
       // O servidor também nega se perguntado.
-      expect(await alvosFn({ data: { ids: [U.CI] } })).toEqual({ alvos: [] });
+      expect(await alvosFn({ data: { ids: [U.CI] } })).toEqual(NAO);
     }),
   );
 
@@ -420,7 +588,7 @@ describe('F4 — botão "Entrar como" + confirmação na lista (página real + r
       expect(cartao(U.G1)).not.toBeNull();
       expect(within(cartao(U.G1)!).queryByRole("button", { name: /^Entrar como$/ })).toBeNull();
       o.st.pode.add(`${U.G1}>${U.G1}`); // mesmo que o "banco" dissesse sim, o servidor não devolve
-      expect(await alvosFn({ data: { ids: [U.G1] } })).toEqual({ alvos: [] });
+      expect(await alvosFn({ data: { ids: [U.G1] } })).toEqual(NAO);
     }),
   );
 
@@ -431,7 +599,7 @@ describe('F4 — botão "Entrar como" + confirmação na lista (página real + r
       expect(screen.getByText(/Você não tem permissão para acessar esta página/)).toBeTruthy();
       expect(botoesLider()).toEqual([]);
       expect(chamouRotaLider()).toBe(false); // a tela nem perguntou
-      expect(await alvosFn({ data: { ids: [U.C1] } })).toEqual({ alvos: [] });
+      expect(await alvosFn({ data: { ids: [U.C1] } })).toEqual(NAO);
       // Sem login: o middleware real recusa antes de qualquer leitura.
       await navegador.auth.signOut({ scope: "local" });
       trilha = [];
@@ -457,9 +625,9 @@ describe('F4 — botão "Entrar como" + confirmação na lista (página real + r
       expect(screen.getByText(/Você não tem permissão para acessar esta página/)).toBeTruthy();
       expect(botoesLider()).toEqual([]);
       o.st.pode.add(`${U.FIN}>${U.C1}`); // controle: com o "banco" dizendo sim, a rota devolve
-      expect(await alvosFn({ data: { ids: [U.C1] } })).toEqual({ alvos: [U.C1] });
+      expect(await alvosFn({ data: { ids: [U.C1] } })).toEqual({ ...NAO, alvos: [U.C1] });
       o.st.pode.delete(`${U.FIN}>${U.C1}`);
-      expect(await alvosFn({ data: { ids: [U.C1] } })).toEqual({ alvos: [] });
+      expect(await alvosFn({ data: { ids: [U.C1] } })).toEqual(NAO);
     }),
   );
 
@@ -471,8 +639,13 @@ describe('F4 — botão "Entrar como" + confirmação na lista (página real + r
       expect(cartao(U.C1)).not.toBeNull();
       expect(botoesLider()).toEqual([]);
       expect(perguntasPodeEntrar()).toEqual([]);
-      expect(await alvosFn({ data: { ids: [U.C1] } })).toEqual({ alvos: [] });
+      expect(await alvosFn({ data: { ids: [U.C1] } })).toEqual({
+        ligado: false,
+        alvos: [],
+        falha: false,
+      });
       expect(chamouRotaLider()).toBe(false);
+      expect(screen.queryByTestId("entrar-como-lider-falha")).toBeNull(); // OFF não é falha
       cleanup();
       // Plataforma no contexto da imobiliária: o botão anterior, como hoje; nenhum botão de líder nem pergunta.
       await abrirPagina(U.PLAT, { plataforma: true });
@@ -515,9 +688,36 @@ describe('F4 — botão "Entrar como" + confirmação na lista (página real + r
 
   // ── 1 erro em texto simples ─────────────────────────────────────────────────────────────────────────────
   it(
-    '13. ERRO: recusa do servidor ou falha → só "Não foi possível entrar agora. Tente de novo.", sem revelar nada',
+    '13. ERRO: leitura falha → aviso + "Tentar de novo" na mesma tela; entrada recusada/falha → só "Não foi possível entrar agora. Tente de novo.", sem revelar nada',
     caso(async () => {
+      // (0) Falha de LEITURA isolada da regra justamente no alvo elegível: sem botão (não confirmado), aviso
+      // simples com saída; os demais alvos foram respondidos normalmente.
+      fx.falharPode.add(U.C1);
       await abrirPagina(U.G1);
+      const aviso = await screen.findByTestId("entrar-como-lider-falha");
+      expect(aviso.textContent).toContain(
+        "Não foi possível conferir em quem você pode entrar agora. Tente de novo.",
+      );
+      for (const proibido of ["sintética interna", "XX000", "500", "equipe"])
+        expect(aviso.textContent).not.toContain(proibido);
+      expect(botoesLider()).toEqual([]);
+      expect(perguntasPodeEntrar()).toContainEqual({ _ator: U.G1, _alvo: U.C3 });
+      // "Tentar de novo" com a resposta RETIDA: o aviso fica, o botão vira "Carregando…" desabilitado.
+      fx.falharPode.clear();
+      const soltar = reterRespostas();
+      trilha = [];
+      fireEvent.click(within(aviso).getByRole("button", { name: /Tentar de novo/ }));
+      await waitFor(() => expect(retidas).toBe(7));
+      const tentando = within(screen.getByTestId("entrar-como-lider-falha")).getByRole("button");
+      expect(tentando.textContent).toContain("Carregando…");
+      expect((tentando as HTMLButtonElement).disabled).toBe(true);
+      expect(botoesLider()).toEqual([]);
+      fx.reter = null;
+      soltar();
+      await waitFor(() => expect(botoesLider()).toEqual([U.C1]));
+      expect(screen.queryByTestId("entrar-como-lider-falha")).toBeNull();
+      expect(cargaDaLista()).toBe(0); // recuperou só a pergunta, sem recarregar a lista
+
       // (a) o direito some entre a lista e o clique (ex.: corretor trocou de equipe): o servidor recusa.
       o.st.pode.delete(`${U.G1}>${U.C1}`);
       fireEvent.click(within(cartao(U.C1)!).getByRole("button", { name: /^Entrar como$/ }));
@@ -555,10 +755,29 @@ describe('F4 — botão "Entrar como" + confirmação na lista (página real + r
 
   // ── 1 toque ≥ 44 px no Chrome real a 390 px ─────────────────────────────────────────────────────────────
   it(
-    "14. CELULAR: rota viva /admin/usuarios no Chrome a 390 px — botão e confirmação ≥ 44 px, livres para toque",
+    "14. CELULAR: Chrome 390 px, jornada real do Início ao efeito — menu + 3 toques (Usuários → Entrar como → Entrar), todos ≥ 44 px",
     caso(async () => {
       const m = await medirRotaVivaNoChrome390();
       console.log("F4 medida Chrome 390px (rota viva, dados fictícios):", JSON.stringify(m.resumo));
+      // Jornada: ponto inicial = Início logado; 1 toque de navegação geral (abrir o menu do celular) + os
+      // 3 toques da §5. Nenhum outro toque nem navegação por URL no meio.
+      expect(m.inicio).toBe("/dashboard");
+      expect(m.toques.map((t) => t.nome)).toEqual([
+        "Abrir menu",
+        "Usuários (menu)",
+        "Entrar como (linha)",
+        "Entrar (confirmação)",
+      ]);
+      expect(m.toques.slice(1)).toHaveLength(3);
+      for (const t of m.toques) {
+        expect(t.altura).toBeGreaterThanOrEqual(44);
+        expect(t.largura).toBeGreaterThanOrEqual(44);
+        expect(t.livreParaToque).toBe(true);
+      }
+      // Efeito do 3º toque pelo handler real: reservou e vinculou G1 → C1 e o app foi ao Início, sem erro.
+      expect(m.efeito).toEqual({ caminho: "/dashboard", erroNaTela: false });
+      expect(m.entradas).toBe(1);
+      expect(m.linhasAtivas).toEqual([[U.G1, U.C1]]);
       expect(m.lista.caminho).toBe("/admin/usuarios");
       expect(m.lista.viewport).toBe(390);
       expect(m.lista.dentroDoAppShell).toBe(true);
@@ -577,8 +796,6 @@ describe('F4 — botão "Entrar como" + confirmação na lista (página real + r
         expect(b.direita).toBeLessThanOrEqual(390);
       }
       expect(m.errosPagina).toEqual([]);
-      // Abrir a lista e a confirmação não faz nenhuma entrada: só a pergunta de alvos.
-      expect(m.entradas).toBe(0);
     }),
     300_000,
   );
@@ -590,6 +807,9 @@ describe('F4 — botão "Entrar como" + confirmação na lista (página real + r
 });
 
 type Medida = {
+  inicio: string;
+  toques: { nome: string; altura: number; largura: number; livreParaToque: boolean }[];
+  efeito: { caminho: string; erroNaTela: boolean };
   lista: {
     caminho: string;
     viewport: number;
@@ -623,7 +843,7 @@ type Medida = {
  *    docs/prints/entrar-como-lider/ quando F4_PRINT=1. Sem Chrome = o teste FALHA.
  */
 async function medirRotaVivaNoChrome390(): Promise<
-  Medida & { entradas: number; resumo: Record<string, unknown> }
+  Medida & { entradas: number; linhasAtivas: string[][]; resumo: Record<string, unknown> }
 > {
   const http = await import("node:http");
   const path = await import("node:path");
@@ -758,8 +978,12 @@ async function medirRotaVivaNoChrome390(): Promise<
       botao: { altura: m.botao.altura, largura: m.botao.largura, livre: m.botao.livreParaToque },
       entrar: m.confirmacao.entrar.altura,
       cancelar: m.confirmacao.cancelar.altura,
+      toques: m.toques.map((t) => `${t.nome}:${t.altura}x${Math.round(t.largura)}`),
     };
-    return { ...m, entradas, resumo };
+    const linhasAtivas = o.st.linhas
+      .filter((x) => x.status === "active")
+      .map((x) => [x.actor_user_id, x.target_user_id]);
+    return { ...m, entradas, linhasAtivas, resumo };
   } finally {
     try {
       if (vite.pid) process.kill(-vite.pid, "SIGKILL");

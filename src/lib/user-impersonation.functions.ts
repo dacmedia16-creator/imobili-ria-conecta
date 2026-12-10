@@ -747,42 +747,64 @@ export const encerrarEntradasInterrompidas = createServerFn({ method: "POST" })
  * F4 (SPEC t_00bd5f3c §7): em QUAIS linhas da lista o líder vê o botão "Entrar como". A tela só esconde; a
  * decisão é a MESMA regra única do banco (`impersonation_pode_entrar`, D4), perguntada aqui para cada id que a
  * tela já carregou (o servidor não lista ninguém além disso). Chave ENTRAR_COMO_LIDERES desligada: lista vazia
- * sem tocar no banco (a plataforma segue pelo botão anterior). Unidade ativa diferente da validada pelo banco,
- * erro de leitura ou qualquer falha: lista vazia (falha fechada; o botão some, nada é revelado).
+ * sem tocar no banco (a plataforma segue pelo botão anterior). Unidade ativa diferente da validada pelo banco:
+ * recusa legítima (lista vazia). Erro de LEITURA (plataforma, unidade ou a própria regra): `falha: true` — a
+ * tela não mostra botão para quem não foi confirmado e oferece "Tentar de novo"; nada além disso é revelado.
+ * O pedido leva até `ALVOS_MAX_PEDIDO` ids; a tela manda TODOS os ativos carregados em pedidos sucessivos.
  */
-const alvosSchema = z.object({ ids: z.array(z.string().uuid()).max(500) });
+export const ALVOS_MAX_PEDIDO = 100;
+const alvosSchema = z.object({ ids: z.array(z.string().uuid()).max(ALVOS_MAX_PEDIDO) });
 export const ALVOS_LOTE = 10;
+export type RespostaAlvosLider = { ligado: boolean; alvos: string[]; falha: boolean };
 export const alvosEntrarComoLider = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) => alvosSchema.parse(input))
-  .handler(async ({ data, context }) => {
+  .handler(async ({ data, context }): Promise<RespostaAlvosLider> => {
     await assertNotImpersonating(context);
-    const vazio = { alvos: [] as string[] };
-    if (!entrarComoLideresLigado(process.env.ENTRAR_COMO_LIDERES)) return vazio;
+    if (!entrarComoLideresLigado(process.env.ENTRAR_COMO_LIDERES))
+      return { ligado: false, alvos: [], falha: false };
+    const vazio: RespostaAlvosLider = { ligado: true, alvos: [], falha: false };
+    const falhou: RespostaAlvosLider = { ligado: true, alvos: [], falha: true };
     const { supabase, userId: ator } = context;
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const service = supabaseAdmin as unknown as OrgAdminClient;
-    // A plataforma entra pelo caminho anterior (botão próprio); aqui nunca (falha fechada na leitura).
-    const { isPlatformAdminUser, impersonationPodeEntrar } =
-      await import("@/lib/user-management.server");
-    if (await isPlatformAdminUser(service, ator)) return vazio;
+    // A plataforma entra pelo caminho anterior (botão próprio); aqui nunca. Erro de leitura ≠ "não é".
+    const { data: plat, error: platError } = await service
+      .from("platform_admins")
+      .select("user_id")
+      .eq("user_id", ator)
+      .maybeSingle();
+    if (platError) return falhou;
+    if (plat) return vazio;
     // Mesma unidade que a entrada exige (iniciarEntradaLider): senão o botão levaria sempre a uma recusa.
     const { data: orgValidada, error: orgError } = await service.rpc(
       "user_org" as never,
       { _user: ator } as never,
     );
-    if (orgError || typeof orgValidada !== "string") return vazio;
+    if (orgError) return falhou;
+    if (typeof orgValidada !== "string") return vazio;
     const { resolveActiveOrg } = await import("@/lib/org-scope");
-    const orgAtiva = await resolveActiveOrg(service, ator, supabase).catch(() => null);
+    const orgAtiva = await resolveActiveOrg(service, ator, supabase).catch(() => undefined);
+    if (orgAtiva === undefined) return falhou;
     if (orgAtiva !== orgValidada) return vazio;
     const ids = [...new Set(data.ids)].filter((id) => id !== ator);
     const alvos: string[] = [];
+    let falha = false;
     for (let i = 0; i < ids.length; i += ALVOS_LOTE) {
       const lote = ids.slice(i, i + ALVOS_LOTE);
       const pode = await Promise.all(
-        lote.map((id) => impersonationPodeEntrar(service, ator, id).catch(() => false)),
+        lote.map(async (id) => {
+          const { data: sim, error } = await service.rpc(
+            "impersonation_pode_entrar" as never,
+            { _ator: ator, _alvo: id } as never,
+          );
+          return error ? "erro" : sim === true;
+        }),
       );
-      lote.forEach((id, k) => pode[k] === true && alvos.push(id));
+      lote.forEach((id, k) => {
+        if (pode[k] === "erro") falha = true;
+        else if (pode[k] === true) alvos.push(id);
+      });
     }
-    return { alvos };
+    return { ligado: true, alvos, falha };
   });
