@@ -58,27 +58,45 @@ export async function clicksignCaptureConfig(
   db: SupabaseClient,
   captureId: string,
 ): Promise<ClicksignCaptureConfig> {
+  const r = await lerClicksignCaptureConfig(db, captureId);
+  return r.ok ? r.config : CLICKSIGN_DISABLED;
+}
+
+/**
+ * Igual a clicksignCaptureConfig, mas separa "não deu para ler" (ok:false: rede/erro da RPC) de
+ * "desligada" (ok:true, enabled:false). t_492f6aaa: com a janela de envio já aberta, uma falha de
+ * leitura não pode fechar a janela nem apagar as escolhas; o envio fica travado até ler de novo.
+ */
+export async function lerClicksignCaptureConfig(
+  db: SupabaseClient,
+  captureId: string,
+): Promise<{ ok: true; config: ClicksignCaptureConfig } | { ok: false }> {
   try {
     const { data, error } = await db.rpc("clicksign_capture_config", { _id: captureId });
-    if (error || !data || typeof data !== "object") return CLICKSIGN_DISABLED;
-    const c = data as Record<string, unknown>;
-    if (c.enabled !== true) return CLICKSIGN_DISABLED;
-    return {
-      enabled: true,
-      test_mode: c.test_mode !== false,
-      can_send: c.can_send === true,
-      witnesses: typeof c.witnesses === "number" ? c.witnesses : WITNESS_COUNT,
-      deadline_days: typeof c.deadline_days === "number" ? c.deadline_days : 30,
-      imobiliaria: Array.isArray(c.imobiliaria)
-        ? (c.imobiliaria as Array<{ id: string; nome: string }>)
-        : [],
-      corretor_email_ok: c.corretor_email_ok === true,
-      pdf_size: typeof c.pdf_size === "number" ? c.pdf_size : null,
-      envelope: (c.envelope as ClicksignEnvelopeInfo | null) ?? null,
-    };
+    if (error) return { ok: false };
+    return { ok: true, config: parseClicksignCaptureConfig(data) };
   } catch {
-    return CLICKSIGN_DISABLED;
+    return { ok: false };
   }
+}
+
+function parseClicksignCaptureConfig(data: unknown): ClicksignCaptureConfig {
+  if (!data || typeof data !== "object") return CLICKSIGN_DISABLED;
+  const c = data as Record<string, unknown>;
+  if (c.enabled !== true) return CLICKSIGN_DISABLED;
+  return {
+    enabled: true,
+    test_mode: c.test_mode !== false,
+    can_send: c.can_send === true,
+    witnesses: typeof c.witnesses === "number" ? c.witnesses : WITNESS_COUNT,
+    deadline_days: typeof c.deadline_days === "number" ? c.deadline_days : 30,
+    imobiliaria: Array.isArray(c.imobiliaria)
+      ? (c.imobiliaria as Array<{ id: string; nome: string }>)
+      : [],
+    corretor_email_ok: c.corretor_email_ok === true,
+    pdf_size: typeof c.pdf_size === "number" ? c.pdf_size : null,
+    envelope: (c.envelope as ClicksignEnvelopeInfo | null) ?? null,
+  };
 }
 
 export type Testemunha = { nome: string; email: string };
@@ -612,6 +630,25 @@ export function corretorContratoAssina(t: TestemunhasCaptacao | null): boolean {
  * botão "Gerar PDF de novo" ali mesmo). */
 export const AVISO_PDF_TESTEMUNHAS =
   "As testemunhas impressas no PDF não são as atuais. Gere o PDF para assinatura de novo.";
+
+/**
+ * Aviso de testemunhas para quem NÃO tem o botão "Gerar PDF de novo" (t_492f6aaa): o próximo passo
+ * que essa pessoa consegue dar. Não concede nada: só aponta a saída que já existe para ela.
+ * - em_assinatura (troca do papel para a Clicksign): o banco não aceita PDF novo nesta etapa; a saída
+ *   é devolver a captação (cartão "Conferência do gestor") para o PDF ser refeito.
+ * - enviada, sem papel de gestor/TL/ADM (ex.: Jurídico, captador): quem gera é o gestor.
+ */
+export function orientacaoPdfSemBotao(p: { status: string; podeDevolver: boolean }): string {
+  if (p.status === "em_assinatura")
+    return p.podeDevolver
+      ? 'Nesta etapa o PDF não pode ser gerado de novo. Feche esta janela, escreva o motivo e toque em "Devolver" no cartão "Conferência do gestor". Quando a captação voltar, gere o PDF e envie.'
+      : "Nesta etapa o PDF não pode ser gerado de novo. Peça ao gestor da equipe (ou ao administrador) para devolver a captação e gerar o PDF de novo.";
+  return 'Quem gera o PDF é o gestor da equipe (ou o administrador). Peça para ele gerar o PDF de novo (botão "Gerar PDF de novo" nesta janela ou "Gerar PDF para assinatura" na tela da captação). Depois volte aqui e envie.';
+}
+
+/** Falha ao reler a Clicksign com a janela aberta (t_492f6aaa): trava o envio, sem fechar a janela. */
+export const AVISO_LEITURA_CLICKSIGN =
+  'Não foi possível conferir a Clicksign agora (conexão instável). Suas escolhas continuam aqui. Toque em "Conferir de novo".';
 
 /** Erro ao regerar o PDF pela janela de envio: motivo + o que fazer. */
 export const erroRegerarPdf = (motivo: string) =>

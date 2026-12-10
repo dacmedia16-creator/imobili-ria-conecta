@@ -21,7 +21,7 @@ import {
   canManageEnvelope,
   canStartEnvelope,
   CLICKSIGN_DISABLED,
-  clicksignCaptureConfig,
+  lerClicksignCaptureConfig,
   envelopeStatusLabel,
   reconcileClicksign,
   corretorContratoAssina,
@@ -31,7 +31,9 @@ import {
   sendDialogErrors,
   sendToClicksign,
   AVISO_PDF_TESTEMUNHAS,
+  AVISO_LEITURA_CLICKSIGN,
   erroRegerarPdf,
+  orientacaoPdfSemBotao,
   type ClicksignCaptureConfig,
   type TestemunhasCaptacao,
   cancelCaptureClicksignPapel,
@@ -76,7 +78,10 @@ export function ClicksignEnvio({
   podeCorrigirContato = false,
   ehCaptador = false,
   onRegerarPdf,
+  podeDevolver = false,
 }: {
+  /** Mesma condição do cartão "Conferência do gestor" (com "Devolver"): orienta o aviso do PDF. */
+  podeDevolver?: boolean;
   /**
    * t_492f6aaa: regera o PDF para assinatura com as testemunhas atuais (a mesma ação do botão
    * "Gerar PDF para assinatura" da tela), sem fechar a janela. Ausente = sem o botão no aviso.
@@ -116,11 +121,24 @@ export function ClicksignEnvio({
   const [algumAssinou, setAlgumAssinou] = useState<boolean | null>(null);
   const [gerandoPdf, setGerandoPdf] = useState(false);
   const [erroPdf, setErroPdf] = useState<string | null>(null);
+  // t_492f6aaa: a última releitura falhou (rede/erro). Mantém a última config lida (a janela e as
+  // escolhas ficam) e trava o envio até conferir de novo. Na 1ª leitura segue fail-closed (oculto).
+  const [leituraFalhou, setLeituraFalhou] = useState(false);
+  const [conferindo, setConferindo] = useState(false);
 
-  const refresh = useCallback(
-    () => clicksignCaptureConfig(db, captureId).then(setConfig),
-    [captureId],
-  );
+  const refresh = useCallback(async () => {
+    const r = await lerClicksignCaptureConfig(db, captureId);
+    setLeituraFalhou(!r.ok);
+    if (r.ok) setConfig(r.config);
+  }, [captureId]);
+  const conferirDeNovo = async () => {
+    setConferindo(true);
+    try {
+      await refresh();
+    } finally {
+      setConferindo(false);
+    }
+  };
   useEffect(() => {
     void refresh();
   }, [refresh, status]);
@@ -156,9 +174,10 @@ export function ClicksignEnvio({
             }),
             // t_e0053841: extra com conflito novo (marcada pelo banco) trava o envio com o que fazer.
             ...extrasProblemas(testemunhas),
+            ...(leituraFalhou ? [AVISO_LEITURA_CLICKSIGN] : []),
           ]
         : [],
-    [config, form, imob, testemunhas],
+    [config, form, imob, testemunhas, leituraFalhou],
   );
 
   if (!config.enabled) return null;
@@ -444,6 +463,26 @@ export function ClicksignEnvio({
                 {errors.map((e) => (
                   <li key={e}>
                     {e}
+                    {e === AVISO_LEITURA_CLICKSIGN && (
+                      <div className="mt-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="min-h-11 w-full border-amber-400 bg-white sm:w-auto"
+                          disabled={conferindo || busy || gerandoPdf}
+                          data-testid="conferir-clicksign-de-novo"
+                          onClick={() => void conferirDeNovo()}
+                        >
+                          {conferindo ? "Conferindo…" : "Conferir de novo"}
+                        </Button>
+                      </div>
+                    )}
+                    {e === AVISO_PDF_TESTEMUNHAS && !onRegerarPdf && (
+                      <p className="mt-1 font-medium" data-testid="pdf-orientacao-sem-botao">
+                        {orientacaoPdfSemBotao({ status, podeDevolver })}
+                      </p>
+                    )}
                     {e === AVISO_PDF_TESTEMUNHAS && onRegerarPdf && (
                       <div className="mt-2 space-y-2">
                         <Button
@@ -474,7 +513,7 @@ export function ClicksignEnvio({
               Cancelar
             </Button>
             <Button
-              disabled={busy || gerandoPdf || errors.length > 0}
+              disabled={busy || gerandoPdf || conferindo || errors.length > 0}
               title={errors[0]}
               onClick={() => void enviar()}
             >

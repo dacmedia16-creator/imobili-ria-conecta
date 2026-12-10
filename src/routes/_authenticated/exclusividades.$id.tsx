@@ -776,11 +776,16 @@ function ExclusiveDetail() {
   // exclusive_save só aceita rascunho/devolvida e apagaria o PDF gerado.
   // `baixar`: false na geração automática (sem clique o navegador pode bloquear o download; o PDF
   // fica salvo na captação e aparece em "Documentos").
+  // `confirmar` (atalho da janela da Clicksign, t_492f6aaa): só conta como pronto se o banco
+  // confirmar as testemunhas no PDF novo (pdf_ok); senão lança, para a janela mostrar o erro.
   const gerarPdfAssinatura = async (
     salvar: boolean,
-    { baixar = true }: { baixar?: boolean } = {},
+    { baixar = true, confirmar = false }: { baixar?: boolean; confirmar?: boolean } = {},
   ) => {
-    if (!capture || !form) return;
+    if (!capture || !form) {
+      if (confirmar) throw new Error("A captação ainda está carregando");
+      return;
+    }
     if (dossieMissing) {
       setStep("dossie");
       throw new Error("Marque ao menos 1 ação no Plano de Marketing antes de gerar o contrato.");
@@ -808,7 +813,14 @@ function ExclusiveDetail() {
       avisoTw =
         "O PDF saiu com as testemunhas digitadas na captação. Para enviar pela Clicksign, complete as testemunhas automáticas e gere o PDF de novo.";
     }
-    setTestemunhas(await testemunhasCaptacao(supabase as unknown as SupabaseClient, id));
+    const twDepois = await testemunhasCaptacao(supabase as unknown as SupabaseClient, id);
+    setTestemunhas(twDepois);
+    if (confirmar && (avisoTw || !twDepois?.pdfOk))
+      throw new Error(
+        `o PDF novo foi salvo, mas as testemunhas não ficaram registradas nele (${(
+          avisoTw ?? "o sistema ainda não confirmou"
+        ).replace(/\.+$/, "")})`,
+      );
     if (baixar) await baixarDocumentosComoPdf([], signaturePdfName(id), bytes);
     toast.success("PDF para assinatura gerado e salvo: contrato + Plano de Marketing.");
     if (avisoTw) toast.warning(avisoTw, { duration: 12000 });
@@ -821,8 +833,9 @@ function ExclusiveDetail() {
       throw new Error("Marque ao menos 1 ação no Plano de Marketing antes de gerar o contrato");
     setBusy(true);
     try {
-      await gerarPdfAssinatura(false, { baixar: false });
-      await reload();
+      await gerarPdfAssinatura(false, { baixar: false, confirmar: true });
+      // Só atualiza a lista de documentos; o PDF já está confirmado. Falha aqui não desfaz nada.
+      await reload().catch(() => undefined);
     } finally {
       setBusy(false);
     }
@@ -2911,6 +2924,12 @@ function ExclusiveDetail() {
                   // Mesma permissão do cartão "Gerar PDF para assinatura" (gestor/TL/ADM, enviada).
                   manager && capture.status === "enviada" ? regerarPdfNaJanela : undefined
                 }
+                // Sem o botão: o aviso diz o próximo passo. Mesma condição do cartão "Conferência
+                // do gestor" (com "Devolver"), como no cartão do papel.
+                podeDevolver={mostraConferenciaGestor({
+                  mostraCartao: mostraCartaoGestor({ manager, status: capture.status, manual }),
+                  proprioGestor: propriaTexto,
+                })}
               />
             )}
           {/* B1 (t_2f8dfddf): assinatura no papel -> o captador ou o gestor anexa o assinado com a data e aprova. */}
