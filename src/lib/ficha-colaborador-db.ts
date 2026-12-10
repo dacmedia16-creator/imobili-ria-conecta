@@ -45,6 +45,8 @@ export async function listarFichasColaboradores(): Promise<{
       papeis: c.papeis ?? [],
       equipes: c.equipes ?? [],
       cadastro_pendente: c.cadastro_pendente ?? [],
+      // Banco na versão anterior à F1 (sem a chave) ou resposta fora do formato: sem locais (D7).
+      posicionamento: Array.isArray(c.posicionamento) ? c.posicionamento : [],
     })),
   };
 }

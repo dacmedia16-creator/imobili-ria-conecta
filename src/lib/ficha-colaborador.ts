@@ -1,3 +1,6 @@
+import { textoComemora } from "@/lib/data-nascimento";
+import { regionTypeLabel } from "@/lib/positioning";
+
 /**
  * Ficha pessoal e de emergência do colaborador (t_618b64bc, pedido de Denis em 29/10/2026).
  *
@@ -374,6 +377,23 @@ export type Colaborador = {
   updated_at: string | null;
   /** Foto do perfil (profiles.avatar_url). Opcional: sem ela, o card mostra as iniciais. */
   avatar_url?: string | null;
+  // Dados de cadastro do "Meu acesso" (F1 da SPEC t_76608e99, migration 20270328180000). Opcionais: o banco na
+  // versão anterior não devolve estas chaves e o cartão trata ausência como vazio (D7).
+  cpf?: string | null;
+  creci?: string | null;
+  remax_id?: string | null;
+  pagina_pessoal_url?: string | null;
+  instagram_url?: string | null;
+  /** Até 2 locais do "Meu posicionamento", só os ativos na imobiliária atual (o banco filtra). */
+  posicionamento?: LocalPosicionamento[] | null;
+};
+
+export type LocalPosicionamento = {
+  nome: string | null;
+  tipo: string | null;
+  cidade: string | null;
+  uf?: string | null;
+  zona: string | null;
 };
 
 /** Iniciais para o avatar (primeiro e último nome). Ex.: "Ana Maria Souza" → "AS". */
@@ -771,4 +791,158 @@ export function descreverFiltros(f: FiltrosFicha, labels: Record<string, string>
   }
   if (f.busca.trim()) partes.push(`Busca: "${f.busca.trim()}"`);
   return partes.length ? partes.join(" · ") : "Sem filtros (todos os colaboradores)";
+}
+
+// ------------------------------------------------------------------------------------------------
+// Cartão completo da ficha (F3 da SPEC t_76608e99, §5): UMA lista de seções para o cartão (e, na F4, para o PDF).
+// Regra de Denis (10/12/2026): campo vazio é omitido (sem traço); seção toda vazia some; no fim, a linha
+// "Ainda sem preencher" diz o que falta. Exceções: "Pendências do cadastro" mostra "Nenhuma" e "Plano de saúde"
+// mostra "Não tem" quando a resposta é não. Banco/PIX ficam fora. Nada é reformatado: aparece como foi gravado.
+
+export type ItemFicha = {
+  rotulo: string;
+  valor: string;
+  /** Só para a página pessoal com http(s): vira link (abre em nova aba). */
+  link?: string;
+  /** Pendências do cadastro em destaque. */
+  alerta?: boolean;
+};
+export type SecaoFicha = { titulo: string; itens: ItemFicha[] };
+
+/** Papéis que preenchem CRECI, ID RE/MAX, links e posicionamento no Meu acesso (perfil.tsx: canUsePositioning). */
+export const PAPEIS_CADASTRO_CORRETOR = ["corretor", "gestor", "team_leader"];
+
+/**
+ * Chaves da linha da RPC ficha_colaboradores_listar que NÃO viram item no cartão, com o motivo. Toda outra chave
+ * precisa aparecer em secoesFicha (o teste de cobertura lê as chaves da migration e derruba chave nova sem destino).
+ */
+export const CHAVES_FORA_DO_CARTAO: Record<string, string> = {
+  user_id: "identificador interno",
+  nome: "cabeçalho (título do cartão)",
+  email: "cabeçalho (abaixo do nome)",
+  avatar_url: "cabeçalho (foto ampliável)",
+  completa: "selo Ficha completa/pendente",
+};
+
+const txt = (v: string | null | undefined) => (typeof v === "string" ? v.trim() : "");
+
+/** "Nome — Tipo · Cidade (Zona)", omitindo o que estiver vazio. */
+export function textoLocal(l: LocalPosicionamento | null | undefined): string {
+  if (!l) return "";
+  const nome = txt(l.nome);
+  const tipo = txt(l.tipo) ? regionTypeLabel(txt(l.tipo)) : "";
+  const cidade = txt(l.cidade);
+  const zona = txt(l.zona);
+  const lugar = [cidade, zona ? `(${zona})` : ""].filter(Boolean).join(" ");
+  const resto = [tipo, lugar].filter(Boolean).join(" · ");
+  return [nome, resto].filter(Boolean).join(" — ");
+}
+
+/** Só http(s) vira link; qualquer outra coisa (ex.: javascript:) fica como texto. */
+export function linkSeguro(v: string | null | undefined): string | undefined {
+  const u = txt(v);
+  return /^https?:\/\//i.test(u) ? u : undefined;
+}
+
+export function secoesFicha(
+  c: Colaborador,
+  labels: Record<string, string>,
+): { secoes: SecaoFicha[]; faltando: string[] } {
+  const faltando: string[] = [];
+  const papelCorretor = (c.papeis ?? []).some((p) => PAPEIS_CADASTRO_CORRETOR.includes(p));
+  /** Item com valor entra; vazio vai para "Ainda sem preencher" quando `conta` (o campo é dessa pessoa). */
+  const item = (
+    rotulo: string,
+    valor: string,
+    conta: boolean,
+    extra?: Partial<ItemFicha> & { faltaComo?: string },
+  ): ItemFicha[] => {
+    const { faltaComo, ...resto } = extra ?? {};
+    if (valor) return [{ rotulo, valor, ...resto }];
+    if (conta) faltando.push(faltaComo ?? rotulo);
+    return [];
+  };
+
+  // Posicionamento só existe para quem pode usá-lo hoje (mesma regra do Meu acesso). Seleção antiga
+  // de quando a pessoa era corretora não aparece para staff/admin, mesmo que a RPC ainda a devolva.
+  const locais = papelCorretor ? (c.posicionamento ?? []).map(textoLocal).filter(Boolean) : [];
+  const pagina = txt(c.pagina_pessoal_url);
+  const pendencias = c.cadastro_pendente ?? [];
+  const emergencia = [c.emergencia_nome, c.emergencia_parentesco, c.emergencia_telefone].map(txt);
+  const emergenciaParcial = emergencia.some(Boolean);
+
+  const secoes: SecaoFicha[] = [
+    {
+      titulo: "Contato e cadastro",
+      itens: [
+        ...item("Telefone / WhatsApp", txt(c.telefone), true),
+        ...item("CPF", txt(c.cpf), true),
+        ...item("CRECI", txt(c.creci), papelCorretor),
+        ...item("ID RE/MAX", txt(c.remax_id), papelCorretor),
+      ],
+    },
+    {
+      titulo: "Links públicos",
+      itens: [
+        ...item("Página pessoal", pagina, papelCorretor, { link: linkSeguro(pagina) }),
+        ...item("Instagram", txt(c.instagram_url), papelCorretor),
+      ],
+    },
+    {
+      titulo: "Meu posicionamento",
+      itens: locais.length
+        ? locais.map((valor, i) => ({ rotulo: `Local ${i + 1}`, valor }))
+        : item("Meu posicionamento", "", papelCorretor),
+    },
+    {
+      titulo: "Dados gerais",
+      itens: [
+        ...item("Papel", rotuloPapeis(c.papeis ?? [], labels), false),
+        ...item("Equipe", (c.equipes ?? []).join(", "), false),
+        ...item("Nascimento", dataBr(c.data_nascimento), true),
+        ...item("Comemora aniversário", textoComemora(c.comemora_aniversario), false),
+        pendencias.length
+          ? { rotulo: "Pendências do cadastro", valor: textoPendencias(pendencias), alerta: true }
+          : { rotulo: "Pendências do cadastro", valor: "Nenhuma" },
+        ...item("Religião", txt(c.religiao), true),
+      ],
+    },
+    {
+      titulo: "Família e saúde",
+      itens: [
+        ...item("Filhos", filhosComFaixas(c), true),
+        ...item(
+          "Plano de saúde",
+          c.tem_plano_saude == null ? "" : c.tem_plano_saude ? txt(c.plano_saude) : "Não tem",
+          true,
+        ),
+        ...item("Hospital de preferência", txt(c.hospital_preferencia), true),
+      ],
+    },
+    {
+      titulo: "Contato de emergência",
+      itens: [
+        // Os três vazios = um só aviso ("Contato de emergência"); só parte vazia = o que falta, item a item.
+        ...item("Nome", txt(c.emergencia_nome), emergenciaParcial, {
+          faltaComo: "Nome do contato de emergência",
+        }),
+        ...item("Parentesco", txt(c.emergencia_parentesco), emergenciaParcial, {
+          faltaComo: "Parentesco do contato de emergência",
+        }),
+        ...item("Telefone", txt(c.emergencia_telefone), emergenciaParcial, {
+          faltaComo: "Telefone do contato de emergência",
+        }),
+      ],
+    },
+    {
+      titulo: "Ficha",
+      itens: [
+        ...item("Preenchida em", dataHoraSp(c.preenchida_em), false),
+        ...item("Atualizada em", dataHoraSp(c.updated_at), false),
+      ],
+    },
+  ];
+  // Os três vazios: um só aviso (a seção "Ficha", a última, nunca conta; a ordem do aviso segue a das seções).
+  if (!emergenciaParcial) faltando.push("Contato de emergência");
+  return { secoes: secoes.filter((s) => s.itens.length > 0), faltando };
 }
