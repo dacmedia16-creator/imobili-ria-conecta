@@ -11,7 +11,9 @@
  * imobiliária P (só a dela), gestor N, team leader N, staff N (a tela Usuários já era só da diretoria e
  * liderança), corretor N, sem login N = 8. Gravar — super_admin P, admin P, gestor N, team leader N = 4.
  * Comportamentos = 3 + 3 da devolução 2 (desativar e trocar papel com a lista aberta revalidam lista, filtro e
- * contagens; resposta antiga que chega depois da nova é descartada) = 6. Reconciliação = 1. TOTAL = 19.
+ * contagens; resposta antiga que chega depois da nova é descartada) + 1 da devolução 3 (gravar/retirar o prazo
+ * final em Completar faz a faixa e o selo da F3 entrarem e saírem na mesma montagem) = 7. Reconciliação = 1.
+ * TOTAL = 20.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -33,6 +35,7 @@ const h = vi.hoisted(() => ({
   chamadas: [] as { rpc: string; body: Record<string, unknown>; org: string }[],
   falhaListar: 0,
   listUserContracts: 0,
+  avisosLidos: 0,
   inativos: new Set<string>(),
   semPapel: new Set<string>(),
   /** Leituras da lista seguradas: a resposta é montada NA HORA da chamada e só sai quando a promessa resolve. */
@@ -181,10 +184,20 @@ vi.mock("@/lib/user-impersonation.functions", () => ({
   finalizeOperationalImpersonation: vi.fn(),
   restoreOperationalImpersonation: vi.fn(),
 }));
-// F3 (#575, integrada nesta branch): a faixa de vencimento lê pela server function própria; aqui sem avisos,
-// como nas suítes da F3 desta tela.
+// F3 (#575, integrada nesta branch): a faixa de vencimento lê pela server function própria. Aqui ela lê o MESMO
+// banco fictício (60/70 com prazo final, pessoa ativa e com papel), para provar que gravar em Completar atualiza
+// a faixa e o selo na mesma montagem (devolução 3). Conta as leituras.
 vi.mock("@/lib/contrato-avisos.functions", () => ({
-  listContractDeadlineAlerts: async () => ({ hoje: "2026-12-09", linhas: [] }),
+  listContractDeadlineAlerts: async () => {
+    h.avisosLidos++;
+    return {
+      hoje: "2026-12-09",
+      linhas: (h.bancos[h.org] ?? [])
+        .filter((p) => !h.inativos.has(p.user_id) && !h.semPapel.has(p.user_id))
+        .filter((p) => (p.percentual === 60 || p.percentual === 70) && p.prazo_final)
+        .map((p) => ({ user_id: p.user_id, percentual: p.percentual, prazo_final: p.prazo_final })),
+    };
+  },
 }));
 vi.mock("@/lib/admin-users.functions", () => ({
   // Leitura v1 da faixa "sem data de contrato" (só diretoria). Conta as chamadas para provar a releitura.
@@ -226,6 +239,7 @@ globalThis.ResizeObserver ??= class {
 
 import { AuthContextParaTeste } from "@/lib/auth";
 import { Route } from "./admin.usuarios";
+import { hojeSaoPaulo } from "@/lib/contrato-aviso-prazo";
 
 const opcoes = (
   Route as unknown as {
@@ -297,7 +311,7 @@ const nomes = () =>
   );
 
 let executadas = 0;
-const TOTAL = 19;
+const TOTAL = 20;
 const cell = (nome: string, f: () => Promise<void>) =>
   it(nome, async () => {
     executadas++;
@@ -310,6 +324,7 @@ beforeEach(() => {
   h.chamadas = [];
   h.falhaListar = 0;
   h.listUserContracts = 0;
+  h.avisosLidos = 0;
   h.inativos = new Set();
   h.semPapel = new Set();
   h.segurar = [];
@@ -572,8 +587,67 @@ describe("Usuários → Completar contratos: mudanças na lista de Usuários (de
   );
 });
 
+/** dd/mm/aaaa de hoje (São Paulo, o mesmo relógio do hook da F3) + n dias. */
+function diaMais(n: number) {
+  const d = new Date(`${hojeSaoPaulo()}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  const iso = d.toISOString().slice(0, 10);
+  return `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+}
+const seloDe = async (nome: string) =>
+  within(await cartaoUsuario(nome)).queryByTestId("selo-aviso-prazo");
+
+describe("Usuários → Completar contratos: avisos da F3 na mesma tela (devolução 3)", () => {
+  cell(
+    "gravar prazo final de 20 dias em Completar faz a faixa e o selo entrarem; retirar o prazo faz sair (sem recarregar a tela)",
+    async () => {
+      await entrar(["admin"]);
+      const b = await abrirBloco();
+      await waitFor(() => expect(nomes()).toContain("Diego Teste"));
+      // Diego: 70% com prazo longe → sem aviso no começo.
+      await waitFor(() => expect(h.avisosLidos).toBeGreaterThan(0));
+      expect(screen.queryByTestId("faixa-aviso-prazo")).toBeNull();
+      expect(await seloDe("Diego Teste")).toBeNull();
+      const lidosAntes = h.avisosLidos;
+
+      fireEvent.click(b.getByRole("button", { name: "Completar o contrato de Diego Teste" }));
+      let d = within(await screen.findByTestId("editar-percentual"));
+      fireEvent.change(d.getByLabelText("Prazo final"), { target: { value: diaMais(20) } });
+      fireEvent.click(d.getByRole("button", { name: "Salvar" }));
+      await screen.findByText("Contrato de Diego Teste salvo.");
+      // Entra: faixa "vence em até 30 dias" e selo no cartão do Diego, na mesma montagem.
+      await waitFor(() =>
+        expect(screen.getByTestId("faixa-aviso-30").textContent).toMatch(
+          /1 contrato vence em até 30 dias/,
+        ),
+      );
+      await waitFor(async () =>
+        expect((await seloDe("Diego Teste"))?.getAttribute("data-aviso")).toBe("aviso_30"),
+      );
+      expect(h.avisosLidos).toBeGreaterThan(lidosAntes);
+
+      // Sai: retirar o prazo final (70% sem prazo vira pendência, não aviso).
+      fireEvent.click(
+        within(screen.getByTestId("completar-contratos")).getByRole("button", {
+          name: "Completar o contrato de Diego Teste",
+        }),
+      );
+      d = within(await screen.findByTestId("editar-percentual"));
+      fireEvent.change(d.getByLabelText("Prazo final"), { target: { value: "" } });
+      fireEvent.click(d.getByRole("button", { name: "Salvar" }));
+      await screen.findByText("Contrato de Diego Teste salvo.");
+      await waitFor(() => expect(screen.queryByTestId("faixa-aviso-prazo")).toBeNull());
+      await waitFor(async () => expect(await seloDe("Diego Teste")).toBeNull());
+      expect(h.bancos[A].find((p) => p.nome === "Diego Teste")).toMatchObject({
+        percentual: 70,
+        prazo_final: null,
+      });
+    },
+  );
+});
+
 describe("Usuários → Completar contratos: reconciliação", () => {
-  it("TOTAL = 8 listar + 4 gravar + 6 comportamentos + 1 reconciliação = 19", () => {
+  it("TOTAL = 8 listar + 4 gravar + 7 comportamentos + 1 reconciliação = 20", () => {
     executadas++;
     expect(executadas).toBe(TOTAL);
   });

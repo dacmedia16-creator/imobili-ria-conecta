@@ -1182,7 +1182,11 @@ function AdminUsers() {
       {podeLerContratos && (
         <CompletarContratos
           db={supabase as unknown as SupabaseClient}
-          aoMudar={() => void carregarContratos()}
+          aoMudar={() => {
+            // Gravou (inteiro ou em parte): relê a faixa v1 e também a faixa/selo de vencimento da F3.
+            void carregarContratos();
+            void recarregarAvisosPrazo();
+          }}
           versao={versaoCompletar}
         />
       )}

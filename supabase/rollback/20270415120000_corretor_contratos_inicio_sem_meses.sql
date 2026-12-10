@@ -1,22 +1,35 @@
 -- Rollback da 20270415120000_corretor_contratos_inicio_sem_meses (t_070d6985).
--- Volta EXATAMENTE ao estado da 20270328160000 (já em produção):
---   1) linhas que só esta migration permite (data de início SEM prazo em meses): a data de início volta a vazio
---      (dado introduzido por esta migration; percentual e prazo final ficam). Se a linha ficar sem nenhum dado
---      (sem percentual), ela é apagada, como a 20270328160000 exige (corretor_contratos_algum_dado).
---      Linhas com data + meses, ou sem data, não mudam.
---   2) corretor_contratos_data_prazo_juntos volta a "data e meses juntos ou nenhum";
---   3) contrato_corretor_salvar volta ao texto LITERAL da 20270328160000 (copiado do arquivo; mesmo search_path,
---      volatilidade e SECURITY DEFINER).
--- Auditoria em activity_logs fica (histórico). Idempotente. Ensaiado em
--- supabase/tests/run-corretor-contratos-inicio-sem-meses.sh com linhas da v2 e desta migration (md5 antes/depois).
-UPDATE public.corretor_contratos SET data_contrato = NULL, updated_at = now()
- WHERE data_contrato IS NOT NULL AND prazo_meses IS NULL AND percentual IS NOT NULL;
-DELETE FROM public.corretor_contratos WHERE data_contrato IS NOT NULL AND prazo_meses IS NULL;
-ALTER TABLE public.corretor_contratos DROP CONSTRAINT IF EXISTS corretor_contratos_data_prazo_juntos;
-ALTER TABLE public.corretor_contratos ADD CONSTRAINT corretor_contratos_data_prazo_juntos
-  CHECK ((data_contrato IS NULL) = (prazo_meses IS NULL));
+--
+-- REVERSÃO OFICIAL (decisão do MAX Principal, 3ª devolução do PR #576): a migration é ADITIVA. Para desfazer a F2,
+-- reverta SÓ A TELA (rollback do Worker / PR que reverte o merge) e MANTENHA esta migration no banco. A tela
+-- anterior (F1) lê e grava normalmente com ela aplicada: grava sempre data + meses juntos, que a regra nova aceita.
+--
+-- Este SQL só serve para voltar o BANCO ao estado da 20270328160000 quando NÃO há nenhum dado que dependa dela.
+-- Ele NUNCA apaga nem anula datas: se existir ao menos uma linha com data de início SEM prazo em meses (dado que
+-- só esta migration permite), ele ABORTA com mensagem (P0001) e não altera nada.
+-- Sem essas linhas: volta corretor_contratos_data_prazo_juntos a "data e meses juntos ou nenhum" e
+-- contrato_corretor_salvar ao texto LITERAL da 20270328160000 (mesmo search_path, SECURITY DEFINER e grants).
+-- Tudo num ÚNICO comando (DO): ou aplica inteiro, ou nada muda, mesmo sem transação/ON_ERROR_STOP no cliente.
+-- Ensaiado em supabase/tests/run-corretor-contratos-inicio-sem-meses.sh (caminho limpo = v2 idêntica) e em
+-- supabase/tests/run-corretor-contratos-ism-rollback-aborta.sh (início sem meses com e sem percentual = aborta,
+-- linhas, regra e função intactas). Idempotente.
+DO $rb_guarda$
+DECLARE
+  _n bigint;
+BEGIN
+  SELECT count(*) INTO _n FROM public.corretor_contratos
+   WHERE data_contrato IS NOT NULL AND prazo_meses IS NULL;
+  IF _n > 0 THEN
+    RAISE EXCEPTION 'Rollback 20270415120000 abortado: % contrato(s) com data de inicio sem prazo em meses. Nada foi alterado. Reversao oficial: reverter so a tela e manter esta migration (PR #576).', _n
+      USING ERRCODE = 'P0001';
+  END IF;
 
--- Corpo literal da 20270328160000 (seção 4):
+  ALTER TABLE public.corretor_contratos DROP CONSTRAINT IF EXISTS corretor_contratos_data_prazo_juntos;
+  ALTER TABLE public.corretor_contratos ADD CONSTRAINT corretor_contratos_data_prazo_juntos
+    CHECK ((data_contrato IS NULL) = (prazo_meses IS NULL));
+
+  -- Corpo literal da 20270328160000 (seção 4):
+  EXECUTE $fn$
 CREATE OR REPLACE FUNCTION public.contrato_corretor_salvar(_user uuid, _data date, _prazo smallint)
 RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
@@ -86,6 +99,8 @@ BEGIN
   INSERT INTO public.activity_logs (organization_id, autor_id, sale_id, acao, payload)
   VALUES (_org, _uid, NULL, 'corretor_contrato_salvo',
           jsonb_build_object('alvo', _user, 'tinha_contrato', _tinha, 'prazo_meses', _prazo));
-END $$;
-REVOKE ALL ON FUNCTION public.contrato_corretor_salvar(uuid, date, smallint) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.contrato_corretor_salvar(uuid, date, smallint) TO authenticated;
+END $$
+$fn$;
+  REVOKE ALL ON FUNCTION public.contrato_corretor_salvar(uuid, date, smallint) FROM PUBLIC, anon;
+  GRANT EXECUTE ON FUNCTION public.contrato_corretor_salvar(uuid, date, smallint) TO authenticated;
+END $rb_guarda$;
