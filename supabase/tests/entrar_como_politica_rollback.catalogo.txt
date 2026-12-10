@@ -1,0 +1,5 @@
+# Catalogo de rotulos (kit v3) da prova de rollback: 4
+rollback: fotografia do antes nao vazia
+rollback: estado depois = estado antes (colunas, CHECKs, indices, gatilhos, funcoes, cron, grants, linhas)
+rollback: gatilho do ator volta ao md5 de producao
+rollback: funcoes novas e cron removidos

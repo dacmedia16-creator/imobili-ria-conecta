@@ -1,0 +1,53 @@
+# Catalogo de rotulos (kit v3) da suite entrar_como_politica.sql: 52 = 31 + 4 + 2 + 3 + 1 + 1 + 8 + 2
+pode_entrar: gestor -> corretor da propria equipe
+pode_entrar: gestor -> corretor da equipe-filha (lider mae)
+pode_entrar: gestor -> corretor de outra equipe
+pode_entrar: gestor -> corretor de outra org
+pode_entrar: gestor -> corretor inativo da equipe
+pode_entrar: gestor -> TL da equipe (igual, Q1)
+pode_entrar: gestor -> admin da equipe
+pode_entrar: gestor -> super_admin da equipe
+pode_entrar: gestor -> plataforma da equipe
+pode_entrar: gestor -> corretor+financeiro (Q6)
+pode_entrar: gestor -> a si mesmo
+pode_entrar: TL -> corretor da propria equipe
+pode_entrar: TL -> corretor da equipe em que e auxiliar
+pode_entrar: TL -> corretor de outra equipe
+pode_entrar: TL -> corretor de outra org
+pode_entrar: TL -> corretor inativo da equipe
+pode_entrar: TL -> gestor da equipe (igual)
+pode_entrar: TL -> admin da equipe
+pode_entrar: TL -> super_admin da equipe
+pode_entrar: TL -> plataforma da equipe
+pode_entrar: TL -> corretor+juridico (Q6)
+pode_entrar: TL -> a si mesmo
+pode_entrar: ator corretor -> corretor
+pode_entrar: ator admin (+gestor auxiliar, Q2) -> corretor
+pode_entrar: ator super_admin (+TL auxiliar, Q2) -> corretor
+pode_entrar: ator financeiro -> corretor
+pode_entrar: ator juridico -> corretor
+pode_entrar: ator sem login (nulo) -> corretor
+pode_entrar: ator gestor de outra org -> corretor
+pode_entrar: plataforma -> corretor da org
+pode_entrar: plataforma -> super_admin
+gatilho: gestor grava sessao no corretor da equipe
+gatilho: TL grava sessao no corretor da equipe
+gatilho: gestor fora da equipe 42501 e nada gravado
+gatilho: corretor 42501 e nada gravado
+validade: expires_at padrao = pedido + 30 min
+validade: mais de 30 min 23514 e nada gravado
+expirar: vencida vira expired e a sessao do Auth do alvo some
+expirar: dentro do prazo e legado da plataforma (sem validade, alvo duplicado) nao tocam
+expirar: repetir e inofensivo e o restore legado da plataforma segue encerrando
+sem cadeia: TL ja como outro nao inicia nem ativa outra (42501, nada muda)
+uma sessao por alvo: lider e plataforma 23505 sem gravar; plataforma nova ativa ha 3 h segue ocupando (gatilho e indice); legado esquecido (3 h) nao bloqueia
+auditoria: admin le sessoes e acoes so da propria org
+auditoria: super_admin le sessoes e acoes so da propria org
+auditoria: plataforma le sessoes e acoes de todas
+auditoria: gestor 42501
+auditoria: TL 42501
+auditoria: corretor (alvo) 42501
+auditoria: sem login 42501
+auditoria: admin de outra org e admin multiunidade na unidade B nao veem a org A
+grants: authenticated sem SELECT nas duas tabelas
+grants: anon sem SELECT nas duas tabelas
