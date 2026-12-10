@@ -771,7 +771,10 @@ function ExclusiveDetail() {
       await saveCapture(id, form, cpf, creci);
       toast.success("Rascunho salvo.");
     });
-  const generate = () => run(() => gerarPdfAssinatura(editable));
+  const generate = () =>
+    run(async () => {
+      await gerarPdfAssinatura(editable);
+    });
   // `salvar`: grava o formulário antes (só enquanto editável). Depois do envio não salva: o
   // exclusive_save só aceita rascunho/devolvida e apagaria o PDF gerado.
   // `baixar`: false na geração automática (sem clique o navegador pode bloquear o download; o PDF
