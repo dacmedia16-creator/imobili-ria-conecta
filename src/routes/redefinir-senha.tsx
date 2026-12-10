@@ -1,5 +1,5 @@
 import { createFileRoute, redirect, useRouter } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { KeyRound } from "lucide-react";
 import { errorMessage } from "@/lib/errors";
 import { LOGIN_SO_GOOGLE } from "@/lib/login-so-google";
+import { entradaComoOutro } from "@/lib/bloqueio-como-outro";
 import {
   BloqueioComoOutro,
   sessaoAtualComoOutro,
@@ -22,6 +23,9 @@ export const Route = createFileRoute("/redefinir-senha")({
   beforeLoad: async () => {
     const { data } = await supabase.auth.getSession();
     if (!data.session) throw redirect({ to: "/auth" });
+    // F6 (SPEC t_00bd5f3c §7): com sessão "como outro" a página abre SÓ para mostrar o aviso e a volta
+    // (o formulário não aparece). Sem ela, os redirecionamentos de sempre.
+    if (entradaComoOutro(data.session)) return;
     // Login só com Google (t_93e80346): "Esqueci/Redefinir senha" desativado.
     if (LOGIN_SO_GOOGLE) throw redirect({ to: "/dashboard" });
   },
@@ -33,6 +37,10 @@ function RedefinirSenhaPage() {
   // F6 (SPEC t_00bd5f3c §7): com sessão "como outro" a senha só muda na própria conta. Só orienta: o banco
   // (F2) recusa o updateUser mesmo se alguém chamar a API direto.
   const comoOutro = useComoOutroForaDoShell();
+  useEffect(() => {
+    if (comoOutro === null && LOGIN_SO_GOOGLE)
+      void router.navigate({ to: "/dashboard", replace: true });
+  }, [comoOutro, router]);
   const [senha, setSenha] = useState("");
   const [confirmacao, setConfirmacao] = useState("");
   const [loading, setLoading] = useState(false);
@@ -79,7 +87,7 @@ function RedefinirSenhaPage() {
           <CardDescription>Defina uma nova senha para sua conta.</CardDescription>
         </CardHeader>
         <CardContent>
-          {comoOutro === undefined ? null : comoOutro ? (
+          {comoOutro === undefined || (!comoOutro && LOGIN_SO_GOOGLE) ? null : comoOutro ? (
             <BloqueioComoOutro entrada={comoOutro} />
           ) : (
             <form onSubmit={onSubmit} className="space-y-4">

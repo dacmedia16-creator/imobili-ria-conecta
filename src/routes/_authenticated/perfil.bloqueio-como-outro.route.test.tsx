@@ -7,12 +7,13 @@
 // Simulados além da rede: roteador (Link/estado da rota), Web Locks (o jsdom não tem), a recarga da página e a
 // chave LOGIN_SO_GOOGLE (para a tela de senha existir; no ar ela está ligada e a senha nem aparece).
 // Nomes, ids e e-mails sintéticos; nada impresso.
-// TOTAL = 11 (SPEC §9 F6) — 10 aqui + 1 E2E com GoTrue REAL (perfil.bloqueio-como-outro.gotrue.test.ts):
-//   1 perfil: senha bloqueada  2 perfil: telefone bloqueado (nada gravado)  3 perfil: e-mail bloqueado e
-//   "Voltar para minha conta" = volta real sem senha  4 /trocar-senha bloqueada  5 /redefinir-senha bloqueada
-//   (sessão da plataforma)  6 menus de usuários/permissões ocultos  7 "Excluir conta" não existe
-//   [8 = E2E GoTrue real: updateUser com sessão marcada FALHA]  9 controle sem sessão: senha funciona
-//   10 controle sem sessão: telefone funciona  11 total.
+// TOTAL = 11 (SPEC §9 F6), em 3 arquivos, conferido por e2e/entrar-como-bloqueios/total.mjs (passou ≠ pulou):
+//   ESTE arquivo: 1 perfil: senha bloqueada  2 perfil: telefone bloqueado (nada gravado)  3 perfil: e-mail
+//   bloqueado e "Voltar para minha conta" = volta real sem senha  6 menus de usuários/permissões ocultos
+//   7 "Excluir conta" não existe  9 controle sem sessão: senha funciona  10 controle sem sessão: telefone.
+//   src/routes/senha.bloqueio-como-outro.navegacao.test.tsx: 4 /trocar-senha e 5 /redefinir-senha pela
+//   navegação real com o login só Google.  perfil.bloqueio-como-outro.gotrue.test.tsx: 8 E2E na homologação.
+//   11 = o total conferido pelo total.mjs.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createElement, type ComponentType, type ReactNode } from "react";
@@ -179,7 +180,6 @@ const comp = (m: { Route: unknown }) =>
   (m.Route as { options: { component: ComponentType } }).options.component;
 const Perfil = comp(await import("@/routes/_authenticated/perfil"));
 const TrocarSenha = comp(await import("@/routes/trocar-senha"));
-const RedefinirSenha = comp(await import("@/routes/redefinir-senha"));
 
 type Fn = (a: { data: unknown }) => Promise<unknown>;
 const TITULO = "Disponível só na sua conta.";
@@ -252,10 +252,8 @@ async function perfilPronto() {
 }
 
 const recarregou: string[] = [];
-let executados = 0;
 const caso = (fn: () => Promise<void>) => async () => {
   await fn();
-  executados++;
 };
 
 beforeEach(() => {
@@ -280,7 +278,7 @@ afterEach(async () => {
   await navegador.auth.signOut({ scope: "local" }).catch(() => undefined);
 });
 
-describe('F6 — bloqueios na tela com sessão "como outro" (rota real + supabase-js), TOTAL=11', () => {
+describe('F6 — bloqueios na tela com sessão "como outro" (rota real + supabase-js), casos 1-3, 6, 7, 9, 10', () => {
   it(
     "1. perfil: SENHA bloqueada (cartão Segurança vira o aviso, sem campos nem updateUser)",
     caso(async () => {
@@ -342,41 +340,6 @@ describe('F6 — bloqueios na tela com sessão "como outro" (rota real + supabas
         false,
       );
       expect(o.st.linhas[0].status).toBe("ended");
-      expect(escritas()).toEqual([]);
-    }),
-  );
-
-  it(
-    "4. /trocar-senha bloqueada com a mesma saída (sessão de líder), sem formulário nem updateUser",
-    caso(async () => {
-      flags.soGoogle = false;
-      await entrarComoLider();
-      sozinha(TrocarSenha);
-      const caixa = await screen.findByTestId("bloqueio-como-outro");
-      expect(caixa.textContent).toBe(TEXTO_BLOQUEIO);
-      expect(screen.queryByLabelText("Nova senha")).toBeNull();
-      expect(screen.queryByRole("button", { name: "Salvar e continuar" })).toBeNull();
-      // A saída funciona fora da casca do app: volta real e recarga no Início.
-      fireEvent.click(within(caixa).getByRole("button", { name: "Voltar para minha conta" }));
-      await waitFor(() => expect(recarregou).toEqual(["/dashboard"]));
-      expect(await usuarioNoNavegador()).toBe(U.G1);
-      expect(escritas()).toEqual([]);
-    }),
-  );
-
-  it(
-    "5. /redefinir-senha bloqueada com a mesma saída (sessão da PLATAFORMA), sem formulário nem updateUser",
-    caso(async () => {
-      flags.soGoogle = false;
-      await entrarComoPlataforma();
-      sozinha(RedefinirSenha);
-      const caixa = await screen.findByTestId("bloqueio-como-outro");
-      expect(caixa.textContent).toBe(TEXTO_BLOQUEIO);
-      expect(screen.queryByLabelText("Nova senha")).toBeNull();
-      expect(screen.queryByRole("button", { name: "Redefinir senha" })).toBeNull();
-      fireEvent.click(within(caixa).getByRole("button", { name: "Voltar para minha conta" }));
-      await waitFor(() => expect(recarregou).toEqual(["/plataforma/imobiliarias"]));
-      expect(await usuarioNoNavegador()).toBe(U.PLAT);
       expect(escritas()).toEqual([]);
     }),
   );
@@ -486,9 +449,4 @@ describe('F6 — bloqueios na tela com sessão "como outro" (rota real + supabas
       expect(JSON.parse(patch[0].body)).toEqual({ telefone: "(11) 98888-7777" });
     }),
   );
-
-  it("11. total: os 9 casos desta suíte rodaram (+ o 8, E2E com GoTrue real, em arquivo próprio)", () => {
-    executados++;
-    expect(executados).toBe(10);
-  });
 });
