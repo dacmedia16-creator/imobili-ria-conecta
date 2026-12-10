@@ -813,6 +813,20 @@ function ExclusiveDetail() {
     toast.success("PDF para assinatura gerado e salvo: contrato + Plano de Marketing.");
     if (avisoTw) toast.warning(avisoTw, { duration: 12000 });
   };
+  // t_492f6aaa: "Gerar PDF de novo" dentro da janela de envio da Clicksign. Mesma geração do botão
+  // da tela, sem baixar e sem trocar de passo (a janela fica aberta). O erro volta para a janela.
+  const regerarPdfNaJanela = async () => {
+    // Antes de gerarPdfAssinatura: ela trocaria para o passo "dossie" e a janela sumiria.
+    if (dossieMissing)
+      throw new Error("Marque ao menos 1 ação no Plano de Marketing antes de gerar o contrato");
+    setBusy(true);
+    try {
+      await gerarPdfAssinatura(false, { baixar: false });
+      await reload();
+    } finally {
+      setBusy(false);
+    }
+  };
   // Monta (sem salvar) o contrato + Plano de Marketing exatamente como sai para assinatura.
   // Usado pela geração do gestor e pela prévia do corretor (t_41c8f65a).
   const montarPdfAssinatura = async (saved: CaptureForm) => {
@@ -2893,6 +2907,10 @@ function ExclusiveDetail() {
                 onTestemunhas={setTestemunhas}
                 podeCorrigirContato={capture.captor_id === user?.id || manager}
                 ehCaptador={!!user?.id && capture.captor_id === user.id}
+                onRegerarPdf={
+                  // Mesma permissão do cartão "Gerar PDF para assinatura" (gestor/TL/ADM, enviada).
+                  manager && capture.status === "enviada" ? regerarPdfNaJanela : undefined
+                }
               />
             )}
           {/* B1 (t_2f8dfddf): assinatura no papel -> o captador ou o gestor anexa o assinado com a data e aprova. */}

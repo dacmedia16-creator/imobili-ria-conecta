@@ -30,6 +30,8 @@ import {
   resumoExtras,
   sendDialogErrors,
   sendToClicksign,
+  AVISO_PDF_TESTEMUNHAS,
+  erroRegerarPdf,
   type ClicksignCaptureConfig,
   type TestemunhasCaptacao,
   cancelCaptureClicksignPapel,
@@ -73,7 +75,13 @@ export function ClicksignEnvio({
   onTestemunhas,
   podeCorrigirContato = false,
   ehCaptador = false,
+  onRegerarPdf,
 }: {
+  /**
+   * t_492f6aaa: regera o PDF para assinatura com as testemunhas atuais (a mesma ação do botão
+   * "Gerar PDF para assinatura" da tela), sem fechar a janela. Ausente = sem o botão no aviso.
+   */
+  onRegerarPdf?: () => Promise<void>;
   /** Quem vê é o corretor captador: também pode "Cancelar envio e corrigir" (t_56fe674e, decisão 1). */
   ehCaptador?: boolean;
   /** Corretor captador ou gestor da captação: "Corrigir contato" em Signatários (t_867f464c). */
@@ -106,6 +114,8 @@ export function ClicksignEnvio({
   const [imob, setImob] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [algumAssinou, setAlgumAssinou] = useState<boolean | null>(null);
+  const [gerandoPdf, setGerandoPdf] = useState(false);
+  const [erroPdf, setErroPdf] = useState<string | null>(null);
 
   const refresh = useCallback(
     () => clicksignCaptureConfig(db, captureId).then(setConfig),
@@ -187,6 +197,22 @@ export function ClicksignEnvio({
       toast.error(errorMessage(e, "Falha ao enviar para a Clicksign"));
     } finally {
       setBusy(false);
+      void refresh();
+    }
+  };
+
+  // Regera o PDF sem fechar a janela: as escolhas (quem assina pela imobiliária) ficam no estado
+  // desta janela; ao terminar, as testemunhas relidas tiram o aviso e liberam o envio.
+  const regerarPdf = async () => {
+    if (!onRegerarPdf) return;
+    setGerandoPdf(true);
+    setErroPdf(null);
+    try {
+      await onRegerarPdf();
+    } catch (e) {
+      setErroPdf(erroRegerarPdf(errorMessage(e, "erro desconhecido")));
+    } finally {
+      setGerandoPdf(false);
       void refresh();
     }
   };
@@ -354,7 +380,7 @@ export function ClicksignEnvio({
           </>
         )}
       </CardContent>
-      <Dialog open={open} onOpenChange={(o) => !busy && setOpen(o)}>
+      <Dialog open={open} onOpenChange={(o) => !busy && !gerandoPdf && setOpen(o)}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>Enviar para assinatura na Clicksign</DialogTitle>
@@ -416,17 +442,39 @@ export function ClicksignEnvio({
                 className="list-disc rounded-md border border-amber-300 bg-amber-50 py-2 pl-6 pr-3 text-sm text-amber-900"
               >
                 {errors.map((e) => (
-                  <li key={e}>{e}</li>
+                  <li key={e}>
+                    {e}
+                    {e === AVISO_PDF_TESTEMUNHAS && onRegerarPdf && (
+                      <div className="mt-2 space-y-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="min-h-11 w-full border-amber-400 bg-white sm:w-auto"
+                          disabled={gerandoPdf || busy}
+                          data-testid="regerar-pdf"
+                          onClick={() => void regerarPdf()}
+                        >
+                          {gerandoPdf ? "Gerando PDF…" : "Gerar PDF de novo"}
+                        </Button>
+                        {erroPdf && (
+                          <p role="alert" className="text-red-700" data-testid="regerar-pdf-erro">
+                            {erroPdf}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </li>
                 ))}
               </ul>
             )}
           </div>
           <DialogFooter>
-            <Button variant="outline" disabled={busy} onClick={() => setOpen(false)}>
+            <Button variant="outline" disabled={busy || gerandoPdf} onClick={() => setOpen(false)}>
               Cancelar
             </Button>
             <Button
-              disabled={busy || errors.length > 0}
+              disabled={busy || gerandoPdf || errors.length > 0}
               title={errors[0]}
               onClick={() => void enviar()}
             >

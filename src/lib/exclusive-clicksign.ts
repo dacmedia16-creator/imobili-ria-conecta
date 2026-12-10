@@ -608,6 +608,15 @@ export function corretorContratoAssina(t: TestemunhasCaptacao | null): boolean {
   return !!t && (t.modo === "sem_creci" || t.modo === "captador_corretor") && !!t.contrato?.id;
 }
 
+/** Aviso da janela de envio quando a testemunha mudou depois de gerar o PDF (t_492f6aaa: ganha o
+ * botão "Gerar PDF de novo" ali mesmo). */
+export const AVISO_PDF_TESTEMUNHAS =
+  "As testemunhas impressas no PDF não são as atuais. Gere o PDF para assinatura de novo.";
+
+/** Erro ao regerar o PDF pela janela de envio: motivo + o que fazer. */
+export const erroRegerarPdf = (motivo: string) =>
+  `Não foi possível gerar o PDF: ${motivo.trim().replace(/\.+$/, "")}. Tente de novo. Se continuar, feche esta janela e use "Gerar PDF para assinatura" na tela da captação.`;
+
 /**
  * Mesmas regras do servidor (buildCaptureSigners), para travar o botão com mensagem clara antes de
  * enviar. O servidor confere de novo; isto é só a experiência da tela.
@@ -648,10 +657,7 @@ export function sendDialogErrors(input: SendDialogInput): string[] {
   )
     // Ele já assina como Corretor; marcado também "pela imobiliária" sai uma vez só.
     errors.push(corretorContratoSozinhoMsg(t.contrato!.nome, t.modo === "sem_creci"));
-  else if (!t.pdfOk)
-    errors.push(
-      "As testemunhas impressas no PDF não são as atuais. Gere o PDF para assinatura de novo.",
-    );
+  else if (!t.pdfOk) errors.push(AVISO_PDF_TESTEMUNHAS);
   const seen = new Map<string, string>();
   for (const [email, label] of emails) {
     const prev = seen.get(email);
