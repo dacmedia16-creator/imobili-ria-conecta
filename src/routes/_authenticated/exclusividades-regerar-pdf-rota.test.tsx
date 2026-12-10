@@ -439,14 +439,14 @@ describe("t_492f6aaa — Gerar PDF de novo pela rota real (Plano B)", () => {
     expect(st.invocacoes).toEqual([]); // nada foi à Clicksign
   });
 
-  it("falhou no upload: a janela NÃO reabre; erro simples no cartão e 'Tentar de novo' resolve", async () => {
+  it("falhou no upload: a janela NÃO reabre; erro simples no cartão e 'Gerar PDF de novo' resolve", async () => {
     st.uploadFalha = true;
     const dlg = await abrirJanelaGestor();
     fireEvent.click(gerarBtn(dlg));
     const alerta = await screen.findByTestId("regerar-pdf-erro", {}, { timeout: 8000 });
     expect(alerta.getAttribute("role")).toBe("alert");
-    expect(alerta.textContent).toMatch(/^Não foi possível gerar o PDF de novo: /);
-    expect(alerta.textContent).toMatch(/Toque em "Tentar de novo"/);
+    expect(alerta.textContent).toMatch(/^Não consegui confirmar o PDF novo: /);
+    expect(alerta.textContent).toMatch(/Toque em "Gerar PDF de novo"/);
     // Não afirma qual PDF ficou valendo nem reabre como se estivesse certo.
     expect(alerta.textContent).not.toMatch(/continua o anterior|não precisa/);
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -454,7 +454,7 @@ describe("t_492f6aaa — Gerar PDF de novo pela rota real (Plano B)", () => {
     expect(st.toasts.some((t) => /gerado/.test(t))).toBe(false);
 
     st.uploadFalha = false;
-    fireEvent.click(within(alerta).getByRole("button", { name: "Tentar de novo" }));
+    fireEvent.click(within(alerta).getByRole("button", { name: "Gerar PDF de novo" }));
     const dlg2 = await screen.findByRole("dialog", {}, { timeout: 8000 });
     await waitFor(() => expect(within(dlg2).queryByText(AVISO)).toBeNull());
     expect(screen.queryByTestId("regerar-pdf-erro")).toBeNull();
@@ -462,7 +462,7 @@ describe("t_492f6aaa — Gerar PDF de novo pela rota real (Plano B)", () => {
     expect(st.invocacoes).toEqual([]);
   });
 
-  it("fixar as testemunhas recusado depois do upload: não reabre; 'Tentar de novo' confirma e reabre", async () => {
+  it("fixar as testemunhas recusado depois do upload: não reabre; 'Gerar PDF de novo' confirma e reabre", async () => {
     st.fixarFalhas = 1;
     const dlg = await abrirJanelaGestor();
     fireEvent.click(gerarBtn(dlg));
@@ -472,13 +472,13 @@ describe("t_492f6aaa — Gerar PDF de novo pela rota real (Plano B)", () => {
     expect(st.rpcs).toContain("exclusive_register_document");
     expect(st.impresso).toBe(""); // o banco segue sem PDF válido: envio continua impossível
 
-    fireEvent.click(within(alerta).getByRole("button", { name: "Tentar de novo" }));
+    fireEvent.click(within(alerta).getByRole("button", { name: "Gerar PDF de novo" }));
     const dlg2 = await screen.findByRole("dialog", {}, { timeout: 8000 });
     await waitFor(() => expect(within(dlg2).queryByText(AVISO)).toBeNull());
     expect(st.impresso).toBe(NOVO);
   });
 
-  it("registro gravado mas resposta perdida: não reabre, não diz que o anterior ficou; reabrir pelo cartão mostra o estado real", async () => {
+  it("registro gravado mas resposta perdida: não reabre, não diz que o anterior ficou; trava e a saída é gerar de novo", async () => {
     st.registroPerdeResposta = true;
     const dlg = await abrirJanelaGestor();
     fireEvent.click(gerarBtn(dlg));
@@ -489,13 +489,17 @@ describe("t_492f6aaa — Gerar PDF de novo pela rota real (Plano B)", () => {
     const gerado = st.docs.filter((d) => d.kind === "gerado");
     expect(gerado).toHaveLength(1);
     expect(String(gerado[0].storage_path)).not.toMatch(/gerado-antigo/);
-    // Abrindo de novo pelo cartão: a janela lê do zero e trava com o aviso real (pdf_ok=false).
+    // Não confirmado: o botão normal fica "Aguarde…" desabilitado; a saída é gerar de novo.
+    expect(alerta.textContent).toMatch(/^Não consegui confirmar o PDF novo/);
     const card = await screen.findByTestId("escolha-assinatura");
     fireEvent.click(within(card).getByTestId("escolha-clicksign"));
-    fireEvent.click(within(card).getByText("Continuar com a Clicksign"));
-    const dlg2 = await screen.findByRole("dialog");
-    expect(within(dlg2).getByText(AVISO)).toBeTruthy();
-    expect(enviarBtn(dlg2).disabled).toBe(true);
+    expect(
+      (within(card).getByRole("button", { name: /Aguarde…/ }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    fireEvent.click(within(alerta).getByRole("button", { name: "Gerar PDF de novo" }));
+    const dlg2 = await screen.findByRole("dialog", {}, { timeout: 8000 });
+    await waitFor(() => expect(within(dlg2).queryByText(AVISO)).toBeNull());
+    expect(st.impresso).toBe(NOVO);
     expect(st.invocacoes).toEqual([]);
   });
 
@@ -509,7 +513,9 @@ describe("t_492f6aaa — Gerar PDF de novo pela rota real (Plano B)", () => {
     // Tentar abrir pelo cartão durante a espera não abre a janela com a configuração anterior.
     const card = await screen.findByTestId("escolha-assinatura");
     fireEvent.click(within(card).getByTestId("escolha-clicksign"));
-    fireEvent.click(within(card).getByText("Continuar com a Clicksign"));
+    const aguarde = within(card).getByRole("button", { name: /Aguarde…/ }) as HTMLButtonElement;
+    expect(aguarde.disabled).toBe(true);
+    fireEvent.click(aguarde);
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByRole("dialog")).toBeNull();
     st.segurar!.soltar();
@@ -533,7 +539,9 @@ describe("t_492f6aaa — Gerar PDF de novo pela rota real (Plano B)", () => {
     // As outras entradas do cartão não abrem a janela com a configuração anterior.
     const card = screen.getByTestId("escolha-assinatura");
     fireEvent.click(within(card).getByTestId("escolha-clicksign"));
-    fireEvent.click(within(card).getByText("Continuar com a Clicksign"));
+    const aguarde = within(card).getByRole("button", { name: /Aguarde…/ }) as HTMLButtonElement;
+    expect(aguarde.disabled).toBe(true);
+    fireEvent.click(aguarde);
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByRole("dialog")).toBeNull();
     const registros = st.rpcs.filter((r) => r === "exclusive_register_document").length;
@@ -564,6 +572,105 @@ describe("t_492f6aaa — Gerar PDF de novo pela rota real (Plano B)", () => {
     expect(within(dlg2).queryByText(AVISO)).toBeNull();
     expect(enviarBtn(dlg2).disabled).toBe(false);
     expect(st.twAposFixar).toBe(1); // uma leitura só depois de fixar
+    expect(st.invocacoes).toEqual([]);
+  });
+
+  it("R5-1. falha ambígua com leitura anterior pdf_ok=true: nunca reaproveita a confirmação antiga; 'Não consegui confirmar o PDF novo' + 'Gerar PDF de novo'", async () => {
+    // Outro gestor regularizou o PDF entre o aviso aberto e o clique: a leitura pré-upload diz pdf_ok.
+    const dlg = await abrirJanelaGestor();
+    expect(within(dlg).getByText(AVISO)).toBeTruthy();
+    st.impresso = NOVO;
+    st.registroPerdeResposta = true;
+    fireEvent.click(gerarBtn(dlg));
+    const alerta = await screen.findByTestId("regerar-pdf-erro", {}, { timeout: 8000 });
+    expect(alerta.textContent).toMatch(/^Não consegui confirmar o PDF novo/);
+    expect(alerta.textContent).not.toMatch(/continua o anterior|não foi refeito|não precisa/);
+    // O banco trocou o caminho ativo e o PDF novo ficou sem testemunhas fixadas.
+    const gerado = st.docs.filter((d) => d.kind === "gerado");
+    expect(String(gerado[0].storage_path)).not.toMatch(/gerado-antigo/);
+    expect(testemunhas().pdf_ok).toBe(false);
+    // A única saída é gerar de novo; o botão normal da Clicksign fica em "Aguarde…" e desabilitado.
+    const card = screen.getByTestId("escolha-assinatura");
+    fireEvent.click(within(card).getByTestId("escolha-clicksign"));
+    const normal = within(card).getByRole("button", { name: /Aguarde…/ }) as HTMLButtonElement;
+    expect(normal.disabled).toBe(true);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // Gerar de novo (seguro) confirma e reabre lida do zero.
+    fireEvent.click(within(alerta).getByRole("button", { name: "Gerar PDF de novo" }));
+    const dlg2 = await screen.findByRole("dialog", {}, { timeout: 8000 });
+    await waitFor(() => expect(within(dlg2).queryByText(AVISO)).toBeNull());
+    expect(st.impresso).toBe(NOVO);
+    expect(st.invocacoes).toEqual([]);
+  });
+
+  it("R5-1b. falha ambígua: a confirmação antiga nunca volta; só uma leitura nova com pdf_ok (gerar pelo cartão da tela) libera", async () => {
+    const dlg = await abrirJanelaGestor();
+    st.impresso = NOVO; // leitura pré-upload com pdf_ok=true
+    st.registroPerdeResposta = true;
+    fireEvent.click(gerarBtn(dlg));
+    await screen.findByTestId("regerar-pdf-erro", {}, { timeout: 8000 });
+    const card = screen.getByTestId("escolha-assinatura");
+    fireEvent.click(within(card).getByTestId("escolha-clicksign"));
+    expect(
+      (within(card).getByRole("button", { name: /Aguarde…/ }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    // Saída alternativa: "Gerar PDF para assinatura" na tela confirma (fixa e relê pdf_ok).
+    fireEvent.click(screen.getByRole("button", { name: "Gerar PDF para assinatura" }));
+    await waitFor(() => expect(screen.queryByTestId("regerar-pdf-erro")).toBeNull(), {
+      timeout: 8000,
+    });
+    expect(st.impresso).toBe(NOVO);
+    fireEvent.click(within(card).getByText("Continuar com a Clicksign"));
+    const dlg2 = await screen.findByRole("dialog");
+    expect(within(dlg2).queryByText(AVISO)).toBeNull();
+    expect(st.invocacoes).toEqual([]);
+  });
+
+  it("R5-2. durante 'Gerando PDF…' e em 'Abrindo envio…' o botão normal fica 'Aguarde…' desabilitado; papel segue escolhível", async () => {
+    let soltar = () => undefined as void;
+    st.segurarUpload = { p: new Promise<void>((r) => (soltar = r)), soltar: () => soltar() };
+    st.configFalharAposGerar = 1;
+    const dlg = await abrirJanelaGestor();
+    fireEvent.click(gerarBtn(dlg));
+    await screen.findByTestId("regerar-pdf-gerando", {}, { timeout: 8000 });
+    const card = screen.getByTestId("escolha-assinatura");
+    const aguarde = within(card).getByRole("button", { name: /Aguarde…/ }) as HTMLButtonElement;
+    expect(aguarde.disabled).toBe(true);
+    expect(within(card).queryByText("Continuar com a Clicksign")).toBeNull();
+    // Papel: a opção continua disponível (não é bloqueada pela recuperação da Clicksign).
+    fireEvent.click(within(card).getByTestId("escolha-manual"));
+    const papel = within(card).getByRole("button", {
+      name: /Continuar com assinatura manual/,
+    }) as HTMLButtonElement;
+    expect(papel.disabled).toBe(false);
+    fireEvent.click(within(card).getByTestId("escolha-clicksign"));
+    st.segurarUpload.soltar();
+    const falha = await screen.findByTestId("regerar-pdf-abrir-falhou", {}, { timeout: 8000 });
+    expect(
+      (within(card).getByRole("button", { name: /Aguarde…/ }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    // Retentativa só de abrir: mostra "Abrindo envio…", nunca "Gerando PDF…".
+    st.segurar = (() => {
+      let s = () => undefined as void;
+      const p = new Promise<void>((r) => (s = r));
+      return { p, soltar: () => s() };
+    })();
+    const registros = st.rpcs.filter((r) => r === "exclusive_register_document").length;
+    fireEvent.click(within(falha).getByRole("button", { name: "Abrir envio de novo" }));
+    expect((await screen.findByTestId("regerar-pdf-abrindo")).textContent).toMatch(
+      /^Abrindo envio…/,
+    );
+    expect(screen.queryByTestId("regerar-pdf-gerando")).toBeNull();
+    expect(
+      (within(card).getByRole("button", { name: /Aguarde…/ }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    st.segurar.soltar();
+    st.segurar = null;
+    const dlg2 = await screen.findByRole("dialog", {}, { timeout: 8000 });
+    await waitFor(() => expect(within(dlg2).queryByText(AVISO)).toBeNull());
+    expect(st.rpcs.filter((r) => r === "exclusive_register_document").length).toBe(registros);
+    // Fim da recuperação: o botão normal volta.
+    expect(within(card).getByText("Continuar com a Clicksign")).toBeTruthy();
     expect(st.invocacoes).toEqual([]);
   });
 
