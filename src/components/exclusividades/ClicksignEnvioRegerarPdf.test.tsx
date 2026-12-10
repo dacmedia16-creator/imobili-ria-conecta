@@ -28,8 +28,7 @@ const pessoa = (id: string, nome: string) => ({
   ok: true,
   falta: [],
 });
-const tw = (pdfOk: boolean, gestor = "Bruno Modelo") =>
-  parseTestemunhas({
+const twRaw = (pdfOk: boolean, gestor = "Bruno Modelo") => ({
     aplica: true,
     ok: true,
     problemas: [],
@@ -39,12 +38,16 @@ const tw = (pdfOk: boolean, gestor = "Bruno Modelo") =>
     modo: "padrao",
     corretor: pessoa("c", "Ana Exemplo"),
     gestor: pessoa("g2", gestor),
-  })!;
+  });
+const tw = (pdfOk: boolean, gestor?: string) => parseTestemunhas(twRaw(pdfOk, gestor))!;
+/** O que exclusive_testemunhas devolve agora (a janela relê depois de gerar). */
+let twBanco: unknown = twRaw(false);
 const FORM = {
   proprietario_1: { nome_completo: "Paulo Ficticio", email: "paulo@exemplo.test" },
 };
 
 beforeEach(() => {
+  twBanco = twRaw(false);
   rpc.mockReset();
   rpc.mockImplementation(async (fn: string) =>
     fn === "clicksign_capture_config"
@@ -59,7 +62,9 @@ beforeEach(() => {
           },
           error: null,
         }
-      : { data: [], error: null },
+      : fn === "exclusive_testemunhas"
+        ? { data: twBanco, error: null }
+        : { data: [], error: null },
   );
 });
 afterEach(cleanup);
@@ -100,6 +105,7 @@ describe("Gerar PDF de novo no aviso de testemunhas (t_492f6aaa)", () => {
       (set: (t: TestemunhasCaptacao) => void) =>
         new Promise<void>((ok) => {
           soltar = () => {
+            twBanco = twRaw(true, "Tiago Lider");
             set(tw(true, "Tiago Lider"));
             ok();
           };

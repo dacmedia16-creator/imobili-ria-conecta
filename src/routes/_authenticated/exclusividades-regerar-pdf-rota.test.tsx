@@ -10,6 +10,9 @@
  *    travado, sem anunciar sucesso; 2ª tentativa confirmada libera.
  * 2. falha transitória ao reler a configuração da Clicksign depois da geração: a janela NÃO fecha,
  *    escolha mantida, envio travado e "Conferir de novo" recupera sem reabrir.
+ * R2. (revisão 2) um único "confirmando" do clique até as releituras de testemunhas E Clicksign
+ *    voltarem: envio travado enquanto a Clicksign não responde (OK ou falha) e quando só a releitura
+ *    das testemunhas falha; "Conferir de novo" relê sem novo upload e libera.
  * 3. sem o botão: Jurídico (envia, não gera) e troca papel → Clicksign em em_assinatura recebem o
  *    próximo passo que existe para eles; o botão só aparece para quem já gera (gestor, enviada).
  */
@@ -42,6 +45,12 @@ const st = vi.hoisted(() => ({
   /** Quantas leituras de clicksign_capture_config ainda vão falhar (erro de rede). */
   configFalhas: 0,
   configFalharAposGerar: 0,
+  /** Revisão 2: depois de fixar, segura a resposta de clicksign_capture_config até soltar(). */
+  segurarConfigAposFixar: false,
+  segurar: null as null | { p: Promise<void>; soltar: () => void },
+  /** Revisão 2: depois de fixar, as próximas N leituras de exclusive_testemunhas falham. */
+  twFalharAposFixar: 0,
+  twFalhas: 0,
   uploadFalha: false,
   invocacoes: [] as string[],
   toasts: [] as string[],
@@ -85,6 +94,10 @@ function rpc(
     case "exclusive_venda_da_captacao":
       return { data: { pode_virar: false, venda: null }, error: null };
     case "exclusive_testemunhas":
+      if (st.twFalhas > 0) {
+        st.twFalhas--;
+        return erro("Failed to fetch", "");
+      }
       return { data: testemunhas(), error: null };
     case "clicksign_capture_config":
       if (st.configFalhas > 0) {
@@ -132,6 +145,16 @@ function rpc(
       if (st.configFalharAposGerar) {
         st.configFalhas = st.configFalharAposGerar;
         st.configFalharAposGerar = 0;
+      }
+      if (st.twFalharAposFixar) {
+        st.twFalhas = st.twFalharAposFixar;
+        st.twFalharAposFixar = 0;
+      }
+      if (st.segurarConfigAposFixar) {
+        st.segurarConfigAposFixar = false;
+        let soltar = () => undefined as void;
+        const p = new Promise<void>((r) => (soltar = r));
+        st.segurar = { p, soltar };
       }
       return { data: null, error: null };
     }
@@ -185,7 +208,10 @@ vi.mock("@/integrations/supabase/client", () => {
   return {
     supabase: {
       from: q,
-      rpc: (n: string, a: Row = {}) => Promise.resolve(rpc(n, a)),
+      rpc: (n: string, a: Row = {}) =>
+        n === "clicksign_capture_config" && st.segurar
+          ? st.segurar.p.then(() => rpc(n, a))
+          : Promise.resolve(rpc(n, a)),
       storage,
       functions: {
         invoke: async (nome: string) => {
@@ -301,6 +327,10 @@ function estadoInicial(status = "enviada") {
   st.fixarFalhas = 0;
   st.configFalhas = 0;
   st.configFalharAposGerar = 0;
+  st.segurarConfigAposFixar = false;
+  st.segurar = null;
+  st.twFalharAposFixar = 0;
+  st.twFalhas = 0;
   st.uploadFalha = false;
   st.rpcs = [];
   st.invocacoes = [];
@@ -401,7 +431,7 @@ describe("t_492f6aaa — Gerar PDF de novo pela rota real", () => {
       { name: "Conferir de novo" },
       { timeout: 8000 },
     );
-    expect(within(dlg).getByText(/Não foi possível conferir a Clicksign agora/)).toBeTruthy();
+    expect(within(dlg).getByText(/Não foi possível conferir agora as testemunhas e a Clicksign/)).toBeTruthy();
     expect(within(dlg).queryByText(AVISO)).toBeNull(); // o PDF ficou certo
     expect(screen.getByRole("dialog")).toBe(dlg);
     expect(screen.getByTestId("clicksign-envio")).toBeTruthy();
@@ -410,11 +440,87 @@ describe("t_492f6aaa — Gerar PDF de novo pela rota real", () => {
 
     fireEvent.click(conferir);
     await waitFor(() =>
-      expect(within(dlg).queryByText(/Não foi possível conferir a Clicksign agora/)).toBeNull(),
+      expect(within(dlg).queryByText(/Não foi possível conferir agora as testemunhas e a Clicksign/)).toBeNull(),
     );
     expect(screen.getByRole("dialog")).toBe(dlg);
     expect(within(dlg).getByRole("checkbox").getAttribute("data-state")).toBe("checked");
     await waitFor(() => expect(enviarBtn(dlg).disabled).toBe(false));
+  });
+
+  it("R2-1a. Clicksign ainda respondendo depois de gerar: envio travado com espera; libera só quando volta OK", async () => {
+    const dlg = await abrirJanelaGestor();
+    st.segurarConfigAposFixar = true;
+    fireEvent.click(within(dlg).getByRole("checkbox"));
+    fireEvent.click(within(dlg).getByRole("button", { name: "Gerar PDF de novo" }));
+    await waitFor(() => expect(st.impresso).toBe(NOVO), { timeout: 8000 });
+    await waitFor(() => expect(within(dlg).queryByText(AVISO)).toBeNull(), { timeout: 8000 });
+    // Upload, fixação e testemunhas OK; só a configuração está pendente.
+    expect(await within(dlg).findByTestId("confirmando-envio")).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(enviarBtn(dlg).disabled).toBe(true);
+    expect(screen.getByRole("dialog")).toBe(dlg);
+    expect(within(dlg).getByRole("checkbox").getAttribute("data-state")).toBe("checked");
+    st.segurar!.soltar();
+    await waitFor(() => expect(enviarBtn(dlg).disabled).toBe(false));
+    expect(within(dlg).queryByTestId("confirmando-envio")).toBeNull();
+    expect(within(dlg).getByRole("checkbox").getAttribute("data-state")).toBe("checked");
+    expect(st.invocacoes).toEqual([]);
+  });
+
+  it("R2-1b. Clicksign segura e depois falha: envio nunca libera; 'Conferir de novo' recupera na mesma janela", async () => {
+    const dlg = await abrirJanelaGestor();
+    st.segurarConfigAposFixar = true;
+    fireEvent.click(within(dlg).getByRole("checkbox"));
+    fireEvent.click(within(dlg).getByRole("button", { name: "Gerar PDF de novo" }));
+    await waitFor(() => expect(st.impresso).toBe(NOVO), { timeout: 8000 });
+    expect(await within(dlg).findByTestId("confirmando-envio")).toBeTruthy();
+    expect(enviarBtn(dlg).disabled).toBe(true);
+    st.configFalhas = 1;
+    st.segurar!.soltar();
+    const conferir = await within(dlg).findByRole("button", { name: "Conferir de novo" });
+    expect(enviarBtn(dlg).disabled).toBe(true);
+    expect(screen.getByRole("dialog")).toBe(dlg);
+    expect(within(dlg).getByRole("checkbox").getAttribute("data-state")).toBe("checked");
+    st.segurar = null;
+    const uploads = st.rpcs.filter((r) => r === "exclusive_register_document").length;
+    fireEvent.click(conferir);
+    await waitFor(() => expect(enviarBtn(dlg).disabled).toBe(false));
+    expect(st.rpcs.filter((r) => r === "exclusive_register_document").length).toBe(uploads);
+    expect(within(dlg).getByRole("checkbox").getAttribute("data-state")).toBe("checked");
+    expect(st.invocacoes).toEqual([]);
+  });
+
+  it("R2-2. só a releitura das testemunhas falha depois de fixar: sem 'Atualize a página', envio travado, 'Conferir de novo' recupera sem novo PDF", async () => {
+    const dlg = await abrirJanelaGestor();
+    // Falham as releituras de depois da fixação (geração, recarga da página e janela); só a do
+    // "Conferir de novo" responde.
+    st.twFalharAposFixar = 3;
+    fireEvent.click(within(dlg).getByRole("checkbox"));
+    fireEvent.click(within(dlg).getByRole("button", { name: "Gerar PDF de novo" }));
+    const conferir = await within(dlg).findByRole(
+      "button",
+      { name: "Conferir de novo" },
+      { timeout: 8000 },
+    );
+    expect(st.impresso).toBe(NOVO); // PDF já fixado com a testemunha atual
+    expect(within(dlg).queryByText(/Atualize a página/)).toBeNull();
+    expect(
+      within(dlg).getByText(/Não foi possível conferir agora as testemunhas e a Clicksign/),
+    ).toBeTruthy();
+    expect(within(dlg).getByText(/Tiago|Gustavo/)).toBeTruthy(); // testemunhas não foram zeradas
+    expect(enviarBtn(dlg).disabled).toBe(true);
+    expect(screen.getByRole("dialog")).toBe(dlg);
+    expect(within(dlg).getByRole("checkbox").getAttribute("data-state")).toBe("checked");
+    const registros = st.rpcs.filter((r) => r === "exclusive_register_document").length;
+    const fixacoes = st.rpcs.filter((r) => r === "exclusive_testemunhas_fixar").length;
+    fireEvent.click(conferir);
+    await waitFor(() => expect(enviarBtn(dlg).disabled).toBe(false));
+    expect(within(dlg).queryByText(AVISO)).toBeNull();
+    expect(st.rpcs.filter((r) => r === "exclusive_register_document").length).toBe(registros);
+    expect(st.rpcs.filter((r) => r === "exclusive_testemunhas_fixar").length).toBe(fixacoes);
+    expect(screen.getByRole("dialog")).toBe(dlg);
+    expect(within(dlg).getByRole("checkbox").getAttribute("data-state")).toBe("checked");
+    expect(st.invocacoes).toEqual([]);
   });
 
   it("2b. upload falha e a releitura também: janela fica, erro do PDF e 'Conferir de novo'", async () => {

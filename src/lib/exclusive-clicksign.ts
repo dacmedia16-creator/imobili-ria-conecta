@@ -646,9 +646,10 @@ export function orientacaoPdfSemBotao(p: { status: string; podeDevolver: boolean
   return 'Quem gera o PDF é o gestor da equipe (ou o administrador). Peça para ele gerar o PDF de novo (botão "Gerar PDF de novo" nesta janela ou "Gerar PDF para assinatura" na tela da captação). Depois volte aqui e envie.';
 }
 
-/** Falha ao reler a Clicksign com a janela aberta (t_492f6aaa): trava o envio, sem fechar a janela. */
+/** Falha ao reler testemunhas/Clicksign com a janela aberta (t_492f6aaa): trava o envio, sem
+ * fechar a janela nem gerar outro PDF. */
 export const AVISO_LEITURA_CLICKSIGN =
-  'Não foi possível conferir a Clicksign agora (conexão instável). Suas escolhas continuam aqui. Toque em "Conferir de novo".';
+  'Não foi possível conferir agora as testemunhas e a Clicksign (conexão instável). Suas escolhas continuam aqui e o PDF não precisa ser gerado de novo. Toque em "Conferir de novo".';
 
 /** Erro ao regerar o PDF pela janela de envio: motivo + o que fazer. */
 export const erroRegerarPdf = (motivo: string) =>

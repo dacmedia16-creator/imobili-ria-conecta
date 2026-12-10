@@ -814,8 +814,10 @@ function ExclusiveDetail() {
         "O PDF saiu com as testemunhas digitadas na captação. Para enviar pela Clicksign, complete as testemunhas automáticas e gere o PDF de novo.";
     }
     const twDepois = await testemunhasCaptacao(supabase as unknown as SupabaseClient, id);
-    setTestemunhas(twDepois);
-    if (confirmar && (avisoTw || !twDepois?.pdfOk))
+    // Atalho da janela: falha só na leitura não apaga as testemunhas da tela; a janela relê e
+    // oferece "Conferir de novo" (sem regravar o PDF já fixado).
+    if (twDepois || !confirmar) setTestemunhas(twDepois);
+    if (confirmar && (avisoTw || (twDepois && !twDepois.pdfOk)))
       throw new Error(
         `o PDF novo foi salvo, mas as testemunhas não ficaram registradas nele (${(
           avisoTw ?? "o sistema ainda não confirmou"
