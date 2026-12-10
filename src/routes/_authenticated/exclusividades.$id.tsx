@@ -528,56 +528,64 @@ function ExclusiveDetail() {
   }, [corrigindoAtivo, dirty]);
   // Campos do imóvel, da ficha e dos proprietários: editáveis no rascunho/devolvida ou na correção.
   const editaDados = editable || corrigindoAtivo;
-  const reload = useCallback(async () => {
-    const [result, unitList] = await Promise.all([loadCapture(id), listUnits()]);
-    setUnits(unitList);
-    if (loadedId.current !== id) {
-      setSuggestions([]);
-      setPreview(null);
-      setReading(null);
-      // Contrato já assinado aguardando aprovação: abre direto no passo 5.
-      const aguardandoAprovacao =
-        !result.capture.manual &&
-        ["enviada", "em_assinatura"].includes(result.capture.status) &&
-        hasSignedStep(!!result.capture.manual, result.docs, result.capture.status);
-      setStep(result.capture.manual ? "contrato" : aguardandoAprovacao ? "assinado" : "documentos");
-      loadedId.current = id;
-    }
-    setCapture(result.capture);
-    // Foro ainda não gravado = cidade/estado da unidade; foro já salvo (ou editado) é mantido.
-    setForm(normalizeForm(result.savedForm, captureUnit(result.capture, unitList)));
-    setCpf(result.capture.broker_cpf);
-    setCreci(result.capture.broker_creci);
-    setDocs(result.docs);
-    setHistory(result.history);
-    // Manual: o gestor parte da data escrita no contrato (lida e conferida no cadastro).
-    const contractDate = result.capture.manual
-      ? normalizeForm(result.savedForm).data_assinatura
-      : undefined;
-    // PDF assinado recém-lido: a data lida (ou vazio, sem data confiável) vale até ser salva.
-    const sug = sugestaoPdf.current;
-    setSignedOn(
-      sug !== undefined
-        ? (sug ?? "")
-        : (result.capture.signed_on ?? contractDate ?? hojeSaoPaulo()),
-    );
-    // Aviso de endereço repetido: falha aqui nunca bloqueia a tela.
-    addressConflicts(id)
-      .then(setConflicts)
-      .catch(() => setConflicts([]));
-    vendaDaCaptacao(id)
-      .then(setVendaInfo)
-      .catch(() => setVendaInfo({ pode_virar: false, venda: null }));
-    // Falha aqui = null: a tela mostra o aviso e o envio pela Clicksign fica bloqueado.
-    testemunhasCaptacao(supabase as unknown as SupabaseClient, id).then(setTestemunhas);
-    // Só o cadastro manual consulta o modo; falha = null = tela de hoje.
-    if (result.capture.manual)
-      setTelaAuto(
-        await lerTelaAuto(id, (result.capture as { organization_id?: string }).organization_id),
+  // `semTestemunhas` (t_492f6aaa): quem chama já leu as testemunhas de forma confirmada (Gerar PDF
+  // de novo); uma segunda leitura em paralelo poderia chegar depois e desfazer o resultado.
+  const reload = useCallback(
+    async ({ semTestemunhas = false }: { semTestemunhas?: boolean } = {}) => {
+      const [result, unitList] = await Promise.all([loadCapture(id), listUnits()]);
+      setUnits(unitList);
+      if (loadedId.current !== id) {
+        setSuggestions([]);
+        setPreview(null);
+        setReading(null);
+        // Contrato já assinado aguardando aprovação: abre direto no passo 5.
+        const aguardandoAprovacao =
+          !result.capture.manual &&
+          ["enviada", "em_assinatura"].includes(result.capture.status) &&
+          hasSignedStep(!!result.capture.manual, result.docs, result.capture.status);
+        setStep(
+          result.capture.manual ? "contrato" : aguardandoAprovacao ? "assinado" : "documentos",
+        );
+        loadedId.current = id;
+      }
+      setCapture(result.capture);
+      // Foro ainda não gravado = cidade/estado da unidade; foro já salvo (ou editado) é mantido.
+      setForm(normalizeForm(result.savedForm, captureUnit(result.capture, unitList)));
+      setCpf(result.capture.broker_cpf);
+      setCreci(result.capture.broker_creci);
+      setDocs(result.docs);
+      setHistory(result.history);
+      // Manual: o gestor parte da data escrita no contrato (lida e conferida no cadastro).
+      const contractDate = result.capture.manual
+        ? normalizeForm(result.savedForm).data_assinatura
+        : undefined;
+      // PDF assinado recém-lido: a data lida (ou vazio, sem data confiável) vale até ser salva.
+      const sug = sugestaoPdf.current;
+      setSignedOn(
+        sug !== undefined
+          ? (sug ?? "")
+          : (result.capture.signed_on ?? contractDate ?? hojeSaoPaulo()),
       );
-    else setTelaAuto(null);
-    setDirty(false);
-  }, [id]);
+      // Aviso de endereço repetido: falha aqui nunca bloqueia a tela.
+      addressConflicts(id)
+        .then(setConflicts)
+        .catch(() => setConflicts([]));
+      vendaDaCaptacao(id)
+        .then(setVendaInfo)
+        .catch(() => setVendaInfo({ pode_virar: false, venda: null }));
+      // Falha aqui = null: a tela mostra o aviso e o envio pela Clicksign fica bloqueado.
+      if (!semTestemunhas)
+        testemunhasCaptacao(supabase as unknown as SupabaseClient, id).then(setTestemunhas);
+      // Só o cadastro manual consulta o modo; falha = null = tela de hoje.
+      if (result.capture.manual)
+        setTelaAuto(
+          await lerTelaAuto(id, (result.capture as { organization_id?: string }).organization_id),
+        );
+      else setTelaAuto(null);
+      setDirty(false);
+    },
+    [id],
+  );
   useEffect(() => {
     // ID malformado, inexistente ou de outra imobiliária caem no mesmo estado neutro abaixo, sem
     // toast com a mensagem crua do banco (que diferenciaria os casos).
@@ -837,8 +845,10 @@ function ExclusiveDetail() {
       if (!r.twDepois.pdfOk) throw new Error(AVISO_PDF_TESTEMUNHAS);
       toast.success("PDF gerado de novo com as testemunhas atuais.");
     } finally {
-      // Atualiza documentos e testemunhas lidos do zero (falha aqui não desfaz o PDF).
-      await reload().catch(() => undefined);
+      // Atualiza documentos (falha aqui não desfaz o PDF). As testemunhas NÃO são relidas aqui:
+      // gerarPdfAssinatura já leu uma vez depois de fixar (twDepois) e essa leitura é a que vale;
+      // se a geração parou antes, o estado anterior (PDF desatualizado) continua travando o envio.
+      await reload({ semTestemunhas: true }).catch(() => undefined);
       setBusy(false);
     }
   };

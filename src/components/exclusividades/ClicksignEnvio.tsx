@@ -31,6 +31,7 @@ import {
   sendDialogErrors,
   sendToClicksign,
   AVISO_PDF_TESTEMUNHAS,
+  clicksignCaptureConfigOuErro,
   erroRegerarPdf,
   orientacaoPdfSemBotao,
   type ClicksignCaptureConfig,
@@ -122,6 +123,8 @@ export function ClicksignEnvio({
   const [algumAssinou, setAlgumAssinou] = useState<boolean | null>(null);
   const [gerandoPdf, setGerandoPdf] = useState(false);
   const [erroPdf, setErroPdf] = useState<string | null>(null);
+  /** PDF novo confirmado, mas a releitura da Clicksign falhou: só reabrir a janela (sem gerar). */
+  const [abrirFalhou, setAbrirFalhou] = useState(false);
 
   const refresh = useCallback(
     () => clicksignCaptureConfig(db, captureId).then(setConfig),
@@ -214,20 +217,39 @@ export function ClicksignEnvio({
     setOpen(false);
     setImob([]);
     setErroPdf(null);
+    setAbrirFalhou(false);
     setGerandoPdf(true);
     try {
-      await onRegerarPdf();
-    } catch (e) {
-      setErroPdf(erroRegerarPdf(errorMessage(e, "erro desconhecido")));
-      return;
+      try {
+        await onRegerarPdf();
+      } catch (e) {
+        setErroPdf(erroRegerarPdf(errorMessage(e, "erro desconhecido")));
+        return;
+      }
+      // "Gerando PDF…" segue até a configuração da Clicksign ser relida: nada abre a janela antes.
+      await reabrirEnvio();
     } finally {
       setGerandoPdf(false);
     }
-    await refresh();
-    setOpen(true);
   };
 
+  // Relê a configuração da Clicksign uma vez e reabre a janela. Falha de leitura NÃO vira
+  // "desligado" (o cartão fica, com "Abrir envio de novo"); desativação confirmada fecha o cartão.
+  const reabrirEnvio = async () => {
+    try {
+      const c = await clicksignCaptureConfigOuErro(db, captureId);
+      setConfig(c);
+      setAbrirFalhou(false);
+      if (c.enabled) setOpen(true);
+    } catch {
+      setAbrirFalhou(true);
+    }
+  };
+
+  // Gerando, ou PDF pronto com a releitura falha: a janela só abre por "Abrir envio de novo".
+  const travadoRegerar = gerandoPdf || abrirFalhou;
   const abrirEnvio = () => {
+    if (travadoRegerar) return;
     if (bloqueioAbrir) toast.warning(bloqueioAbrir);
     else setOpen(true);
   };
@@ -271,6 +293,31 @@ export function ClicksignEnvio({
           <p role="status" className="text-sm font-medium" data-testid="regerar-pdf-gerando">
             Gerando PDF… A janela de envio abre de novo quando terminar.
           </p>
+        )}
+        {abrirFalhou && !gerandoPdf && (
+          <div
+            role="alert"
+            className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
+            data-testid="regerar-pdf-abrir-falhou"
+          >
+            <p>
+              PDF gerado, mas não consegui abrir o envio. Toque em "Abrir envio de novo" (não gera
+              outro PDF).
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="min-h-11 w-full bg-white sm:w-auto"
+              disabled={busy}
+              onClick={() => {
+                setGerandoPdf(true);
+                void reabrirEnvio().finally(() => setGerandoPdf(false));
+              }}
+            >
+              Abrir envio de novo
+            </Button>
+          </div>
         )}
         {erroPdf && !gerandoPdf && (
           <div
@@ -378,9 +425,9 @@ export function ClicksignEnvio({
             </p>
             <Button
               variant="outline"
-              disabled={busy || !!bloqueioAbrir}
+              disabled={busy || !!bloqueioAbrir || travadoRegerar}
               data-testid="trocar-clicksign"
-              onClick={() => setOpen(true)}
+              onClick={abrirEnvio}
             >
               Trocar para Clicksign
             </Button>
@@ -407,7 +454,7 @@ export function ClicksignEnvio({
               {resumoExtras(testemunhas)}. Prazo: {config.deadline_days} dias. Quando todos
               assinarem, o PDF assinado é anexado sozinho; a aprovação continua manual.
             </p>
-            <Button disabled={busy || !!bloqueioAbrir} onClick={() => setOpen(true)}>
+            <Button disabled={busy || !!bloqueioAbrir || travadoRegerar} onClick={abrirEnvio}>
               Enviar pela Clicksign
             </Button>
             {bloqueioAbrir && <p className="text-xs text-muted-foreground">{bloqueioAbrir}</p>}
