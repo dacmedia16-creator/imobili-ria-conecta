@@ -38,4 +38,10 @@ describe("periodoMensalRelatorios", () => {
       ate: "2024-02-29",
     });
   });
+  it("todo o período cobre de 2000 a 2099, independente da data de hoje", () => {
+    expect(periodoMensalRelatorios("todo_periodo", new Date(2026, 11, 10))).toEqual({
+      de: "2000-01-01",
+      ate: "2099-12-31",
+    });
+  });
 });

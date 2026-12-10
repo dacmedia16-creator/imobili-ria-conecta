@@ -456,7 +456,7 @@ function RelatoriosPage() {
         <CardContent className="flex flex-wrap items-end gap-3 pt-6">
           <div>
             <Label>Atalhos</Label>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Button
                 type="button"
                 variant={atalhoAtivo("mes_atual") ? "default" : "outline"}
@@ -470,6 +470,13 @@ function RelatoriosPage() {
                 onClick={() => aplicarAtalhoPeriodo("mes_anterior")}
               >
                 Mês anterior
+              </Button>
+              <Button
+                type="button"
+                variant={atalhoAtivo("todo_periodo") ? "default" : "outline"}
+                onClick={() => aplicarAtalhoPeriodo("todo_periodo")}
+              >
+                Todo o período
               </Button>
             </div>
           </div>
