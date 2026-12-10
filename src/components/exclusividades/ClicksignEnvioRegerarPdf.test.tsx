@@ -29,16 +29,16 @@ const pessoa = (id: string, nome: string) => ({
   falta: [],
 });
 const twRaw = (pdfOk: boolean, gestor = "Bruno Modelo") => ({
-    aplica: true,
-    ok: true,
-    problemas: [],
-    pdf_gerado: true,
-    pdf_ok: pdfOk,
-    pode_gerir: true,
-    modo: "padrao",
-    corretor: pessoa("c", "Ana Exemplo"),
-    gestor: pessoa("g2", gestor),
-  });
+  aplica: true,
+  ok: true,
+  problemas: [],
+  pdf_gerado: true,
+  pdf_ok: pdfOk,
+  pode_gerir: true,
+  modo: "padrao",
+  corretor: pessoa("c", "Ana Exemplo"),
+  gestor: pessoa("g2", gestor),
+});
 const tw = (pdfOk: boolean, gestor?: string) => parseTestemunhas(twRaw(pdfOk, gestor))!;
 /** O que exclusive_testemunhas devolve agora (a janela relê depois de gerar). */
 let twBanco: unknown = twRaw(false);

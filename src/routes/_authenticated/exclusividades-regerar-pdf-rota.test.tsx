@@ -340,7 +340,7 @@ function estadoInicial(status = "enviada") {
 function montar(papel: "gestor" | "juridico" | "corretor") {
   const Pagina = (Route as unknown as { options: { component: () => ReactNode } }).options
     .component;
-  const roles = [papel];
+  const roles: string[] = [papel];
   const uid = papel === "gestor" ? GESTOR : papel === "juridico" ? JURIDICO : CORRETOR;
   const auth = {
     session: null,
@@ -431,7 +431,9 @@ describe("t_492f6aaa — Gerar PDF de novo pela rota real", () => {
       { name: "Conferir de novo" },
       { timeout: 8000 },
     );
-    expect(within(dlg).getByText(/Não foi possível conferir agora as testemunhas e a Clicksign/)).toBeTruthy();
+    expect(
+      within(dlg).getByText(/Não foi possível conferir agora as testemunhas e a Clicksign/),
+    ).toBeTruthy();
     expect(within(dlg).queryByText(AVISO)).toBeNull(); // o PDF ficou certo
     expect(screen.getByRole("dialog")).toBe(dlg);
     expect(screen.getByTestId("clicksign-envio")).toBeTruthy();
@@ -440,7 +442,9 @@ describe("t_492f6aaa — Gerar PDF de novo pela rota real", () => {
 
     fireEvent.click(conferir);
     await waitFor(() =>
-      expect(within(dlg).queryByText(/Não foi possível conferir agora as testemunhas e a Clicksign/)).toBeNull(),
+      expect(
+        within(dlg).queryByText(/Não foi possível conferir agora as testemunhas e a Clicksign/),
+      ).toBeNull(),
     );
     expect(screen.getByRole("dialog")).toBe(dlg);
     expect(within(dlg).getByRole("checkbox").getAttribute("data-state")).toBe("checked");
