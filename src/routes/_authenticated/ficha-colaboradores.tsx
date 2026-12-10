@@ -54,7 +54,12 @@ import {
   salvarPrazoFicha,
 } from "@/lib/ficha-colaborador-db";
 import { TIPO_XLSX, baixarArquivo, gerarXlsx } from "@/lib/xlsx-simples";
-import { buildFichasPdf, fichasPdfFileName } from "@/lib/ficha-colaborador-pdf";
+import {
+  buildFichaIndividualPdf,
+  buildFichasPdf,
+  fichaIndividualPdfFileName,
+  fichasPdfFileName,
+} from "@/lib/ficha-colaborador-pdf";
 import { FichaColaboradorCard } from "@/components/ficha/FichaColaboradorCard";
 import { mensagemErro } from "@/lib/errors";
 
@@ -164,13 +169,29 @@ function FichaColaboradoresPage() {
           `ficha-colaboradores-${hoje.getFullYear()}-${p(hoje.getMonth() + 1)}-${p(hoje.getDate())}.xlsx`,
           TIPO_XLSX,
         );
+      } else if (uma) {
+        // F4 (t_bcbbcad8): a ficha individual completa, com as mesmas seções e campos do cartão.
+        const brand = await loadCurrentAgencyBrand();
+        const [logo, foto] = await Promise.all([
+          logoForPdf(brand?.pdfLogoUrl ?? null),
+          logoForPdf(fotoValida(uma.avatar_url) ?? null),
+        ]);
+        const bytes = await buildFichaIndividualPdf({
+          colaborador: uma,
+          roleLabels: LABELS,
+          agencyName: brand?.nome ?? null,
+          logoPng: logo,
+          fotoPng: foto,
+          issuedAt: hoje,
+        });
+        baixarArquivo(bytes, fichaIndividualPdfFileName(uma.nome, hoje), "application/pdf");
       } else {
         const brand = await loadCurrentAgencyBrand();
         const logo = await logoForPdf(brand?.pdfLogoUrl ?? null);
         const bytes = await buildFichasPdf({
           colaboradores: alvo,
           totalImobiliaria: lista?.length ?? 0,
-          filtros: uma ? `Ficha individual: ${uma.nome}` : descreverFiltros(f, LABELS),
+          filtros: descreverFiltros(f, LABELS),
           roleLabels: LABELS,
           agencyName: brand?.nome ?? null,
           logoPng: logo,

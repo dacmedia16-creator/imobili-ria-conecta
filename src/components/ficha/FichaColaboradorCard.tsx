@@ -85,6 +85,8 @@ export function FichaColaboradorCard({
                 <Button
                   type="button"
                   data-testid="ficha-card-pdf"
+                  // Celular: alvo de toque de 44 px e largura toda; no computador volta ao tamanho padrão.
+                  className="min-h-11 w-full sm:min-h-9 sm:w-auto"
                   onClick={() => onPdf(c)}
                   disabled={gerandoPdf}
                 >
