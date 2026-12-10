@@ -1,0 +1,26 @@
+pos: diretoria sem equipe (todos)
+pos: diretoria com equipe
+pos: gestor equipe propria
+pos: tl equipe propria
+pos: gestor sem equipe informada (so a dele)
+neg: corretor sem equipe
+neg: corretor com equipe
+neg: financeiro
+neg: sem login (anon)
+neg: gestor equipe alheia
+neg: tl equipe alheia
+neg: diretoria outra imobiliaria pede equipe A
+iso: gestor sem equipe nao recebe pessoa de outra equipe
+iso: diretoria de outra imobiliaria sem equipe nao recebe ninguem da A
+R1: comissao = parte da pessoa em venda nao assinada
+R2: venda assinada nao entra (nenhuma venda no Concluido e no Andamento)
+R3: cancelada, arquivada e com ocorrencia ficam fora
+R4: parceria externa sem cadastro fora
+R5: lados captou + vendeu = 2
+R6: VGV proprio proporcional
+R7: CRE so status em fluxo (aprovada e descartada fora)
+R8: modulo captacao desligado -> captacoes null
+R9: saida sem chave de meta, ajuste ou nome de ajustador
+R10: funcao nao escreve (dados iguais antes e depois)
+R11: rollback remove so a funcao
+R12: rollback preserva metas_quadro_ajuste populada
