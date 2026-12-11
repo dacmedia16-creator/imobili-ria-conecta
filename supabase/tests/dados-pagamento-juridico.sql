@@ -119,9 +119,18 @@ SELECT pg_temp.as_user(pg_temp.id('financeiro'));
 SELECT pg_temp.ok(pg_temp.sdp_md5('true') = (SELECT sdp_a FROM esp)
   AND (SELECT count(*) FROM public.sale_dados_pagamento) = 6, 'sdp ver: financeiro');
 RESET ROLE;
+-- Jurídico INATIVO (mesma org, mesmo papel) mede primeiro a venda liberada A1: cópia e RPC. O resultado fica em w e
+-- é conferido JUNTO com o positivo do jurídico ativo na MESMA venda (sdp e rpc abaixo): o inativo não vê nada.
+SELECT pg_temp.as_user(pg_temp.id('jur_inativo'));
+INSERT INTO w SELECT 'inativo_sdp_a1', pg_temp.v($q$SELECT count(*)::text FROM public.sale_dados_pagamento
+  WHERE sale_id = pg_temp.id('A1')$q$);
+INSERT INTO w SELECT 'inativo_sdp_total', pg_temp.v($q$SELECT count(*)::text FROM public.sale_dados_pagamento$q$);
+INSERT INTO w SELECT 'inativo_rpc_a1', pg_temp.rpc(pg_temp.id('A1'), pg_temp.id('jur_inativo'));
+RESET ROLE;
 SELECT pg_temp.as_user(pg_temp.id('juridico'));
 SELECT pg_temp.ok(pg_temp.sdp_md5('true') = (SELECT sdp_a1 FROM esp)
-  AND (SELECT count(*) FROM public.sale_dados_pagamento WHERE sale_id = pg_temp.id('A1')) = 4,
+  AND (SELECT count(*) FROM public.sale_dados_pagamento WHERE sale_id = pg_temp.id('A1')) = 4
+  AND (SELECT v FROM w WHERE k = 'inativo_sdp_a1') = '0' AND (SELECT v FROM w WHERE k = 'inativo_sdp_total') = '0',
   'sdp ver: juridico (venda liberada)');
 RESET ROLE;
 SELECT pg_temp.as_user(pg_temp.id('gestor'));
@@ -168,7 +177,8 @@ SELECT pg_temp.ok(pg_temp.rpc(pg_temp.id('A1'), pg_temp.id('financeiro'))
 RESET ROLE;
 SELECT pg_temp.as_user(pg_temp.id('juridico'));
 SELECT pg_temp.ok(pg_temp.rpc(pg_temp.id('A1'), pg_temp.id('juridico'))
-  = 'linhas=4 completo_proprio=0 completo_alheio=4 mascarado_alheio=0 titular=4', 'rpc: juridico completo');
+  = 'linhas=4 completo_proprio=0 completo_alheio=4 mascarado_alheio=0 titular=4'
+  AND (SELECT v FROM w WHERE k = 'inativo_rpc_a1') = 'e=42501', 'rpc: juridico completo');
 RESET ROLE;
 SELECT pg_temp.as_user(pg_temp.id('gestor'));
 SELECT pg_temp.ok(pg_temp.rpc(pg_temp.id('A1'), pg_temp.id('gestor'))
@@ -199,47 +209,87 @@ SELECT pg_temp.as_user(pg_temp.id('juridico'));
 SELECT pg_temp.ok(pg_temp.rpc(pg_temp.id('A2'), pg_temp.id('juridico')) = 'e=42501', 'rpc: juridico em venda rascunho (42501)');
 RESET ROLE;
 
--- ============ Escrita — 8 (cada negativa: erro/0 linhas E efeito ausente, conferido como superusuário) ============
+-- ============ Escrita — 8 ============
+-- Cada tentativa: o jurídico tenta UMA mutação, volta a superusuário e a conferência roda NA HORA, antes da próxima
+-- mutação: retorno (SQLSTATE ou linhas afetadas) + estado privilegiado (chave alvo e total da tabela).
+CREATE FUNCTION pg_temp.cdp_n() RETURNS bigint LANGUAGE sql AS $$ SELECT count(*) FROM public.corretor_dados_pagamento $$;
+CREATE FUNCTION pg_temp.sdp_n() RETURNS bigint LANGUAGE sql AS $$ SELECT count(*) FROM public.sale_dados_pagamento $$;
+CREATE TEMP TABLE n0 AS SELECT pg_temp.cdp_n() AS cdp, pg_temp.sdp_n() AS sdp;
+
 SELECT pg_temp.as_user(pg_temp.id('juridico'));
 INSERT INTO w SELECT 'cdp_ins', pg_temp.err($q$INSERT INTO public.corretor_dados_pagamento (organization_id, user_id, titular, conta)
   VALUES (pg_temp.id('A'), pg_temp.id('sem_cad'), 'Titular Intruso', 'INTRUSO')$q$);
+RESET ROLE;
+SELECT pg_temp.ok((SELECT v FROM w WHERE k = 'cdp_ins') = '42501'
+  AND (SELECT count(*) FROM public.corretor_dados_pagamento WHERE user_id = pg_temp.id('sem_cad')) = 0
+  AND (SELECT count(*) FROM public.corretor_dados_pagamento WHERE conta = 'INTRUSO') = 0
+  AND pg_temp.cdp_n() = (SELECT cdp FROM n0),
+  'escrita: juridico insere cadastro de outra pessoa (42501, nenhuma linha nova)');
+
+SELECT pg_temp.as_user(pg_temp.id('juridico'));
 INSERT INTO w SELECT 'cdp_upd', pg_temp.linhas($q$UPDATE public.corretor_dados_pagamento SET conta = 'INTRUSO'
   WHERE user_id = pg_temp.id('dono')$q$);
+RESET ROLE;
+SELECT pg_temp.ok((SELECT v FROM w WHERE k = 'cdp_upd') = 'n=0'
+  AND (SELECT conta FROM public.corretor_dados_pagamento WHERE user_id = pg_temp.id('dono')) = 'C000007-1'
+  AND (SELECT count(*) FROM public.corretor_dados_pagamento WHERE conta = 'INTRUSO') = 0
+  AND pg_temp.cdp_n() = (SELECT cdp FROM n0),
+  'escrita: juridico altera cadastro alheio (0 linhas, valor intacto)');
+
+SELECT pg_temp.as_user(pg_temp.id('juridico'));
 INSERT INTO w SELECT 'cdp_del', pg_temp.linhas($q$DELETE FROM public.corretor_dados_pagamento WHERE user_id = pg_temp.id('outro')$q$);
+RESET ROLE;
+SELECT pg_temp.ok((SELECT v FROM w WHERE k = 'cdp_del') = 'n=0'
+  AND (SELECT count(*) FROM public.corretor_dados_pagamento WHERE user_id = pg_temp.id('outro') AND conta = 'C000008-1') = 1
+  AND pg_temp.cdp_n() = (SELECT cdp FROM n0),
+  'escrita: juridico apaga cadastro alheio (0 linhas, linha existe)');
+
+SELECT pg_temp.as_user(pg_temp.id('juridico'));
 INSERT INTO w SELECT 'sdp_ins', pg_temp.err($q$INSERT INTO public.sale_dados_pagamento (organization_id, sale_id, user_id, modo, conta)
   VALUES (pg_temp.id('A'), pg_temp.id('A2'), pg_temp.id('gestor'), 'conta_propria', 'INTRUSO')$q$);
+RESET ROLE;
+SELECT pg_temp.ok((SELECT v FROM w WHERE k = 'sdp_ins') = '42501'
+  AND (SELECT count(*) FROM public.sale_dados_pagamento WHERE sale_id = pg_temp.id('A2') AND user_id = pg_temp.id('gestor')) = 0
+  AND (SELECT count(*) FROM public.sale_dados_pagamento WHERE conta = 'INTRUSO') = 0
+  AND (SELECT count(*) FROM public.sale_dados_pagamento WHERE organization_id = pg_temp.id('A')) = 6
+  AND pg_temp.sdp_n() = (SELECT sdp FROM n0),
+  'escrita: juridico insere em sale_dados_pagamento (42501, contagem igual)');
+
+SELECT pg_temp.as_user(pg_temp.id('juridico'));
 INSERT INTO w SELECT 'sdp_upd', pg_temp.err($q$UPDATE public.sale_dados_pagamento SET conta = 'INTRUSO'
   WHERE sale_id = pg_temp.id('A1') AND user_id = pg_temp.id('dono')$q$);
+RESET ROLE;
+SELECT pg_temp.ok((SELECT v FROM w WHERE k = 'sdp_upd') = '42501'
+  AND (SELECT conta FROM public.sale_dados_pagamento WHERE sale_id = pg_temp.id('A1') AND user_id = pg_temp.id('dono')) = 'V000007-1'
+  AND (SELECT count(*) FROM public.sale_dados_pagamento WHERE conta = 'INTRUSO') = 0
+  AND pg_temp.sdp_n() = (SELECT sdp FROM n0),
+  'escrita: juridico altera sale_dados_pagamento (42501, valor intacto)');
+
+SELECT pg_temp.as_user(pg_temp.id('juridico'));
 INSERT INTO w SELECT 'sdp_del', pg_temp.err($q$DELETE FROM public.sale_dados_pagamento
   WHERE sale_id = pg_temp.id('A1') AND user_id = pg_temp.id('outro')$q$);
+RESET ROLE;
+SELECT pg_temp.ok((SELECT v FROM w WHERE k = 'sdp_del') = '42501'
+  AND (SELECT count(*) FROM public.sale_dados_pagamento WHERE sale_id = pg_temp.id('A1') AND user_id = pg_temp.id('outro')
+         AND conta = 'V000008-1') = 1
+  AND pg_temp.sdp_n() = (SELECT sdp FROM n0),
+  'escrita: juridico apaga sale_dados_pagamento (42501, linha existe)');
+
+SELECT pg_temp.as_user(pg_temp.id('juridico'));
 INSERT INTO w SELECT 'cdp_proprio', pg_temp.linhas($q$UPDATE public.corretor_dados_pagamento SET pix_chave = 'pix-juridico-novo@exemplo.test'
   WHERE user_id = pg_temp.id('juridico')$q$);
+RESET ROLE;
+SELECT pg_temp.ok((SELECT v FROM w WHERE k = 'cdp_proprio') = 'n=1'
+  AND (SELECT pix_chave FROM public.corretor_dados_pagamento WHERE user_id = pg_temp.id('juridico')) = 'pix-juridico-novo@exemplo.test'
+  AND (SELECT conta FROM public.corretor_dados_pagamento WHERE user_id = pg_temp.id('dono')) = 'C000007-1'
+  AND pg_temp.cdp_n() = (SELECT cdp FROM n0),
+  'escrita: juridico grava o PRÓPRIO cadastro (permitido, inalterado)');
+
+-- Regra de 16/10 intacta: quem enxerga a venda grava o bloco de qualquer pessoa da equipe; definição idêntica.
+SELECT pg_temp.as_user(pg_temp.id('juridico'));
 INSERT INTO w SELECT 'salvar', coalesce(pg_temp.err($q$SELECT public.salvar_dados_pagamento_venda(pg_temp.id('A1'), pg_temp.id('tl'),
   'imobiliaria')$q$), 'passou');
 RESET ROLE;
-
-SELECT pg_temp.ok((SELECT v FROM w WHERE k = 'cdp_ins') = '42501'
-  AND (SELECT count(*) FROM public.corretor_dados_pagamento WHERE user_id = pg_temp.id('sem_cad')) = 0,
-  'escrita: juridico insere cadastro de outra pessoa (42501, nenhuma linha nova)');
-SELECT pg_temp.ok((SELECT v FROM w WHERE k = 'cdp_upd') = 'n=0'
-  AND (SELECT conta FROM public.corretor_dados_pagamento WHERE user_id = pg_temp.id('dono')) = 'C000007-1',
-  'escrita: juridico altera cadastro alheio (0 linhas, valor intacto)');
-SELECT pg_temp.ok((SELECT v FROM w WHERE k = 'cdp_del') = 'n=0'
-  AND (SELECT count(*) FROM public.corretor_dados_pagamento WHERE user_id = pg_temp.id('outro')) = 1,
-  'escrita: juridico apaga cadastro alheio (0 linhas, linha existe)');
-SELECT pg_temp.ok((SELECT v FROM w WHERE k = 'sdp_ins') = '42501'
-  AND (SELECT count(*) FROM public.sale_dados_pagamento WHERE organization_id = pg_temp.id('A')) = 6,
-  'escrita: juridico insere em sale_dados_pagamento (42501, contagem igual)');
-SELECT pg_temp.ok((SELECT v FROM w WHERE k = 'sdp_upd') = '42501'
-  AND (SELECT conta FROM public.sale_dados_pagamento WHERE sale_id = pg_temp.id('A1') AND user_id = pg_temp.id('dono')) = 'V000007-1',
-  'escrita: juridico altera sale_dados_pagamento (42501, valor intacto)');
-SELECT pg_temp.ok((SELECT v FROM w WHERE k = 'sdp_del') = '42501'
-  AND (SELECT count(*) FROM public.sale_dados_pagamento WHERE sale_id = pg_temp.id('A1') AND user_id = pg_temp.id('outro')) = 1,
-  'escrita: juridico apaga sale_dados_pagamento (42501, linha existe)');
-SELECT pg_temp.ok((SELECT v FROM w WHERE k = 'cdp_proprio') = 'n=1'
-  AND (SELECT pix_chave FROM public.corretor_dados_pagamento WHERE user_id = pg_temp.id('juridico')) = 'pix-juridico-novo@exemplo.test',
-  'escrita: juridico grava o PRÓPRIO cadastro (permitido, inalterado)');
--- Regra de 16/10 intacta: quem enxerga a venda grava o bloco de qualquer pessoa da equipe; definição idêntica.
 SELECT pg_temp.ok((SELECT v FROM w WHERE k = 'salvar') = 'passou'
   AND (SELECT modo = 'imobiliaria' AND preenchido_por = pg_temp.id('juridico') FROM public.sale_dados_pagamento
         WHERE sale_id = pg_temp.id('A1') AND user_id = pg_temp.id('tl'))
