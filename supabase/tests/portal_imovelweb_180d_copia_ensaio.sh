@@ -51,6 +51,9 @@ finalizar() { local rc=$?; trap - EXIT
 trap finalizar EXIT
 falha() { ETAPA=$1; exit 1; }
 publicar() { local arq=$1 pad=$2 etapa=$3
+  # Devolução 2: arquivo inteiro — sem NUL/CR e, se não vazio, terminado em newline (fragmento final reprova).
+  if [ -s "$arq" ] && [ "$(tail -c 1 "$arq" | od -An -tx1 | tr -d ' \n')" != 0a ]; then falha "$etapa.saida_fragmento"; fi
+  if tr -d '\000\r' < "$arq" | cmp -s - "$arq"; then :; else falha "$etapa.saida_fora_do_padrao"; fi
   if grep -v -E "^($pad)?$" "$arq" > /dev/null; then falha "$etapa.saida_fora_do_padrao"; fi
   awk -v p="^($pad)$" '$0 ~ p' "$arq"; }
 q() { docker exec -i "$C" psql -X -qAt -h localhost -U supabase_admin -d postgres -v ON_ERROR_STOP=1 "$@"; }

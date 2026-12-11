@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # t_dc641893 (devolução 1 do revisor): regressão da higiene de saída do ensaio em cópia descartável. NUNCA produção.
 # Uso: DUMP=<backup .dump> bash supabase/tests/portal_imovelweb_180d_copia_ensaio_negativos.sh
-# Roda o portal_imovelweb_180d_copia_ensaio.sh 4 vezes, com um "docker" de mentira à frente no PATH que repassa tudo ao
+# Roda o portal_imovelweb_180d_copia_ensaio.sh 6 vezes, com um "docker" de mentira à frente no PATH que repassa tudo ao
 # docker real e só adultera a consulta auxiliar de information_schema.columns (contagem das colunas novas):
 #   normal  -> sem adulteração: rc 0, "ENSAIO: OK" uma vez, nenhum marcador.
 #   stdout  -> troca SÓ o stdout dessa consulta por um marcador fictício: rc != 0, marcador em NENHUM canal, sem OK.
 #   stderr  -> stdout válido (10) + um NOTICE fictício em stderr: rc != 0, marcador em nenhum canal, sem OK.
 #   fragmento -> (devolução 2) stdout válido "10\n" seguido de um fragmento fictício SEM newline, stderr vazio:
 #               rc != 0, etapa colunas_novas.linhas, marcador em nenhum canal, sem OK.
+#   fragmento_reconciliar -> stdout válido da contagem de reconciliação (restaurador) + fragmento sem newline: rc != 0.
+#   fragmento_dado_real   -> stdout válido do roteiro de dado real (publicar) + fragmento sem newline: rc != 0.
 # Em todos: nenhum contêiner com max.cartao=t_dc641893 sobra (cópia descartada). Saída: só rótulos e contagens.
 set -euo pipefail
 umask 077
@@ -28,6 +30,13 @@ if [[ \$1 == exec && " \$* " == *" -c select count(*) from information_schema.co
     stderr) "$DOCKER_REAL" "\$@"; printf 'NOTICE:  %s\n' "$MARCA" >&2; exit 0;;
     fragmento) "$DOCKER_REAL" "\$@"; printf '%s' "$MARCA"; exit 0;;
   esac
+fi
+# Devolução 2: os outros dois caminhos que publicam saída de consulta sem passar pelo qv.
+if [[ \$1 == exec && \${INJETAR:-nada} == fragmento_reconciliar && " \$* " == *" union all select 'portal_collection_runs'"* ]]; then
+  "$DOCKER_REAL" "\$@"; printf '%s' "$MARCA"; exit 0
+fi
+if [[ \$1 == exec && \${INJETAR:-nada} == fragmento_dado_real && " \$* " == *" -v mig_corpo="* ]]; then
+  rc=0; "$DOCKER_REAL" "\$@" || rc=\$?; printf '%s' "$MARCA"; exit \$rc
 fi
 exec "$DOCKER_REAL" "\$@"
 EOF
@@ -56,5 +65,7 @@ rodar nada
 rodar stdout colunas_novas.fora_do_padrao
 rodar stderr colunas_novas.stderr
 rodar fragmento colunas_novas.linhas
-if [ "$FALHAS" = 0 ]; then echo "NEGATIVOS: OK (4/4)"; exit 0; fi
-echo "NEGATIVOS: FALHOU ($FALHAS de 4)"; exit 1
+rodar fragmento_reconciliar restaurar
+rodar fragmento_dado_real dado_real.saida_fragmento
+if [ "$FALHAS" = 0 ]; then echo "NEGATIVOS: OK (6/6)"; exit 0; fi
+echo "NEGATIVOS: FALHOU ($FALHAS de 6)"; exit 1

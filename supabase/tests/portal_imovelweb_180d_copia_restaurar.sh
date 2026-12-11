@@ -110,12 +110,15 @@ SQL=""; for t in $TABS; do SQL="$SQL${SQL:+ union all }select '$t', count(*) fro
 RC=0; q -F ' ' -c "$SQL" > "$W/copia.raw" 2> "$W/e" || RC=$?
 [ "$RC" = 0 ] || falha reconciliar_copia "$RC"
 [ ! -s "$W/e" ] || falha reconciliar_copia_stderr
-[ "$(wc -l < "$W/copia.raw")" = 4 ] && ! grep -vqxE '[a-z_]+ [0-9]+' "$W/copia.raw" || falha reconciliar_copia_fora_do_padrao
+# Devolução 2: 4 linhas completas (grep -c '' conta também um fragmento final sem newline) e nada fora do padrão.
+[ "$(wc -l < "$W/copia.raw")" = 4 ] && [ "$(grep -c '' "$W/copia.raw")" = 4 ] && ! grep -vqxE '[a-z_]+ [0-9]+' "$W/copia.raw" \
+  && tr -d '\000\r' < "$W/copia.raw" | cmp -s - "$W/copia.raw" || falha reconciliar_copia_fora_do_padrao
 sort "$W/copia.raw" > "$W/copia.cnt"
 [ "$(wc -l < "$W/dump.cnt")" = 4 ] && ! grep -q ' -1$' "$W/dump.cnt" && ! grep -vqxE '[a-z_]+ [0-9]+' "$W/dump.cnt" \
   || falha reconciliar_dump_incompleto
 while read -r t nd; do
   nc=$(awk -v t="$t" '$1==t {print $2}' "$W/copia.cnt")
+  [[ $nc =~ ^[0-9]+$ ]] || falha reconciliar_copia_valor
   echo "reconciliar $t dump=$nd copia=$nc"
   [ "$nd" = "$nc" ] || falha reconciliar_divergente
 done < "$W/dump.cnt"
