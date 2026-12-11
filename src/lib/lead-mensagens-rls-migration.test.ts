@@ -68,4 +68,26 @@ describe("lead_mensagens_read com EXISTS correlacionado (t_508dca89)", () => {
       expect(corpo).not.toMatch(/^\s*(BEGIN|COMMIT|ROLLBACK|START TRANSACTION)\s*;/im);
     }
   });
+
+  // Devolução 2 (revisor): (1) count(*) por fora deixava o planejador eliminar id/autor/texto/status, então a medição
+  // não era a consulta do app; (2) com `docker rm` falhando o runner imprimia "ENSAIO: OK" e saía com rc=0.
+  it("mede a consulta do app projetada (5 campos, conferidos no plano) e só dá OK após remover a cópia", () => {
+    const base = "../../supabase/tests/lead_mensagens_rls_";
+    const medir = semComentario(ler(new URL(`${base}copia_medir.sql`, import.meta.url)));
+    const ensaio = ler(new URL(`${base}copia_ensaio.sh`, import.meta.url));
+    expect(medir).not.toMatch(/count\(\*\) FROM \(SELECT id, autor, texto, status, created_at/);
+    expect(medir).toContain(
+      "SELECT id, autor, texto, status, created_at FROM public.lead_mensagens",
+    );
+    expect(medir).toMatch(/FOR rec IN EXECUTE pg_temp\.consulta_app\(\)/);
+    expect(medir).toContain("EXPLAIN (VERBOSE, FORMAT JSON)");
+    expect(ensaio).toContain("projecao_campos=5 mediana_ms=");
+    const linhas = ensaio.trimEnd().split("\n");
+    expect(linhas.at(-1)).toBe('echo "ENSAIO: OK"');
+    expect(linhas.slice(-4).join("\n")).toContain(
+      "if ! remover; then LIMPEZA_REPORTADA=1; falha limpeza; fi",
+    );
+    expect(ensaio).not.toContain('|| echo "limpeza=FALHOU"');
+    expect(ensaio).toMatch(/docker ps -aq --filter "label=max\.token=\$TOKEN"/);
+  });
 });

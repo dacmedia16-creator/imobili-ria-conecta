@@ -6,6 +6,8 @@
 # escolhe papéis/conversas, mede ANTES, faz o ensaio de equivalência e reversão numa ÚNICA transação desfeita
 # (migration/rollback sem BEGIN;/COMMIT;), confere em NOVA conexão o fingerprint das políticas, aplica a migration na
 # cópia, mede DEPOIS, aplica o rollback e confere o fingerprint de novo. Remove o contêiner ao sair.
+# "ENSAIO: OK" só sai DEPOIS da remoção confirmada do contêiner desta execução (docker rm -f rc=0 e nenhum contêiner
+# com o token desta execução no docker ps -a). Remoção falhou = "ENSAIO: FALHOU etapa=limpeza" e rc=1.
 # Saída: SÓ códigos e contagens validadas por padrão; texto de psql/pg_restore nunca é exibido.
 set -euo pipefail
 umask 077
@@ -21,7 +23,17 @@ CARTAO=t_508dca89
 TOKEN=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
 W=$(mktemp -d)
 C=""
-limpar() { [ -z "$C" ] || docker rm -f "$C" > /dev/null 2>&1 || echo "limpeza=FALHOU"; rm -rf "$W"; }
+# Remove a cópia desta execução e CONFIRMA: rc do docker rm = 0 e nenhum contêiner com o token desta execução restante.
+remover() { [ -n "$TOKEN" ] || return 1
+  if [ -n "$C" ]; then docker rm -f "$C" > /dev/null 2>&1 || return 1; fi
+  local resto; resto=$(docker ps -aq --filter "label=max.token=$TOKEN" 2> /dev/null) || return 1
+  [ -z "$resto" ] || return 1
+  C=""; }
+# Rede de segurança em qualquer saída: tenta remover; se não conseguir, o rc nunca termina 0.
+LIMPEZA_REPORTADA=""
+limpar() { local rc=$?; trap - EXIT
+  if ! remover; then [ -n "$LIMPEZA_REPORTADA" ] || echo "ENSAIO: FALHOU etapa=limpeza"; [ "$rc" != 0 ] || rc=1; fi
+  rm -rf "$W"; exit "$rc"; }
 trap limpar EXIT
 falha() { echo "ENSAIO: FALHOU etapa=$1"; exit 1; }
 # Exibe só as linhas do arquivo que casam com o padrão; qualquer outra linha não vazia = falha (sem exibir).
@@ -66,7 +78,7 @@ publicar "$W/esc" 'selecionados=[0-9]+ papeis=[a-z_,]+|conversas_visiveis tl=[0-
 grep -qx 'selecionados=8 papeis=admin,corretor,gestor,maior,maior_vis_gestor,maior_vis_tl,outra_org,tl' "$W/esc" || falha escolher_papeis
 
 # 4. Medição ANTES (política original)
-LINHA_MEDIR='(antes|depois) (gestor|tl) conversa=(do_tl|maior|maior_vis) mediana_ms=([0-9.]+|estourou_[0-9]+s) linhas=([0-9]+|-) chamadas_pode_ver_ultima_exec=([0-9]+|-)'
+LINHA_MEDIR='(antes|depois) (gestor|tl) conversa=(do_tl|maior|maior_vis) projecao_campos=5 mediana_ms=([0-9.]+|estourou_[0-9]+s) linhas=([0-9]+|-) chamadas_pode_ver_ultima_exec=([0-9]+|-)'
 q -v rotulo=antes -v limite=60s < "${S}_copia_medir.sql" > "$W/antes" 2> "$W/antes.err" || falha medir_antes
 [ ! -s "$W/antes.err" ] || falha medir_antes_stderr
 publicar "$W/antes" "$LINHA_MEDIR" medir_antes
@@ -106,7 +118,7 @@ echo "fingerprint_apos_rollback_operacional=${FP2:0:12} igual_inicial=$([ "$FP2"
 # 7. Portão A→B: caso positivo (maior_vis) com linhas > 0 e, nas linhas iguais antes×depois; toda célula DEPOIS < 1 s
 python3 -I - "$W/antes" "$W/depois" <<'PY' || falha portao
 import re, sys
-pad = re.compile(r"^(antes|depois) (gestor|tl) conversa=(\w+) mediana_ms=(\S+) linhas=(\S+) ")
+pad = re.compile(r"^(antes|depois) (gestor|tl) conversa=(\w+) projecao_campos=5 mediana_ms=(\S+) linhas=(\S+) ")
 d = {}
 for arq in sys.argv[1:3]:
     for l in open(arq):
@@ -122,4 +134,7 @@ for papel in ("tl", "gestor"):
 print("portao_A=" + ("cumpre_meta_1s" if ok else "NAO_cumpre"))
 sys.exit(0 if ok else 1)
 PY
+# 8. "ENSAIO: OK" só depois de remover E confirmar a remoção da cópia desta execução.
+if ! remover; then LIMPEZA_REPORTADA=1; falha limpeza; fi
+echo "limpeza=ok conteineres_do_token=0"
 echo "ENSAIO: OK"
