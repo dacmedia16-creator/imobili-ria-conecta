@@ -46,6 +46,7 @@ import {
   Target,
   Warehouse,
   RotateCcw,
+  CreditCard,
 } from "lucide-react";
 import { podeAtenderLeads, podeVerPainelLeads } from "@/lib/leads";
 import { podeAcessarCentralFinanceira } from "@/lib/financeiro-dashboard-calc";
@@ -328,6 +329,16 @@ export function montarMenuLateral(ctx: MenuContexto): NavGroup[] {
           label: "Baixa de recebimentos",
           icon: Wallet,
           show: hasAny(["financeiro", "admin", "super_admin"]),
+        },
+        {
+          // Só consulta (t_c5e5da08, spec t_e86e5e32 D6): mesma regra da guarda da rota; admin da
+          // plataforma só dentro de uma imobiliária. A RLS de corretor_dados_pagamento é a proteção real.
+          to: "/dados-bancarios-equipe",
+          label: "Dados bancários da equipe",
+          icon: CreditCard,
+          show:
+            hasAny(["juridico", "admin", "super_admin", "financeiro"]) &&
+            (!platformAdmin || ctx.inPlatformContext === true),
         },
         {
           to: "/relatorios",

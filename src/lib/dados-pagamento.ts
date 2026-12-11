@@ -206,6 +206,78 @@ export function papeisDaEquipe(
   return mapa;
 }
 
+// ---------------------------------------------------------------------------------------------------
+// Tela "Dados bancários da equipe" (t_c5e5da08, F2 da spec t_e86e5e32): só leitura. A RLS de
+// corretor_dados_pagamento decide quem vê (F1: admin, super_admin, financeiro e jurídico veem a
+// imobiliária inteira); aqui só junta nomes + cadastros, ordena e filtra pela busca.
+
+/** Situação de cada pessoa na lista: sem linha no cadastro, paga pela imobiliária ou conta própria. */
+export type SituacaoBancaria = "sem_cadastro" | "imobiliaria" | "conta";
+
+export type PessoaBancaria = DadosBancarios & {
+  user_id: string;
+  nome: string;
+  situacao: SituacaoBancaria;
+};
+
+/** Texto para comparar na busca: sem acento, sem caixa e sem espaços repetidos. */
+export function normalizarBusca(s: string): string {
+  return s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Linha de profiles com formato inesperado = leitura com erro (nunca some da lista sem aviso). */
+function perfilValido(p: unknown): p is { id: string; nome: string | null } {
+  const r = p as { id?: unknown; nome?: unknown } | null;
+  return !!r && typeof r.id === "string" && (r.nome === null || typeof r.nome === "string");
+}
+function cadastroValido(c: unknown): c is Record<string, unknown> & { user_id: string } {
+  const r = c as { user_id?: unknown; recebe_pela_imobiliaria?: unknown } | null;
+  return !!r && typeof r.user_id === "string" && typeof r.recebe_pela_imobiliaria === "boolean";
+}
+
+/**
+ * Junta as pessoas ATIVAS (perfis já filtrados por ativo=true) com o cadastro bancário de cada uma.
+ * Cadastro de quem não está na lista de ativos fica de fora (pessoa inativa não aparece).
+ * Ordem alfabética pelo nome (pt-BR, sem diferenciar acento/caixa). Formato inesperado → lança.
+ */
+export function montarListaBancaria(perfis: unknown[], cadastros: unknown[]): PessoaBancaria[] {
+  if (!perfis.every(perfilValido) || !cadastros.every(cadastroValido))
+    throw new Error("Resposta fora do formato esperado.");
+  const porUsuario = new Map(cadastros.map((c) => [c.user_id, c]));
+  return perfis
+    .map((p): PessoaBancaria => {
+      const c = porUsuario.get(p.id);
+      const nome = (p.nome ?? "").trim() || "Sem nome";
+      if (!c) return { ...DADOS_VAZIOS, user_id: p.id, nome, situacao: "sem_cadastro" };
+      if (c.recebe_pela_imobiliaria === true)
+        return { ...DADOS_VAZIOS, user_id: p.id, nome, situacao: "imobiliaria" };
+      // Documento (CPF/CNPJ) não é exibido nesta lista (spec §13, pergunta 4): continua na venda.
+      return { ...normalizarDados(c), documento: "", user_id: p.id, nome, situacao: "conta" };
+    })
+    .sort(
+      (a, b) =>
+        a.nome.localeCompare(b.nome, "pt-BR", { sensitivity: "base" }) ||
+        a.user_id.localeCompare(b.user_id),
+    );
+}
+
+/** Filtra pelo nome (sem acento/caixa). Busca vazia devolve a lista inteira. */
+export function filtrarPorNome(lista: PessoaBancaria[], busca: string): PessoaBancaria[] {
+  const q = normalizarBusca(busca);
+  if (!q) return lista;
+  return lista.filter((p) => normalizarBusca(p.nome).includes(q));
+}
+
+export const TIPO_CONTA_LABEL: Record<TipoConta, string> = {
+  corrente: "corrente",
+  poupanca: "poupança",
+};
+
 /** Payload jsonb para salvar_meus_dados_pagamento_venda (sem espaços extras, vazio = null no banco). */
 export function payloadDados(d: DadosBancarios): Record<string, string> {
   const out: Record<string, string> = {};
