@@ -120,10 +120,20 @@ describe("menu lateral agrupado", () => {
           [
             ...depois.filter(
               (to) =>
-                !["/meus-sistemas", "/conexoes-portais", "/contratos-corretores"].includes(to),
+                ![
+                  "/meus-sistemas",
+                  "/conexoes-portais",
+                  "/contratos-corretores",
+                  "/dados-bancarios-equipe",
+                ].includes(to),
             ),
           ].sort(),
         ).toEqual([...menuAnterior(ctx)].sort());
+        // t_c5e5da08: tela nova só de consulta, mesma regra da guarda da rota.
+        expect(depois.includes("/dados-bancarios-equipe")).toBe(
+          roles.some((r) => ["juridico", "admin", "super_admin", "financeiro"].includes(r)) &&
+            !ctx.platformAdmin,
+        );
         // t_b76e1142: só com a trava do piloto (admin da Única) + módulo Feedback + papel admin.
         expect(depois.includes("/conexoes-portais")).toBe(
           Boolean(ctx.portaisVisible) &&
@@ -240,6 +250,7 @@ describe("menu lateral agrupado", () => {
     expect(doGrupo("Financeiro")).toEqual([
       "Financeiro",
       "Baixa de recebimentos",
+      "Dados bancários da equipe",
       "Relatórios financeiros",
       "Comparativo 6%",
     ]);
@@ -588,11 +599,14 @@ describe("menu lateral agrupado", () => {
       expect(dentro).not.toContain(p);
     }
     // Todo o resto continua igual, inclusive Configurações e Assinatura digital.
-    expect(dentro.filter((to) => to !== "/contratos-corretores")).toEqual(
+    const SO_DENTRO = ["/contratos-corretores", "/dados-bancarios-equipe"];
+    expect(dentro.filter((to) => !SO_DENTRO.includes(to))).toEqual(
       fora.filter((to) => !PLATAFORMA.includes(to)),
     );
-    expect(fora).not.toContain("/contratos-corretores");
-    expect(dentro).toContain("/contratos-corretores");
+    for (const to of SO_DENTRO) {
+      expect(fora).not.toContain(to);
+      expect(dentro).toContain(to);
+    }
     expect(dentro).toContain("/admin/configuracoes");
     expect(dentro).toContain("/admin/assinatura-digital");
     // Usuário real (sem platformAdmin) não muda com a flag.

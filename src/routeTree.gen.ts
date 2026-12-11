@@ -27,6 +27,7 @@ import { Route as AuthenticatedConectarPortalRouteImport } from './routes/_authe
 import { Route as AuthenticatedConexoesPortaisRouteImport } from './routes/_authenticated/conexoes-portais'
 import { Route as AuthenticatedContratosCorretoresRouteImport } from './routes/_authenticated/contratos-corretores'
 import { Route as AuthenticatedCrmRouteImport } from './routes/_authenticated/crm'
+import { Route as AuthenticatedDadosBancariosEquipeRouteImport } from './routes/_authenticated/dados-bancarios-equipe'
 import { Route as AuthenticatedDashboardRouteImport } from './routes/_authenticated/dashboard'
 import { Route as AuthenticatedDepoimentoRouteImport } from './routes/_authenticated/depoimento'
 import { Route as AuthenticatedEquipeRouteImport } from './routes/_authenticated/equipe'
@@ -196,6 +197,12 @@ const AuthenticatedCrmRoute = AuthenticatedCrmRouteImport.update({
   path: '/crm',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedDadosBancariosEquipeRoute =
+  AuthenticatedDadosBancariosEquipeRouteImport.update({
+    id: '/dados-bancarios-equipe',
+    path: '/dados-bancarios-equipe',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedDashboardRoute = AuthenticatedDashboardRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
@@ -618,6 +625,7 @@ export interface FileRoutesByFullPath {
   '/conexoes-portais': typeof AuthenticatedConexoesPortaisRoute
   '/contratos-corretores': typeof AuthenticatedContratosCorretoresRoute
   '/crm': typeof AuthenticatedCrmRoute
+  '/dados-bancarios-equipe': typeof AuthenticatedDadosBancariosEquipeRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/depoimento': typeof AuthenticatedDepoimentoRoute
   '/equipe': typeof AuthenticatedEquipeRoute
@@ -709,6 +717,7 @@ export interface FileRoutesByTo {
   '/conexoes-portais': typeof AuthenticatedConexoesPortaisRoute
   '/contratos-corretores': typeof AuthenticatedContratosCorretoresRoute
   '/crm': typeof AuthenticatedCrmRoute
+  '/dados-bancarios-equipe': typeof AuthenticatedDadosBancariosEquipeRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/depoimento': typeof AuthenticatedDepoimentoRoute
   '/equipe': typeof AuthenticatedEquipeRoute
@@ -802,6 +811,7 @@ export interface FileRoutesById {
   '/_authenticated/conexoes-portais': typeof AuthenticatedConexoesPortaisRoute
   '/_authenticated/contratos-corretores': typeof AuthenticatedContratosCorretoresRoute
   '/_authenticated/crm': typeof AuthenticatedCrmRoute
+  '/_authenticated/dados-bancarios-equipe': typeof AuthenticatedDadosBancariosEquipeRoute
   '/_authenticated/dashboard': typeof AuthenticatedDashboardRoute
   '/_authenticated/depoimento': typeof AuthenticatedDepoimentoRoute
   '/_authenticated/equipe': typeof AuthenticatedEquipeRoute
@@ -895,6 +905,7 @@ export interface FileRouteTypes {
     | '/conexoes-portais'
     | '/contratos-corretores'
     | '/crm'
+    | '/dados-bancarios-equipe'
     | '/dashboard'
     | '/depoimento'
     | '/equipe'
@@ -986,6 +997,7 @@ export interface FileRouteTypes {
     | '/conexoes-portais'
     | '/contratos-corretores'
     | '/crm'
+    | '/dados-bancarios-equipe'
     | '/dashboard'
     | '/depoimento'
     | '/equipe'
@@ -1078,6 +1090,7 @@ export interface FileRouteTypes {
     | '/_authenticated/conexoes-portais'
     | '/_authenticated/contratos-corretores'
     | '/_authenticated/crm'
+    | '/_authenticated/dados-bancarios-equipe'
     | '/_authenticated/dashboard'
     | '/_authenticated/depoimento'
     | '/_authenticated/equipe'
@@ -1308,6 +1321,13 @@ declare module '@tanstack/react-router' {
       path: '/crm'
       fullPath: '/crm'
       preLoaderRoute: typeof AuthenticatedCrmRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/dados-bancarios-equipe': {
+      id: '/_authenticated/dados-bancarios-equipe'
+      path: '/dados-bancarios-equipe'
+      fullPath: '/dados-bancarios-equipe'
+      preLoaderRoute: typeof AuthenticatedDadosBancariosEquipeRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/dashboard': {
@@ -1827,6 +1847,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedConexoesPortaisRoute: typeof AuthenticatedConexoesPortaisRoute
   AuthenticatedContratosCorretoresRoute: typeof AuthenticatedContratosCorretoresRoute
   AuthenticatedCrmRoute: typeof AuthenticatedCrmRoute
+  AuthenticatedDadosBancariosEquipeRoute: typeof AuthenticatedDadosBancariosEquipeRoute
   AuthenticatedDashboardRoute: typeof AuthenticatedDashboardRoute
   AuthenticatedDepoimentoRoute: typeof AuthenticatedDepoimentoRoute
   AuthenticatedEquipeRoute: typeof AuthenticatedEquipeRoute
@@ -1893,6 +1914,8 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedConexoesPortaisRoute: AuthenticatedConexoesPortaisRoute,
   AuthenticatedContratosCorretoresRoute: AuthenticatedContratosCorretoresRoute,
   AuthenticatedCrmRoute: AuthenticatedCrmRoute,
+  AuthenticatedDadosBancariosEquipeRoute:
+    AuthenticatedDadosBancariosEquipeRoute,
   AuthenticatedDashboardRoute: AuthenticatedDashboardRoute,
   AuthenticatedDepoimentoRoute: AuthenticatedDepoimentoRoute,
   AuthenticatedEquipeRoute: AuthenticatedEquipeRoute,
