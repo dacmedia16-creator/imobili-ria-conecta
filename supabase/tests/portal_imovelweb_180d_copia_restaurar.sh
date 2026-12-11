@@ -22,9 +22,16 @@ qv() { local _var=$1 _pad=$2 _etapa=$3 _sql=$4 _rc=0
   q -c "$_sql" > "$W/qv.out" 2> "$W/qv.err" || _rc=$?
   [ "$_rc" = 0 ] || falha "$_etapa" "$_rc"
   [ ! -s "$W/qv.err" ] || falha "${_etapa}_stderr"
-  [ "$(wc -l < "$W/qv.out")" = 1 ] || falha "${_etapa}_linhas"
-  grep -qxE "$_pad" "$W/qv.out" || falha "${_etapa}_fora_do_padrao"
-  printf -v "$_var" '%s' "$(cat "$W/qv.out")"; }
+  # Devolução 2: valida o stdout INTEIRO, byte a byte. Sem NUL; termina em exatamente 1 newline; nenhum outro newline
+  # (um fragmento final sem newline reprova); a linha casa com o padrão; e "linha+\n" reconstrói o arquivo idêntico.
+  tr -d '\000' < "$W/qv.out" | cmp -s - "$W/qv.out" || falha "${_etapa}_linhas"
+  local _raw; _raw=$(cat "$W/qv.out"; printf .); _raw=${_raw%.}
+  [[ $_raw == *$'\n' ]] || falha "${_etapa}_linhas"
+  local _l=${_raw%$'\n'}
+  [[ $_l != *$'\n'* && $_l != *$'\r'* ]] || falha "${_etapa}_linhas"
+  printf '%s\n' "$_l" | cmp -s - "$W/qv.out" || falha "${_etapa}_linhas"
+  printf '%s\n' "$_l" | grep -qxE "$_pad" || falha "${_etapa}_fora_do_padrao"
+  printf -v "$_var" '%s' "$_l"; }
 
 # 1. Guarda do alvo
 docker inspect "$C" > "$W/insp" 2> "$W/e" || falha guarda_inspect $?

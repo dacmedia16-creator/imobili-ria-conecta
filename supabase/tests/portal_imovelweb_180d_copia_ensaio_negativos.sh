@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # t_dc641893 (devolução 1 do revisor): regressão da higiene de saída do ensaio em cópia descartável. NUNCA produção.
 # Uso: DUMP=<backup .dump> bash supabase/tests/portal_imovelweb_180d_copia_ensaio_negativos.sh
-# Roda o portal_imovelweb_180d_copia_ensaio.sh 3 vezes, com um "docker" de mentira à frente no PATH que repassa tudo ao
+# Roda o portal_imovelweb_180d_copia_ensaio.sh 4 vezes, com um "docker" de mentira à frente no PATH que repassa tudo ao
 # docker real e só adultera a consulta auxiliar de information_schema.columns (contagem das colunas novas):
 #   normal  -> sem adulteração: rc 0, "ENSAIO: OK" uma vez, nenhum marcador.
 #   stdout  -> troca SÓ o stdout dessa consulta por um marcador fictício: rc != 0, marcador em NENHUM canal, sem OK.
 #   stderr  -> stdout válido (10) + um NOTICE fictício em stderr: rc != 0, marcador em nenhum canal, sem OK.
+#   fragmento -> (devolução 2) stdout válido "10\n" seguido de um fragmento fictício SEM newline, stderr vazio:
+#               rc != 0, etapa colunas_novas.linhas, marcador em nenhum canal, sem OK.
 # Em todos: nenhum contêiner com max.cartao=t_dc641893 sobra (cópia descartada). Saída: só rótulos e contagens.
 set -euo pipefail
 umask 077
@@ -24,6 +26,7 @@ if [[ \$1 == exec && " \$* " == *" -c select count(*) from information_schema.co
   case "\${INJETAR:-nada}" in
     stdout) printf '%s\n' "$MARCA"; exit 0;;
     stderr) "$DOCKER_REAL" "\$@"; printf 'NOTICE:  %s\n' "$MARCA" >&2; exit 0;;
+    fragmento) "$DOCKER_REAL" "\$@"; printf '%s' "$MARCA"; exit 0;;
   esac
 fi
 exec "$DOCKER_REAL" "\$@"
@@ -52,5 +55,6 @@ rodar() { local caso=$1 rc=0
 rodar nada
 rodar stdout colunas_novas.fora_do_padrao
 rodar stderr colunas_novas.stderr
-if [ "$FALHAS" = 0 ]; then echo "NEGATIVOS: OK (3/3)"; exit 0; fi
-echo "NEGATIVOS: FALHOU ($FALHAS de 3)"; exit 1
+rodar fragmento colunas_novas.linhas
+if [ "$FALHAS" = 0 ]; then echo "NEGATIVOS: OK (4/4)"; exit 0; fi
+echo "NEGATIVOS: FALHOU ($FALHAS de 4)"; exit 1
