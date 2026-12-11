@@ -1,0 +1,6 @@
+# Catálogo da suíte leads_reativacao_pediu_pessoa_rollback.sql (t_7ee27bc3). Total = 5.
+rollback: lead_ia_passar volta ao corpo vigente (md5)
+rollback: lead_reativo_aviso_texto volta ao corpo vigente (md5)
+rollback: atributos e permissões iguais aos vigentes
+rollback: pediu_pessoa na reativação volta a gravar 0 aviso (comportamento anterior)
+rollback: o sino continua (1 notificação)

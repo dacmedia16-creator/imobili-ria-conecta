@@ -1,0 +1,28 @@
+# Catálogo da suíte leads_reativacao_pediu_pessoa.sql (t_7ee27bc3). Total = 26:
+# acesso 5 + (a) 4 + (b) 2 + (c) 2 + (d) 4 + (e) 2 + (f) 3 + (g) 4
+acesso: sem login (anon) não passa a conversa: 42501 e nada muda
+acesso: logado (dono da reativação de A) não passa a conversa: 42501 e nada muda
+acesso: admin de OUTRA imobiliária não passa a conversa: 42501 e nada muda
+acesso: logado não lê o texto do aviso (lead_reativo_aviso_texto): 42501
+acesso: permissões iguais às vigentes (só postgres e service_role executam)
+(a) passagem do pediu_pessoa roda sem erro e encerra a conversa
+(a) 1 aviso reativacao pendente para o responsável atual
+(a) só esse aviso: nenhum passagem/pronto a mais
+(a) o sino continua: 1 notificação ao responsável
+(b) chave desligada: passagem roda sem erro
+(b) chave desligada: 0 aviso
+(c) simulado: passagem roda sem erro
+(c) simulado: 0 aviso
+(d) lead comum com responsável: passagem roda sem erro
+(d) lead comum com responsável: 0 aviso e só o sino, como antes
+(d) lead comum sem responsável: vai ao corretor da passagem, como antes
+(d) lead comum sem responsável: 1 aviso passagem e 0 reativacao, como antes
+(e) qualificado na reativação: passagem roda sem erro
+(e) qualificado na reativação: 0 aviso (só o sino)
+(f) distribuição depois do aviso roda sem erro
+(f) o aviso passa ao corretor novo, pendente
+(f) continua 1 aviso só, nenhum para o responsável antigo
+(g) pediu_pessoa gravou o aviso a reservar
+(g) reservar devolve 1 aviso, ao telefone do responsável, e marca enviando
+(g) texto: linha 🙋 logo abaixo do título, uma vez, antes da etiqueta Reativação
+(g) conversa que não terminou em pediu_pessoa: texto sem a linha 🙋, igual a antes
