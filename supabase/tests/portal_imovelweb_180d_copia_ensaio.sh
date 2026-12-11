@@ -54,6 +54,16 @@ publicar() { local arq=$1 pad=$2 etapa=$3
   if grep -v -E "^($pad)?$" "$arq" > /dev/null; then falha "$etapa.saida_fora_do_padrao"; fi
   awk -v p="^($pad)$" '$0 ~ p' "$arq"; }
 q() { docker exec -i "$C" psql -X -qAt -h localhost -U supabase_admin -d postgres -v ON_ERROR_STOP=1 "$@"; }
+# Consulta auxiliar com validação dos DOIS canais antes de qualquer uso/publicação (devolução 1 do revisor):
+# rc 0, stderr VAZIO (NOTICE/WARNING reprovam) e stdout = exatamente 1 linha casando com o padrão. Senão falha fechada
+# sem ecoar nada do que veio. Uso: qv <var> <padrão ERE da linha inteira> <etapa> <sql>.
+qv() { local _var=$1 _pad=$2 _etapa=$3 _sql=$4 _rc=0
+  q -c "$_sql" > "$W/qv.out" 2> "$W/qv.err" || _rc=$?
+  [ "$_rc" = 0 ] || falha "$_etapa"
+  [ ! -s "$W/qv.err" ] || falha "$_etapa.stderr"
+  [ "$(wc -l < "$W/qv.out")" = 1 ] || falha "$_etapa.linhas"
+  grep -qxE "$_pad" "$W/qv.out" || falha "$_etapa.fora_do_padrao"
+  printf -v "$_var" '%s' "$(cat "$W/qv.out")"; }
 
 C=$(docker run -d --rm --pull never --network none --memory 1g --label "max.cartao=$CARTAO" --label "max.token=$TOKEN" \
       --name "pg-$CARTAO-$TOKEN" -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_PASSWORD=apenas-lab \
@@ -72,14 +82,14 @@ grep -qx 'restaurar=ok' "$W/rest" || falha restaurar_incompleto
 BASE=supabase/multiempresa/baseline/md5-funcoes-prod-2026-12-06.txt
 for f in 'portal_ingest(uuid,text,date,text,jsonb,integer,timestamp with time zone)' 'portal_mark_failed(uuid,text,date,text)'; do
   MD5_PROD=$(awk -F'\t' -v f="$f" '$2==f {print $4}' "$BASE")
-  MD5_COPIA=$(q -c "select md5(pg_get_functiondef('public.$f'::regprocedure))" 2> "$W/e") || falha md5_copia
+  qv MD5_COPIA '[0-9a-f]{32}' md5_copia "select md5(pg_get_functiondef('public.$f'::regprocedure))"
   [ -n "$MD5_PROD" ] && [ "$MD5_PROD" = "$MD5_COPIA" ] || falha md5_prod
 done
 echo "funcoes_md5_copia_igual_baseline_prod=sim (portal_ingest, portal_mark_failed)"
 
 FP="select md5(pg_get_functiondef('public.portal_ingest(uuid,text,date,text,jsonb,integer,timestamptz)'::regprocedure)) || '/' || 'public.portal_ingest(uuid,text,date,text,jsonb,integer,timestamptz)'::regprocedure::oid || '/' || (select coalesce(proacl::text,'') || coalesce(proconfig::text,'') || prosecdef from pg_proc where oid='public.portal_ingest(uuid,text,date,text,jsonb,integer,timestamptz)'::regprocedure) || '/' || md5(pg_get_functiondef('public.portal_mark_failed(uuid,text,date,text)'::regprocedure)) || '/' || (select md5(string_agg(c.relname||'.'||p.polname||'|'||p.polcmd::text||'|'||p.polpermissive||'|'||p.polroles::text||'|'||coalesce(pg_get_expr(p.polqual,p.polrelid),'')||'|'||coalesce(pg_get_expr(p.polwithcheck,p.polrelid),''), E'\n' order by c.relname, p.polname)) from pg_policy p join pg_class c on c.oid=p.polrelid where p.polrelid in ('public.portal_listing_snapshots'::regclass,'public.portal_collection_runs'::regclass)) || '/' || (select md5(string_agg(a.attname||':'||format_type(a.atttypid,a.atttypmod)||':'||a.attnotnull, ',' order by a.attnum)) from pg_attribute a where a.attrelid='public.portal_listing_snapshots'::regclass and a.attnum>0 and not a.attisdropped) || '/' || (select md5(string_agg(conname||':'||pg_get_constraintdef(oid), ',' order by conname)) from pg_constraint where conrelid='public.portal_listing_snapshots'::regclass) || '/' || (select count(*) from public.portal_listing_snapshots)"
-FP0=$(q -c "$FP" 2> "$W/e") || falha fingerprint_inicial
-[ -n "$FP0" ] || falha fingerprint_inicial_vazio
+FPPAD='[0-9a-f]{32}/[0-9]+/[^[:cntrl:]]+/[0-9a-f]{32}/[0-9a-f]{32}/[0-9a-f]{32}/[0-9a-f]{32}/[0-9]+'
+qv FP0 "$FPPAD" fingerprint_inicial "$FP"
 echo "fingerprint_inicial=$(printf %s "$FP0" | md5sum | cut -c1-12)"
 
 # 3. Suíte do kit (31) e controles, cada um com ORÁCULO EXATO (não basta "saiu não zero").
@@ -113,7 +123,7 @@ printf 'RESULTADO: FALHOU (psql saiu com código 3; SQLSTATE P0001)\n' > "$W/sem
 cmp -s "$W/sem-rollback-esperado" "$W/kit-controle_sem_rollback" || falha controle_sem_rollback_sqlstate
 echo "controle_sem_rollback_sqlstate=P0001 conferido=sim"
 
-FPK=$(q -c "$FP" 2> "$W/e") || falha fingerprint_apos_kit
+qv FPK "$FPPAD" fingerprint_apos_kit "$FP"
 [ "$FPK" = "$FP0" ] || falha fingerprint_apos_kit
 
 # 4. Ensaio com dado real numa ÚNICA transação desfeita (corpos sem BEGIN;/COMMIT;)
@@ -139,21 +149,21 @@ awk '
   END { if (n1 != 1 || n2 != 1 || n3 != 1 || n4 != 1) bad = "contagem"; if (bad != "") { print bad; exit 1 } }' "$W/eq" > "$W/celulas" 2>&1 \
   || falha "dado_real_conferencia.$(head -c 40 "$W/celulas" | tr -cd 'a-z_')"
 echo "dado_real_conferido=sim veredito_sql=ok"
-FP1=$(q -c "$FP" 2> "$W/e") || falha fingerprint_nova_conexao
+qv FP1 "$FPPAD" fingerprint_nova_conexao "$FP"
 echo "fingerprint_nova_conexao_apos_ensaio=$(printf %s "$FP1" | md5sum | cut -c1-12) igual_inicial=$([ "$FP1" = "$FP0" ] && echo sim || echo nao)"
 [ "$FP1" = "$FP0" ] || falha fingerprint_apos_ensaio
 
 # 5. Aplica a migration NA CÓPIA (arquivo inteiro), confere efeito, aplica o rollback e confere o fingerprint.
 q < "$M" > /dev/null 2> "$W/e" || falha aplicar_migration
 [ ! -s "$W/e" ] || falha aplicar_migration_stderr
-FPM=$(q -c "$FP" 2> "$W/e") || falha fingerprint_migration
+qv FPM "$FPPAD" fingerprint_migration "$FP"
 [ -n "$FPM" ] && [ "$FPM" != "$FP0" ] || falha migration_sem_efeito
-NC=$(q -c "select count(*) from information_schema.columns where table_schema='public' and table_name='portal_listing_snapshots' and column_name in ('views_180d','impressions_180d','contacts_180d','window_180_from','window_180_to','error_180d','views_total','impressions_total','contacts_total','error_total') and is_nullable='YES' and column_default is null" 2> "$W/e") || falha colunas_novas
+# Valor conferido (exatamente 10, stderr vazio) ANTES de ser publicado.
+qv NC '10' colunas_novas "select count(*) from information_schema.columns where table_schema='public' and table_name='portal_listing_snapshots' and column_name in ('views_180d','impressions_180d','contacts_180d','window_180_from','window_180_to','error_180d','views_total','impressions_total','contacts_total','error_total') and is_nullable='YES' and column_default is null"
 echo "migration_aplicada_na_copia colunas_novas_anulaveis_sem_default=$NC"
-[ "$NC" = 10 ] || falha colunas_novas
 q < "$R" > /dev/null 2> "$W/e" || falha aplicar_rollback
 [ ! -s "$W/e" ] || falha aplicar_rollback_stderr
-FP2=$(q -c "$FP" 2> "$W/e") || falha fingerprint_rollback
+qv FP2 "$FPPAD" fingerprint_rollback "$FP"
 echo "fingerprint_apos_rollback_operacional=$(printf %s "$FP2" | md5sum | cut -c1-12) igual_inicial=$([ "$FP2" = "$FP0" ] && echo sim || echo nao)"
 [ "$FP2" = "$FP0" ] || falha fingerprint_rollback_operacional
 

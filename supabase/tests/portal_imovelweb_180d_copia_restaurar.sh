@@ -16,6 +16,15 @@ W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 falha() { echo "restaurar=FALHOU etapa=$1${2:+ rc=$2}"; exit 1; }
 q() { docker exec -i "$C" psql -X -qAt -h localhost -U supabase_admin -d postgres -v ON_ERROR_STOP=1 "$@"; }
+# Consulta auxiliar com os DOIS canais validados antes do uso (devolução 1): rc 0, stderr vazio, stdout = 1 linha no
+# padrão. Nada do que veio é ecoado em caso de falha. Uso: qv <var> <padrão ERE> <etapa> <sql>.
+qv() { local _var=$1 _pad=$2 _etapa=$3 _sql=$4 _rc=0
+  q -c "$_sql" > "$W/qv.out" 2> "$W/qv.err" || _rc=$?
+  [ "$_rc" = 0 ] || falha "$_etapa" "$_rc"
+  [ ! -s "$W/qv.err" ] || falha "${_etapa}_stderr"
+  [ "$(wc -l < "$W/qv.out")" = 1 ] || falha "${_etapa}_linhas"
+  grep -qxE "$_pad" "$W/qv.out" || falha "${_etapa}_fora_do_padrao"
+  printf -v "$_var" '%s' "$(cat "$W/qv.out")"; }
 
 # 1. Guarda do alvo
 docker inspect "$C" > "$W/insp" 2> "$W/e" || falha guarda_inspect $?
@@ -29,7 +38,7 @@ ok = (lab.get("max.cartao") == "t_dc641893" and lab.get("max.token") == sys.argv
       and not hc.get("PortBindings") and not hc.get("Tmpfs") and hc.get("Memory") == 1024 ** 3)
 sys.exit(0 if ok else 1)
 PY
-N=$(q -c "select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relkind in ('r','p')" 2> "$W/e") || falha guarda_vazio $?
+qv N '[0-9]+' guarda_vazio "select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relkind in ('r','p')"
 [ "$N" = 0 ] || falha guarda_alvo_povoado
 echo "guarda_alvo=ok"
 
@@ -46,8 +55,7 @@ awk '/^-- auth\.uid\(\)\/role\(\)\/jwt\(\)/{on=1} on && !/^GRANT SELECT ON auth\
   echo "CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA extensions;"
   cat "$W/auth.sql"; } | q > /dev/null 2> "$W/e" || falha bootstrap $?
 [ ! -s "$W/e" ] || falha bootstrap_stderr
-J=$(q -c "select (to_regprocedure('auth.jwt()') is not null)::int + (to_regprocedure('auth.uid()') is not null)::int" 2> "$W/e") || falha bootstrap_conferir $?
-[ "$J" = 2 ] || falha bootstrap_conferir
+qv J '2' bootstrap_conferir "select (to_regprocedure('auth.jwt()') is not null)::int + (to_regprocedure('auth.uid()') is not null)::int"
 echo "bootstrap_auth=ok"
 
 # 3. Restauração
@@ -71,6 +79,7 @@ echo "pg_restore_rc=$RC stderr_linhas=$(wc -l < "$W/err")"
 q -c "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC, anon, authenticated, service_role;
       REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC, anon, authenticated, service_role;
       REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC, anon, authenticated, service_role;" > /dev/null 2> "$W/e" || falha acl_zerar $?
+[ ! -s "$W/e" ] || falha acl_zerar_stderr
 grep -E ' (ACL|DEFAULT ACL) ' "$W/toc" > "$W/acl"
 docker cp -q "$W/acl" "$C:/tmp/acl.lst" 2> "$W/e" || falha acl_copia $?
 RC=0
@@ -91,8 +100,13 @@ docker exec "$C" pg_restore --data-only $ARGS -f - "$B" 2> "$W/e" | awk -v T="$T
   END { for (t in n) print t, n[t] }' | sort > "$W/dump.cnt" || falha reconciliar_dump $?
 [ ! -s "$W/e" ] || falha reconciliar_dump_stderr
 SQL=""; for t in $TABS; do SQL="$SQL${SQL:+ union all }select '$t', count(*) from public.$t"; done
-q -F ' ' -c "$SQL" 2> "$W/e" | sort > "$W/copia.cnt" || falha reconciliar_copia $?
-[ "$(wc -l < "$W/dump.cnt")" = 4 ] && ! grep -q ' -1$' "$W/dump.cnt" || falha reconciliar_dump_incompleto
+RC=0; q -F ' ' -c "$SQL" > "$W/copia.raw" 2> "$W/e" || RC=$?
+[ "$RC" = 0 ] || falha reconciliar_copia "$RC"
+[ ! -s "$W/e" ] || falha reconciliar_copia_stderr
+[ "$(wc -l < "$W/copia.raw")" = 4 ] && ! grep -vqxE '[a-z_]+ [0-9]+' "$W/copia.raw" || falha reconciliar_copia_fora_do_padrao
+sort "$W/copia.raw" > "$W/copia.cnt"
+[ "$(wc -l < "$W/dump.cnt")" = 4 ] && ! grep -q ' -1$' "$W/dump.cnt" && ! grep -vqxE '[a-z_]+ [0-9]+' "$W/dump.cnt" \
+  || falha reconciliar_dump_incompleto
 while read -r t nd; do
   nc=$(awk -v t="$t" '$1==t {print $2}' "$W/copia.cnt")
   echo "reconciliar $t dump=$nd copia=$nc"

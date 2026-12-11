@@ -48,25 +48,49 @@ GRANT SELECT ON foto TO authenticated, anon;
 --   '<linhas>:<soma views_180d>:<soma views_total>:<nº error_180d>:<nº window_180_from>' ou 'e=<SQLSTATE>'.
 --   Vê = '3:416:4204:1:1' (3 anúncios; 180d só do -1; total 1231+202+2771; 1 erro de 180d; 1 janela).
 -- espera_b: linhas do anúncio da OUTRA imobiliária (B) que o papel lê ('1' só para o admin de B).
-CREATE TEMP TABLE matriz(ord int, papel text, k text, espera_a text, espera_b text);
+-- conjunto/n: o CONJUNTO INTEIRO de linhas que o papel deve enxergar na tabela toda (sem filtro de anúncio, de org,
+--   de portal nem de semana; devolução 1 do revisor). Fixture: org A = 9 linhas (8 do dono 639990001-*, nas 3 semanas
+--   e no ZAP, + 1 do outro corretor 639990003-1); org B = 1 linha. 'A' = tudo de A; 'A:<prefixo>' = só os anúncios
+--   daquele corretor em A; 'B' = tudo de B; 'nada' = nenhuma linha. O esperado é montado como superusuário a partir
+--   desta regra (sem usar a RLS) e comparado por chaves E valores (linha inteira em jsonb, inclusive as colunas novas).
+CREATE TEMP TABLE matriz(ord int, papel text, k text, espera_a text, espera_b text, conjunto text, n int);
 INSERT INTO matriz VALUES
-  (1,  'admin',                  'admin',        '3:416:4204:1:1', '0'),
-  (2,  'gestor/TL do liderado',  'gestor',       '3:416:4204:1:1', '0'),
-  (3,  'gestor/TL sem vínculo',  'gestor_sv',    '0:-1:-1:0:0',    '0'),
-  (4,  'corretor dono',          'dono',         '3:416:4204:1:1', '0'),
-  (5,  'outro corretor',         'outro',        '0:-1:-1:0:0',    '0'),
-  (6,  'contratos',              'contratos',    '0:-1:-1:0:0',    '0'),
-  (7,  'corretor da locação',    'corretor_loc', '0:-1:-1:0:0',    '0'),
-  (8,  'vistoria',               'vistoria',     '0:-1:-1:0:0',    '0'),
-  (9,  'outra imobiliária',      'admin_b',      '0:-1:-1:0:0',    '1'),
-  (10, 'sem login',              NULL,           'e=42501',        'e=42501');
+  (1,  'admin',                  'admin',        '3:416:4204:1:1', '0', 'A',             9),
+  (2,  'gestor/TL do liderado',  'gestor',       '3:416:4204:1:1', '0', 'A:639990001-',  8),
+  (3,  'gestor/TL sem vínculo',  'gestor_sv',    '0:-1:-1:0:0',    '0', 'A:639990003-',  1),
+  (4,  'corretor dono',          'dono',         '3:416:4204:1:1', '0', 'A:639990001-',  8),
+  (5,  'outro corretor',         'outro',        '0:-1:-1:0:0',    '0', 'A:639990003-',  1),
+  (6,  'contratos',              'contratos',    '0:-1:-1:0:0',    '0', 'nada',          0),
+  (7,  'corretor da locação',    'corretor_loc', '0:-1:-1:0:0',    '0', 'nada',          0),
+  (8,  'vistoria',               'vistoria',     '0:-1:-1:0:0',    '0', 'nada',          0),
+  (9,  'outra imobiliária',      'admin_b',      '0:-1:-1:0:0',    '1', 'B',             1),
+  (10, 'sem login',              NULL,           'e=42501',        'e=42501', 'e=42501', NULL);
 GRANT SELECT ON matriz TO authenticated, anon;
+-- Assinatura de um conjunto de linhas: '<nº>:<md5 das linhas inteiras>:<nº com 180d/total/erro>'. Cita as colunas
+-- novas pelo nome, então sem a migration vira 'e=42703' (e o esperado também: por isso o oráculo exige esperado sem 'e=').
+CREATE FUNCTION pg_temp.assin(_where text) RETURNS text LANGUAGE sql AS $$
+  SELECT format($q$SELECT count(*) || ':' || coalesce(md5(string_agg(to_jsonb(s)::text, ';' ORDER BY s.id)), '-') || ':' ||
+      count(s.views_180d) || '/' || count(s.views_total) || '/' || count(s.error_180d) || '/' || count(s.window_180_from)
+      FROM public.portal_listing_snapshots s WHERE %s$q$, _where) $$;
+-- Filtro do esperado (só superusuário o executa) a partir da regra da matriz.
+CREATE FUNCTION pg_temp.filtro(_c text) RETURNS text LANGUAGE sql AS $$
+  SELECT CASE
+    WHEN _c = 'A' THEN format('s.organization_id = %L', pg_temp.id('A'))
+    WHEN _c = 'B' THEN format('s.organization_id = %L', pg_temp.id('B'))
+    WHEN _c LIKE 'A:%' THEN format('s.organization_id = %L AND s.listing_code LIKE %L', pg_temp.id('A'),
+                                   substr(_c, 3) || '%')
+    WHEN _c = 'nada' THEN 'false' END $$;
+GRANT EXECUTE ON FUNCTION pg_temp.assin(text) TO authenticated, anon;
 
 -- Leitura: 1 por papel (10). Positivo confere os valores novos; negativo = 0 linhas (ou 42501 sem login) e, para
--- outra imobiliária, prova que a consulta funciona (vê a própria linha em B).
-DO $$ DECLARE l record; _a text; _b text; BEGIN
+-- outra imobiliária, prova que a consulta funciona (vê a própria linha em B). E, no MESMO caso, o conjunto INTEIRO
+-- que o papel enxerga na tabela toda (sem pré-filtro) tem de ser exatamente o da regra: «só o próprio» (dono/outro),
+-- «só liderados» (gestor/gestor sem vínculo), A sem B (admin A), B sem A (admin B), nada (locação) e 42501 (sem login).
+DO $$ DECLARE l record; _a text; _b text; _vis text; _esp text; BEGIN
   FOR l IN SELECT * FROM matriz ORDER BY ord LOOP
+    _esp := CASE WHEN l.conjunto LIKE 'e=%' THEN l.conjunto ELSE pg_temp.v(pg_temp.assin(pg_temp.filtro(l.conjunto))) END;
     PERFORM pg_temp.as_user(pg_temp.id(l.k));
+    _vis := pg_temp.v(pg_temp.assin('true'));
     _a := pg_temp.v(format($q$SELECT count(*) || ':' || coalesce(sum(views_180d), -1) || ':' ||
             coalesce(sum(views_total), -1) || ':' || count(error_180d) || ':' || count(window_180_from)
             FROM public.portal_listing_snapshots WHERE organization_id = %L AND portal = 'imovelweb'
@@ -74,7 +98,9 @@ DO $$ DECLARE l record; _a text; _b text; BEGIN
     _b := pg_temp.v(format($q$SELECT count(*) FROM public.portal_listing_snapshots WHERE organization_id = %L
              AND collected_on = '2026-02-02' AND views_180d IS NOT NULL$q$, pg_temp.id('B')));
     RESET ROLE;
-    PERFORM pg_temp.ok(_a = l.espera_a AND _b = l.espera_b, 'ver 180d/total: ' || l.papel);
+    PERFORM pg_temp.ok(_a = l.espera_a AND _b = l.espera_b AND _vis = _esp
+                       AND (l.conjunto LIKE 'e=%' OR (_esp NOT LIKE 'e=%' AND split_part(_esp, ':', 1) = l.n::text)),
+                       'ver 180d/total: ' || l.papel);
   END LOOP; END $$;
 
 -- Escrita direta nas colunas novas: 1 por papel (10). Negada com 42501 E a semana continua idêntica (fotografada
