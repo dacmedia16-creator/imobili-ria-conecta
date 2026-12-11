@@ -1197,22 +1197,33 @@ export function pedeOutrasOpcoes(texto: string): boolean {
 // --- Conversa de teste de Denis, d8907e38 (t_37cf21e3) ------------------------------------------------
 /** Fotos ou vídeo: a Nicole manda de novo o link do anúncio (nunca promete mandar fotos avulsas). */
 export function pediuFotos(texto: string): boolean {
-  const n = norm(texto);
-  return /\b(fotos?|videos?|imagens?|fotinhas?)\b/.test(n) && !/\b(nao (quero|precisa)|ja vi)\b/.test(n);
+  return trechos(texto).some(
+    (n) => /\b(fotos?|videos?|imagens?|fotinhas?)\b/.test(n) && !RECUSA_OU_JA_VIU.test(n),
+  );
 }
+/** "já vi", "não quero", "não precisa": vale só para o trecho em que aparece (devolução 1 do PR #601). */
+const RECUSA_OU_JA_VIU = /\b(nao (quero|precisa)|ja vi)\b/;
+/** Divide a fala em trechos (pontuação e "mas/porém/só que"): "Já vi as fotos, mas me manda o link?" = 2 trechos. */
+const trechos = (texto: string) =>
+  norm(texto)
+    .split(/[,.;!?\n]+|\b(?:mas|porem|so que|entretanto)\b/)
+    .map((t) => t.trim())
+    .filter(Boolean);
 /**
  * t_d5d81a01 (regras 1 e 3 de Denis, 11/12): pedido de link, foto, vídeo, endereço, localização, "onde fica" ou
  * site = a Victoria manda o link do anúncio do imóvel em foco (texto fixo). Erro comum de digitação conta
  * ("Made foto", "Aonde fica msm?"). Pergunta só de bairro ("qual o bairro?") segue a resposta de localização.
  */
 export function pediuLink(texto: string): boolean {
-  const n = norm(texto);
-  if (/\b(nao (quero|precisa)|ja vi)\b/.test(n)) return false;
-  return (
-    pediuFotos(texto) ||
-    /\b(link|site)\b/.test(n) ||
-    /\b(mand|envi|pass|mostr)\w* (me |pra mim )?(o |esse |este |a )?anuncio\b/.test(n) ||
-    /\bendere[cs]o\b|\blocaliza(cao|coes)\b|\b(a)?onde (fica|e|ficaria)\b|\bqual (a )?rua\b/.test(n)
+  if (pediuFotos(texto)) return true;
+  return trechos(texto).some(
+    (n) =>
+      !RECUSA_OU_JA_VIU.test(n) &&
+      (/\b(link|site)\b/.test(n) ||
+        /\b(mand|envi|pass|mostr)\w* (me |pra mim )?(o |esse |este |a )?anuncio\b/.test(n) ||
+        /\bendere[cs]o\b|\blocaliza(cao|coes)\b|\b(a)?onde (fica|e|ficaria)\b|\bqual (a )?rua\b/.test(
+          n,
+        )),
   );
 }
 /**
@@ -1224,6 +1235,14 @@ export function ehPedido(texto: string): boolean {
   return /\b(pode(ria)?s? (me )?(mandar|enviar|passar|mostrar)|me (envia|envie|manda|mande|passa|passe|mostra|mostre)|manda|mande|envia|envie|quero|queria)\b/.test(
     n,
   );
+}
+/** Referência vaga, sem dizer o que é ("aquilo", "o que te pedi"): o pedido não tem alvo que a IA entenda. */
+const REF_VAGA =
+  /\b(aquilo|aquela coisa|aquele negocio|o que (eu )?(te |lhe |voce )?(pedi|falei|disse|mandei)|o que (eu )?tinha (pedido|falado))\b/;
+/** t_d5d81a01 (devolução 1): pedido sem alvo, como "Me envia aquilo que te pedi" ou "Quero aquilo lá". */
+export function pedidoSemAlvo(texto: string): boolean {
+  const n = norm(texto);
+  return ehPedido(texto) && REF_VAGA.test(n);
 }
 export const NAO_ENTENDI = "Não entendi bem o que você precisa. Pode me explicar de outro jeito?";
 export const SEM_LINK = "Não tenho o link desse anúncio aqui.";
@@ -2439,6 +2458,10 @@ export async function proximaResposta(
     dados.nao_entendi = 1;
     return { ...continuar(NAO_ENTENDI), fixo: true };
   };
+  // Devolução 1: pedido sem alvo vem ANTES da ficha da 1ª troca e do aceite do convite (\"quero\" no começo
+  // não é \"sim\" quando o resto é \"aquilo lá\"). Com dúvida conhecida ou pedido de visita, segue o ramo próprio.
+  if (pedidoSemAlvo(texto) && !detectarTemas(texto).length && !QUER_VISITA.test(n))
+    return naoEntendi();
 
   // t_33fb109d: o próprio cliente pede de novo o tipo desta busca (\"veja se tem casas\", \"me manda casas\").
   const pedeTipoB = !!b2 && !b2.para && !!b2.tipo && tipoPedido(texto) === b2.tipo;

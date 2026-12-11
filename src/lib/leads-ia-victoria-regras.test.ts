@@ -505,3 +505,99 @@ describe("(h) pedido que nenhum ramo entendeu", () => {
     expect(r.resposta).toMatch(/Que bom que gostou/);
   });
 });
+
+// Devolução 1 do revisor (PR #601, HEAD 222b0f96): intenções combinadas no texto FINAL de responderEEnviar
+// (modo equipe e redação ligados), sempre com o contexto de cada caso.
+describe("devolução 1: intenções combinadas no texto final", () => {
+  const c2 = FIX.casos["2"];
+  it("1) 'Manda o link e qual o valor do condomínio?' sem condomínio na ficha: o link exato fica na resposta", async () => {
+    const r = await turno(
+      ctxDe(c2.anuncio, { aquecer: true, interesse: true }),
+      "Manda o link e qual o valor do condomínio?",
+    );
+    expect(r.resposta).toContain(LINK(c2.anuncio));
+    expect(r.resposta).not.toMatch(PROIBIDO);
+  });
+  it("1) mesmo pedido combinado fora da reativação (piloto da equipe) também preserva o link", async () => {
+    const r = await turno(
+      ctxDe(c2.anuncio, { interesse: true }),
+      "Manda o link e qual o valor do condomínio?",
+      {
+        historico: [{ autor: "ia", texto: "Anotei essa dúvida para a equipe." }],
+      },
+    );
+    expect(r.resposta).toContain(LINK(c2.anuncio));
+  });
+  it("1) controles: link simples e link pedido de novo continuam saindo inteiros", async () => {
+    const r1 = await turno(ctxDe(c2.anuncio, { aquecer: true }), "Manda o link");
+    expect(r1.resposta.startsWith(`Claro! Aqui está o anúncio: ${LINK(c2.anuncio)}`)).toBe(true);
+    const r2 = await turno(ctxDe(c2.anuncio, r1.dados), "manda o link de novo", {
+      historico: [
+        { autor: "cliente", texto: "Manda o link" },
+        { autor: "ia", texto: r1.resposta },
+      ],
+    });
+    expect(r2.resposta).toContain(LINK(c2.anuncio));
+    expect(r2.fim).toBeNull();
+  });
+  it("2) 'Já vi as fotos, mas me manda o link?' recebe o link", async () => {
+    const r = await turno(
+      ctxDe(c2.anuncio, { aquecer: true, interesse: true }),
+      "Já vi as fotos, mas me manda o link?",
+    );
+    expect(r.resposta).toContain(LINK(c2.anuncio));
+    expect(r.resposta).not.toMatch(PROIBIDO);
+  });
+  it("2) controle: 'Já vi as fotos' sozinho não manda link", async () => {
+    const r = await turno(ctxDe(c2.anuncio, { aquecer: true, interesse: true }), "Já vi as fotos");
+    expect(r.resposta).not.toMatch(/https?:\/\//);
+  });
+  it("3) 1ª troca com ficha: 'Me envia aquilo que te pedi' pede esclarecimento; 2ª seguida passa ao corretor", async () => {
+    const r1 = await turno(ctxDe(c2.anuncio, { aquecer: true }), "Me envia aquilo que te pedi");
+    expect(r1.resposta).toBe(
+      "Não entendi bem o que você precisa. Pode me explicar de outro jeito?",
+    );
+    expect(r1.passo).not.toBe("visita");
+    expect(r1.fim).toBeNull();
+    const r2 = await turno(ctxDe(c2.anuncio, r1.dados), "Me manda aquilo lá", {
+      historico: [
+        { autor: "cliente", texto: "Me envia aquilo que te pedi" },
+        { autor: "ia", texto: r1.resposta },
+      ],
+    });
+    expect(r2.fim).toBe("pediu_pessoa");
+    expect(r2.resposta).not.toMatch(PROIBIDO);
+  });
+  const conviteVisita: DadosQualificacao = {
+    aquecer: true,
+    interesse: true,
+    ficha_enviada: true,
+    convite_visita: true,
+    convite_aberto: "visita",
+  };
+  it("3) convite de visita pendente: 'Quero aquilo lá' pede esclarecimento sem ir para visita; 2ª seguida passa", async () => {
+    const r1 = await turno(ctxDe(c2.anuncio, conviteVisita), "Quero aquilo lá");
+    expect(r1.resposta).toBe(
+      "Não entendi bem o que você precisa. Pode me explicar de outro jeito?",
+    );
+    expect(r1.passo).not.toBe("visita");
+    expect(r1.fim).toBeNull();
+    expect(r1.resposta).not.toMatch(/visita/i);
+    const r2 = await turno(ctxDe(c2.anuncio, r1.dados), "Quero aquilo lá", {
+      historico: [
+        { autor: "cliente", texto: "Quero aquilo lá" },
+        { autor: "ia", texto: r1.resposta },
+      ],
+    });
+    expect(r2.fim).toBe("pediu_pessoa");
+  });
+  it("3) controle: 'Sim' ao convite de visita continua aceitando a visita", async () => {
+    const r = await turno(ctxDe(c2.anuncio, conviteVisita), "Sim");
+    expect(r.passo).toBe("visita");
+    expect(r.resposta).toMatch(/visita/);
+  });
+  it("3) controle: 'Quero visitar' ao convite continua aceitando a visita", async () => {
+    const r = await turno(ctxDe(c2.anuncio, conviteVisita), "Quero visitar");
+    expect(r.passo).toBe("visita");
+  });
+});
