@@ -1242,7 +1242,12 @@ const REF_VAGA =
 /** t_d5d81a01 (devolução 1): pedido sem alvo, como "Me envia aquilo que te pedi" ou "Quero aquilo lá". */
 export function pedidoSemAlvo(texto: string): boolean {
   const n = norm(texto);
-  return ehPedido(texto) && REF_VAGA.test(n);
+  if (!ehPedido(texto) || !REF_VAGA.test(n)) return false;
+  // Devolução 2: "aquilo" negado ("não aquilo que você mostrou") é o imóvel rejeitado, não o objeto do pedido;
+  // e um pedido com intenção reconhecida (outra opção, link/foto/endereço) segue o ramo próprio.
+  if (/\b(nao|nem) (e |era )?(aquilo|aquela coisa|aquele negocio|o que)\b/.test(n)) return false;
+  if (pedeOutrasOpcoes(texto) || pediuLink(texto)) return false;
+  return true;
 }
 export const NAO_ENTENDI = "Não entendi bem o que você precisa. Pode me explicar de outro jeito?";
 export const SEM_LINK = "Não tenho o link desse anúncio aqui.";

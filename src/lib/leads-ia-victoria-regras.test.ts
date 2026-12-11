@@ -17,6 +17,7 @@ import {
 } from "./leads-ia-retorno.server";
 import {
   ehRua,
+  pedidoSemAlvo,
   type ContextoIa,
   type DadosQualificacao,
   type FichaIa,
@@ -601,3 +602,55 @@ describe("devolução 1: intenções combinadas no texto final", () => {
     expect(r.passo).toBe("visita");
   });
 });
+
+// Devolução 2 do revisor (PR #601, HEAD d9fa359b): "aquilo" que NÃO é o objeto do pedido (o imóvel rejeitado)
+// não pode transformar um pedido claro de outra opção em "não entendi".
+describe("devolução 2: pedido claro com referência vaga ao imóvel rejeitado", () => {
+  const c1 = FIX.casos["1"];
+  const fichaVista: DadosQualificacao = { aquecer: true, interesse: true, ficha_enviada: true };
+  for (const fala of [
+    "Quero outra opção parecida, não aquilo que você mostrou.",
+    "Quero outra opção parecida, não aquilo que você mostrou",
+    "Me manda outra opção, não aquilo que você mandou",
+  ])
+    it(`'${fala}' oferece o parecido disponível (com link) e grava o código em foco`, async () => {
+      const r = await turno(ctxDe(c1.anuncio, fichaVista), fala, {
+        parecidos: [parecidoDe(c1.parecido!)],
+      });
+      expect(r.resposta).not.toMatch(/Não entendi bem/);
+      expect(r.resposta).toContain(LINK(c1.parecido!));
+      expect(r.dados.parecido_atual?.codigo).toBe(c1.parecido);
+      expect(r.fim).toBeNull();
+      expect(r.dados.nao_entendi ?? 0).toBe(0);
+    });
+  it("unidade: pedidoSemAlvo só vale quando 'aquilo' é o objeto do pedido", () => {
+    expect(pedidoSemAlvo("Quero outra opção parecida, não aquilo que você mostrou.")).toBe(false);
+    expect(pedidoSemAlvo("Me manda outra opção, não aquilo que você mandou")).toBe(false);
+    expect(pedidoSemAlvo("Me envia aquilo que te pedi")).toBe(true);
+    expect(pedidoSemAlvo("Quero aquilo lá")).toBe(true);
+    expect(pedidoSemAlvo("Me manda aquilo lá")).toBe(true);
+  });
+  // Frases citadas nas duas devoluções, fixadas juntas (regressão cruzada).
+  it("frases das devoluções 1 e 2 juntas: cada uma no seu ramo", async () => {
+    const c2 = FIX.casos["2"];
+    const combinado = await turno(
+      ctxDe(c2.anuncio, { aquecer: true, interesse: true }),
+      "Manda o link e qual o valor do condomínio?",
+    );
+    expect(combinado.resposta).toContain(LINK(c2.anuncio));
+    const jaViu = await turno(
+      ctxDe(c2.anuncio, { aquecer: true, interesse: true }),
+      "Já vi as fotos, mas me manda o link?",
+    );
+    expect(jaViu.resposta).toContain(LINK(c2.anuncio));
+    const vago = await turno(ctxDe(c2.anuncio, { aquecer: true }), "Me envia aquilo que te pedi");
+    expect(vago.resposta).toBe(NAO_ENTENDI_TXT);
+    const outra = await turno(
+      ctxDe(c1.anuncio, fichaVista),
+      "Quero outra opção parecida, não aquilo que você mostrou.",
+      { parecidos: [parecidoDe(c1.parecido!)] },
+    );
+    expect(outra.dados.parecido_atual?.codigo).toBe(c1.parecido);
+  });
+});
+const NAO_ENTENDI_TXT = "Não entendi bem o que você precisa. Pode me explicar de outro jeito?";
