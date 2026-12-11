@@ -55,3 +55,44 @@ export async function consultarTodasLinhas<T>(
     }
   }
 }
+
+/**
+ * Lê TODAS as linhas por chave (keyset): cada página pede `chave > última chave lida`, em ordem
+ * crescente da chave única. Diferente do offset, uma linha que sai ou entra ANTES do corte não desloca
+ * as páginas seguintes, então um registro que não mudou nunca some da leitura (t_c5e5da08, devolução 1).
+ * Termina só numa página vazia (não depende do teto de linhas do servidor). Qualquer erro, linha sem
+ * chave ou chave fora de ordem = exceção (a tela mostra "Tentar de novo", nunca lista parcial).
+ */
+export async function consultarTodasPorChave<T>(
+  origem: string,
+  chave: (linha: T) => unknown,
+  pagina: (
+    depoisDe: string | null,
+    tamanho: number,
+  ) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+  tamanho = 500,
+): Promise<T[]> {
+  const linhas: T[] = [];
+  let ultima: string | null = null;
+  for (;;) {
+    let resultado = await pagina(ultima, tamanho);
+    if (resultado.error && ehStatementTimeout(resultado.error)) {
+      resultado = await pagina(ultima, tamanho);
+    }
+    if (resultado.error || !Array.isArray(resultado.data)) {
+      throw new Error(
+        `Dados incompletos (${origem}): ${resultado.error?.message ?? "resposta sem linhas"}`,
+      );
+    }
+    if (resultado.data.length === 0) return linhas;
+    if (resultado.data.length > tamanho)
+      throw new Error(`Dados incompletos (${origem}): página maior que o pedido.`);
+    for (const linha of resultado.data) {
+      const k = chave(linha);
+      if (typeof k !== "string" || k === "" || (ultima !== null && !(k > ultima)))
+        throw new Error(`Dados incompletos (${origem}): chave ausente ou fora de ordem.`);
+      ultima = k;
+      linhas.push(linha);
+    }
+  }
+}

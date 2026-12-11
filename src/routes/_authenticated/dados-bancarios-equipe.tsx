@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { CreditCard, Search } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { anyOf, requireRoles } from "@/lib/route-access";
-import { consultarTodasLinhas } from "@/lib/consulta-paginada";
+import { consultarTodasPorChave } from "@/lib/consulta-paginada";
 import {
   PIX_TIPOS,
   TIPO_CONTA_LABEL,
@@ -24,24 +24,27 @@ const db = supabase as unknown as SupabaseClient;
 const COLUNAS =
   "user_id, recebe_pela_imobiliaria, titular, tipo_conta, banco, agencia, conta, pix_tipo, pix_chave";
 
-/** Lê TODAS as páginas (perfis ativos e cadastros). Qualquer página com falha = erro, sem lista parcial. */
+const chaveDe = (campo: string) => (linha: unknown) =>
+  linha && typeof linha === "object" ? (linha as Record<string, unknown>)[campo] : undefined;
+
+/**
+ * Lê TODAS as páginas (perfis ativos e cadastros) por chave — id/user_id crescentes, cada página depois
+ * da última chave lida. Assim, alguém que apaga ou cria cadastro durante a leitura não faz outra pessoa
+ * sumir (o offset deslocaria o corte). Qualquer página com falha = erro, sem lista parcial.
+ * Obs.: uuid no Postgres ordena por bytes, que é a mesma ordem do texto hexadecimal minúsculo.
+ */
 async function carregarDadosBancariosEquipe(): Promise<PessoaBancaria[]> {
   const [perfis, cadastros] = await Promise.all([
-    consultarTodasLinhas<unknown>("pessoas", (a, b) =>
-      db
-        .from("profiles")
-        .select("id, nome", { count: "exact" })
-        .eq("ativo", true)
-        .order("id")
-        .range(a, b),
-    ),
-    consultarTodasLinhas<unknown>("dados bancários", (a, b) =>
-      db
-        .from("corretor_dados_pagamento")
-        .select(COLUNAS, { count: "exact" })
-        .order("user_id")
-        .range(a, b),
-    ),
+    consultarTodasPorChave<unknown>("pessoas", chaveDe("id"), (depoisDe, n) => {
+      let q = db.from("profiles").select("id, nome").eq("ativo", true);
+      if (depoisDe) q = q.gt("id", depoisDe);
+      return q.order("id").limit(n);
+    }),
+    consultarTodasPorChave<unknown>("dados bancários", chaveDe("user_id"), (depoisDe, n) => {
+      let q = db.from("corretor_dados_pagamento").select(COLUNAS);
+      if (depoisDe) q = q.gt("user_id", depoisDe);
+      return q.order("user_id").limit(n);
+    }),
   ]);
   return montarListaBancaria(perfis, cadastros);
 }

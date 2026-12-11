@@ -29,6 +29,8 @@ const state = vi.hoisted(() => ({
   falha: null as null | ((caminho: string) => { status: number; body: unknown } | null),
   /** Segura as respostas até liberar (testa o estado "Tentando…"). */
   segurar: null as null | Promise<void>,
+  /** Roda depois de cada resposta do "banco" (simula outra pessoa gravando entre páginas). */
+  aposResposta: null as null | ((caminho: string) => void),
 }));
 
 const URL_SB = "https://exemplo-teste.supabase.co";
@@ -39,7 +41,7 @@ const VEEM_PERFIS = ["gestor", "juridico", "financeiro", "admin", "super_admin"]
 
 /**
  * PostgREST + RLS fictícios (mesma função no jsdom e no servidor HTTP da jornada no Chrome).
- * Tabelas: profiles e corretor_dados_pagamento. Filtro eq., order, offset/limit (teto 1000), count=exact.
+ * Tabelas: profiles e corretor_dados_pagamento. Filtros eq./gt., order (ordem de bytes, como uuid), offset/limit (teto 1000), count=exact.
  */
 function bancoFicticio(
   metodo: string,
@@ -68,9 +70,14 @@ function bancoFicticio(
   for (const [k, v] of u.searchParams) {
     if (["select", "order", "offset", "limit"].includes(k)) continue;
     if (v.startsWith("eq.")) linhas = linhas.filter((r) => String(r[k]) === v.slice(3));
+    if (v.startsWith("gt.")) linhas = linhas.filter((r) => String(r[k]) > v.slice(3));
   }
+  // uuid no Postgres ordena por bytes = ordem de código do texto hexadecimal minúsculo.
   const ordem = u.searchParams.get("order")?.split(".")[0];
-  if (ordem) linhas = [...linhas].sort((a, b) => String(a[ordem]).localeCompare(String(b[ordem])));
+  if (ordem)
+    linhas = [...linhas].sort((a, b) =>
+      String(a[ordem]) < String(b[ordem]) ? -1 : String(a[ordem]) > String(b[ordem]) ? 1 : 0,
+    );
   const total = linhas.length;
   const offset = Number(u.searchParams.get("offset") ?? 0);
   const limite = Math.min(Number(u.searchParams.get("limit") ?? 1000), 1000);
@@ -103,6 +110,7 @@ vi.mock("@/integrations/supabase/client", async () => {
     if (state.segurar) await state.segurar;
     const forcada = state.falha?.(caminho) ?? null;
     const r = forcada ?? bancoFicticio(metodo, caminho, headers.get("prefer") ?? "", s);
+    state.aposResposta?.(caminho);
     return new Response(JSON.stringify(r.body), {
       status: r.status,
       headers: { "content-type": "application/json", ...(r as { headers?: object }).headers },
@@ -241,6 +249,7 @@ beforeEach(() => {
   state.chamadas = [];
   state.falha = null;
   state.segurar = null;
+  state.aposResposta = null;
 });
 afterEach(() => {
   cleanup();
@@ -401,6 +410,9 @@ describe("tela (jurídico)", () => {
     executados++;
     await abrir(jur());
     await esperarLista();
+    const chamadasAntes = state.chamadas.length;
+    // Leitura por chave: 1 página com dados + 1 vazia que encerra.
+    expect(chamadasTabela("corretor_dados_pagamento")).toHaveLength(2);
     const campo = screen.getByLabelText("Buscar pessoa pelo nome");
     fireEvent.change(campo, { target: { value: "  ALVARO  " } });
     expect(nomesNosCartoes()).toEqual(["Álvaro Teste"]);
@@ -412,7 +424,7 @@ describe("tela (jurídico)", () => {
     fireEvent.change(campo, { target: { value: "" } });
     expect(nomesNosCartoes()).toHaveLength(5);
     // Busca é só na tela: não consulta o banco de novo.
-    expect(chamadasTabela("corretor_dados_pagamento")).toHaveLength(1);
+    expect(state.chamadas.length).toBe(chamadasAntes);
   });
 
   it('(5) busca sem resultado → mensagem própria, não "lista vazia"', async () => {
@@ -529,33 +541,121 @@ describe("tela (jurídico)", () => {
     expect(screen.getByTestId("status").textContent).toBe("5 pessoas");
   });
 
-  it("(11) 1.050 cadastros → todas as páginas lidas; falha em qualquer página = erro, sem lista parcial", async () => {
+  it("(11) 1.050+ linhas: leitura completa mesmo com troca entre páginas; falha em qualquer página = erro", async () => {
     executados++;
-    const muitas: Pessoa[] = Array.from({ length: 1050 }, (_, i) => ({
-      id: `c${String(i).padStart(7, "0")}-0000-4000-8000-000000000000`,
-      nome: `Pessoa ${String(i).padStart(4, "0")}`,
-      org: A,
-      ativo: true,
-    }));
-    state.pessoas = muitas;
-    state.cadastros = muitas.map((p) =>
-      cad(p.id, A, { titular: p.nome, banco: "Banco", agencia: "1", conta: p.id.slice(0, 8) }),
-    );
-    await abrir(jur());
-    await screen.findByText("1050 pessoas");
-    expect(document.querySelectorAll("[data-dbe-cartoes] article")).toHaveLength(1050);
-    expect(screen.queryByText("Sem cadastro")).toBeNull();
-    expect(screen.getByText("Pessoa 1049", { selector: "[data-dbe-cartoes] strong" })).toBeTruthy();
-    const offsets = (t: string) =>
-      chamadasTabela(t).map((c) => new URL(c.caminho, URL_SB).searchParams.get("offset"));
-    expect(offsets("corretor_dados_pagamento")).toEqual(["0", "500", "1000"]);
-    expect(offsets("profiles")).toEqual(["0", "500", "1000"]);
-    // Falha só na 3ª página do cadastro (ou dos perfis): erro na tela, nenhuma pessoa listada.
+    // 1.051 pessoas, ids em ordem; cadastros de 0..1049 (a 1050 ainda sem conta). O alvo é a 500,
+    // logo depois do 1º corte (páginas de 500): é quem um paginador por offset perde quando um
+    // registro ANTES do corte sai e outro DEPOIS entra entre uma página e outra (total igual).
+    const idDe = (i: number) => `c${String(i).padStart(7, "0")}-0000-4000-8000-000000000000`;
+    const nomeDe = (i: number) => `Pessoa ${String(i).padStart(4, "0")}`;
+    const ALVO = 500;
+    const pessoasBase = (): Pessoa[] =>
+      Array.from({ length: 1051 }, (_, i) => ({
+        id: idDe(i),
+        nome: nomeDe(i),
+        org: A,
+        ativo: true,
+      }));
+    const contaDe = (i: number) => `CT-${String(i).padStart(4, "0")}`;
+    const cadDe = (i: number) =>
+      cad(idDe(i), A, { titular: nomeDe(i), banco: "Banco", agencia: "1", conta: contaDe(i) });
+    const cadastrosAntes = () => Array.from({ length: 1050 }, (_, i) => cadDe(i));
+    // Estado final da troca: a 0 apagou a conta, a 1050 cadastrou (continua 1.050 cadastros).
+    const cadastrosDepois = () => Array.from({ length: 1050 }, (_, i) => cadDe(i + 1));
+    const alvoComConta = () => {
+      const card = cartaoDe(idDe(ALVO));
+      expect(card).toBeTruthy();
+      expect(within(card).getByText(contaDe(ALVO))).toBeTruthy();
+      expect(within(card).queryByText("Sem cadastro")).toBeNull();
+    };
+    const ler = async () => {
+      cleanup();
+      state.chamadas = [];
+      await abrir(jur());
+      await screen.findByText(/^\d+ pessoas$/);
+    };
+
+    // Controle estável inicial: 1.051 pessoas, só a 1050 sem cadastro; o alvo com a conta.
+    state.pessoas = pessoasBase();
+    state.cadastros = cadastrosAntes();
+    await ler();
+    expect(screen.getByTestId("status").textContent).toBe("1051 pessoas");
+    expect(document.querySelectorAll("[data-dbe-cartoes] article")).toHaveLength(1051);
+    expect(
+      screen.getAllByText("Sem cadastro", { selector: "[data-dbe-cartoes] span" }),
+    ).toHaveLength(1);
+    alvoComConta();
+    // Leitura por chave: 3 páginas com dados + 1 vazia que encerra; cada página continua depois da
+    // última chave lida (gt.), nunca por offset.
+    const params = (t: string) =>
+      chamadasTabela(t).map((c) => new URL(c.caminho, URL_SB).searchParams);
+    for (const [t, campo] of [
+      ["corretor_dados_pagamento", "user_id"],
+      ["profiles", "id"],
+    ]) {
+      const ps = params(t);
+      expect(ps).toHaveLength(4);
+      expect(ps.map((q) => q.get("offset"))).toEqual([null, null, null, null]);
+      expect(ps.map((q) => q.get("limit"))).toEqual(["500", "500", "500", "500"]);
+      expect(ps.map((q) => q.get("order"))).toEqual(Array(4).fill(`${campo}.asc`));
+      expect(ps.map((q) => q.get(campo))).toEqual([
+        null,
+        `gt.${idDe(499)}`,
+        `gt.${idDe(999)}`,
+        `gt.${idDe(t === "profiles" ? 1050 : 1049)}`,
+      ]);
+    }
+
+    // Controle estável final: o alvo continua com a conta.
+    state.cadastros = cadastrosDepois();
+    await ler();
+    alvoComConta();
+
+    // Troca ENTRE as páginas, nos cadastros: depois da 1ª página, a 0 apaga a conta e a 1050 cadastra.
+    state.pessoas = pessoasBase();
+    state.cadastros = cadastrosAntes();
+    let paginasCdp = 0;
+    state.aposResposta = (c) => {
+      if (c.startsWith("/rest/v1/corretor_dados_pagamento") && ++paginasCdp === 1)
+        state.cadastros = cadastrosDepois();
+    };
+    await ler();
+    alvoComConta();
+    expect(paginasCdp).toBeGreaterThan(1);
+
+    // Troca ENTRE as páginas, nas pessoas: depois da 1ª página, a 0 fica inativa e uma nova
+    // (id depois do corte) fica ativa — o total de pessoas ativas não muda.
+    const comNova = (): Pessoa[] => [
+      ...pessoasBase(),
+      { id: idDe(1051), nome: nomeDe(1051), org: A, ativo: false },
+    ];
+    state.pessoas = comNova();
+    state.cadastros = cadastrosAntes();
+    let paginasPerfis = 0;
+    state.aposResposta = (c) => {
+      if (c.startsWith("/rest/v1/profiles") && ++paginasPerfis === 1)
+        state.pessoas = comNova().map((p) =>
+          p.id === idDe(0)
+            ? { ...p, ativo: false }
+            : p.id === idDe(1051)
+              ? { ...p, ativo: true }
+              : p,
+        );
+    };
+    await ler();
+    alvoComConta();
+    expect(paginasPerfis).toBeGreaterThan(1);
+    state.aposResposta = null;
+
+    // Falha só na última página do cadastro (ou das pessoas): erro na tela, nenhuma pessoa listada.
+    state.pessoas = pessoasBase();
+    state.cadastros = cadastrosAntes();
     for (const t of ["corretor_dados_pagamento", "profiles"]) {
       cleanup();
       state.chamadas = [];
+      let n = 0;
       state.falha = (c) =>
-        c.startsWith(`/rest/v1/${t}`) && c.includes("offset=1000")
+        c.startsWith(`/rest/v1/${t}`) && ++n === 3
           ? { status: 500, body: { code: "XX000", message: "falha" } }
           : null;
       await abrir(jur());
@@ -563,7 +663,7 @@ describe("tela (jurídico)", () => {
       expect(nomesNosCartoes()).toEqual([]);
       expect(document.body.textContent).not.toContain("Pessoa 0000");
       expect(screen.getByTestId("status").textContent).not.toMatch(/pessoas/);
-      expect(offsets(t)).toContain("1000");
+      expect(n).toBe(3);
     }
   });
 });
