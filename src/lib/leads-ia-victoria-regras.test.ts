@@ -1,0 +1,507 @@
+// t_d5d81a01 (F1 de t_880e24ce, Denis 11/12/2026, tópico 6238): a Victoria segue as regras 1 a 4 de atendimento.
+//   1) pediu link/foto/vídeo/endereço/"onde fica" = manda o link do anúncio do imóvel em foco (texto fixo);
+//   2) sem link = diz que não tem e passa ao corretor (pediu_pessoa), sem mudar de assunto;
+//   3) pedido que nenhum ramo entendeu = pergunta de novo 1x; na 2ª seguida passa ao corretor;
+//   4) rua no campo bairro do XML nunca sai como "bairro X".
+// Roda o caminho REAL do servidor: XML (mapXmlListing) -> regra do banco para o link (xml_url_anuncio_ok, igual a
+// urlAnuncioSegura) -> ficha/parecido -> responderEEnviar (roteiro -> redação com modelo FALSO -> modo equipe).
+// Conversas reais anonimizadas (src/lib/__fixtures__/leads-ia-victoria-casos.json): sem nome, telefone nem id.
+import { readFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
+import { mapXmlListing, urlAnuncioSegura, linkAnuncioRemax } from "./remax-xml";
+import {
+  responderEEnviar,
+  type DepsRetorno,
+  type MensagemZion,
+  type RespostaBanco,
+} from "./leads-ia-retorno.server";
+import {
+  ehRua,
+  type ContextoIa,
+  type DadosQualificacao,
+  type FichaIa,
+  type ImovelParecido,
+} from "./leads-ia";
+
+type XmlCaso = {
+  tipo: string;
+  bairro: string;
+  cidade: string;
+  quartos: number;
+  vagas: number;
+  preco: number;
+  url: string;
+};
+const FIX = JSON.parse(
+  readFileSync(new URL("./__fixtures__/leads-ia-victoria-casos.json", import.meta.url), "utf8"),
+) as {
+  imoveis_xml: Record<string, XmlCaso>;
+  casos: Record<
+    string,
+    {
+      anuncio: string;
+      parecido?: string;
+      pediu_outro?: string;
+      resposta_ia_antes?: string;
+      pedidos: string[];
+    }
+  >;
+};
+
+/** O <Listing> do XML RE/MAX como chega do feed (o link vem em http://remax.com.br/<código>). */
+const listingXml = (code: string, x: XmlCaso) => `
+<Listing>
+  <ListingID>${code}</ListingID>
+  <TransactionType>For Sale</TransactionType>
+  <DetailViewUrl>${x.url}</DetailViewUrl>
+  <Details>
+    <PropertyType>${x.tipo}</PropertyType>
+    <ListPrice currency="BRL">${x.preco}</ListPrice>
+    <Bedrooms>${x.quartos}</Bedrooms>
+    <Garage type="Parking Space">${x.vagas}</Garage>
+  </Details>
+  <Location displayAddress="Street">
+    <City>${x.cidade}</City>
+    <Neighborhood>${x.bairro}</Neighborhood>
+  </Location>
+</Listing>`;
+
+const reais = (v: number) => `R$ ${v.toLocaleString("pt-BR")}`;
+/** Anúncio depois da coleta: parser real + a trava do banco para o link (xml_url_anuncio_ok = urlAnuncioSegura). */
+function doBanco(code: string) {
+  const l = mapXmlListing(listingXml(code, FIX.imoveis_xml[code]), "remax")!;
+  expect(l).not.toBeNull();
+  return { ...l, link: urlAnuncioSegura(l.url) ?? undefined };
+}
+function fichaDe(code: string): FichaIa {
+  const l = doBanco(code);
+  return {
+    tipo: l.tipo ?? undefined,
+    bairro: l.bairro ?? undefined,
+    cidade: l.cidade ?? undefined,
+    quartos: l.quartos != null ? String(l.quartos) : undefined,
+    vagas: l.vagas != null ? String(l.vagas) : undefined,
+    negocio: "venda",
+    preco: reais(l.preco!),
+    preco_valor: l.preco!,
+    ...(l.link ? { link: l.link } : {}),
+  };
+}
+function parecidoDe(code: string): ImovelParecido {
+  const l = doBanco(code);
+  return {
+    codigo: code,
+    tipo: l.tipo ?? undefined,
+    bairro: l.bairro ?? undefined,
+    cidade: l.cidade ?? undefined,
+    quartos: l.quartos != null ? String(l.quartos) : undefined,
+    vagas: l.vagas != null ? String(l.vagas) : undefined,
+    preco: reais(l.preco!),
+    ...(l.link ? { url: l.link } : {}),
+  };
+}
+const LINK = (code: string) => `https://www.remax.com.br/${code}`;
+
+const ctxDe = (
+  anuncio: string,
+  dados: DadosQualificacao,
+  ficha: FichaIa | null = fichaDe(anuncio),
+): ContextoIa =>
+  ({
+    conversa_id: "cv",
+    estado: "ativa",
+    versao: 3,
+    passo: "interesse",
+    dados,
+    ia_nome: "Victoria",
+    lead_nome: "",
+    org_nome: "RE/MAX Única Escolha",
+    transacao: "venda",
+    anuncio_codigo: anuncio,
+    imovel_frase: null,
+    ficha,
+    imovel_fonte: "xml",
+  }) as ContextoIa;
+const msg = (texto: string): MensagemZion =>
+  ({
+    id: "m1",
+    telefone: "5515900000000",
+    texto,
+    tipo: "texto",
+    grupo: false,
+    status: false,
+    proprio: false,
+  }) as MensagemZion;
+
+/** Modelo FALSO (sem gasto): responde exatamente o texto genérico que saiu no caso real de 10/12. */
+const GENERICO = "Que bom que gostou! Quer saber mais algum detalhe?";
+const ENV = { LEADS_IA_MODELO: "gemini", GEMINI_API_KEY: "teste" };
+const modeloFalso = (mensagem: string, corpos: string[]): typeof fetch =>
+  (async (_u: unknown, init?: { body?: string }) => {
+    corpos.push(String(init?.body ?? ""));
+    return new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({ mensagem, acao: "responder", codigo: null, registro: {} }),
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      { status: 200 },
+    );
+  }) as unknown as typeof fetch;
+
+type Fala = { autor: "ia" | "cliente"; texto: string };
+/** Um turno pelo caminho real (Única: modo equipe, redação e chave de permuta/repetição ligados). */
+async function turno(
+  ctx: ContextoIa,
+  texto: string,
+  o: {
+    parecidos?: ImovelParecido[];
+    historico?: Fala[];
+    redacao?: boolean;
+    modelo?: string;
+    corpos?: string[];
+  } = {},
+) {
+  const aplicar = vi.fn(async (_a: Record<string, unknown>) => ({
+    data: { ok: true },
+    error: null,
+  }));
+  const corpos = o.corpos ?? [];
+  const redacao = o.redacao ?? true;
+  const deps: DepsRetorno = {
+    receber: vi.fn(),
+    aplicar,
+    reservar: vi.fn(async () => ({ data: [], error: null })),
+    resultado: vi.fn(async () => undefined),
+    registrarUso: vi.fn(async () => undefined),
+    env: redacao ? ENV : {},
+    fetchFn: redacao ? modeloFalso(o.modelo ?? GENERICO, corpos) : undefined,
+    esperar: async () => undefined,
+    rand: () => 0,
+    modoEquipe: async () => true, // Única: lead_config.ia_modo_equipe = true
+    permutaFluxo: async () => true, // chave de repetição/ortografia ligada (pior caso para o link repetido)
+    redacaoLigada: async () => redacao,
+    modoValidador: async () => "bloquear",
+    historico: async () => [...(o.historico ?? []), { autor: "cliente", texto }],
+    buscarParecidos: vi.fn(async () => ({ referencia: {}, itens: o.parecidos ?? [] })),
+  } as DepsRetorno;
+  const banco = {
+    r: "ok",
+    responder: true,
+    lead_id: "l1",
+    organization_id: "unica",
+    tipo: "texto",
+    ctx,
+  } as RespostaBanco;
+  await responderEEnviar(banco, msg(texto), deps);
+  const a = aplicar.mock.calls[0][0] as {
+    _resposta: string;
+    _fim: string | null;
+    _resumo: string | null;
+    _dados: DadosQualificacao;
+    _passo: string;
+  };
+  return {
+    resposta: a._resposta,
+    fim: a._fim,
+    resumo: a._resumo,
+    dados: a._dados,
+    passo: a._passo,
+    corpos,
+  };
+}
+const PROIBIDO = /Quer saber mais algum detalhe|outras op[cç][oõ]es parecidas|Que bom que gostou/;
+
+describe("(i) parser RE/MAX: link montado pelo código real", () => {
+  it("http://remax.com.br/630591114-53 vira https://www.remax.com.br/630591114-53 e passa na trava do banco", () => {
+    const l = mapXmlListing(listingXml("630591114-53", FIX.imoveis_xml["630591114-53"]), "remax")!;
+    expect(l.url).toBe(LINK("630591114-53"));
+    expect(urlAnuncioSegura(l.url)).toBe(LINK("630591114-53"));
+  });
+  it("todos os anúncios dos casos chegam com o link https do próprio código", () => {
+    for (const code of Object.keys(FIX.imoveis_xml)) expect(doBanco(code).link).toBe(LINK(code));
+  });
+  it("código fora do padrão: sem link (e o anúncio RE/MAX continua recusado)", () => {
+    for (const c of [
+      "63059111-53",
+      "630591114-1234567",
+      "630591114x53",
+      "../630591114-53",
+      "",
+      "630591114-53/x",
+    ])
+      expect(linkAnuncioRemax(c)).toBeNull();
+    expect(
+      mapXmlListing(listingXml("ABC123", FIX.imoveis_xml["630591114-53"]), "remax"),
+    ).toBeNull();
+  });
+  it("o parser não altera o bairro do XML (a rua continua no campo bairro)", () => {
+    expect(doBanco("630591114-53").bairro).toBe("Avenida Ipanema");
+  });
+  it("VIP7 genérico não muda: o link do feed (https seguro) continua como veio; http segue recusado", () => {
+    const x = FIX.imoveis_xml["630591114-53"];
+    const ok = listingXml("VIP0137", {
+      ...x,
+      url: "https://www.vip7imoveis.com.br/imovel/VIP0137",
+    });
+    expect(mapXmlListing(ok, "generico")!.url).toBe(
+      "https://www.vip7imoveis.com.br/imovel/VIP0137",
+    );
+    expect(
+      mapXmlListing(
+        listingXml("VIP0137", { ...x, url: "http://www.vip7imoveis.com.br/imovel/VIP0137" }),
+        "generico",
+      )!.url,
+    ).toBeNull();
+  });
+});
+
+describe("(a)(b) caso 1, 10/12: 'Legal, pode me mandar o link?' e 'O link do anuncio, por favor'", () => {
+  const c = FIX.casos["1"];
+  const p = () => parecidoDe(c.parecido!);
+  it("a oferta do parecido diz 'na Avenida Ipanema', nunca 'bairro Avenida Ipanema'", async () => {
+    const r = await turno(ctxDe(c.anuncio, { aquecer: true }), c.pediu_outro!, {
+      parecidos: [p()],
+      redacao: false,
+    });
+    expect(r.resposta).toContain("Avenida Ipanema");
+    expect(r.resposta).not.toMatch(/bairro Avenida Ipanema/i);
+  });
+  it("as duas respostas (texto FINAL, depois da redação e do modo equipe) levam o link e nada genérico", async () => {
+    const hist: Fala[] = [
+      { autor: "cliente", texto: c.pediu_outro! },
+      { autor: "ia", texto: c.resposta_ia_antes! },
+    ];
+    const d0: DadosQualificacao = {
+      aquecer: true,
+      interesse: true,
+      parecidos: [c.parecido!],
+      parecido_atual: p(),
+      ultimo_parecido: p(),
+      convite_visita: true,
+    };
+    const r1 = await turno(ctxDe(c.anuncio, d0), c.pedidos[0], { historico: hist });
+    expect(r1.resposta).toContain(LINK(c.parecido!));
+    expect(r1.resposta).not.toMatch(PROIBIDO);
+    expect(r1.fim).toBeNull();
+    const r2 = await turno(ctxDe(c.anuncio, r1.dados), c.pedidos[1], {
+      historico: [
+        ...hist,
+        { autor: "cliente", texto: c.pedidos[0] },
+        { autor: "ia", texto: r1.resposta },
+      ],
+    });
+    expect(r2.resposta).toContain(LINK(c.parecido!));
+    expect(r2.resposta).not.toMatch(PROIBIDO);
+    expect(r2.fim).toBeNull();
+    for (const r of [r1, r2]) expect(r.resposta).not.toMatch(/bairro Avenida Ipanema/i);
+  });
+  it("dados ao modelo: a rua vai como 'rua', nunca como 'bairro'", async () => {
+    const corpos: string[] = [];
+    await turno(
+      ctxDe(c.anuncio, {
+        aquecer: true,
+        interesse: true,
+        parecido_atual: p(),
+        ultimo_parecido: p(),
+        parecidos: [c.parecido!],
+      }),
+      "e quanto é o condomínio dele?",
+      { corpos },
+    );
+    expect(corpos.length).toBeGreaterThan(0);
+    const usuario = corpos.join("\n");
+    expect(usuario).toContain('\\"rua\\":\\"Avenida Ipanema\\"');
+    expect(usuario).not.toContain('\\"bairro\\":\\"Avenida Ipanema\\"');
+  });
+  it("ficha com rua no bairro: 'Qual imóvel foi?' diz 'na Avenida Ipanema', sem 'bairro'", async () => {
+    const r = await turno(ctxDe("630591114-53", { aquecer: true }), "Qual imóvel foi?", {
+      redacao: false,
+    });
+    expect(r.resposta).toMatch(/na Avenida Ipanema/);
+    expect(r.resposta).not.toMatch(/bairro Avenida Ipanema/i);
+  });
+  it("ehRua: prefixos de rua com ou sem ponto; bairro de verdade não", () => {
+    for (const v of [
+      "Avenida Ipanema",
+      "Av. Ipanema",
+      "Av Ipanema",
+      "Rua Alemanha",
+      "R. Alemanha",
+      "Alameda Santos",
+      "Al. Santos",
+      "Estrada do Ferraz",
+      "Rodovia Raposo",
+      "Rod. Raposo",
+      "Travessa A",
+      "Praça Central",
+      "praca central",
+    ])
+      expect(ehRua(v)).toBe(true);
+    for (const v of [
+      "Jardim Novo Horizonte",
+      "Éden",
+      "Residencial Alto",
+      "Alto da Boa Vista",
+      "Ravena",
+      "Rubens",
+      "",
+      "Campolim",
+    ])
+      expect(ehRua(v)).toBe(false);
+  });
+});
+
+describe("(c)(d)(e)(f) pedidos de link, foto e endereço nos casos 2 a 6", () => {
+  it("(c) caso 2: 'Manda o link...' -> link", async () => {
+    const c = FIX.casos["2"];
+    const r = await turno(ctxDe(c.anuncio, { aquecer: true }), c.pedidos[0]);
+    expect(r.resposta).toContain(LINK(c.anuncio));
+    expect(r.resposta).not.toMatch(PROIBIDO);
+  });
+  it("(d) caso 3: corretor pedindo o link 'para uma cliente' -> link (não vira 'não é lead')", async () => {
+    const c = FIX.casos["3"];
+    const r = await turno(
+      ctxDe(c.anuncio, {
+        aquecer: true,
+        interesse: true,
+        convite_visita: true,
+        detalhe_perguntado: 1,
+      }),
+      c.pedidos[0],
+    );
+    expect(r.resposta).toContain(LINK(c.anuncio));
+    expect(r.resposta).not.toMatch(PROIBIDO);
+    expect(r.fim).toBeNull();
+  });
+  it("(e) caso 4: 'Tem foto? Não me recordo' -> link", async () => {
+    const c = FIX.casos["4"];
+    const r = await turno(ctxDe(c.anuncio, { aquecer: true, interesse: true }), c.pedidos[1]);
+    expect(r.resposta).toContain(LINK(c.anuncio));
+    expect(r.fim).toBeNull();
+  });
+  it("(e) caso 5: 'Fotos' -> link do parecido em foco (não do anúncio antigo)", async () => {
+    const c = FIX.casos["5"];
+    const p = parecidoDe(c.parecido!);
+    const d: DadosQualificacao = {
+      aquecer: true,
+      interesse: true,
+      finalidade: "comprar",
+      parecidos: [c.parecido!],
+      ultimo_parecido: p,
+      parecido_interesse: c.parecido!,
+      convite_visita: true,
+      detalhe_perguntado: 1,
+    };
+    const r = await turno(ctxDe(c.anuncio, d), c.pedidos[0]);
+    expect(r.resposta).toContain(LINK(c.parecido!));
+    expect(r.resposta).not.toContain(LINK(c.anuncio));
+    expect(r.fim).toBeNull();
+  });
+  it("(e) caso 6: 'Made foto' -> link", async () => {
+    const c = FIX.casos["6"];
+    const r = await turno(
+      ctxDe(c.anuncio, {
+        aquecer: true,
+        interesse: true,
+        finalidade: "comprar",
+        convite_visita: true,
+      }),
+      c.pedidos[0],
+    );
+    expect(r.resposta).toContain(LINK(c.anuncio));
+    expect(r.fim).toBeNull();
+  });
+  it("(f) 'Aonde fica msm?' e 'qual o endereço?' -> link", async () => {
+    const c = FIX.casos["4"];
+    for (const t of [c.pedidos[0], "qual o endereço?"]) {
+      const r = await turno(ctxDe(c.anuncio, { aquecer: true }), t);
+      expect(r.resposta).toContain(LINK(c.anuncio));
+      expect(r.resposta).not.toMatch(PROIBIDO);
+    }
+  });
+  it("o link sai inteiro no texto fixo: 'Claro! Aqui está o anúncio: <link>' e no máximo 1 pergunta", async () => {
+    const c = FIX.casos["2"];
+    const r = await turno(ctxDe(c.anuncio, { aquecer: true }), c.pedidos[0]);
+    expect(r.resposta.startsWith(`Claro! Aqui está o anúncio: ${LINK(c.anuncio)}`)).toBe(true);
+    expect((r.resposta.match(/\?/g) ?? []).length).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("(g) imóvel sem link: diz com clareza e passa ao corretor", () => {
+  it("'Tem foto?' sem link -> 'Não tenho o link desse anúncio aqui.' + pediu_pessoa, sem mudar de assunto", async () => {
+    const c = FIX.casos["4"];
+    const ficha = { ...fichaDe(c.anuncio), link: undefined };
+    for (const t of [c.pedidos[1], "Manda o link...", "Aonde fica msm?"]) {
+      const r = await turno(ctxDe(c.anuncio, { aquecer: true, interesse: true }, ficha), t);
+      expect(r.resposta).toContain("Não tenho o link desse anúncio aqui.");
+      expect(r.resposta).not.toMatch(PROIBIDO);
+      expect(r.resposta).not.toMatch(/op[cç][oõ]es|https?:/);
+      expect(r.fim).toBe("pediu_pessoa");
+      expect(r.resumo).toContain(`Cliente pediu o link/foto/endereço do imóvel ${c.anuncio}`);
+    }
+  });
+});
+
+describe("(h) pedido que nenhum ramo entendeu", () => {
+  const c = FIX.casos["3"];
+  const d0: DadosQualificacao = {
+    aquecer: true,
+    interesse: true,
+    convite_visita: true,
+    detalhe_perguntado: 1,
+  };
+  it("1ª vez pergunta de novo; 2ª seguida passa ao corretor (pediu_pessoa)", async () => {
+    const r1 = await turno(ctxDe(c.anuncio, d0), "Me envia aquilo que te pedi");
+    expect(r1.resposta).toBe(
+      "Não entendi bem o que você precisa. Pode me explicar de outro jeito?",
+    );
+    expect(r1.fim).toBeNull();
+    const r2 = await turno(ctxDe(c.anuncio, r1.dados), "Quero aquilo lá", {
+      historico: [
+        { autor: "cliente", texto: "Me envia aquilo que te pedi" },
+        { autor: "ia", texto: r1.resposta },
+      ],
+    });
+    expect(r2.fim).toBe("pediu_pessoa");
+    expect(r2.resposta).not.toMatch(PROIBIDO);
+  });
+  it("pedido com 'legal' não recebe 'Que bom que gostou!'", async () => {
+    const p = parecidoDe(FIX.casos["1"].parecido!);
+    const r = await turno(
+      ctxDe(FIX.casos["1"].anuncio, {
+        aquecer: true,
+        interesse: true,
+        parecido_atual: p,
+        ultimo_parecido: p,
+        parecidos: [p.codigo],
+        convite_visita: true,
+      }),
+      "Legal, me envia aquilo",
+    );
+    expect(r.resposta).not.toMatch(PROIBIDO);
+  });
+  it("controle: 'gostei dessa' (sem pedido) continua com 'Que bom que gostou!'", async () => {
+    const p = parecidoDe(FIX.casos["1"].parecido!);
+    const r = await turno(
+      ctxDe(FIX.casos["1"].anuncio, {
+        aquecer: true,
+        interesse: true,
+        parecido_atual: p,
+        ultimo_parecido: p,
+        parecidos: [p.codigo],
+      }),
+      "gostei dessa",
+      { redacao: false },
+    );
+    expect(r.resposta).toMatch(/Que bom que gostou/);
+  });
+});

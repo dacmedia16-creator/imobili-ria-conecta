@@ -66,7 +66,8 @@ describe("mapXmlListing", () => {
       banheiros: 1,
       vagas: 1,
       preco: 480000,
-      url: "https://www.remax.com.br/pt-br/imoveis/apartamento/venda/sorocaba/123456789-42",
+      // t_d5d81a01: link montado pelo código real (o feed manda http://remax.com.br/<código>).
+      url: "https://www.remax.com.br/123456789-42",
       escritorio: "REMAX TESTE",
       corretor_nome: "Corretor Exemplo",
       corretor_email: "exemplo@exemplo.test",

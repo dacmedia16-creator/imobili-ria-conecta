@@ -108,7 +108,8 @@ describe("referência F (lead cc19ea1c, d8907e38) — plano B", () => {
     expect(disse.resposta).not.toMatch(/apartamento/);
     // 6. Fotos: o link do anúncio, sem prometer mandar fotos.
     for (const r of [fotos1, fotos2]) {
-      expect(r.resposta).toMatch(/As fotos estão todas no anúncio: https:\/\/vipsevenimoveis\.com\.br\/imovel\//);
+      // t_d5d81a01 (regra 1 de Denis): texto fixo "Claro! Aqui está o anúncio: <link>" (2ª vez: "Segue de novo o link").
+      expect(r.resposta).toMatch(/^Claro! (Aqui está o anúncio|Segue de novo o link do anúncio): https:\/\/vipsevenimoveis\.com\.br\/imovel\//);
       expect(r.resposta).not.toMatch(/te mando|vou (te )?mandar|corretor confirma/i);
     }
   });
