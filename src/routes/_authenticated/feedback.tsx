@@ -56,6 +56,7 @@ import { TrafegoPagoCard } from "@/components/feedback/TrafegoPagoCard";
 import { VisitasPresenciaisCard } from "@/components/feedback/VisitasPresenciaisCard";
 import { HistoricoLeiturasCard } from "@/components/feedback/HistoricoLeiturasCard";
 import { PortalConnectionBanner } from "@/components/feedback/PortalConnectionBanner";
+import { NotaImovelCard } from "@/components/feedback/NotaImovelCard";
 import { resumirVisitas, type VisitaFeedbackRow } from "@/lib/owner-feedback-visitas";
 import {
   defaultReportPeriod,
@@ -874,6 +875,7 @@ function Review({
         saving={saving}
         onToggle={toggle}
       />
+      {cap && <NotaImovelCard key={cap.capture_id} captureId={cap.capture_id} />}
 
       <Card>
         <CardHeader>
