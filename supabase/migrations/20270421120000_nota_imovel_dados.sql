@@ -71,12 +71,17 @@ BEGIN
     SELECT DISTINCT ON (l.capture_id) l.capture_id AS cid, l.code_key, l.organization_id
       FROM public.exclusive_listing_links l JOIN caps ON caps.id = l.capture_id AND l.organization_id = caps.organization_id
      WHERE l.status IN ('ativo', 'aguardando_gestor') ORDER BY l.capture_id, l.linked_at DESC),
+  -- Chave de cada coleta da org atual calculada UMA vez (MATERIALIZED). Sem isso, o plano sem estatísticas
+  -- recalcula portal_code_key() para cada par (anúncio × coleta) e estourou 1 GB numa cópia da produção.
+  snap AS MATERIALIZED (
+    SELECT public.portal_code_key(s.listing_code) AS code_key, s.organization_id, s.portal, s.collected_on,
+           s.window_kind, s.contacts
+      FROM public.portal_listing_snapshots s
+     WHERE s.organization_id = public.current_org_id() AND s.error IS NULL),
   ult AS (
-    SELECT DISTINCT ON (lk.cid, s.portal) lk.cid, s.window_kind, s.contacts
-      FROM lk JOIN public.portal_listing_snapshots s
-        ON s.organization_id = lk.organization_id AND public.portal_code_key(s.listing_code) = lk.code_key
-     WHERE s.error IS NULL
-     ORDER BY lk.cid, s.portal, s.collected_on DESC),
+    SELECT DISTINCT ON (lk.cid, sn.portal) lk.cid, sn.window_kind, sn.contacts
+      FROM lk JOIN snap sn ON sn.organization_id = lk.organization_id AND sn.code_key = lk.code_key
+     ORDER BY lk.cid, sn.portal, sn.collected_on DESC),
   po AS (
     SELECT ult.cid, coalesce(sum(ult.contacts), 0)::int AS n, bool_and(ult.window_kind = 'last30') AS conf
       FROM ult GROUP BY ult.cid),
