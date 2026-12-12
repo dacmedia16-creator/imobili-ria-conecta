@@ -19,8 +19,8 @@ export LC_ALL=C
 : "${DUMP:?}"
 RAIZ=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$RAIZ"
-M=supabase/migrations/20270418120000_portal_imovelweb_180d_total.sql
-R=supabase/rollback/20270418120000_portal_imovelweb_180d_total.sql
+M=supabase/migrations/20270415130000_portal_imovelweb_180d_total.sql
+R=supabase/rollback/20270415130000_portal_imovelweb_180d_total.sql
 S=supabase/tests/portal_imovelweb_180d
 CARTAO=t_dc641893
 TOKEN=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')

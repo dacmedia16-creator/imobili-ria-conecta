@@ -1,9 +1,9 @@
--- Rollback de 20270418120000_portal_imovelweb_180d_total.sql (cartão t_dc641893).
+-- Rollback de 20270415130000_portal_imovelweb_180d_total.sql (cartão t_dc641893).
 -- Volta portal_ingest ao corpo vigente em produção antes da migration (o de 20261008230000,
 -- md5 21e2d2724be4434a790e9c290abce85c; mesma assinatura, SECURITY DEFINER, search_path = '', REVOKE iguais)
 -- e apaga as 10 colunas novas (os CHECKs delas saem junto). Só remove o que esta migration criou: números de
 -- 180 dias/total gravados depois dela se perdem; as colunas de 30 dias, a RLS e as outras funções não mudam.
--- Depois de rodar, remover a linha 20270418120000 de supabase_migrations.schema_migrations.
+-- Depois de rodar, remover a linha 20270415130000 de supabase_migrations.schema_migrations.
 BEGIN;
 
 CREATE OR REPLACE FUNCTION public.portal_ingest(_org uuid, _portal text, _on date, _window text,

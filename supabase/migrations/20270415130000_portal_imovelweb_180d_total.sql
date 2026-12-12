@@ -11,7 +11,7 @@
 -- novos lidos do mesmo _items pelo jsonb_to_recordset. Item sem os campos novos (ZAP, Cliquei Mudei, Chaves na Mão
 -- e coleta antiga) grava NULL neles. SECURITY DEFINER, search_path = '' e o REVOKE são os do corpo vigente.
 --
--- Rollback: supabase/rollback/20270418120000_portal_imovelweb_180d_total.sql
+-- Rollback: supabase/rollback/20270415130000_portal_imovelweb_180d_total.sql
 BEGIN;
 
 ALTER TABLE public.portal_listing_snapshots
