@@ -121,9 +121,11 @@ const VISITA_OTIMO =
   "Ótimo! Vou passar seu pedido de visita para a equipe. Se quiser, me diz o dia e o período que preferir, que eu anoto junto.";
 /** Capturado na main 772e3fd1 com este mesmo arquivo. */
 const MAIN_772E3FD1: Record<string, { _resposta: string; _passo: string; _fim: string | null }> = {
+  // t_e3c4d3c8 (F1b): ÚNICA mudança intencional. Na main 772e3fd1 o "Quero" do começo virava aceite do convite
+  // (VISITA_OTIMO, passo visita) — a regressão do comentário 3657. Agora: pedido vago -> esclarecimento, sem visita.
   "Quero aquilo que te pedi, não aquilo que você mostrou.": {
-    _resposta: VISITA_OTIMO,
-    _passo: "visita",
+    _resposta: "Não entendi bem o que você precisa. Pode me explicar de outro jeito?",
+    _passo: "interesse",
     _fim: null,
   },
   "Quero outra opção parecida, não aquilo que você mostrou.": {

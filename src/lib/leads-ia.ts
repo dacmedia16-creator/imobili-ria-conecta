@@ -164,6 +164,9 @@ export type DadosQualificacao = {
   nao_seguiu?: boolean;
   /** t_d5d81a01: último link de anúncio mandado a pedido do cliente (a 2ª vez sai com outro texto). */
   link_enviado?: string;
+  /** t_e3c4d3c8 (F1b): a Victoria pediu esclarecimento no turno anterior (pedido com objeto vago). Vale só no
+   * turno seguinte: o 2º pedido vago SEGUIDO passa a uma pessoa (pediu_pessoa). */
+  nao_entendi?: number;
   /** Filtro um passo abaixo, sugerido quando não havia nada (\"prefere que eu procure com 2 suítes?\"). */
   carac_relaxar?: FiltroCaracteristica;
   /** Cliente disse só o dia da visita (\"pode ser sábado?\"): a Nicole perguntou manhã ou tarde (t_82c89141 item 4). */
@@ -1253,6 +1256,81 @@ export function pediuFotos(texto: string): boolean {
   return pediuLink(texto) && /\b(fotos?|videos?|imagens?|fotinhas?)\b/.test(norm(texto));
 }
 export const SEM_LINK = "Não tenho o link desse anúncio aqui.";
+
+// --- F1b (t_e3c4d3c8; abordagem do comentário 3658 do t_d5d81a01, MAX Principal 12/12) ----------------------
+/** Referência vaga, sem dizer o que é: "aquilo", "aquilo lá", "o que te pedi". */
+const REF_VAGA =
+  /\b(aquilo|aquela coisa|aquele negocio|o que (eu )?(te |lhe |voce |vc )?(pedi|falei|disse|mandei)|o que (eu )?(te |lhe )?tinha (pedido|falado))\b/;
+/** Verbo/fórmula de pedido ("quero", "manda", "me envia", "pode me mandar"). */
+const VERBO_PEDIDO_VAGO =
+  /\b(pode(ria)?s? (me )?(mandar|enviar|passar|mostrar)|me (envia|envie|manda|mande|passa|passe|mostra|mostre)|manda|mande|envia|envie|mostra|mostre|quero|queria|gostaria)\b/;
+const NEGA_TRECHO = /\b(nao|nem|nunca)\b/;
+/** Visita citada explicitamente e sem negação no mesmo trecho ("quero visitar", "pode marcar"). */
+const VISITA_EXPLICITA = /\b(visit\w*|agendar|agenda|marcar|marca|conhecer)\b/;
+/** Aceite curto e inequívoco: a fala INTEIRA só tem palavras de "sim" (nada de "quero/manda + outro objeto"). */
+const PALAVRAS_ACEITE = new Set(
+  "sim s ss claro quero ok okay pode ser bora vamos com certeza isso opa gostaria manda mandar mostra mostrar tenho interesse por favor pfv que blz beleza fechado perfeito otimo".split(
+    " ",
+  ),
+);
+const NUCLEO_ACEITE =
+  /\b(sim|s|ss|claro|quero|ok|okay|pode|bora|vamos|certeza|isso|opa|gostaria|manda|mostra|interesse|blz|beleza|fechado|perfeito|otimo)\b/;
+/** Só letras e espaços simples (a pontuação e os emojis não mudam a leitura). */
+const soLetras = (n: string) =>
+  n
+    .replace(/[^a-z ]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+function aceiteCurto(n: string): boolean {
+  const p = soLetras(n);
+  const w = p.split(" ");
+  return !!p && w.length <= 5 && w.every((x) => PALAVRAS_ACEITE.has(x)) && NUCLEO_ACEITE.test(p);
+}
+/** "Quero" ou "manda" sozinho, sem pergunta aberta a que responder: pedido sem objeto. */
+const PEDIDO_SEM_OBJETO =
+  /^(eu )?(quero|queria|me (manda|mande|envia|envie)|manda|mande|envia|envie)( sim)?$/;
+/** Trechos da fala: pontuação e "mas/porém" separam (uma negação só vale no próprio trecho). */
+function trechosFala(n: string): string[] {
+  return n
+    .split(/[.,;:!?\n]+|\b(?:mas|porem|entretanto)\b/)
+    .map((t) => t.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+}
+export type LeituraFala = "claro" | "vago" | "aceite" | null;
+/**
+ * t_e3c4d3c8 (F1b): UMA função decide pela fala INTEIRA, nesta ordem (sem saídas antecipadas espalhadas):
+ *   a) "claro": pedido reconhecido (link/foto/endereço, outra opção ou parecido, visita explícita, dúvida conhecida,
+ *      característica ou tipo). Uma rejeição em outro trecho ("não aquilo que você mostrou") não cancela o pedido;
+ *   b) "vago": um trecho pede algo com objeto vago ("Quero aquilo que te pedi"). A negação em OUTRO trecho não o torna
+ *      claro; "aquilo" negado no próprio trecho ("não aquilo que você mostrou") é o imóvel rejeitado, não o pedido;
+ *      "Quero"/"manda" sozinho, quando não há nenhuma pergunta aberta (op.pendente = false), também é "vago";
+ *   c) "aceite": só com convite pendente e só resposta curta e inequívoca ("sim", "quero", "pode ser", "bora",
+ *      "claro", "ok"). Visita explícita já é "claro" (a). "Quero/manda + outro objeto" nunca é aceite.
+ */
+export function lerFala(
+  texto: string,
+  op: { convite?: DadosQualificacao["convite_aberto"]; pendente?: boolean } = {},
+): LeituraFala {
+  const { convite } = op;
+  const n = norm(texto);
+  const trechos = trechosFala(n);
+  const visita = trechos.some((t) => VISITA_EXPLICITA.test(t) && !NEGA_TRECHO.test(t));
+  if (
+    visita ||
+    intencaoLink(texto) !== null ||
+    pedeOutrasOpcoes(texto) ||
+    detectarTemas(texto).length > 0 ||
+    !!pedidoCaracteristica(texto) ||
+    !!tipoPedido(texto)
+  )
+    return "claro";
+  const vago = trechos.some((t) => REF_VAGA.test(t) && !NEGA_TRECHO.test(t));
+  if (VERBO_PEDIDO_VAGO.test(n) && vago) return "vago";
+  if (convite && aceiteCurto(n)) return "aceite";
+  if (!convite && !op.pendente && PEDIDO_SEM_OBJETO.test(soLetras(n))) return "vago";
+  return null;
+}
+export const NAO_ENTENDI = "Não entendi bem o que você precisa. Pode me explicar de outro jeito?";
 /** Plano B: fala com negação sobre link/foto/endereço não é interpretada; vai para uma pessoa (pediu_pessoa). */
 export const LINK_PARA_PESSOA = "Vou pedir para um corretor te ajudar com isso.";
 /** t_79f3ebdc: "Qual imóvel foi?", "que imóvel é esse?", "qual é a casa?": o lead não lembra de qual anúncio se trata. */
@@ -1869,7 +1947,9 @@ export function querVisitar(ctx: Pick<ContextoIa, "passo" | "dados">, texto: str
   const d = ctx.dados ?? {};
   if (ctx.passo === "visita" || (d.visita_opcoes?.length && !d.visita)) return true;
   if (QUER_VISITA.test(n) && !/^(nao|n)\b/.test(n)) return true;
-  return d.convite_aberto === "visita" && SIM_P.test(n) && !NAO_GOSTOU.test(n);
+  // t_e3c4d3c8 (F1b): o convite pendente só é aceito com resposta curta e inequívoca (lerFala).
+  const aceite = lerFala(texto, { convite: "visita" }) === "aceite";
+  return d.convite_aberto === "visita" && aceite && !NAO_GOSTOU.test(n);
 }
 
 // --- Quando convidar para a visita (t_66ad4609, regra aprovada por Denis em 28/10) ------------------------
@@ -2059,6 +2139,9 @@ export async function proximaResposta(
   // A pergunta de fecho do turno anterior vale só para esta resposta.
   const convite = dados.convite_aberto;
   dados.convite_aberto = undefined;
+  // t_e3c4d3c8 (F1b): o esclarecimento só conta se foi no turno logo antes (2º vago SEGUIDO = pessoa).
+  const naoEntendiAntes = dados.nao_entendi ?? 0;
+  dados.nao_entendi = undefined;
 
   if (ehSensivel(texto))
     return passar(
@@ -2460,6 +2543,42 @@ export async function proximaResposta(
       fixo: true,
     };
   }
+
+  // t_e3c4d3c8 (F1b, abordagem 3658): a fala inteira é lida UMA vez por lerFala (claro -> vago -> aceite).
+  // Pedido com objeto vago vem antes da ficha, da reação ao parecido e do convite pendente: 1ª vez pede
+  // esclarecimento (texto fixo); 2ª seguida passa a uma pessoa. "Quero" no começo nunca é aceite quando o resto
+  // é "aquilo que te pedi".
+  const pendente =
+    passoAtual !== "interesse" ||
+    !dados.interesse ||
+    !dados.ficha_enviada ||
+    !!(
+      tipoPendente ||
+      ofereceuCorretor ||
+      dados.parecido_atual ||
+      dados.parecido_pergunta ||
+      dados.visita_dia_pendente ||
+      dados.visita_opcoes?.length ||
+      dados.carac_relaxar ||
+      b2?.etapa ||
+      (b2?.ativa && b2.atual)
+    );
+  const leitura = lerFala(texto, { convite, pendente });
+  if (leitura === "vago") {
+    if (naoEntendiAntes >= 1)
+      return passar(
+        dados,
+        "pediu_pessoa",
+        "Ainda não consegui entender.",
+        `${CHAMAR}.`,
+        FALHA_PADRAO,
+        `Cliente fez um pedido que a IA não entendeu 2 vezes seguidas: "${curto(texto, 120)}". Dados até aqui: ${parcial()}`,
+      );
+    dados.nao_entendi = 1;
+    return { ...continuar(NAO_ENTENDI), fixo: true };
+  }
+  /** Aceite do convite pendente: só curto e inequívoco (lerFala "aceite"); visita explícita é pedido claro. */
+  const aceitou = leitura === "aceite";
 
   // t_33fb109d: o próprio cliente pede de novo o tipo desta busca (\"veja se tem casas\", \"me manda casas\").
   const pedeTipoB = !!b2 && !b2.para && !!b2.tipo && tipoPedido(texto) === b2.tipo;
@@ -2909,7 +3028,8 @@ export async function proximaResposta(
 
   // Convite do turno anterior (\"Quer agendar uma visita?\" / \"Quer saber mais algum detalhe?\").
   if (!ehDuvida && !respParecido && convite) {
-    const sim = SIM_P.test(n) && !NAO_GOSTOU.test(n);
+    // t_e3c4d3c8 (F1b): aceite estrito (lerFala), nunca "quero/manda + outro objeto" pelo prefixo (antes SIM_P).
+    const sim = aceitou && !NAO_GOSTOU.test(n);
     const nao = NAO_GOSTOU.test(n) || SEM_INTERESSE.test(n);
     if (convite === "visita" && sim) return ofereceVisita("Ótimo!");
     if (convite === "visita" && nao) {
