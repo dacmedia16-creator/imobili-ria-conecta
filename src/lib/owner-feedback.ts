@@ -27,7 +27,7 @@ export interface Snapshot {
   views: number | null;
   contacts: number | null;
   error: string | null;
-  // Imovelweb, janelas próprias (migration 20270418120000, F1). Nulas = "sem dado"; cada uma tem o próprio erro.
+  // Imovelweb, janelas próprias (migration 20270415130000, F1). Nulas = "sem dado"; cada uma tem o próprio erro.
   // Opcionais: os outros portais e as linhas antigas não têm.
   views_180d?: number | null;
   impressions_180d?: number | null;
@@ -62,8 +62,11 @@ export interface JanelaImovelweb {
 export interface ImovelwebJanelas {
   d180: JanelaImovelweb;
   total: JanelaImovelweb;
-  /** Última coleta sem erro deste anúncio (data da faixa "Sem atualização desde"). */
+  /** Última coleta sem erro deste anúncio (data da faixa "Sem atualização desde"). Com códigos variantes
+   * juntos, vale a MAIS ANTIGA: um número vencido não fica escondido atrás de outro recente. */
   ultimaColetaBoa: string | null;
+  /** Data do "Coletado em" (com variantes, a mais antiga das coletas somadas). */
+  coletadoEm: string;
   /** A coleta mais recente deu erro e não trouxe nenhum dos dois números. */
   falhou: boolean;
   /** Erro da linha (curto, ex.: "HTTP 401"); só a administração vê. */
@@ -107,6 +110,8 @@ export interface ListingFeedback {
   noXml?: boolean;
   /** Nome do corretor no XML quando não está ligado a ninguém do ADM (só admin recebe). */
   corretorXml?: string | null;
+  /** Só a tela: Imovelweb lido antes da janela de 22 dias (cartão em faixa, sem número). Fora de `lines`. */
+  imovelwebVencido?: ImovelwebJanelas;
 }
 
 /** Linha de feedback_xml_base(): anúncio de venda do XML com o corretor do ADM já resolvido. */
@@ -122,9 +127,12 @@ const somaN = (a: number | null, b: number | null) =>
 
 /** Duas linhas do MESMO portal para o mesmo imóvel (ex.: 630601201-93 e 630601201x93 no Zap) viram uma. */
 function juntaLinha(a: PortalLine, b: PortalLine): PortalLine {
+  // Cartão do Imovelweb: as janelas das variantes sempre se juntam (a falha ou o atraso de uma não some).
+  const janelas = juntaJanelas(a.janelas, b.janelas);
+  const comJanelas = (x: PortalLine) => (janelas ? { ...x, janelas } : x);
   // Só uma com número válido: fica ela (a outra deu erro de coleta).
-  if (a.error && !b.error) return b;
-  if (b.error && !a.error) return a;
+  if (a.error && !b.error) return comJanelas(b);
+  if (b.error && !a.error) return comJanelas(a);
   const confirmed = a.confirmed && b.confirmed;
   return {
     ...a,
@@ -138,7 +146,7 @@ function juntaLinha(a: PortalLine, b: PortalLine): PortalLine {
     periodText: a.periodText === b.periodText ? a.periodText : "período a confirmar",
     confirmed: confirmed && a.periodText === b.periodText,
     collectedOn: a.collectedOn > b.collectedOn ? a.collectedOn : b.collectedOn,
-    janelas: juntaJanelas(a.janelas, b.janelas),
+    ...(janelas ? { janelas } : {}),
   };
 }
 
@@ -153,11 +161,12 @@ function juntaJanelas(
     views: soma2(x.views, y.views),
     contacts: soma2(x.contacts, y.contacts),
   });
-  const boas = [a.ultimaColetaBoa, b.ultimaColetaBoa].filter(Boolean) as string[];
   return {
     d180: j(a.d180, b.d180),
     total: j(a.total, b.total),
-    ultimaColetaBoa: boas.length ? boas.sort().at(-1)! : null,
+    // A mais antiga: se uma variante está vencida (> 8 dias) ou sem coleta boa, o cartão inteiro vira faixa.
+    ultimaColetaBoa: maisAntiga(a.ultimaColetaBoa, b.ultimaColetaBoa),
+    coletadoEm: a.coletadoEm < b.coletadoEm ? a.coletadoEm : b.coletadoEm,
     falhou: a.falhou || b.falhou,
     erro: a.erro ?? b.erro,
   };
@@ -321,13 +330,68 @@ function janelasImovelweb(cur: Snapshot, hist: Snapshot[]): ImovelwebJanelas {
   return {
     d180,
     total,
-    // Coleta "boa" = trouxe algum número (30 dias, 180 dias ou total); a do dia com erro em tudo não conta.
-    ultimaColetaBoa:
-      hist.find((r) => !r.error || r.views_180d != null || r.views_total != null)?.collected_on ??
-      null,
+    ultimaColetaBoa: hist.find(coletaBoa)?.collected_on ?? null,
+    coletadoEm: cur.collected_on,
     falhou: Boolean(cur.error) && d180.views == null && total.views == null,
     erro: cur.error,
   };
+}
+
+/** Coleta "boa" = trouxe algum número (30 dias, 180 dias ou total); a do dia com erro em tudo não conta. */
+const coletaBoa = (r: Pick<Snapshot, "error" | "views_180d" | "views_total">) =>
+  !r.error || r.views_180d != null || r.views_total != null;
+/** Sem data (nunca teve coleta boa) vence qualquer data: o cartão fica em faixa. */
+const maisAntiga = (a: string | null, b: string | null) => (!a || !b ? null : a < b ? a : b);
+
+/** Colunas da leitura das coletas antigas do Imovelweb (antes da janela de 22 dias da tela). */
+export const SNAPSHOT_SELECT_IMOVELWEB_ANTIGO =
+  "portal,collected_on,listing_code,broker_id,error,views_180d,views_total";
+/** Até onde a tela procura uma leitura antiga do Imovelweb para mostrar a faixa (além disso o cartão some). */
+export const IMOVELWEB_DIAS_BUSCA_ANTIGA = 90;
+
+/**
+ * Anúncio que segue na lista (ex.: ativo no XML) mas cuja última leitura do Imovelweb ficou fora da janela de
+ * 22 dias da tela: o cartão aparece como faixa "Sem atualização desde dd/mm", sem número, em vez de sumir
+ * (devolução 1, t_5b6cc20a). Vai num campo próprio (`imovelwebVencido`), fora de `lines`: texto, PDF,
+ * semelhantes e histórico (30 dias) não mudam. Leitura antiga nunca vira número na tela.
+ */
+export function aplicarImovelwebAntigo<T extends ListingFeedback>(
+  listings: T[],
+  antigas: Snapshot[],
+): T[] {
+  const ultimaBoa = new Map<string, string | null>(); // chave do imóvel → última coleta boa (null = nenhuma)
+  for (const r of antigas) {
+    if (r.portal !== "imovelweb") continue;
+    const k = codeKey(r.listing_code);
+    const atual = ultimaBoa.get(k) ?? null;
+    const boa = coletaBoa(r) ? r.collected_on : null;
+    ultimaBoa.set(k, atual && (!boa || atual > boa) ? atual : boa);
+  }
+  if (!ultimaBoa.size) return listings;
+  return listings.map((l) => {
+    const k = codeKey(l.code);
+    if (!ultimaBoa.has(k) || l.lines.some((x) => x.portal === "imovelweb")) return l;
+    const data = ultimaBoa.get(k) ?? null;
+    const vazio = { views: null, contacts: null };
+    return {
+      ...l,
+      imovelwebVencido: {
+        d180: vazio,
+        total: vazio,
+        ultimaColetaBoa: data,
+        coletadoEm: data ?? "",
+        falhou: false,
+        erro: null,
+      },
+    };
+  });
+}
+
+/** Situação da última coleta do Imovelweb da imobiliária, para todos os papéis que veem o cartão.
+ * Sem a mensagem: o motivo técnico vem só de portal_collection_runs, que só a administração lê. */
+export interface SinalColetaImovelweb {
+  collected_on: string;
+  falhou: boolean;
 }
 
 /** Última coleta do Imovelweb na imobiliária (portal_collection_runs: só a administração lê). */
@@ -358,19 +422,25 @@ export function cartaoImovelweb(
   opts: {
     hoje: string;
     admin: boolean;
+    /** Só administração: última coleta com a mensagem (portal_collection_runs pela RLS). */
     coleta?: ColetaImovelweb | null;
+    /** Todos os papéis: data e se a última coleta da imobiliária falhou (servidor, sem a mensagem). */
+    sinal?: SinalColetaImovelweb | null;
     contatos?: boolean;
-    coletadoEm: string;
+    coletadoEm?: string;
   },
 ): CartaoImovelweb {
   const contatos = opts.contatos ?? IMOVELWEB_CONTATOS_JANELAS;
   const base = j.ultimaColetaBoa;
   const dias = base ? diasDesde(base, opts.hoje) : null;
   const velha = !base || (dias != null && dias > IMOVELWEB_DIAS_DESATUALIZADO);
-  // Coleta da imobiliária que falhou depois da última coleta boa. Só a administração lê
-  // portal_collection_runs (RLS); para o corretor a falha aparece pelo próprio anúncio (erro ou > 8 dias).
+  // Coleta da imobiliária que falhou depois da última coleta boa (portal_mark_failed não grava snapshot).
+  // O sinal (sem mensagem) vale para todos os papéis; a mensagem só chega à administração.
   const run = opts.admin ? opts.coleta : null;
-  const runFalhou = run?.status === "failed" && (!base || run.collected_on > base);
+  const depoisDaBoa = (d: string) => !base || d > base;
+  const runFalhou =
+    (run?.status === "failed" && depoisDaBoa(run.collected_on)) ||
+    (opts.sinal?.falhou === true && depoisDaBoa(opts.sinal.collected_on));
   if (j.falhou || velha || runFalhou) {
     const desde = base ? `Sem atualização desde ${fmtDate(base)}.` : "Sem atualização recente.";
     let motivo: string | null = null;
@@ -398,7 +468,7 @@ export function cartaoImovelweb(
   const colunas = [col("Últimos 180 dias", j.d180), col("Total no Imovelweb", j.total)];
   const nenhum = colunas.every((c) => c.semDado);
   const rodape =
-    `Coletado em ${fmtDate(opts.coletadoEm)}` +
+    `Coletado em ${fmtDate(opts.coletadoEm ?? j.coletadoEm)}` +
     (nenhum
       ? " · ainda sem números neste formato (não mostramos o número de 30 dias no lugar)"
       : j.total.views != null

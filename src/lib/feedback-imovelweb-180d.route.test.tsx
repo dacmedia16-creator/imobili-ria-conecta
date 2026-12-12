@@ -22,6 +22,7 @@ const st = vi.hoisted(() => ({
   uid: null as string | null,
   roles: [] as string[],
   client: null as unknown,
+  pendentes: [] as Promise<unknown>[],
 }));
 let chamadas: Chamada[] = [];
 
@@ -107,6 +108,30 @@ function rlsSnapshots(uid: string | null): Linha[] {
   );
 }
 
+/** Filtros do PostgREST que a tela usa (eq/gte/lt/like), aplicados como o banco aplicaria. */
+function filtrar<T extends Record<string, unknown>>(rows: T[], url: string): T[] {
+  const ps = new URL(url).searchParams;
+  let out = rows;
+  for (const [col, v] of ps.entries()) {
+    if (["select", "order", "limit", "offset"].includes(col)) continue;
+    const [op, ...resto] = v.split(".");
+    const alvo = resto.join(".");
+    const val = (r: T) => String(r[col === "organization_id" ? "org" : col] ?? "");
+    if (op === "eq") out = out.filter((r) => val(r) === alvo);
+    else if (op === "gte") out = out.filter((r) => val(r) >= alvo);
+    else if (op === "lt") out = out.filter((r) => val(r) < alvo);
+    else if (op === "like") out = out.filter((r) => val(r).startsWith(alvo.replace(/[%*]$/, "")));
+    else throw new Error(`filtro não simulado: ${col}=${v}`);
+  }
+  const ordem = ps.get("order");
+  if (ordem?.startsWith("collected_on.desc"))
+    out = [...out].sort((a, b) => String(b.collected_on).localeCompare(String(a.collected_on)));
+  const lim = Number(ps.get("limit") ?? "0");
+  return lim ? out.slice(0, lim) : out;
+}
+const SERVICO = "sb_secret_teste_ficticio"; // chave de servidor fictícia (supabaseAdmin da server function)
+let xmlAtivo: string[] = []; // códigos de venda ativos no XML (feedback_xml_base)
+
 const fetchFalso = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input instanceof Request ? input.url : input);
   const headers = new Headers(
@@ -115,7 +140,8 @@ const fetchFalso = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
   const jwt = headers.get("authorization");
   const caminho = url.slice(URL_SB.length);
   chamadas.push({ url: caminho, auth: jwt });
-  const uid = jwt?.split(".")[1] ?? null;
+  const servico = Boolean(jwt?.includes(SERVICO));
+  const uid = servico ? null : (jwt?.split(".")[1] ?? null);
   const json = (status: number, body: unknown) =>
     new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   if (caminho.startsWith("/rest/v1/portal_listing_snapshots")) {
@@ -123,17 +149,38 @@ const fetchFalso = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
     const cols = sel.split(",");
     return json(
       200,
-      rlsSnapshots(uid).map((r) => Object.fromEntries(cols.map((c) => [c, r[c] ?? null]))),
+      filtrar(rlsSnapshots(uid), url).map((r) =>
+        Object.fromEntries(cols.map((c) => [c, r[c] ?? null])),
+      ),
     );
   }
   if (caminho.startsWith("/rest/v1/portal_collection_runs")) {
-    // portal_runs_admin_read: só administração da própria imobiliária.
-    const vis = uid && ADMINS.has(uid) ? runs.filter((r) => r.org === ORG_DE[uid]) : [];
+    // portal_runs_admin_read: só administração da própria imobiliária; o servidor (service_role) lê tudo
+    // e filtra pela imobiliária que pediu.
+    const vis = servico
+      ? runs
+      : uid && ADMINS.has(uid)
+        ? runs.filter((r) => r.org === ORG_DE[uid])
+        : [];
     return json(
       200,
-      vis.map(({ org: _o, ...r }) => r),
+      filtrar(vis, url).map(({ org: _o, ...r }) => r),
     );
   }
+  if (caminho.startsWith("/rest/v1/rpc/current_org_id")) return json(200, uid ? ORG_DE[uid] : null);
+  if (caminho.startsWith("/rest/v1/rpc/owner_feedback_enabled")) return json(200, Boolean(uid));
+  if (caminho.startsWith("/rest/v1/rpc/feedback_xml_base") && xmlAtivo.length)
+    return json(
+      200,
+      uid
+        ? xmlAtivo.map((code) => ({
+            code,
+            code_key: code,
+            broker_id: U.dono,
+            corretor_xml: null,
+          }))
+        : [],
+    );
   if (caminho.startsWith("/rest/v1/rpc/")) return json(404, { code: "PGRST202", message: "x" });
   return json(200, []);
 });
@@ -141,21 +188,47 @@ vi.stubGlobal("fetch", fetchFalso);
 afterAll(() => vi.unstubAllGlobals());
 
 // ---------------------------------------------------------------- módulos de ambiente (não são a regra)
+// createServerFn do kit: roda o validador e o handler REAIS; o contexto é o que requireSupabaseAuth monta em
+// produção ({ supabase do usuário, userId }). Sem login = o middleware real lança antes do handler.
 vi.mock("@tanstack/react-start", () => ({
   useServerFn: (fn: unknown) => fn,
   createMiddleware: () => ({ server: (f: unknown) => f }),
   createServerFn: () => {
+    let validar: (x: unknown) => unknown = (x) => x;
     const b = {
       middleware: () => b,
-      validator: () => b,
-      inputValidator: () => b,
-      handler: () => async () => {
-        throw new Error("não usado neste teste");
-      },
+      validator: (v: (x: unknown) => unknown) => ((validar = v), b),
+      inputValidator: (v: (x: unknown) => unknown) => ((validar = v), b),
+      handler:
+        (h: (a: { data: unknown; context: unknown }) => unknown) =>
+        async (arg?: { data?: unknown }) => {
+          if (!st.uid) throw new Error("Unauthorized: No authorization header provided");
+          const p = Promise.resolve(
+            h({
+              data: validar(arg?.data),
+              context: { supabase: st.client, userId: st.uid, claims: { sub: st.uid } },
+            }),
+          );
+          st.pendentes.push(p.catch(() => {}));
+          return p;
+        },
     };
     return b;
   },
 }));
+// supabaseAdmin da server function: supabase-js REAL com chave de servidor fictícia (o fetch falso lê tudo).
+vi.mock("@/integrations/supabase/client.server", async () => {
+  const { createClient: cc } = await import("@supabase/supabase-js");
+  return {
+    supabaseAdmin: cc("https://exemplo-teste.supabase.co", "sb_secret_teste_ficticio", {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: {
+        headers: { Authorization: "Bearer sb_secret_teste_ficticio" },
+        fetch: (...a: Parameters<typeof fetch>) => globalThis.fetch(...a),
+      },
+    }),
+  };
+});
 vi.mock("@tanstack/react-router", () => ({
   createFileRoute: () => (opts: Record<string, unknown>) => ({
     options: opts,
@@ -192,6 +265,7 @@ function loginComo(uid: string | null, roles: string[]) {
 // Rota REAL, importada depois dos vi.mock.
 const { Route } = await import("@/routes/_authenticated/feedback");
 const og = await import("@/lib/owner-feedback");
+const { sinalColetaImovelweb } = await import("@/lib/imovelweb-coleta.functions");
 const Pagina = (Route as unknown as { options: { component: React.ComponentType } }).options
   .component;
 const beforeLoad = (Route as unknown as { options: { beforeLoad: () => Promise<void> } }).options
@@ -222,12 +296,18 @@ beforeEach(() => {
   runs = [
     { org: ORG_A, portal: "imovelweb", collected_on: "2026-12-08", status: "ok", message: null },
   ];
+  xmlAtivo = [];
   // Só o relógio (Date) é fixado: 12/12/2026 12:00 em São Paulo.
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-12T15:00:00Z"));
 });
-afterEach(() => {
+/** Desmonta a tela e espera as server functions em andamento (não deixa chamada de um caso vazar no outro). */
+async function limpar() {
   cleanup();
+  await Promise.all(st.pendentes.splice(0));
+}
+afterEach(async () => {
+  await limpar();
   vi.useRealTimers();
 });
 
@@ -275,9 +355,39 @@ describe("Feedback MAX — cartão Imovelweb 180 dias/total × matriz de acesso 
         expect(screen.queryByText("1.231")).toBeNull();
         expect(screen.queryByText("Últimos 180 dias")).toBeNull();
       }
-      // Situação das coletas (motivo da sessão) só é pedida pela administração.
-      const pediuRuns = chamadas.some((x) => x.url.startsWith("/rest/v1/portal_collection_runs"));
+      // Situação das coletas (com o motivo) só é pedida com o JWT da administração; os outros papéis só
+      // recebem o sinal sem mensagem, lido pelo servidor.
+      const pediuRuns = chamadas.some(
+        (x) => x.url.startsWith("/rest/v1/portal_collection_runs") && !x.auth?.includes(SERVICO),
+      );
       if (c.uid !== U.admin && c.uid !== U.adminOrgB) expect(pediuRuns).toBe(false);
+      // Quem não vê o anúncio não recebe nem o sinal da coleta (nenhuma leitura de runs, nem pelo servidor).
+      if (c.espera === "não vê") {
+        expect(chamadas.some((x) => x.url.startsWith("/rest/v1/portal_collection_runs"))).toBe(
+          false,
+        );
+        // Chamando a server function REAL direto (fora da tela): quem não lê nenhum número do Imovelweb
+        // pela própria RLS recebe null e o servidor nem consulta portal_collection_runs. O outro corretor lê
+        // o PRÓPRIO anúncio do Imovelweb, então recebe só data + falhou (nunca a mensagem).
+        await limpar();
+        chamadas = [];
+        runs.push({
+          org: ORG_A,
+          portal: "imovelweb",
+          collected_on: "2026-12-11",
+          status: "failed",
+          message: "Imovelweb: sessão caiu no Chrome 9224; Denis precisa entrar pelo VNC",
+        });
+        const sinal = await sinalColetaImovelweb();
+        const leuRuns = chamadas.some((x) => x.url.startsWith("/rest/v1/portal_collection_runs"));
+        if (c.uid === U.outroCorretor) {
+          expect(sinal).toEqual({ collected_on: "2026-12-11", falhou: true });
+        } else {
+          expect(sinal).toBeNull();
+          expect(leuRuns).toBe(false);
+        }
+        expect(JSON.stringify(sinal)).not.toMatch(/Chrome|VNC/);
+      }
     });
   }
 
@@ -288,6 +398,9 @@ describe("Feedback MAX — cartão Imovelweb 180 dias/total × matriz de acesso 
     render(<Pagina />);
     expect(screen.queryByText("Últimos 180 dias")).toBeNull();
     expect(chamadas.some((x) => x.url.startsWith("/rest/v1/portal_listing_snapshots"))).toBe(false);
+    expect(chamadas.some((x) => x.url.startsWith("/rest/v1/portal_collection_runs"))).toBe(false);
+    // A server function do sinal também recusa quem está sem login (middleware real lança antes do handler).
+    await expect(sinalColetaImovelweb()).rejects.toThrow("Unauthorized");
     expect(chamadas.some((x) => x.url.startsWith("/rest/v1/portal_collection_runs"))).toBe(false);
   });
 });
@@ -370,7 +483,7 @@ describe("Feedback MAX — regras do cartão Imovelweb (§12 F3)", () => {
     expect(card.textContent).toContain("Coletado em 08/12/2026");
     expect(within(card).queryByTestId("imovelweb-faixa")).toBeNull();
     // E o erro só do total também não derruba o 180d (cada número é independente).
-    cleanup();
+    await limpar();
     snapshots = [
       iw({
         views_total: null,
@@ -390,42 +503,77 @@ describe("Feedback MAX — regras do cartão Imovelweb (§12 F3)", () => {
     expect(l.lines[0].janelas!.total.views).toBe(1231);
   });
 
-  it("R8 coleta failed → faixa âmbar com motivo, sem número", async () => {
+  it("R8 coleta failed (sem snapshot novo) → faixa sem número para admin, gestor e corretor; volta com ok", async () => {
     executados++;
-    // Dia 11/12: a coleta da imobiliária falhou (sessão); a do anúncio também deu erro.
-    snapshots = [
-      iw({ collected_on: "2026-12-04" }),
-      iw({
-        collected_on: "2026-12-11",
-        ...Object.fromEntries(Object.keys(novas).map((k) => [k, null])),
-        views: null,
-        contacts: null,
-        impressions: null,
-        error: "HTTP 401",
-      }),
-    ];
+    // Estado real: portal_mark_failed grava só portal_collection_runs; o último snapshot bom é o de 08/12.
     const msg = "Imovelweb: sessão caiu no Chrome 9224; Denis precisa entrar pelo VNC";
-    runs = [
-      {
-        org: ORG_A,
-        portal: "imovelweb",
-        collected_on: "2026-12-11",
-        status: "failed",
-        message: msg,
-      },
-    ];
-    loginComo(U.admin, ["admin"]);
+    const falhou = () => {
+      snapshots = [iw({ collected_on: "2026-12-08" }), zap()];
+      runs = [
+        {
+          org: ORG_A,
+          portal: "imovelweb",
+          collected_on: "2026-12-08",
+          status: "ok",
+          message: null,
+        },
+        {
+          org: ORG_A,
+          portal: "imovelweb",
+          collected_on: "2026-12-11",
+          status: "failed",
+          message: msg,
+        },
+        // Falha de OUTRA imobiliária não afeta a org A (o servidor filtra pela imobiliária da sessão).
+        {
+          org: ORG_B,
+          portal: "imovelweb",
+          collected_on: "2026-12-12",
+          status: "ok",
+          message: null,
+        },
+      ];
+    };
+    for (const [uid, roles] of [
+      [U.admin, ["admin"]],
+      [U.gestorLider, ["gestor"]],
+      [U.dono, ["corretor"]],
+    ] as const) {
+      await limpar();
+      falhou();
+      loginComo(uid, [...roles]);
+      const card = (await abrirCartao())!;
+      const faixa = await within(card).findByTestId("imovelweb-faixa");
+      expect(faixa.className).toContain("amber");
+      expect(faixa.textContent).toContain("Sem atualização desde 08/12/2026.");
+      expect(within(card).queryByText("416")).toBeNull();
+      expect(within(card).queryByText("1.231")).toBeNull();
+      expect(within(card).queryByText("Últimos 180 dias")).toBeNull();
+      if (uid === U.admin) await waitFor(() => expect(faixa.textContent).toContain(msg));
+      else expect(document.body.textContent).not.toMatch(/Chrome|VNC|9224/);
+    }
+    // Recuperação: a coleta seguinte (12/12) dá ok e grava snapshot → números de novo, sem faixa.
+    await limpar();
+    falhou();
+    snapshots = [iw({ collected_on: "2026-12-12", views_180d: 430, views_total: 1250 }), zap()];
+    runs.push({
+      org: ORG_A,
+      portal: "imovelweb",
+      collected_on: "2026-12-12",
+      status: "ok",
+      message: null,
+    });
+    loginComo(U.dono, ["corretor"]);
     const card = (await abrirCartao())!;
-    const faixa = await within(card).findByTestId("imovelweb-faixa");
-    expect(faixa.className).toContain("amber");
-    await waitFor(() => expect(faixa.textContent).toContain(msg));
-    expect(faixa.textContent).toContain("Sem atualização desde 04/12/2026.");
-    expect(within(card).queryByText("416")).toBeNull();
-    expect(within(card).queryByText("1.231")).toBeNull();
-    expect(within(card).queryByText("Últimos 180 dias")).toBeNull();
+    await waitFor(() =>
+      expect(chamadas.some((x) => x.url.startsWith("/rest/v1/portal_collection_runs"))).toBe(true),
+    );
+    expect(within(card).queryByTestId("imovelweb-faixa")).toBeNull();
+    expect(within(card).getByText("430")).toBeTruthy();
+    expect(card.textContent).toContain("Coletado em 12/12/2026");
   });
 
-  it("R9 última coleta com mais de 8 dias → faixa sem número; 8 dias exatos ainda mostra (fuso SP)", async () => {
+  it("R9 última coleta com mais de 8 dias → faixa sem número (inclusive fora dos 22 dias e em código variante); 8 dias exatos ainda mostra (fuso SP)", async () => {
     executados++;
     snapshots = [iw({ collected_on: "2026-12-03" })]; // 9 dias antes de 12/12
     loginComo(U.dono, ["corretor"]);
@@ -434,8 +582,41 @@ describe("Feedback MAX — regras do cartão Imovelweb (§12 F3)", () => {
       "Sem atualização desde 03/12/2026.",
     );
     expect(within(card).queryByText("416")).toBeNull();
-    cleanup();
+    // Anúncio ativo no XML com a última leitura do Imovelweb há 23 dias (fora do recorte de 22 da tela):
+    // o cartão aparece em faixa, sem número, em vez de sumir. O fetch respeita gte/lt.
+    await limpar();
+    xmlAtivo = [COD];
+    snapshots = [iw({ collected_on: "2026-11-19" }), zap()];
+    card = (await abrirCartao())!;
+    const vencido = within(card.parentElement!).getByTestId("imovelweb-vencido");
+    expect(within(vencido).getByTestId("imovelweb-faixa").textContent).toContain(
+      "Sem atualização desde 19/11/2026.",
+    );
+    expect(within(vencido).queryByText("416")).toBeNull();
+    // A leitura antiga não entra em texto/PDF: a prévia ao proprietário segue só com o ZAP.
+    const texto = screen.getByText("Prévia do que o proprietário recebe").parentElement!
+      .textContent!;
+    expect(texto).not.toMatch(/Imovelweb/);
+    // Dois códigos variantes do mesmo imóvel: um lido há 9 dias, outro há 4. A soma (416+120=536) não
+    // aparece com a data mais nova; o cartão vira faixa porque uma das partes está vencida.
+    await limpar();
+    xmlAtivo = [];
+    snapshots = [
+      iw({ collected_on: "2026-12-03" }),
+      iw({
+        collected_on: "2026-12-08",
+        listing_code: "630601001x12",
+        views_180d: 120,
+        views_total: 224,
+      }),
+    ];
+    card = (await abrirCartao())!;
+    expect(within(card).getByTestId("imovelweb-faixa").textContent).toContain(
+      "Sem atualização desde 03/12/2026.",
+    );
+    expect(card.textContent).not.toMatch(/536|1\.455|Coletado em 08\/12/);
     // 8 dias exatos: 04/12 → 12/12 às 22h em SP (já 13/12 em UTC). Conta o dia de SP, não o de UTC.
+    await limpar();
     vi.setSystemTime(new Date("2026-12-13T01:00:00Z"));
     snapshots = [iw({ collected_on: "2026-12-04" })];
     card = (await abrirCartao())!;
@@ -447,17 +628,8 @@ describe("Feedback MAX — regras do cartão Imovelweb (§12 F3)", () => {
     executados++;
     const msg = "Imovelweb: sessão caiu no Chrome 9224; Denis precisa entrar pelo VNC";
     const falha = () => {
-      snapshots = [
-        iw({ collected_on: "2026-11-29" }),
-        iw({
-          collected_on: "2026-12-11",
-          ...Object.fromEntries(Object.keys(novas).map((k) => [k, null])),
-          views: null,
-          contacts: null,
-          impressions: null,
-          error: "HTTP 401",
-        }),
-      ];
+      // Último snapshot bom em 29/11; depois só a falha registrada em portal_collection_runs.
+      snapshots = [iw({ collected_on: "2026-11-29" })];
       runs = [
         {
           org: ORG_A,
@@ -475,15 +647,20 @@ describe("Feedback MAX — regras do cartão Imovelweb (§12 F3)", () => {
     expect(faixa.textContent).toBe(
       `Sem atualização desde 29/11/2026. ${og.AVISO_IMOVELWEB_CORRETOR}`,
     );
+    // A server function devolve só data + falhou; a mensagem nunca chega ao navegador do corretor.
+    await waitFor(() =>
+      expect(chamadas.some((x) => x.url.startsWith("/rest/v1/portal_collection_runs"))).toBe(true),
+    );
+    for (const ch of chamadas.filter((x) => x.url.startsWith("/rest/v1/portal_collection_runs")))
+      expect(ch.url).not.toContain("message");
     expect(document.body.textContent).not.toMatch(/Chrome|VNC|9224|401/);
-    cleanup();
+    await limpar();
     falha();
     loginComo(U.admin, ["admin"]);
     card = (await abrirCartao())!;
     faixa = within(card).getByTestId("imovelweb-faixa");
     await waitFor(() => expect(faixa.textContent).toContain(msg));
   });
-
   it("R11 texto ao proprietário (e PDF) seguem com os 30 dias — regressão", async () => {
     executados++;
     loginComo(U.dono, ["corretor"]);

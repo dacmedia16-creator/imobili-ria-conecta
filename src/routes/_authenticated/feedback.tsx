@@ -20,8 +20,16 @@ import { useEffect, useMemo, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
+import { useServerFn } from "@tanstack/react-start";
+import { sinalColetaImovelweb } from "@/lib/imovelweb-coleta.functions";
 import {
+  aplicarImovelwebAntigo,
   cartaoImovelweb,
+  IMOVELWEB_DIAS_BUSCA_ANTIGA,
+  PORTAL_LABEL,
+  SNAPSHOT_SELECT_IMOVELWEB_ANTIGO,
+  type ImovelwebJanelas,
+  type SinalColetaImovelweb,
   diagnosis,
   groupByListing,
   mergeXmlBase,
@@ -128,6 +136,7 @@ function FeedbackPage() {
   const isManager = hasAny(["gestor", "team_leader", "admin", "super_admin"]);
   const isAdmin = hasAny(["admin", "super_admin"]);
   const [rows, setRows] = useState<Snapshot[]>([]);
+  const [iwAntigo, setIwAntigo] = useState<Snapshot[]>([]);
   const [names, setNames] = useState<Record<string, string>>({});
   // "Sem corretor": nome que o site RE/MAX mostra para o ID (só admin recebe; não cria usuário).
   const [siteNames, setSiteNames] = useState<Record<string, string>>({});
@@ -164,6 +173,25 @@ function FeedbackPage() {
           all.push(...((data ?? []) as Snapshot[]));
           if (!data || data.length < 1000) break;
         }
+        // Imovelweb lido só antes da janela (até 90 dias): o cartão mostra a faixa em vez de sumir.
+        // Falha aqui não derruba a tela (o cartão só não aparece, como antes).
+        const desdeAntigo = new Date(Date.now() - IMOVELWEB_DIAS_BUSCA_ANTIGA * 864e5)
+          .toISOString()
+          .slice(0, 10);
+        const antigas: Snapshot[] = [];
+        for (let from = 0; ; from += 1000) {
+          const { data, error } = await db
+            .from("portal_listing_snapshots")
+            .select(SNAPSHOT_SELECT_IMOVELWEB_ANTIGO)
+            .eq("portal", "imovelweb")
+            .gte("collected_on", desdeAntigo)
+            .lt("collected_on", since)
+            .order("id")
+            .range(from, from + 999);
+          if (error) break;
+          antigas.push(...((data ?? []) as unknown as Snapshot[]));
+          if (!data || data.length < 1000) break;
+        }
         // XML: RPC ausente ou com erro não derruba a tela (cai no comportamento antigo).
         const [xb, xs, pt] = await Promise.all([
           db.rpc("feedback_xml_base"),
@@ -185,6 +213,7 @@ function FeedbackPage() {
         const site = isManager && all.some((r) => !r.broker_id) ? await siteAgentNames() : {};
         if (alive) {
           setRows(all);
+          setIwAntigo(antigas);
           setNames(map);
           setSiteNames(site);
           setXmlBase(base);
@@ -202,10 +231,10 @@ function FeedbackPage() {
     };
   }, [user, isManager]);
 
-  const { listings, foraDaRemax } = useMemo(
-    () => mergeXmlBase(xmlBase, groupByListing(rows)),
-    [xmlBase, rows],
-  );
+  const { listings, foraDaRemax } = useMemo(() => {
+    const m = mergeXmlBase(xmlBase, groupByListing(rows));
+    return { ...m, listings: aplicarImovelwebAntigo(m.listings, iwAntigo) };
+  }, [xmlBase, rows, iwAntigo]);
   const brokers = useMemo(
     () =>
       [...new Set(listings.map((l) => l.brokerId).filter(Boolean))]
@@ -413,6 +442,60 @@ function Review({
   const { hasAny } = useAuth();
   const admin = hasAny(["admin", "super_admin"]);
   const [coletaIw, setColetaIw] = useState<ColetaImovelweb | null>(null);
+  // Todos os papéis: se a última coleta da imobiliária falhou (servidor; sem a mensagem técnica).
+  const lerSinal = useServerFn(sinalColetaImovelweb);
+  const temIw = Boolean(listing.imovelwebVencido || listing.lines.some((x) => x.janelas));
+  const [sinalIw, setSinalIw] = useState<SinalColetaImovelweb | null>(null);
+  useEffect(() => {
+    if (!temIw) return;
+    let alive = true;
+    lerSinal()
+      .then((s) => alive && setSinalIw(s ?? null))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [temIw, lerSinal]);
+  /** Cartão do Imovelweb (maquete 11/12): 2 números ou faixa âmbar sem número. */
+  const cartaoIw = (j: ImovelwebJanelas) => {
+    const c = cartaoImovelweb(j, {
+      hoje: hojeSaoPaulo(),
+      admin,
+      coleta: coletaIw,
+      sinal: sinalIw,
+    });
+    return c.tipo === "faixa" ? (
+      <div
+        role="status"
+        data-testid="imovelweb-faixa"
+        className="mt-1 rounded-md border border-amber-300 bg-amber-50 p-2 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
+      >
+        {c.aviso}
+        {c.motivoAdmin && <div className="font-semibold">{c.motivoAdmin}</div>}
+      </div>
+    ) : (
+      <div data-testid="imovelweb-janelas">
+        <div className="mt-1 grid grid-cols-1 gap-2 min-[421px]:grid-cols-2">
+          {c.colunas.map((col) => (
+            <div key={col.rotulo} className="min-w-0">
+              <div className="text-xs text-muted-foreground">{col.rotulo}</div>
+              <div
+                className={
+                  col.semDado
+                    ? "text-base italic text-muted-foreground"
+                    : "text-xl font-bold tabular-nums"
+                }
+              >
+                {col.valor}
+              </div>
+              {col.detalhe && <div className="text-xs text-muted-foreground">{col.detalhe}</div>}
+            </div>
+          ))}
+        </div>
+        <div className="mt-1 text-xs text-muted-foreground">{c.rodape}</div>
+      </div>
+    );
+  };
   useEffect(() => {
     if (!admin) return;
     let alive = true;
@@ -709,47 +792,7 @@ function Review({
             <div key={l.portal} className="rounded-md border p-2">
               <div className="font-medium">{l.label}</div>
               {l.janelas ? (
-                (() => {
-                  const c = cartaoImovelweb(l.janelas, {
-                    hoje: hojeSaoPaulo(),
-                    admin,
-                    coleta: coletaIw,
-                    coletadoEm: l.collectedOn,
-                  });
-                  return c.tipo === "faixa" ? (
-                    <div
-                      role="status"
-                      data-testid="imovelweb-faixa"
-                      className="mt-1 rounded-md border border-amber-300 bg-amber-50 p-2 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
-                    >
-                      {c.aviso}
-                      {c.motivoAdmin && <div className="font-semibold">{c.motivoAdmin}</div>}
-                    </div>
-                  ) : (
-                    <div data-testid="imovelweb-janelas">
-                      <div className="mt-1 grid grid-cols-1 gap-2 min-[421px]:grid-cols-2">
-                        {c.colunas.map((col) => (
-                          <div key={col.rotulo} className="min-w-0">
-                            <div className="text-xs text-muted-foreground">{col.rotulo}</div>
-                            <div
-                              className={
-                                col.semDado
-                                  ? "text-base italic text-muted-foreground"
-                                  : "text-xl font-bold tabular-nums"
-                              }
-                            >
-                              {col.valor}
-                            </div>
-                            {col.detalhe && (
-                              <div className="text-xs text-muted-foreground">{col.detalhe}</div>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                      <div className="mt-1 text-xs text-muted-foreground">{c.rodape}</div>
-                    </div>
-                  );
-                })()
+                cartaoIw(l.janelas)
               ) : l.error ? (
                 <div className="text-amber-700 dark:text-amber-400">
                   Sem atualização nesta semana.
@@ -783,7 +826,13 @@ function Review({
               </div>
             </div>
           )}
-          {!listing.lines.length && !paid && (
+          {listing.imovelwebVencido && (
+            <div className="rounded-md border p-2" data-testid="imovelweb-vencido">
+              <div className="font-medium">{PORTAL_LABEL.imovelweb}</div>
+              {cartaoIw(listing.imovelwebVencido)}
+            </div>
+          )}
+          {!listing.lines.length && !listing.imovelwebVencido && !paid && (
             <p className="text-muted-foreground">Sem números dos portais ainda.</p>
           )}
         </CardContent>
