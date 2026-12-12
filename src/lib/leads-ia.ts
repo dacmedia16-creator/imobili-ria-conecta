@@ -1231,11 +1231,23 @@ function pedidoNaFrase(n: string, pergunta: boolean): boolean {
     )
   );
 }
+/** t_e3c4d3c8 (F1b, devolução 1): trecho negado que rejeita OUTRO objeto nomeado (outra opção, um tema como
+ * preço, visita) e não cita link/foto/endereço. Ex.: "não quero outra opção". Ele não cancela o pedido de link. */
+function negaOutroObjeto(t: string): boolean {
+  if (!NEGACAO.test(t) || OBJETO_LINK.test(t)) return false;
+  const sem = t.replace(TAXA_RE, "");
+  return pedeOutrasOpcoes(t) || QUER_VISITA.test(t) || TEMAS.some((x) => TEMA_RE[x].test(sem));
+}
 export function intencaoLink(texto: string): IntencaoLink {
-  // Decisão 3685: a guarda olha a MENSAGEM INTEIRA, sem verificação frase a frase e sem exceção.
+  // Decisão 3685: a guarda olha a MENSAGEM INTEIRA, sem verificação frase a frase e sem exceção. F1b (devolução 1):
+  // só sai da conta o trecho negado que rejeita outro objeto nomeado (a rejeição em outro trecho não cancela o
+  // pedido claro). "Não precisa enviar", "Não me recordo" e "O link não abre" continuam valendo.
   const tudo = norm(texto).replace(/[\s,]+/g, " ");
-  if (NEGACAO.test(tudo) && OBJETO_LINK.test(tudo)) return "pessoa";
-  if (NEGACAO.test(tudo)) return null; // negação sem link/foto/endereço: fora desta regra, nunca é pedido
+  const resto = trechosFala(norm(texto))
+    .filter((t) => !negaOutroObjeto(t))
+    .join(" ");
+  if (NEGACAO.test(resto) && OBJETO_LINK.test(tudo)) return "pessoa";
+  if (NEGACAO.test(resto)) return null; // negação sem link/foto/endereço: fora desta regra, nunca é pedido
   let pedido = false;
   for (const m of norm(texto).matchAll(/([^.;!?\n]+)([.;!?\n]*)/g)) {
     const n = m[1].replace(/[\s,]+/g, " ").trim();
@@ -1275,14 +1287,15 @@ const PALAVRAS_ACEITE = new Set(
 );
 const NUCLEO_ACEITE =
   /\b(sim|s|ss|claro|quero|ok|okay|pode|bora|vamos|certeza|isso|opa|gostaria|manda|mostra|interesse|blz|beleza|fechado|perfeito|otimo)\b/;
-/** Só letras e espaços simples (a pontuação e os emojis não mudam a leitura). */
-const soLetras = (n: string) =>
+/** Letras, números e espaços simples (pontuação e emojis não mudam a leitura). Devolução 1: o número FICA
+ * ("Quero 2", "Manda 2" têm objeto e não são aceite). */
+const soPalavras = (n: string) =>
   n
-    .replace(/[^a-z ]/g, " ")
+    .replace(/[^a-z0-9 ]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 function aceiteCurto(n: string): boolean {
-  const p = soLetras(n);
+  const p = soPalavras(n);
   const w = p.split(" ");
   return !!p && w.length <= 5 && w.every((x) => PALAVRAS_ACEITE.has(x)) && NUCLEO_ACEITE.test(p);
 }
@@ -1315,20 +1328,28 @@ export function lerFala(
   const n = norm(texto);
   const trechos = trechosFala(n);
   const visita = trechos.some((t) => VISITA_EXPLICITA.test(t) && !NEGA_TRECHO.test(t));
+  // Devolução 1: o que vem num trecho negado ("não quero saber o preço") é rejeição, não pedido claro.
+  const negados = trechos.some((t) => NEGA_TRECHO.test(t));
+  const afirm = negados ? trechos.filter((t) => !NEGA_TRECHO.test(t)).join(". ") : texto;
   if (
     visita ||
     intencaoLink(texto) !== null ||
-    pedeOutrasOpcoes(texto) ||
-    detectarTemas(texto).length > 0 ||
-    !!pedidoCaracteristica(texto) ||
-    !!tipoPedido(texto)
+    pedeOutrasOpcoes(afirm) ||
+    detectarTemas(afirm).length > 0 ||
+    !!pedidoCaracteristica(afirm) ||
+    !!tipoPedido(afirm)
   )
     return "claro";
   const vago = trechos.some((t) => REF_VAGA.test(t) && !NEGA_TRECHO.test(t));
   if (VERBO_PEDIDO_VAGO.test(n) && vago) return "vago";
   if (convite && aceiteCurto(n)) return "aceite";
-  if (!convite && !op.pendente && PEDIDO_SEM_OBJETO.test(soLetras(n))) return "vago";
+  if (!convite && !op.pendente && PEDIDO_SEM_OBJETO.test(soPalavras(n))) return "vago";
   return null;
+}
+/** Devolução 1 (F1b): visita pedida num trecho SEM negação ("Quero visitar", "Pode marcar"). "Não quero visitar"
+ * não abre visita. Todos os ramos de visita usam esta leitura (nunca o texto bruto). */
+export function visitaAfirmativa(texto: string): boolean {
+  return trechosFala(norm(texto)).some((t) => QUER_VISITA.test(t) && !NEGA_TRECHO.test(t));
 }
 export const NAO_ENTENDI = "Não entendi bem o que você precisa. Pode me explicar de outro jeito?";
 /** Plano B: fala com negação sobre link/foto/endereço não é interpretada; vai para uma pessoa (pediu_pessoa). */
@@ -1946,7 +1967,7 @@ export function querVisitar(ctx: Pick<ContextoIa, "passo" | "dados">, texto: str
   const n = norm(texto);
   const d = ctx.dados ?? {};
   if (ctx.passo === "visita" || (d.visita_opcoes?.length && !d.visita)) return true;
-  if (QUER_VISITA.test(n) && !/^(nao|n)\b/.test(n)) return true;
+  if (visitaAfirmativa(texto)) return true;
   // t_e3c4d3c8 (F1b): o convite pendente só é aceito com resposta curta e inequívoca (lerFala).
   const aceite = lerFala(texto, { convite: "visita" }) === "aceite";
   return d.convite_aberto === "visita" && aceite && !NAO_GOSTOU.test(n);
@@ -2583,7 +2604,7 @@ export async function proximaResposta(
   // t_33fb109d: o próprio cliente pede de novo o tipo desta busca (\"veja se tem casas\", \"me manda casas\").
   const pedeTipoB = !!b2 && !b2.para && !!b2.tipo && tipoPedido(texto) === b2.tipo;
   if (b2?.ativa) {
-    if (b2.etapa && /(visitar|agendar|marcar)/.test(n) && QUER_VISITA.test(n)) {
+    if (b2.etapa && /(visitar|agendar|marcar)/.test(n) && visitaAfirmativa(texto)) {
       b2.etapa = undefined;
       b2.ativa = false; // o que já disse da busca fica anotado para o corretor
     } else if (b2.etapa && pedeTipoB) {
@@ -2610,7 +2631,7 @@ export async function proximaResposta(
         return fecho("Tudo bem!");
       }
       if (MAIS_UM.test(n) || pedeOutrasOpcoes(texto) || pedeTipoB) return perguntarOuBuscar(b2, "", false, true, pedeTipoB);
-      if (QUER_VISITA.test(n) || GOSTOU.test(n) || SIM_P.test(n)) {
+      if (visitaAfirmativa(texto) || GOSTOU.test(n) || SIM_P.test(n)) {
         b2.interesse = p.codigo;
         b2.ativa = false;
         b2.atual = undefined;
@@ -2793,12 +2814,12 @@ export async function proximaResposta(
     } else if (MAIS_UM.test(n) || pedeOutrasOpcoes(texto) || MESMA_FAIXA.test(n)) {
       const rq = regiaoPedida(texto, ficha?.bairro);
       return ofertar("", { mais_barato: MAIS_BARATO.test(n), ...(rq ? { bairro: rq } : {}) });
-    } else if (QUER_VISITA.test(n) || GOSTOU.test(n) || SIM_P.test(n)) {
+    } else if (visitaAfirmativa(texto) || GOSTOU.test(n) || SIM_P.test(n)) {
       dados.parecido_interesse = p.codigo;
       dados.parecido_atual = undefined;
       // t_37cf21e3 item 5 / t_f32decca erro 3: \"Gostaria\", \"pode ser\" e \"sim\" não são elogio.
       const abre = DISSE_QUE_GOSTOU.test(n) ? "Que bom que gostou!" : "Ótimo!";
-      if (QUER_VISITA.test(n)) return ofereceVisita(abre, `conhecer ${oImovel(p.tipo, true)}`);
+      if (visitaAfirmativa(texto)) return ofereceVisita(abre, `conhecer ${oImovel(p.tipo, true)}`);
       // t_a9f1b447 item 7: primeiro o convite simples; as datas só depois que o cliente quiser visitar.
       dados.convite_visita = true;
       dados.convite_aberto = "visita";
@@ -3008,7 +3029,11 @@ export async function proximaResposta(
   }
 
   // Cliente pediu visita: oferece 2 opções (depois de responder o que ele perguntou).
-  if (QUER_VISITA.test(n) || (passoAtual === "proximo_passo" && /visit/.test(n))) return ofereceVisita(junta(duvida, duvida ? "" : "Claro!"));
+  // Devolução 1 (F1b): só visita pedida sem negação ("Não quero visitar" não abre visita).
+  const pediuVisita =
+    visitaAfirmativa(texto) ||
+    (passoAtual === "proximo_passo" && /visit/.test(n) && !NEGA_TRECHO.test(n));
+  if (pediuVisita) return ofereceVisita(junta(duvida, duvida ? "" : "Claro!"));
 
   // 1ª resposta sem imóvel identificado e sem código do portal: pede o código UMA vez, com exemplo.
   const semImovel = !ficha && !ctx.tem_captacao && !dados.imovel_capture_id && !ctx.anuncio_codigo;
@@ -3047,7 +3072,7 @@ export async function proximaResposta(
     }
     // t_a9f1b447: \"Não\" ao \"quer saber mais algum detalhe?\" não é motivo para passar ao corretor.
     if ((convite === "detalhe" || convite === "opcoes") && nao) return naoSegue();
-    if (convite === "opcoes" && QUER_VISITA.test(n)) return ofereceVisita("Ótimo!");
+    if (convite === "opcoes" && visitaAfirmativa(texto)) return ofereceVisita("Ótimo!");
     if (convite === "opcoes" && sim && busca) return ofertar("");
     if (convite === "detalhe" && sim) {
       if (!dados.ficha_enviada && detalhesFicha(ficha)) {

@@ -336,6 +336,94 @@ describe("F1b (c): convite pendente só com aceite curto e inequívoco", () => {
   });
 });
 
+// Devolução 1 do revisor (PR #607, HEAD 46f1f2bc, comentário 3721): casos reproduzidos no fluxo final. Cada caso
+// confere o valor EXATO de _resposta, _passo, _fim e foco, com e sem convite pendente.
+const VISITA_OTIMO =
+  "Ótimo! Vou passar seu pedido de visita para a equipe. Se quiser, me diz o dia e o período que preferir, que eu anoto junto.";
+const VISITA_CLARO =
+  "Claro! Vou passar seu pedido de visita para a equipe. Se quiser, me diz o dia e o período que preferir, que eu anoto junto.";
+const PARECIDOS = "Entendi! Quer que eu te mostre outras opções parecidas?";
+const LINK_ANUNCIO = `Claro! Aqui está o anúncio: ${LINK(ANUNCIO)} Posso te ajudar com mais alguma coisa?`;
+const PESSOA = "Vou passar seu pedido para a equipe.";
+type Celula = { _resposta: string; _passo: string; _fim: string | null; foco: string | null };
+const cel = (
+  _resposta: string,
+  _passo = "interesse",
+  _fim: string | null = null,
+  foco: string | null = null,
+): Celula => ({
+  _resposta,
+  _passo,
+  _fim,
+  foco,
+});
+const DEVOLUCAO_1: [string, Celula, Celula][] = [
+  // [fala, sem convite, com convite]
+  // 1. aceite não inequívoco: o número é objeto, não aceite; «Quero» e «Sim» seguem aceitando o convite.
+  ["Quero 2", cel(PARECIDOS), cel(PARECIDOS)],
+  ["Manda 2", cel(PARECIDOS), cel(PARECIDOS)],
+  ["Quero", cel(NAO_ENTENDI), cel(VISITA_OTIMO, "visita")],
+  ["Sim", cel(PARECIDOS), cel(VISITA_OTIMO, "visita")],
+  // 2. recusa de visita não abre visita; pedidos explícitos continuam abrindo.
+  [
+    "Não quero visitar",
+    cel(PARECIDOS),
+    cel("Sem problema! Quer que eu te mostre outras opções parecidas?"),
+  ],
+  ["Quero aquilo que te pedi, não quero visitar.", cel(NAO_ENTENDI), cel(NAO_ENTENDI)],
+  ["Quero visitar", cel(VISITA_CLARO, "visita"), cel(VISITA_CLARO, "visita")],
+  ["Pode marcar", cel(VISITA_CLARO, "visita"), cel(VISITA_CLARO, "visita")],
+  // 3. a rejeição em outro trecho não muda o destino do pedido.
+  ["Quero aquilo que te pedi, não quero saber o preço.", cel(NAO_ENTENDI), cel(NAO_ENTENDI)],
+  ["Manda o link, não quero outra opção.", cel(LINK_ANUNCIO), cel(LINK_ANUNCIO)],
+  // Preservados da F1a: negativa direta de link/foto vai para uma pessoa, sem URL.
+  ["Não quero o link", cel(PESSOA, "fim", "pediu_pessoa"), cel(PESSOA, "fim", "pediu_pessoa")],
+  [
+    "Não precisa mandar foto",
+    cel(PESSOA, "fim", "pediu_pessoa"),
+    cel(PESSOA, "fim", "pediu_pessoa"),
+  ],
+  [
+    "Manda o link. Não precisa enviar.",
+    cel(PESSOA, "fim", "pediu_pessoa"),
+    cel(PESSOA, "fim", "pediu_pessoa"),
+  ],
+  [
+    "Tem foto? Não me recordo",
+    cel(PESSOA, "fim", "pediu_pessoa"),
+    cel(PESSOA, "fim", "pediu_pessoa"),
+  ],
+];
+describe("F1b devolução 1: aceite com objeto, recusa de visita e rejeição em outro trecho", () => {
+  for (const [fala, sem, com] of DEVOLUCAO_1)
+    for (const [[estado, d], esperado] of [
+      [ESTADOS[0], sem],
+      [ESTADOS[1], com],
+    ] as const)
+      it(`${estado} | «${fala}» -> _resposta/_passo/_fim/foco exatos`, async () => {
+        const r = await turno(d, fala);
+        expect({ _resposta: r._resposta, _passo: r._passo, _fim: r._fim, foco: r.foco }).toEqual(
+          esperado,
+        );
+      });
+  for (const [estado, d] of ESTADOS)
+    it(`${estado}: «Quero aquilo que te pedi, não quero saber o preço.» 2 vezes seguidas -> 1ª esclarece, 2ª pediu_pessoa`, async () => {
+      const fala = "Quero aquilo que te pedi, não quero saber o preço.";
+      const r1 = await turno(d, fala);
+      expect({ _resposta: r1._resposta, _passo: r1._passo, _fim: r1._fim, foco: r1.foco }).toEqual(
+        cel(NAO_ENTENDI),
+      );
+      const r2 = await turno(r1.dados, fala);
+      expect({ _resposta: r2._resposta, _passo: r2._passo, _fim: r2._fim, foco: r2.foco }).toEqual(
+        cel(
+          "Ainda não consegui entender. Vou passar seu pedido para a equipe.",
+          "fim",
+          "pediu_pessoa",
+        ),
+      );
+    });
+});
+
 // Matriz fixa (comentário 3658, item 3): as 10 falas, com e sem convite pendente. Cada célula confere o valor EXATO
 // de _resposta, _passo, _fim e foco (código do imóvel em foco depois do turno).
 const MATRIZ_FALAS = [
