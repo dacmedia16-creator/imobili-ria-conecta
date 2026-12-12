@@ -1,0 +1,437 @@
+[
+ {
+  "id": "caso-01",
+  "esperado": "interesse",
+  "cliente": [
+   "Oi, estou bem e você ?",
+   "Pesquisei várias opções",
+   "Poderia por gentileza me enviar o link ? \nEstou procurando para uma cliente .",
+   "Orçamento máximo 320000,00",
+   "Ok"
+  ]
+ },
+ {
+  "id": "caso-02",
+  "esperado": "interesse",
+  "cliente": [
+   "Sim estou",
+   "Bom dia Victoria",
+   "Ola. Me liguem. É melhor pessoal",
+   "Me enviem foto",
+   "Não me lembro da casa"
+  ]
+ },
+ {
+  "id": "caso-03",
+  "esperado": "interesse",
+  "cliente": [
+   "Vc tem meu histórico aí. Pra eu lembrar qual casa é essa.?",
+   "Por 295k né?",
+   "Tendi.   O proprietário aprecia uma permuta?",
+   "Vc não é atendente virtual né?"
+  ]
+ },
+ {
+  "id": "caso-04",
+  "esperado": "interesse",
+  "cliente": [
+   "Boa tarde, Victoria.\nA Caixa Liberou 95 mil apenas para financiamento, busco apto neste valor no Carandá ou Altos do Ipanema Sorocaba",
+   "Qual região você teria nesse valor?",
+   "Zona norte seria minha preferência",
+   "Zona Leste"
+  ]
+ },
+ {
+  "id": "caso-05",
+  "esperado": "sem_interesse",
+  "cliente": [
+   "o problema é a entrada , que vou ter que levantar",
+   "ok",
+   "às casas são muito pequenas pelo o valor , agente está optando para comprar em campinas, Hortolândia e Sumaré",
+   "e região que é mais em conta e às casas é maiores"
+  ]
+ },
+ {
+  "id": "caso-06",
+  "esperado": "duvida",
+  "cliente": [
+   "Oi bom dia",
+   "Estava vendo um AP no Cecília mas não deu certo"
+  ]
+ },
+ {
+  "id": "caso-07",
+  "esperado": "interesse",
+  "cliente": [
+   "Qual casa seria?",
+   "Teria Foto?",
+   "Eu acho que me interesso sim",
+   "Gostaria de ver financiamento",
+   "Obrigada",
+   "Essa mesmo",
+   "Estava vendo se aprovava já um comprador na casa",
+   "Por isso não entrei mais contato"
+  ]
+ },
+ {
+  "id": "caso-08",
+  "esperado": "interesse",
+  "cliente": [
+   "Oi bom dia!",
+   "tudo bem?",
+   "estou procurando uma casa terrea em condominio",
+   "apartamento ja comprei"
+  ]
+ },
+ {
+  "id": "caso-09",
+  "esperado": "interesse",
+  "cliente": [
+   "Sim, sobrado no Jardim São Guilherme"
+  ]
+ },
+ {
+  "id": "caso-10",
+  "esperado": "interesse",
+  "cliente": [
+   "Olá Bom dia...",
+   "Manda o link...",
+   "Pode ser apartamento térreo ou no máximo 1o.andar.",
+   "Nas imediações do Bairro Jardim Dos Estados."
+  ]
+ },
+ {
+  "id": "caso-11",
+  "esperado": "interesse",
+  "cliente": [
+   "Ola",
+   "Seria para venda ou aluguel?",
+   "Gostaria sim",
+   "As condições para pagamentos",
+   "Aguardo"
+  ]
+ },
+ {
+  "id": "caso-12",
+  "esperado": "interesse",
+  "cliente": [
+   "Bom dia",
+   "Ainda não comprei",
+   "Mande as informações desse por favor",
+   "Sim, outras opções e mais informações desse de 139",
+   "Condomínio?",
+   "Esse Village da serra é condomínio?",
+   "Não quero",
+   "Tem que ser condomínio",
+   "Não entrou em contato"
+  ]
+ },
+ {
+  "id": "caso-13",
+  "esperado": "interesse",
+  "cliente": [
+   "Sim",
+   "Poço te ligar",
+   "Agora",
+   "Oi"
+  ]
+ },
+ {
+  "id": "caso-14",
+  "esperado": "interesse",
+  "cliente": [
+   "Qual valor",
+   "Ac permuta por terreno?",
+   "Terreno 10x25.\nParque três meninos.\nAvaliação 350.000"
+  ]
+ },
+ {
+  "id": "caso-15",
+  "esperado": "interesse",
+  "cliente": [
+   "Olá  tudo bem ?",
+   "Em Sorocaba  certo ?",
+   "Pode me passar mais informações  sobre o imóvel"
+  ]
+ },
+ {
+  "id": "caso-16",
+  "esperado": "interesse",
+  "cliente": [
+   "Bom dia",
+   "Zona leste com 2 banheiros pode ser apartamento ou casa",
+   "Até 420 mil",
+   "Qual era mesmo?",
+   "Meu marido não gostou da localização",
+   "Sim",
+   "É zona leste?",
+   "Pode enviar essa então",
+   "Fotos"
+  ]
+ },
+ {
+  "id": "caso-17",
+  "esperado": "interesse",
+  "cliente": [
+   "Oi boa tarde ela precisa vender a casa no Júlio de Mesquita filho",
+   "Pra depois comprar o apartamento",
+   "300 mil o terreno é grande",
+   "Obrigada"
+  ]
+ },
+ {
+  "id": "caso-18",
+  "esperado": "interesse",
+  "cliente": [
+   "Ainda estou",
+   "Sim poderia mandar algumas fotos"
+  ]
+ },
+ {
+  "id": "caso-19",
+  "esperado": "sem_sinal",
+  "cliente": [
+   "Bom dia",
+   "Tudo bem"
+  ]
+ },
+ {
+  "id": "caso-20",
+  "esperado": "interesse",
+  "cliente": [
+   "Boa tarde Victoria tudo bem",
+   "Imóvel na Francisco Xavier de Barros"
+  ]
+ },
+ {
+  "id": "caso-21",
+  "esperado": "sem_sinal",
+  "cliente": [
+   "Ola, tudo bem?"
+  ]
+ },
+ {
+  "id": "caso-22",
+  "esperado": "sem_interesse",
+  "cliente": [
+   "Oi vitória, estou fora do país, no ano que vem retorno. Obrigada"
+  ]
+ },
+ {
+  "id": "caso-23",
+  "esperado": "nao_lead",
+  "cliente": [
+   "Bom dia Victoria.\nObrigado por sua mensagem. \nSou seu colega, corretor, admirador da sua empresa Única Escolha.\nTrabalho Jundiaquara e região de Araçoiaba da Serra. Se precisar de imóvel aqui me chame. \nDevo ter pego um imóvel seu em pesquisa,  não lembro qual foi este imóvel. \nGrande abraço."
+  ]
+ },
+ {
+  "id": "caso-24",
+  "esperado": "sem_interesse",
+  "cliente": [
+   "Oi bom dia",
+   "Vou deixar pro ano que vem , obrigado"
+  ]
+ },
+ {
+  "id": "caso-25",
+  "esperado": "sem_interesse",
+  "cliente": [
+   "Oi Victoria, ainda estou a procura de um apartamento p comprar mas, deixei p resolver isso no próximo ano",
+   "Ok, obrigada e igualmente 🙏",
+   "No momento não"
+  ]
+ },
+ {
+  "id": "caso-26",
+  "esperado": "interesse",
+  "cliente": [
+   "Bom dia",
+   "Pode quero próximo  do centro",
+   "Para comprar",
+   "Dois dormitórios",
+   "300,000",
+   "Em Sorocaba",
+   "Com garagem  de uma suíte",
+   "Ok obgda"
+  ]
+ },
+ {
+  "id": "caso-27",
+  "esperado": "interesse",
+  "cliente": [
+   "Olá, boa tarde",
+   "Ainda tenho interesse",
+   "Estou sim",
+   "Preciso de uma casa com 3 dormitórios com edícula ou com possibilidade da construção de mais um quarto com banheiro",
+   "Você fala da cidade de Sorocaba?",
+   "Meu teto máximo de valor é 500 mil"
+  ]
+ },
+ {
+  "id": "caso-28",
+  "esperado": "interesse",
+  "cliente": [
+   "Oi Victoria, tudo bem e contigo?",
+   "Menina eu até parei de ver pq tudo q eu gostava n tava dentro das minhas condições financeiras aí resolvi dar um tempo",
+   "Tranquilo pode enviar msg sim",
+   "Vivendas do Lago fica onde msm ?",
+   "Por favor 🙏🏻",
+   "Sim",
+   "N custa saber",
+   "Sobre o imóvel msm",
+   "Tamanho do terreno é da construção",
+   "Pode mandar"
+  ]
+ },
+ {
+  "id": "caso-29",
+  "esperado": "duvida",
+  "cliente": [
+   "Olá . Vai estamos procurando mais, obrigado"
+  ]
+ },
+ {
+  "id": "caso-30",
+  "esperado": "interesse",
+  "cliente": [
+   "Oi bom dia td bm",
+   "Eu procuro  imóvel  proximo.ao.centro",
+   "Se.possivel claro",
+   "Sim poe",
+   "Por favor",
+   "Casa",
+   "Vc manda novamente  por favor  n faixa ate 300mil",
+   "Eu nao me lembro  nais vc manda novamente  por gentileza"
+  ]
+ },
+ {
+  "id": "caso-31",
+  "esperado": "sem_sinal",
+  "cliente": [
+   "Mais"
+  ]
+ },
+ {
+  "id": "caso-32",
+  "esperado": "interesse",
+  "cliente": [
+   "Bom dia, não me lembro, onde fica jardim dos ipês?",
+   "Poderia me enviar opções de terrenos à venda nesse local ?"
+  ]
+ },
+ {
+  "id": "caso-33",
+  "esperado": "interesse",
+  "cliente": [
+   "Bom dia tudo bem",
+   "Consegui sim nas mesmas região que te falei",
+   "Não , até agora não consegui",
+   "Por gentileza pode me enviar as opções",
+   "Pose"
+  ]
+ },
+ {
+  "id": "caso-34",
+  "esperado": "sem_interesse",
+  "cliente": [
+   "No momento nao estou interessada.\nObrigada."
+  ]
+ },
+ {
+  "id": "caso-35",
+  "esperado": "interesse",
+  "cliente": [
+   "Oie boa tarde, como está?\nFaz sim, por favor",
+   "muito obrigada"
+  ]
+ },
+ {
+  "id": "caso-36",
+  "esperado": "sem_interesse",
+  "cliente": [
+   "Olá agradeço contato nao estou em busca imóvel minha filha 6 anos vê vídeo meu Cel deve ser clicado em anúncio"
+  ]
+ },
+ {
+  "id": "caso-37",
+  "esperado": "interesse",
+  "cliente": [
+   "Aonde fica msm?",
+   "Bom dia",
+   "Tem foto? Não me recordo"
+  ]
+ },
+ {
+  "id": "caso-38",
+  "esperado": "sem_interesse",
+  "cliente": [
+   "bom dia, Victoria. Tudo bem?\nnão, obrigada"
+  ]
+ },
+ {
+  "id": "caso-39",
+  "esperado": "interesse",
+  "cliente": [
+   "Sim",
+   "Sim",
+   "Quero ver a garagem",
+   "Made foto",
+   "Ok"
+  ]
+ },
+ {
+  "id": "caso-40",
+  "esperado": "interesse",
+  "cliente": [
+   "Tô sim , casa com edicula no central parque Sorocaba",
+   "Alho diferente",
+   "Se tiver em Araçoiaba tbm",
+   "Com edícula também",
+   "Próximo ao centro"
+  ]
+ },
+ {
+  "id": "caso-41",
+  "esperado": "sem_interesse",
+  "cliente": [
+   "Boa tarde não estou mais interessado obrigado pela atenção"
+  ]
+ },
+ {
+  "id": "caso-42",
+  "esperado": "sem_interesse",
+  "cliente": [
+   "Bom dia",
+   "Desculpe n responder",
+   "Ainda não achamos imóvel",
+   "Mas também decidi esperar",
+   "Provavelmente em 2028 irei procurar apartamento"
+  ]
+ },
+ {
+  "id": "caso-43",
+  "esperado": "interesse",
+  "cliente": [
+   "Olá tudo bem?",
+   "Sim, algo que aceite permuta"
+  ]
+ },
+ {
+  "id": "caso-44",
+  "esperado": "sem_interesse",
+  "cliente": [
+   "Bom dia tudo. Bem . Meus pais ainda não se resolveram. Idade avançada são bem devagar . Neste momento vamos deixar para ver ano que vem . Fico grato pelo contato.",
+   "Muito obrigado e bom dia"
+  ]
+ },
+ {
+  "id": "caso-45",
+  "esperado": "interesse",
+  "cliente": [
+   "Oi Victória, tudo bem? Aquele cliente não me respondeu mais... voce tem outro apartamento no Eden?",
+   "Legal, pode me mandar o link?",
+   "O link do anuncio, por favor",
+   "Quero falar com um corretor"
+  ]
+ }
+]
