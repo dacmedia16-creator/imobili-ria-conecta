@@ -58,7 +58,10 @@ const modeloFalso = (async () =>
   )) as unknown as typeof fetch;
 
 async function turno(dados: DadosQualificacao, texto: string) {
-  const aplicar = vi.fn(async (_a: Record<string, unknown>) => ({ data: { ok: true }, error: null }));
+  const aplicar = vi.fn(async (_a: Record<string, unknown>) => ({
+    data: { ok: true },
+    error: null,
+  }));
   const deps = {
     receber: vi.fn(),
     aplicar,

@@ -31,7 +31,10 @@ const listing = (o: { code?: string; url?: string }) => `
 
 describe("regressao: link http do XML RE/MAX", () => {
   it("1) XML com URL em http:// -> link válido https://www.remax.com.br/<código> (não nulo e aceito pela trava do banco)", () => {
-    const l = mapXmlListing(listing({ code: "630591114-53", url: "http://remax.com.br/630591114-53" }), "remax");
+    const l = mapXmlListing(
+      listing({ code: "630591114-53", url: "http://remax.com.br/630591114-53" }),
+      "remax",
+    );
     expect(l).not.toBeNull();
     expect(l!.url).toBe("https://www.remax.com.br/630591114-53");
     expect(urlAnuncioSegura(l!.url)).toBe("https://www.remax.com.br/630591114-53");
@@ -59,7 +62,10 @@ describe("regressao: link http do XML RE/MAX", () => {
       preco: "R$ 179.999",
       preco_valor: 179999,
     };
-    const aplicar = vi.fn(async (_a: Record<string, unknown>) => ({ data: { ok: true }, error: null }));
+    const aplicar = vi.fn(async (_a: Record<string, unknown>) => ({
+      data: { ok: true },
+      error: null,
+    }));
     const deps = {
       receber: vi.fn(),
       aplicar,
@@ -91,8 +97,23 @@ describe("regressao: link http do XML RE/MAX", () => {
       ficha,
       imovel_fonte: "xml",
     } as unknown as ContextoIa;
-    const banco = { r: "ok", responder: true, lead_id: "l1", organization_id: "unica", tipo: "texto", ctx } as RespostaBanco;
-    const m = { id: "m1", telefone: "5515900000000", texto: "Manda o link", tipo: "texto", grupo: false, status: false, proprio: false } as MensagemZion;
+    const banco = {
+      r: "ok",
+      responder: true,
+      lead_id: "l1",
+      organization_id: "unica",
+      tipo: "texto",
+      ctx,
+    } as RespostaBanco;
+    const m = {
+      id: "m1",
+      telefone: "5515900000000",
+      texto: "Manda o link",
+      tipo: "texto",
+      grupo: false,
+      status: false,
+      proprio: false,
+    } as MensagemZion;
     await responderEEnviar(banco, m, deps);
     const a = aplicar.mock.calls[0][0] as { _resposta: string; _fim: string | null };
     expect(a._resposta).toContain("Não tenho o link desse anúncio aqui.");
