@@ -14,7 +14,7 @@ set -euo pipefail
 DIR=$(cd "$(dirname "$0")" && pwd)
 RAIZ=$(cd "$DIR/../.." && pwd)
 KIT=${KIT:-/data/hermes-workspaces/max-tecnologia/fabrica/kit-testes/runner-sql.sh}
-V=20270418120000
+V=20270415130000
 MIG="$RAIZ/supabase/migrations/${V}_portal_imovelweb_180d_total.sql"
 RB="$RAIZ/supabase/rollback/${V}_portal_imovelweb_180d_total.sql"
 if [ "${MODO:-depois}" = antes ]; then

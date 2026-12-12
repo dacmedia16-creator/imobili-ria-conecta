@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 // t_dc641893 (spec t_0bc8ce51 §6 e §12 F1) — Imovelweb: 180 dias + total guardado pelo portal.
 // Falha antes (a migration não existe) e passa depois. A prova no banco (matriz vê/não vê, regras, rollback, N=31)
 // está na suíte SQL supabase/tests/portal_imovelweb_180d.sql (runner do kit, run-portal-imovelweb-180d.sh).
-const nome = "20270418120000_portal_imovelweb_180d_total";
+const nome = "20270415130000_portal_imovelweb_180d_total";
 const urlMig = new URL(`../../supabase/migrations/${nome}.sql`, import.meta.url);
 const urlRb = new URL(`../../supabase/rollback/${nome}.sql`, import.meta.url);
 // Corpo vigente em produção (md5 21e2d272… no baseline de 06/12) = o de 20261008230000.
