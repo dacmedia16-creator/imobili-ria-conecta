@@ -20,8 +20,6 @@ import { useEffect, useMemo, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import { useServerFn } from "@tanstack/react-start";
-import { sinalColetaImovelweb } from "@/lib/imovelweb-coleta.functions";
 import {
   aplicarImovelwebAntigo,
   cartaoImovelweb,
@@ -29,7 +27,6 @@ import {
   PORTAL_LABEL,
   SNAPSHOT_SELECT_IMOVELWEB_ANTIGO,
   type ImovelwebJanelas,
-  type SinalColetaImovelweb,
   diagnosis,
   groupByListing,
   mergeXmlBase,
@@ -38,7 +35,6 @@ import {
   totalViews,
   whatsappLink,
   SNAPSHOT_SELECT,
-  type ColetaImovelweb,
   type ListingFeedback,
   type Snapshot,
   type XmlBaseRow,
@@ -438,42 +434,11 @@ function Review({
     };
   }, [listing.code, paidTick]);
   const acesso = paidTrafficAccess(podeLancar);
-  // Cartão do Imovelweb: motivo da falha da coleta só para a administração (RLS de portal_collection_runs).
-  const { hasAny } = useAuth();
-  const admin = hasAny(["admin", "super_admin"]);
-  const [coletaIw, setColetaIw] = useState<ColetaImovelweb | null>(null);
-  // Todos os papéis: se a última coleta da imobiliária falhou (servidor; sem a mensagem técnica).
-  const lerSinal = useServerFn(sinalColetaImovelweb);
-  const temIw = Boolean(listing.imovelwebVencido || listing.lines.some((x) => x.janelas));
-  const [sinalIw, setSinalIw] = useState<SinalColetaImovelweb | null>(null);
-  useEffect(() => {
-    if (!temIw) return;
-    let alive = true;
-    lerSinal()
-      .then((s) => alive && setSinalIw(s ?? null))
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [temIw, lerSinal]);
-  /** Cartão do Imovelweb (maquete 11/12): 2 números ou faixa âmbar sem número. */
+  /** Cartão do Imovelweb (maquete 11/12; ajuste de Denis 12/12, t_19d86a81): 2 números e "Coletado em", ou
+   * "—" sem número confiável. Sem aviso de falha/desatualização para nenhum papel. */
   const cartaoIw = (j: ImovelwebJanelas) => {
-    const c = cartaoImovelweb(j, {
-      hoje: hojeSaoPaulo(),
-      admin,
-      coleta: coletaIw,
-      sinal: sinalIw,
-    });
-    return c.tipo === "faixa" ? (
-      <div
-        role="status"
-        data-testid="imovelweb-faixa"
-        className="mt-1 rounded-md border border-amber-300 bg-amber-50 p-2 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
-      >
-        {c.aviso}
-        {c.motivoAdmin && <div className="font-semibold">{c.motivoAdmin}</div>}
-      </div>
-    ) : (
+    const c = cartaoImovelweb(j);
+    return (
       <div data-testid="imovelweb-janelas">
         <div className="mt-1 grid grid-cols-1 gap-2 min-[421px]:grid-cols-2">
           {c.colunas.map((col) => (
@@ -492,25 +457,10 @@ function Review({
             </div>
           ))}
         </div>
-        <div className="mt-1 text-xs text-muted-foreground">{c.rodape}</div>
+        {c.rodape && <div className="mt-1 text-xs text-muted-foreground">{c.rodape}</div>}
       </div>
     );
   };
-  useEffect(() => {
-    if (!admin) return;
-    let alive = true;
-    db.from("portal_collection_runs")
-      .select("collected_on,status,message")
-      .eq("portal", "imovelweb")
-      .order("collected_on", { ascending: false })
-      .limit(1)
-      .then(({ data, error }) => {
-        if (alive && !error) setColetaIw(((data ?? [])[0] as ColetaImovelweb) ?? null);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [admin]);
   const paid = useMemo(() => summarizePaid(paidEntries, periodo), [paidEntries, periodo]);
   // Visitas presenciais do Visita MAX no período do relatório (t_d3ea95ad). Sem dados = card some.
   const [visitaRows, setVisitaRows] = useState<VisitaFeedbackRow[]>([]);

@@ -83,7 +83,7 @@ for (const [cenario, papel] of CASOS) {
     await item.waitFor({ state: "visible", timeout: 120000 });
     await item.click();
     await page.getByText(`Imóvel ${COD}`, { exact: false }).first().waitFor({ timeout: 60000 });
-    await page.waitForTimeout(2500); // server function do sinal + leitura das coletas (admin)
+    await page.waitForTimeout(2500); // deixa assentar qualquer leitura tardia antes de medir
     const m = await page.evaluate(() => {
       const titulo = [...document.querySelectorAll("div.font-medium")].find(
         (e) => e.textContent === "Imovelweb",
@@ -139,6 +139,13 @@ for (const [cenario, papel] of CASOS) {
         colunas: cols,
         temNumero416: /\b416\b/.test(card.innerText),
         temChromeVnc: /Chrome|VNC/.test(document.body.innerText),
+        // Ajuste de Denis 12/12 (t_19d86a81): nenhum texto de falha/conexão/desatualização no cartão.
+        temAviso:
+          /sem atualiza|desatualiz|falh|erro|conex|sess[aã]o|ocultad|resolvendo|vencid|antig/i.test(
+            card.innerText,
+          ) || Boolean(card.querySelector("[class*=amber],[role=status]")),
+        tracos: (card.innerText.match(/—/g) || []).length,
+        temColetadoEm: /Coletado em \d{2}\/\d{2}\/\d{4}/.test(card.innerText),
       };
     });
     const nome = `${ROTULO}-${vp}-${cenario}-${papel}`;
@@ -153,9 +160,17 @@ for (const [cenario, papel] of CASOS) {
       !m.foraDaTela &&
       m.clicaveisNoCartao.every((c) => c.h >= 44 && c.w >= 44);
     if (ROTULO === "depois") {
+      // Com número confiável (normal; falha sem snapshot novo = último dado com a data): 416 + "Coletado em".
+      // Sem número confiável (variantes com datas diferentes, só leitura antiga): "—" nos dois, sem data.
+      // Em todos: sem faixa/aviso e sem motivo técnico, inclusive para o admin.
+      const comNumero = cenario === "normal" || cenario === "falha";
       const esperado =
-        cenario === "normal" ? m.temNumero416 && !m.faixa : !m.temNumero416 && Boolean(m.faixa);
-      const vnc = papel === "admin" ? m.temChromeVnc : !m.temChromeVnc;
+        !m.faixa &&
+        !m.temAviso &&
+        (comNumero
+          ? m.temNumero416 && m.temColetadoEm
+          : !m.temNumero416 && m.tracos === 2 && !m.temColetadoEm);
+      const vnc = !m.temChromeVnc;
       if (!(ok && esperado && vnc)) falhas++;
       console.log(`${ok && esperado && vnc ? "PASS" : "FAIL"} ${nome} — ${m.texto}`);
     } else console.log(`${ok ? "MEDIDO" : "PROBLEMA"} ${nome} — ${m.texto}`);

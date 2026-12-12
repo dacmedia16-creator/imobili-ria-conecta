@@ -7,8 +7,11 @@
  *   - o "banco" falso devolve por JWT o que a RLS de produção devolve (portal_snap_read / portal_runs_admin_read,
  *     provadas na suíte SQL da F1, N=31). Aqui se prova o que a TELA faz com o que recebe.
  * N = 22 da spec = 10 células de acesso (§7) + 12 regras (§12 F3). Mais 1 da flag de contatos (decisão de Denis
- * 11/12, nº 3, posterior à spec: "constante pronta e testada nos dois estados") e 1 sentinela que confere o total
- * (como no modelo do kit) = 24 its. Os 22 da spec não foram fundidos nem cortados.
+ * 11/12, nº 3, posterior à spec: "constante pronta e testada nos dois estados"), 1 do ajuste de Denis 12/12
+ * (t_19d86a81: nenhum texto de falha/desatualização, variantes 4+23 sem número parcial) e 1 sentinela que confere
+ * o total (como no modelo do kit) = 25 its. Os 22 da spec não foram fundidos nem cortados.
+ * Ajuste 12/12 (t_19d86a81): R8, R9, R10 e a matriz §7 deixaram de esperar a faixa/aviso; a tela não lê mais
+ * portal_collection_runs nem chama server function de sinal de coleta.
  */
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -265,7 +268,6 @@ function loginComo(uid: string | null, roles: string[]) {
 // Rota REAL, importada depois dos vi.mock.
 const { Route } = await import("@/routes/_authenticated/feedback");
 const og = await import("@/lib/owner-feedback");
-const { sinalColetaImovelweb } = await import("@/lib/imovelweb-coleta.functions");
 const Pagina = (Route as unknown as { options: { component: React.ComponentType } }).options
   .component;
 const beforeLoad = (Route as unknown as { options: { beforeLoad: () => Promise<void> } }).options
@@ -285,7 +287,13 @@ async function abrirCartao(codigo = COD): Promise<HTMLElement | null> {
 
 let executados = 0;
 const N_SPEC = 22; // 10 células da §7 + 12 regras da §12 F3
-const TOTAL_ESPERADO = N_SPEC + 1 /* flag de contatos */ + 1; /* sentinela */
+const TOTAL_ESPERADO = N_SPEC + 1 /* flag de contatos */ + 1 /* ajuste 12/12 */ + 1; /* sentinela */
+/** Qualquer texto de falha de coleta, conexão/sessão ou dado desatualizado (ajuste de Denis 12/12). */
+const PROIBIDO =
+  /sem atualiza|desatualiz|atualizad|falh|erro|conex|sess[aã]o|chrome|vnc|9224|ocultad|resolvendo|vencid|antig|HTTP \d|mais de \d+ dias/i;
+const MSG_TECNICA = "Imovelweb: sessão caiu no Chrome 9224; Denis precisa entrar pelo VNC";
+/** Nenhuma leitura de portal_collection_runs (nem com JWT, nem pelo servidor) em nenhum papel. */
+const leuRuns = () => chamadas.some((x) => x.url.startsWith("/rest/v1/portal_collection_runs"));
 beforeEach(() => {
   chamadas = [];
   snapshots = [
@@ -355,39 +363,10 @@ describe("Feedback MAX — cartão Imovelweb 180 dias/total × matriz de acesso 
         expect(screen.queryByText("1.231")).toBeNull();
         expect(screen.queryByText("Últimos 180 dias")).toBeNull();
       }
-      // Situação das coletas (com o motivo) só é pedida com o JWT da administração; os outros papéis só
-      // recebem o sinal sem mensagem, lido pelo servidor.
-      const pediuRuns = chamadas.some(
-        (x) => x.url.startsWith("/rest/v1/portal_collection_runs") && !x.auth?.includes(SERVICO),
-      );
-      if (c.uid !== U.admin && c.uid !== U.adminOrgB) expect(pediuRuns).toBe(false);
-      // Quem não vê o anúncio não recebe nem o sinal da coleta (nenhuma leitura de runs, nem pelo servidor).
-      if (c.espera === "não vê") {
-        expect(chamadas.some((x) => x.url.startsWith("/rest/v1/portal_collection_runs"))).toBe(
-          false,
-        );
-        // Chamando a server function REAL direto (fora da tela): quem não lê nenhum número do Imovelweb
-        // pela própria RLS recebe null e o servidor nem consulta portal_collection_runs. O outro corretor lê
-        // o PRÓPRIO anúncio do Imovelweb, então recebe só data + falhou (nunca a mensagem).
-        await limpar();
-        chamadas = [];
-        runs.push({
-          org: ORG_A,
-          portal: "imovelweb",
-          collected_on: "2026-12-11",
-          status: "failed",
-          message: "Imovelweb: sessão caiu no Chrome 9224; Denis precisa entrar pelo VNC",
-        });
-        const sinal = await sinalColetaImovelweb();
-        const leuRuns = chamadas.some((x) => x.url.startsWith("/rest/v1/portal_collection_runs"));
-        if (c.uid === U.outroCorretor) {
-          expect(sinal).toEqual({ collected_on: "2026-12-11", falhou: true });
-        } else {
-          expect(sinal).toBeNull();
-          expect(leuRuns).toBe(false);
-        }
-        expect(JSON.stringify(sinal)).not.toMatch(/Chrome|VNC/);
-      }
+      // Ajuste 12/12: a tela não pede a situação das coletas para nenhum papel (nem admin) e não mostra aviso.
+      await new Promise((r) => setTimeout(r, 0));
+      expect(leuRuns()).toBe(false);
+      if (card) expect(card.textContent).not.toMatch(PROIBIDO);
     });
   }
 
@@ -398,10 +377,7 @@ describe("Feedback MAX — cartão Imovelweb 180 dias/total × matriz de acesso 
     render(<Pagina />);
     expect(screen.queryByText("Últimos 180 dias")).toBeNull();
     expect(chamadas.some((x) => x.url.startsWith("/rest/v1/portal_listing_snapshots"))).toBe(false);
-    expect(chamadas.some((x) => x.url.startsWith("/rest/v1/portal_collection_runs"))).toBe(false);
-    // A server function do sinal também recusa quem está sem login (middleware real lança antes do handler).
-    await expect(sinalColetaImovelweb()).rejects.toThrow("Unauthorized");
-    expect(chamadas.some((x) => x.url.startsWith("/rest/v1/portal_collection_runs"))).toBe(false);
+    expect(leuRuns()).toBe(false);
   });
 });
 
@@ -481,7 +457,7 @@ describe("Feedback MAX — regras do cartão Imovelweb (§12 F3)", () => {
     ).toBeTruthy();
     expect(within(card).getByText("1.231")).toBeTruthy();
     expect(card.textContent).toContain("Coletado em 08/12/2026");
-    expect(within(card).queryByTestId("imovelweb-faixa")).toBeNull();
+    expect(card.textContent).not.toMatch(PROIBIDO); // nem o "HTTP 500" para o admin
     // E o erro só do total também não derruba o 180d (cada número é independente).
     await limpar();
     snapshots = [
@@ -503,10 +479,9 @@ describe("Feedback MAX — regras do cartão Imovelweb (§12 F3)", () => {
     expect(l.lines[0].janelas!.total.views).toBe(1231);
   });
 
-  it("R8 coleta failed (sem snapshot novo) → faixa sem número para admin, gestor e corretor; volta com ok", async () => {
+  it("R8 coleta failed (sem snapshot novo) → admin, gestor e corretor veem os números com 'Coletado em', sem aviso; volta com ok", async () => {
     executados++;
     // Estado real: portal_mark_failed grava só portal_collection_runs; o último snapshot bom é o de 08/12.
-    const msg = "Imovelweb: sessão caiu no Chrome 9224; Denis precisa entrar pelo VNC";
     const falhou = () => {
       snapshots = [iw({ collected_on: "2026-12-08" }), zap()];
       runs = [
@@ -522,15 +497,7 @@ describe("Feedback MAX — regras do cartão Imovelweb (§12 F3)", () => {
           portal: "imovelweb",
           collected_on: "2026-12-11",
           status: "failed",
-          message: msg,
-        },
-        // Falha de OUTRA imobiliária não afeta a org A (o servidor filtra pela imobiliária da sessão).
-        {
-          org: ORG_B,
-          portal: "imovelweb",
-          collected_on: "2026-12-12",
-          status: "ok",
-          message: null,
+          message: MSG_TECNICA,
         },
       ];
     };
@@ -543,62 +510,48 @@ describe("Feedback MAX — regras do cartão Imovelweb (§12 F3)", () => {
       falhou();
       loginComo(uid, [...roles]);
       const card = (await abrirCartao())!;
-      const faixa = await within(card).findByTestId("imovelweb-faixa");
-      expect(faixa.className).toContain("amber");
-      expect(faixa.textContent).toContain("Sem atualização desde 08/12/2026.");
-      expect(within(card).queryByText("416")).toBeNull();
-      expect(within(card).queryByText("1.231")).toBeNull();
-      expect(within(card).queryByText("Últimos 180 dias")).toBeNull();
-      if (uid === U.admin) await waitFor(() => expect(faixa.textContent).toContain(msg));
-      else expect(document.body.textContent).not.toMatch(/Chrome|VNC|9224/);
+      expect(within(card).getByText("416")).toBeTruthy();
+      expect(within(card).getByText("1.231")).toBeTruthy();
+      expect(card.textContent).toContain("Coletado em 08/12/2026");
+      expect(within(card).queryByRole("status")).toBeNull();
+      expect(card.textContent).not.toMatch(PROIBIDO);
+      expect(document.body.textContent).not.toMatch(/Chrome|VNC|9224/);
+      expect(leuRuns()).toBe(false);
     }
-    // Recuperação: a coleta seguinte (12/12) dá ok e grava snapshot → números de novo, sem faixa.
+    // Recuperação: a coleta seguinte (12/12) grava snapshot → números novos com a data nova.
     await limpar();
     falhou();
     snapshots = [iw({ collected_on: "2026-12-12", views_180d: 430, views_total: 1250 }), zap()];
-    runs.push({
-      org: ORG_A,
-      portal: "imovelweb",
-      collected_on: "2026-12-12",
-      status: "ok",
-      message: null,
-    });
     loginComo(U.dono, ["corretor"]);
     const card = (await abrirCartao())!;
-    await waitFor(() =>
-      expect(chamadas.some((x) => x.url.startsWith("/rest/v1/portal_collection_runs"))).toBe(true),
-    );
-    expect(within(card).queryByTestId("imovelweb-faixa")).toBeNull();
     expect(within(card).getByText("430")).toBeTruthy();
     expect(card.textContent).toContain("Coletado em 12/12/2026");
   });
 
-  it("R9 última coleta com mais de 8 dias → faixa sem número (inclusive fora dos 22 dias e em código variante); 8 dias exatos ainda mostra (fuso SP)", async () => {
+  it("R9 dado antigo: a data diz de quando é (sem aviso); só leitura antiga ou soma de variantes com datas diferentes → '—', nunca número parcial", async () => {
     executados++;
     snapshots = [iw({ collected_on: "2026-12-03" })]; // 9 dias antes de 12/12
     loginComo(U.dono, ["corretor"]);
     let card = (await abrirCartao())!;
-    expect(within(card).getByTestId("imovelweb-faixa").textContent).toContain(
-      "Sem atualização desde 03/12/2026.",
-    );
-    expect(within(card).queryByText("416")).toBeNull();
+    expect(within(card).getByText("416")).toBeTruthy();
+    expect(card.textContent).toContain("Coletado em 03/12/2026");
+    expect(card.textContent).not.toMatch(PROIBIDO);
     // Anúncio ativo no XML com a última leitura do Imovelweb há 23 dias (fora do recorte de 22 da tela):
-    // o cartão aparece em faixa, sem número, em vez de sumir. O fetch respeita gte/lt.
+    // o cartão aparece com "—" nos dois números, sem texto. O fetch respeita gte/lt.
     await limpar();
     xmlAtivo = [COD];
     snapshots = [iw({ collected_on: "2026-11-19" }), zap()];
     card = (await abrirCartao())!;
     const vencido = within(card.parentElement!).getByTestId("imovelweb-vencido");
-    expect(within(vencido).getByTestId("imovelweb-faixa").textContent).toContain(
-      "Sem atualização desde 19/11/2026.",
-    );
-    expect(within(vencido).queryByText("416")).toBeNull();
+    expect(within(vencido).getAllByText("—")).toHaveLength(2);
+    expect(vencido.textContent).not.toMatch(/416|1\.231|Coletado em/);
+    expect(vencido.textContent).not.toMatch(PROIBIDO);
     // A leitura antiga não entra em texto/PDF: a prévia ao proprietário segue só com o ZAP.
     const texto = screen.getByText("Prévia do que o proprietário recebe").parentElement!
       .textContent!;
     expect(texto).not.toMatch(/Imovelweb/);
-    // Dois códigos variantes do mesmo imóvel: um lido há 9 dias, outro há 4. A soma (416+120=536) não
-    // aparece com a data mais nova; o cartão vira faixa porque uma das partes está vencida.
+    // Dois códigos variantes do mesmo imóvel, um lido há 9 dias e outro há 4: a soma (416+120=536) juntaria
+    // datas diferentes → "—", sem "Coletado em".
     await limpar();
     xmlAtivo = [];
     snapshots = [
@@ -611,20 +564,17 @@ describe("Feedback MAX — regras do cartão Imovelweb (§12 F3)", () => {
       }),
     ];
     card = (await abrirCartao())!;
-    expect(within(card).getByTestId("imovelweb-faixa").textContent).toContain(
-      "Sem atualização desde 03/12/2026.",
-    );
-    expect(card.textContent).not.toMatch(/536|1\.455|Coletado em 08\/12/);
-    // Recortes cruzados (devolução 2): controle só com a variante de 4 dias → números normais.
+    expect(within(card).getAllByText("—")).toHaveLength(2);
+    expect(card.textContent).not.toMatch(/416|1\.231|536|1\.455|120|224|Coletado em/);
+    expect(card.textContent).not.toMatch(PROIBIDO);
+    // Controle: só a variante de 4 dias → números normais.
     await limpar();
     snapshots = [iw({ collected_on: "2026-12-08" })];
     card = (await abrirCartao())!;
-    expect(within(card).queryByTestId("imovelweb-faixa")).toBeNull();
     expect(within(card).getByText("416")).toBeTruthy();
     expect(within(card).getByText("1.231")).toBeTruthy();
     expect(card.textContent).toContain("Coletado em 08/12/2026");
-    // Mesma variante de 4 dias + outra variante só lida há 23 dias (fora do recorte de 22): a data antiga
-    // governa o cartão → faixa, sem 416/1.231 como atuais e sem somar o número antigo (120).
+    // A leitura antiga da variante (23 dias) não aparece como segundo cartão.
     await limpar();
     snapshots = [
       iw({ collected_on: "2026-12-08" }),
@@ -636,58 +586,51 @@ describe("Feedback MAX — regras do cartão Imovelweb (§12 F3)", () => {
       }),
     ];
     card = (await abrirCartao())!;
-    expect(within(card).getByTestId("imovelweb-faixa").textContent).toContain(
-      "Sem atualização desde 19/11/2026.",
-    );
-    expect(card.textContent).not.toMatch(/416|1\.231|536|1\.455|120|Coletado em/);
-    // A leitura antiga da variante não aparece como segundo cartão (fica só a faixa na linha do Imovelweb).
+    expect(within(card).getAllByText("—")).toHaveLength(2);
     expect(screen.queryByTestId("imovelweb-vencido")).toBeNull();
-    // 8 dias exatos: 04/12 → 12/12 às 22h em SP (já 13/12 em UTC). Conta o dia de SP, não o de UTC.
-    await limpar();
-    vi.setSystemTime(new Date("2026-12-13T01:00:00Z"));
-    snapshots = [iw({ collected_on: "2026-12-04" })];
-    card = (await abrirCartao())!;
-    expect(within(card).queryByTestId("imovelweb-faixa")).toBeNull();
-    expect(within(card).getByText("416")).toBeTruthy();
   });
 
-  it("R10 corretor não vê 'Chrome/VNC' (aviso genérico); admin vê o motivo", async () => {
+  it("R10 ninguém vê motivo técnico nem aviso (admin incluído); coleta com erro em tudo → '—'", async () => {
     executados++;
-    const msg = "Imovelweb: sessão caiu no Chrome 9224; Denis precisa entrar pelo VNC";
-    const falha = () => {
-      // Último snapshot bom em 29/11; depois só a falha registrada em portal_collection_runs.
-      snapshots = [iw({ collected_on: "2026-11-29" })];
+    for (const [uid, roles] of [
+      [U.dono, ["corretor"]],
+      [U.admin, ["admin"]],
+    ] as const) {
+      await limpar();
+      snapshots = [
+        iw({ collected_on: "2026-12-01" }),
+        iw({
+          collected_on: "2026-12-11",
+          error: "HTTP 401",
+          views: null,
+          contacts: null,
+          impressions: null,
+          views_180d: null,
+          views_total: null,
+          error_180d: "HTTP 401",
+          error_total: "HTTP 401",
+        }),
+      ];
       runs = [
         {
           org: ORG_A,
           portal: "imovelweb",
           collected_on: "2026-12-11",
           status: "failed",
-          message: msg,
+          message: MSG_TECNICA,
         },
       ];
-    };
-    falha();
-    loginComo(U.dono, ["corretor"]);
-    let card = (await abrirCartao())!;
-    let faixa = within(card).getByTestId("imovelweb-faixa");
-    expect(faixa.textContent).toBe(
-      `Sem atualização desde 29/11/2026. ${og.AVISO_IMOVELWEB_CORRETOR}`,
-    );
-    // A server function devolve só data + falhou; a mensagem nunca chega ao navegador do corretor.
-    await waitFor(() =>
-      expect(chamadas.some((x) => x.url.startsWith("/rest/v1/portal_collection_runs"))).toBe(true),
-    );
-    for (const ch of chamadas.filter((x) => x.url.startsWith("/rest/v1/portal_collection_runs")))
-      expect(ch.url).not.toContain("message");
-    expect(document.body.textContent).not.toMatch(/Chrome|VNC|9224|401/);
-    await limpar();
-    falha();
-    loginComo(U.admin, ["admin"]);
-    card = (await abrirCartao())!;
-    faixa = within(card).getByTestId("imovelweb-faixa");
-    await waitFor(() => expect(faixa.textContent).toContain(msg));
+      loginComo(uid, [...roles]);
+      const card = (await abrirCartao())!;
+      expect(within(card).getAllByText("—")).toHaveLength(2);
+      // Nunca o número antigo (01/12) no lugar do que falhou.
+      expect(card.textContent).not.toMatch(/416|1\.231|Coletado em/);
+      expect(card.textContent).not.toMatch(PROIBIDO);
+      expect(document.body.textContent).not.toMatch(/Chrome|VNC|9224|401/);
+      expect(leuRuns()).toBe(false);
+    }
   });
+
   it("R11 texto ao proprietário (e PDF) seguem com os 30 dias — regressão", async () => {
     executados++;
     loginComo(U.dono, ["corretor"]);
@@ -752,19 +695,59 @@ describe("Feedback MAX — flag de contatos 180d/total (decisão de Denis 11/12,
     const card = (await abrirCartao())!;
     expect(card.textContent).not.toMatch(/contatos/);
     const j = og.groupByListing([iw() as never])[0].lines[0].janelas!;
-    const ligado = og.cartaoImovelweb(j, {
-      hoje: "2026-12-12",
-      admin: false,
-      contatos: true,
-      coletadoEm: "2026-12-08",
-    });
-    expect(ligado.tipo === "numeros" && ligado.colunas.map((c) => c.detalhe)).toEqual([
+    const ligado = og.cartaoImovelweb(j, { contatos: true, coletadoEm: "2026-12-08" });
+    expect(ligado.colunas.map((c) => c.detalhe)).toEqual([
       "visualizações · 7 contatos",
       "visualizações · 21 contatos",
     ]);
   });
 
-  it("rodou exatamente o total esperado (22 da spec + 1 flag + esta sentinela = 24)", () => {
+  it("ajuste 12/12: nenhum texto de falha/desatualização para admin, gestor e corretor; variantes 4+23 sem número parcial", async () => {
+    executados++;
+    for (const [uid, roles] of [
+      [U.admin, ["admin"]],
+      [U.gestorLider, ["gestor"]],
+      [U.dono, ["corretor"]],
+    ] as const) {
+      await limpar();
+      // Variante de 4 dias (416/1.231) + outra só lida há 23 dias (120/224) + falha registrada na coleta.
+      snapshots = [
+        iw({ collected_on: "2026-12-08" }),
+        iw({
+          collected_on: "2026-11-19",
+          listing_code: "630601001x12",
+          views_180d: 120,
+          views_total: 224,
+        }),
+        zap(),
+      ];
+      runs = [
+        {
+          org: ORG_A,
+          portal: "imovelweb",
+          collected_on: "2026-12-11",
+          status: "failed",
+          message: MSG_TECNICA,
+        },
+      ];
+      loginComo(uid, [...roles]);
+      const card = (await abrirCartao())!;
+      await new Promise((r) => setTimeout(r, 0));
+      // Sem número parcial como atual: nem 416/1.231 sozinhos, nem a soma, nem o antigo; sem "Coletado em".
+      expect(within(card).getAllByText("—")).toHaveLength(2);
+      expect(card.textContent).not.toMatch(/416|1\.231|536|1\.455|120|224|Coletado em/);
+      // Nenhum texto de falha, conexão, sessão ou desatualização — no cartão e na tela inteira do anúncio.
+      expect(card.textContent).not.toMatch(PROIBIDO);
+      expect(within(card).queryByRole("status")).toBeNull();
+      expect(card.querySelector("[class*=amber]")).toBeNull();
+      expect(document.body.textContent).not.toMatch(
+        /Sem atualização|Chrome|VNC|Estamos resolvendo/,
+      );
+      expect(leuRuns()).toBe(false);
+    }
+  });
+
+  it("rodou exatamente o total esperado (22 da spec + 1 flag + 1 ajuste 12/12 + esta sentinela = 25)", () => {
     executados++;
     expect(executados).toBe(TOTAL_ESPERADO);
   });
