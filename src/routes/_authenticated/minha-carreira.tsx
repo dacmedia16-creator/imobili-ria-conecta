@@ -40,6 +40,13 @@ import { MeuDinheiro } from "@/components/minha-carreira/MeuDinheiro";
 import { Conquistas } from "@/components/minha-carreira/Conquistas";
 import { Diario } from "@/components/minha-carreira/Diario";
 import { GestaoDiaria } from "@/components/minha-carreira/GestaoDiaria";
+import {
+  NotaErroLinha,
+  NotaSelo,
+  NotaSeloReserva,
+  podeTerNota,
+  useNotasDaLista,
+} from "@/components/minha-carreira/NotaSelo";
 import { ABAS_CARREIRA, ROTULO_ABA, abaCarreira, type AbaCarreira } from "@/lib/gestao-diaria";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { VouchersCarreira } from "@/components/fotos/VouchersCarreira";
@@ -129,6 +136,8 @@ function MinhaCarreiraConteudo() {
   const gestao = useMinhaGestao(userId);
   // Proposta de compra (t_da0dac53): só com o módulo proposta_compra ligado (o banco devolve vazio se não).
   const propostas = usePendenciasPropostas(userId);
+  // Nota do imóvel F4 (t_57f2fbb5): 1 chamada a nota_imovel_dados, ao lado de minhas_captacoes.
+  const notas = useNotasDaLista(userId);
 
   useEffect(() => {
     if (!userId) return;
@@ -419,51 +428,64 @@ function MinhaCarreiraConteudo() {
                   </EmptyState>
                 )
               ) : (
-                <ul className="divide-y" data-testid="minhas-captacoes">
-                  {captacoes.map((c) => (
-                    <li key={c.capture_id} className="flex flex-wrap items-center gap-2 py-2.5">
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium">
-                          {c.imovel ?? "Imóvel sem descrição"}
-                          {c.listing_code ? (
-                            <span className="text-muted-foreground"> · {c.listing_code}</span>
-                          ) : null}
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          {textoNumerosPortal(c)}
-                          {c.dias_restantes != null
-                            ? c.dias_restantes < 0
-                              ? ` · exclusividade vencida há ${-c.dias_restantes} dias`
-                              : ` · exclusividade: faltam ${c.dias_restantes} dias`
-                            : ""}
-                        </p>
-                      </div>
-                      {c.status === "finalizada" ? (
-                        // t_bea96dd2: finalizada com motivo — encerrada, sem cobrança (reabre no dossiê).
-                        <Pill tom="slate">
-                          {seloFinalizada(c.finalizada_motivo, c.finalizada_descricao)}
-                        </Pill>
-                      ) : c.status === "vendida" ? (
-                        // t_b7ee343b: vendida pela venda ligada — encerrada, sem cobrança.
-                        <Pill tom="violet">Vendida</Pill>
-                      ) : c.status !== "aprovada" ? (
-                        <Pill tom={c.status === "devolvida" ? "amber" : "slate"}>
-                          {c.status === "devolvida"
-                            ? "Devolvida"
-                            : c.status === "rascunho"
-                              ? "Rascunho"
-                              : "Em análise"}
-                        </Pill>
-                      ) : c.parado === true ? (
-                        <Pill tom="red">Parado</Pill>
-                      ) : c.parado === false ? (
-                        <Pill tom="green">Com movimento</Pill>
-                      ) : (
-                        <Pill tom="slate">Sem dado</Pill>
-                      )}
-                    </li>
-                  ))}
-                </ul>
+                <>
+                  <NotaErroLinha estado={notas.estado} onTentar={notas.tentarDeNovo} />
+                  <ul className="divide-y" data-testid="minhas-captacoes">
+                    {captacoes.map((c) => (
+                      <li key={c.capture_id} className="flex flex-wrap items-center gap-2 py-2.5">
+                        {/* Nota do imóvel F4 (t_57f2fbb5): selo ou o espaço dele enquanto carrega. */}
+                        {notas.estado === "carregando" && podeTerNota(c.status) ? (
+                          <NotaSeloReserva id={c.capture_id} />
+                        ) : notas.estado === "ok" ? (
+                          <NotaSelo
+                            id={c.capture_id}
+                            nota={notas.porCaptacao.get(c.capture_id)}
+                            codigo={c.listing_code}
+                          />
+                        ) : null}
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium">
+                            {c.imovel ?? "Imóvel sem descrição"}
+                            {c.listing_code ? (
+                              <span className="text-muted-foreground"> · {c.listing_code}</span>
+                            ) : null}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            {textoNumerosPortal(c)}
+                            {c.dias_restantes != null
+                              ? c.dias_restantes < 0
+                                ? ` · exclusividade vencida há ${-c.dias_restantes} dias`
+                                : ` · exclusividade: faltam ${c.dias_restantes} dias`
+                              : ""}
+                          </p>
+                        </div>
+                        {c.status === "finalizada" ? (
+                          // t_bea96dd2: finalizada com motivo — encerrada, sem cobrança (reabre no dossiê).
+                          <Pill tom="slate">
+                            {seloFinalizada(c.finalizada_motivo, c.finalizada_descricao)}
+                          </Pill>
+                        ) : c.status === "vendida" ? (
+                          // t_b7ee343b: vendida pela venda ligada — encerrada, sem cobrança.
+                          <Pill tom="violet">Vendida</Pill>
+                        ) : c.status !== "aprovada" ? (
+                          <Pill tom={c.status === "devolvida" ? "amber" : "slate"}>
+                            {c.status === "devolvida"
+                              ? "Devolvida"
+                              : c.status === "rascunho"
+                                ? "Rascunho"
+                                : "Em análise"}
+                          </Pill>
+                        ) : c.parado === true ? (
+                          <Pill tom="red">Parado</Pill>
+                        ) : c.parado === false ? (
+                          <Pill tom="green">Com movimento</Pill>
+                        ) : (
+                          <Pill tom="slate">Sem dado</Pill>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </>
               )}
             </CardContent>
           </Card>
