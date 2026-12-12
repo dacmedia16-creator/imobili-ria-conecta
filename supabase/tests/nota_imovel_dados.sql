@@ -4,7 +4,9 @@
 --   <migration F2>  nota_imovel_dados_montagem.sql  <migration F3>  <rollback F3>  nota_imovel_dados_foto_rollback.sql
 --   <migration F3>
 -- (ver supabase/tests/run-nota-imovel-dados.sh). Dados 100% fictícios (montagem).
--- TOTAL = 27 = 5 positivos + 6 negativos (4 papéis × 0 linhas de A e K1 ausente + anônimo × 2 provas) + 16 regras.
+-- TOTAL = 27 = 5 positivos + 6 negativos (4 grupos de papéis × lista e por ID + anônimo × 2 provas) + 16 regras.
+-- Grupos "não vê": gestor/TL não líderes; outro corretor e corretor da locação; financeiro e papéis da locação
+-- (contratos, vistoria, gestora); admin de outra imobiliária.
 -- Saída: só rótulo e ok/FALHA (nenhuma linha de tabela; erros comparados aqui dentro só pelo SQLSTATE).
 
 CREATE TEMP TABLE r (n serial, ok bool, msg text);
@@ -80,9 +82,11 @@ CREATE TEMP TABLE _k1 AS SELECT jsonb_build_object(
   't3_posicao_preco', 2, 't3_em', pg_temp.sp(7, '10:00'), 't5_posicionamento', 4, 't5_em', pg_temp.sp(6, '09:30')) AS e;
 
 -- Todas as chamadas (1 por pessoa para a lista inteira; e algumas por captação).
-SELECT pg_temp.chamar(k, 'lista') FROM unnest(ARRAY['CA','AA','SA','GL','TL','GX','CX','FA','BA','GY','anon','semsub']) k;
+SELECT pg_temp.chamar(k, 'lista')
+  FROM unnest(ARRAY['CA','AA','SA','GL','TL','GX','TN','CX','LO','FA','LC','LV','LG','BA','GY','anon','semsub']) k;
 SELECT pg_temp.chamar('AA', 'cap:' || k, k) FROM unnest(ARRAY['K1','KN','KR','KA','KF','KD','KB']) k;
-SELECT pg_temp.chamar('CX', 'cap:K1', 'K1');
+-- Por ID: cada pessoa da matriz "não vê" pede K1 diretamente.
+SELECT pg_temp.chamar(k, 'cap:K1', 'K1') FROM unnest(ARRAY['GX','TN','CX','LO','FA','LC','LV','LG','BA']) k;
 
 -- ============ 5 positivos: devolve a captação da fixture com os campos esperados ============
 CREATE TEMP TABLE _pos (k text, papel text, espera text, ord int);
@@ -96,15 +100,23 @@ SELECT pg_temp.ok(pg_temp.sem_erro(p.k, 'lista') AND pg_temp.conj(p.k, 'lista') 
   FROM _pos p ORDER BY p.ord;
 
 -- ============ 6 negativos ============
-CREATE TEMP TABLE _neg (k text, papel text, espera text, ord int);
-INSERT INTO _neg VALUES ('GX', 'gestor não líder', '', 1), ('CX', 'outro corretor', '', 2),
-  ('FA', 'financeiro', '', 3), ('BA', 'admin de outra imobiliária', 'KB', 4);
-SELECT pg_temp.ok(pg_temp.sem_erro(n.k, 'lista') AND pg_temp.conj(n.k, 'lista') = n.espera
-    AND pg_temp.lin(n.k, 'K1') IS NULL
-    AND NOT EXISTS (SELECT 1 FROM _res WHERE quem = n.k AND (linha->>'capture_id')::uuid = pg_temp.id('K1'))
-    AND (n.k <> 'CX' OR (pg_temp.sem_erro('CX', 'cap:K1') AND pg_temp.conj('CX', 'cap:K1') = '')),
-  'negar: ' || n.papel || ' — 0 linhas da imobiliária A e K1 ausente')
-  FROM _neg n ORDER BY n.ord;
+-- Cada rótulo agrupa várias pessoas (grupo g). Para TODAS: lista sem erro e = conjunto esperado, K1 ausente da lista
+-- E pedido por ID de K1 sem erro e vazio. Erro de consulta (SQLSTATE) reprova: nunca conta como "não vê".
+CREATE TEMP TABLE _neg (g int, k text, espera text);
+INSERT INTO _neg VALUES (1, 'GX', ''), (1, 'TN', ''), (2, 'CX', ''), (2, 'LO', ''),
+  (3, 'FA', ''), (3, 'LC', ''), (3, 'LV', ''), (3, 'LG', ''), (4, 'BA', 'KB');
+CREATE TEMP TABLE _negr (g int, papel text);
+INSERT INTO _negr VALUES (1, 'gestor e team leader não líderes'), (2, 'outro corretor e corretor da locação'),
+  (3, 'financeiro e papéis da locação (contratos, vistoria, gestora)'), (4, 'admin de outra imobiliária');
+SELECT pg_temp.ok(
+    (SELECT count(*) FROM _neg n WHERE n.g = gr.g) > 0
+    AND (SELECT bool_and(pg_temp.sem_erro(n.k, 'lista') AND pg_temp.conj(n.k, 'lista') = n.espera
+           AND pg_temp.lin(n.k, 'K1') IS NULL
+           AND pg_temp.sem_erro(n.k, 'cap:K1') AND pg_temp.conj(n.k, 'cap:K1') = ''
+           AND NOT EXISTS (SELECT 1 FROM _res WHERE quem = n.k AND (linha->>'capture_id')::uuid = pg_temp.id('K1')))
+           FROM _neg n WHERE n.g = gr.g),
+  'negar: ' || gr.papel || ' — 0 linhas da imobiliária A e K1 ausente (lista e por ID)')
+  FROM _negr gr ORDER BY gr.g;
 SELECT pg_temp.ok((SELECT st FROM _erro WHERE quem = 'anon' AND chamada = 'lista') = '42501'
     AND (SELECT st FROM _erro WHERE quem = 'semsub' AND chamada = 'lista') = '42501',
   'negar: anônimo (sem login) — erro 42501 (e authenticated sem usuário também)');

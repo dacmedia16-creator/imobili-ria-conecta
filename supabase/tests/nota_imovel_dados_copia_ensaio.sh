@@ -75,10 +75,29 @@ docker cp -q "${S}_dado_real.sql" "$C:/tmp/dado_real.sql" 2> "$W/e" || falha dad
 docker exec -i "$C" psql -X -q -h localhost -U supabase_admin -d postgres -v f2=/tmp/f2.sql -v f3=/tmp/f3.sql \
   -f /tmp/dado_real.sql > "$W/eq" 2> "$W/eq.err" || falha dado_real
 [ ! -s "$W/eq.err" ] || falha dado_real_stderr
+# Controle do próprio ensaio (só para provar que a validação reprova): CONTROLE=sem_medicao tira da saída SÓ a
+# linha de medição do admin. Esperado: código 1, "ENSAIO: FALHOU etapa=oraculo_medicao_admin", sem "ENSAIO: OK".
+case "${CONTROLE:-}" in
+  '') ;;
+  sem_medicao) grep -v '^admin_linhas=' "$W/eq" > "$W/eq.ctl" || [ $? -eq 1 ]; mv "$W/eq.ctl" "$W/eq" ;;
+  *) falha controle_desconhecido ;;
+esac
 B='(true|false)'
 publicar "$W/eq" "orgs_unica=[0-9]+|captacoes_elegiveis_unica=[0-9]+|admin_escolhido=1 corretor_escolhido=1|admin_linhas=[0-9]+ admin_tempos_ms=[0-9]+,[0-9]+,[0-9]+ admin_linhas_por_chamada=[0-9]+,[0-9]+,[0-9]+|admin_lista_igual_elegiveis=$B|corretor_linhas=[0-9]+ corretor_tempo_ms=[0-9]+ corretor_so_as_proprias=$B corretor_linhas_iguais_admin=$B|b8435530_encontrada=[0-9]+|b8435530 itens_view=[0-9]+ itens_plano=[0-9]+ vencidas=[0-9]+ feitas_vencidas=[0-9]+ pontos_vencidos=[0-9]+ pontos_feitos=[0-9]+ essenciais_atrasadas=[0-9]+ funcao_igual_oraculo=$B igual_na_lista_inteira=$B tempo_sozinha_ms=[0-9]+|plano_oraculo_conferidas=[0-9]+ iguais=[0-9]+|exemplo_[ABC] na_lista=$B dias=[0-9-]+ leads30=[0-9-]+ contatos_portal30=[0-9-]+ confirmado=($B|-) visitas30=[0-9-]+ propostas30=[0-9-]+ plano=[0-9-]+/[0-9-]+ pontos=[0-9-]+/[0-9-]+ essenciais_atrasadas=[0-9-]+|dados_md5_igual_antes=$B escritas_tabelas_lidas=[0-9]+|antes_md5=[0-9a-f]{12}" dado_real
 # Oráculos do ensaio (falha fechada).
+# Cada registro obrigatório aparece EXATAMENTE 1 vez (ausente ou repetido reprova).
+umavez() { [ "$(grep -cE "^$1" "$W/eq" || [ $? -eq 1 ])" = 1 ] || falha "$2"; }
+umavez 'orgs_unica=' oraculo_org_registro
+umavez 'captacoes_elegiveis_unica=' oraculo_elegiveis_registro
+umavez 'admin_linhas=' oraculo_medicao_admin
+umavez 'corretor_linhas=' oraculo_corretor_registro
 grep -qx 'orgs_unica=1' "$W/eq" || falha oraculo_org
+# Medição do admin (§14.3): as 3 chamadas da lista inteira devolveram TODA a população elegível (E > 0) e cada tempo
+# foi medido. admin_linhas = linhas guardadas da 1ª chamada; por chamada = E,E,E.
+ELEG=$(sed -n 's/^captacoes_elegiveis_unica=\([0-9][0-9]*\)$/\1/p' "$W/eq")
+[ -n "$ELEG" ] && [ "$ELEG" -gt 0 ] || falha oraculo_elegiveis
+grep -qxE "admin_linhas=$ELEG admin_tempos_ms=[0-9]+,[0-9]+,[0-9]+ admin_linhas_por_chamada=$ELEG,$ELEG,$ELEG" "$W/eq" \
+  || falha oraculo_medicao_admin_populacao
 grep -qx 'admin_lista_igual_elegiveis=true' "$W/eq" || falha oraculo_admin_lista
 grep -qE '^corretor_linhas=[1-9][0-9]* corretor_tempo_ms=[0-9]+ corretor_so_as_proprias=true corretor_linhas_iguais_admin=true$' "$W/eq" || falha oraculo_corretor
 grep -qx 'b8435530_encontrada=1' "$W/eq" || falha oraculo_b8435530

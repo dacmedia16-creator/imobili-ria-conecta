@@ -80,22 +80,29 @@ BEGIN
   INSERT INTO public.organizations (id, slug, nome, status) VALUES
     (A, 'teste-nota-dados-a', 'Imobiliaria Ficticia Dados A', 'ativa'),
     (B, 'teste-nota-dados-b', 'Imobiliaria Ficticia Dados B', 'ativa');
-  INSERT INTO auth.users (id) SELECT pg_temp.id(k) FROM unnest(ARRAY['AA','SA','GL','TL','GX','CA','CX','FA','GY','CY','BA']) k;
+  INSERT INTO auth.users (id) SELECT pg_temp.id(k)
+    FROM unnest(ARRAY['AA','SA','GL','TL','GX','TN','CA','CX','FA','GY','CY','LO','LC','LV','LG','BA']) k;
   INSERT INTO public.profiles (id, nome, ativo, organization_id)
   SELECT pg_temp.id(k), 'Pessoa Ficticia ' || k, true, CASE WHEN k = 'BA' THEN B ELSE A END
-    FROM unnest(ARRAY['AA','SA','GL','TL','GX','CA','CX','FA','GY','CY','BA']) k;
+    FROM unnest(ARRAY['AA','SA','GL','TL','GX','TN','CA','CX','FA','GY','CY','LO','LC','LV','LG','BA']) k;
   INSERT INTO public.organization_members (organization_id, user_id, ativo)
   SELECT CASE WHEN k = 'BA' THEN B ELSE A END, pg_temp.id(k), true
-    FROM unnest(ARRAY['AA','SA','GL','TL','GX','CA','CX','FA','GY','CY','BA']) k;
+    FROM unnest(ARRAY['AA','SA','GL','TL','GX','TN','CA','CX','FA','GY','CY','LO','LC','LV','LG','BA']) k;
+  -- TN: team leader NÃO líder do captor (colíder da equipe X). LO: corretor da Locação (papel 'locacao').
+  -- LC/LV/LG: papéis exclusivos da Locação (locacao_papeis contratos, vistoria, gestora), todos na imobiliária A.
   INSERT INTO public.user_roles (user_id, role, organization_id)
   SELECT pg_temp.id(x[1]), x[2]::public.app_role, CASE WHEN x[1] = 'BA' THEN B ELSE A END
     FROM (SELECT string_to_array(r, ':') x FROM unnest(ARRAY['AA:admin','SA:super_admin','GL:gestor',
-      'TL:team_leader','GX:gestor','CA:corretor','CX:corretor','FA:financeiro','GY:gestor','CY:corretor','BA:admin']) r) s;
+      'TL:team_leader','GX:gestor','TN:team_leader','CA:corretor','CX:corretor','FA:financeiro','GY:gestor',
+      'CY:corretor','LO:locacao','LC:locacao','LV:locacao','LG:locacao','BA:admin']) r) s;
+  INSERT INTO public.locacao_papeis (organization_id, user_id, papel) VALUES
+    (A, pg_temp.id('LC'), 'contratos'), (A, pg_temp.id('LV'), 'vistoria'), (A, pg_temp.id('LG'), 'gestora');
   INSERT INTO public.teams (id, lider_id, nome, organization_id) VALUES
     (pg_temp.id('TA'), pg_temp.id('GL'), 'Equipe Ficticia A', A),
     (pg_temp.id('TX'), pg_temp.id('GX'), 'Equipe Ficticia X', A),
     (pg_temp.id('TY'), pg_temp.id('GY'), 'Equipe Ficticia Y', A);
-  INSERT INTO public.team_co_leaders (team_id, user_id, organization_id) VALUES (pg_temp.id('TA'), pg_temp.id('TL'), A);
+  INSERT INTO public.team_co_leaders (team_id, user_id, organization_id) VALUES
+    (pg_temp.id('TA'), pg_temp.id('TL'), A), (pg_temp.id('TX'), pg_temp.id('TN'), A);
   INSERT INTO public.team_members (membro_id, team_id, organization_id) VALUES
     (pg_temp.id('CA'), pg_temp.id('TA'), A), (pg_temp.id('CX'), pg_temp.id('TX'), A),
     (pg_temp.id('CY'), pg_temp.id('TY'), A);

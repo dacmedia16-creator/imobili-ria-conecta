@@ -72,9 +72,9 @@ cat > "$T/falhas.visibilidade" <<'EOF'
 ver: captor (dono) recebe K1 com os campos esperados (e só as captações que pode ver)
 ver: gestor líder do captor recebe K1 com os campos esperados (e só as captações que pode ver)
 ver: team leader líder do captor recebe K1 com os campos esperados (e só as captações que pode ver)
-negar: gestor não líder — 0 linhas da imobiliária A e K1 ausente
-negar: outro corretor — 0 linhas da imobiliária A e K1 ausente
-negar: financeiro — 0 linhas da imobiliária A e K1 ausente
+negar: gestor e team leader não líderes — 0 linhas da imobiliária A e K1 ausente (lista e por ID)
+negar: outro corretor e corretor da locação — 0 linhas da imobiliária A e K1 ausente (lista e por ID)
+negar: financeiro e papéis da locação (contratos, vistoria, gestora) — 0 linhas da imobiliária A e K1 ausente (lista e por ID)
 EOF
 rodar visibilidade "$T/${V}_nota_imovel_dados_visibilidade.sql" "$T/falhas.visibilidade" 1
 
