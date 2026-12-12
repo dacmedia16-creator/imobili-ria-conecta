@@ -1,0 +1,27 @@
+ver: captor (dono) recebe K1 com os campos esperados (e só as captações que pode ver)
+ver: admin recebe K1 com os campos esperados (e só as captações que pode ver)
+ver: super_admin recebe K1 com os campos esperados (e só as captações que pode ver)
+ver: gestor líder do captor recebe K1 com os campos esperados (e só as captações que pode ver)
+ver: team leader líder do captor recebe K1 com os campos esperados (e só as captações que pode ver)
+negar: gestor não líder — 0 linhas da imobiliária A e K1 ausente
+negar: outro corretor — 0 linhas da imobiliária A e K1 ausente
+negar: financeiro — 0 linhas da imobiliária A e K1 ausente
+negar: admin de outra imobiliária — 0 linhas da imobiliária A e K1 ausente
+negar: anônimo (sem login) — erro 42501 (e authenticated sem usuário também)
+negar: anônimo (sem login) — nenhuma linha
+regra: lead de 31 dias (e das 23h30 do 30º dia em São Paulo) fica fora; o de 29 dias entra
+regra: visita de outra captação, de 31 dias ou que não aconteceu (cancelada) não conta; completo e parcial contam
+regra: proposta em rascunho não conta (nem a de 40 dias)
+regra: contato de portal só entra quando leads30 = 0
+regra: contatos_portal_confirmado falso com portal unknown (ou sem anúncio) e verdadeiro só com last30
+regra: T4 soma pesos 3/2/1 só das vencidas do plano atual; feita antes do prazo fica fora
+regra: nenhuma ação vencida → plano_pontos_vencidos = 0
+regra: plano com 600 itens (≥ 557) devolve a contagem exata e termina
+regra: sem signed_on ou não aprovada → fora (nem pedindo a captação)
+regra: arquivada, descartada ou finalizada → fora (nem pedindo a captação)
+regra: 1 chamada devolve todas as captações visíveis, 1 linha cada (anti-N+1); com _capture, só ela
+regra: respostas de T3/T5 (com as datas) vêm junto; sem resposta = nulo
+regra: colunas da saída = lista exata da spec (20), sem nome, telefone, e-mail nem mensagem
+regra: anon sem EXECUTE (PUBLIC também não); STABLE SECURITY DEFINER com search_path vazio
+regra: outra imobiliária com o mesmo code_key não vaza contatos (nos dois sentidos)
+regra: não altera dados existentes (md5 das tabelas lidas) e rollback devolve o catálogo
