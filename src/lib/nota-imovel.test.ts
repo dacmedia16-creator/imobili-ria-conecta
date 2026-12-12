@@ -111,10 +111,25 @@ describe("T2 — dias de gestão (12)", () => {
     expect(calcularNota(dados({ signed_on: "2027-01-10", dias_gestao: -29 })).t2.n).toBe(5);
   });
 
-  it("sem data de assinatura = sem nota no tópico", () => {
-    const t2 = calcularNota(dados({ signed_on: null, dias_gestao: null })).t2;
-    expect(t2.n).toBeNull();
-    expect(t2.origem).toBeNull();
+  it("sem data de assinatura = sem nota (não é faixa provisória), mesmo com T3/T5 respondidos", () => {
+    const r = calcularNota(
+      dados({ signed_on: null, dias_gestao: null, t3_posicao_preco: 3, t5_posicionamento: 4 }),
+    );
+    expect(r.t2.n).toBeNull();
+    expect(r.t2.origem).toBeNull();
+    expect(r).toMatchObject({
+      semNota: true,
+      total: null,
+      max: null,
+      faltam: 0,
+      faixa: null,
+      provisoria: false,
+      totalTexto: "Nota disponível depois da assinatura",
+      passos: [],
+    });
+    // Controle: com assinatura e as mesmas respostas, a nota existe e não é provisória.
+    const ok = calcularNota(dados({ t3_posicao_preco: 3, t5_posicionamento: 4 }));
+    expect(ok).toMatchObject({ semNota: false, provisoria: false, faltam: 0 });
   });
 
   it('passo "renovar" só acima de 180 dias', () => {
@@ -131,21 +146,34 @@ describe("T2 — dias de gestão (12)", () => {
 describe("T3 — posição do preço (16)", () => {
   const ESTUDO = { competitivo: 90000, ideal: 100000, teto: 120000 };
   const com = (preco: number): EstudoMercado => ({ ...ESTUDO, preco });
-  const casosEstudo: [string, number, number][] = [
-    ["acima do teto", 120001, 1],
-    ["igual ao teto", 120000, 2],
-    ["ideal × 1,0101", 101010, 2],
-    ["ideal × 1,01", 101000, 3],
-    ["igual ao ideal", 100000, 3],
-    ["ideal × 0,99", 99000, 3],
-    ["ideal × 0,9899", 98990, 4],
-    ["igual ao competitivo", 90000, 4],
-    ["competitivo − 1", 89999, 5],
+  // Borda monetária: ideal 100.002,00 → ±1% = 1.000,02 (101.002,02 e 99.001,98 inclusivos).
+  const IDEAL_CENTAVOS = { competitivo: 90000, ideal: 100002, teto: 120000 };
+  const comCentavos = (preco: number): EstudoMercado => ({ ...IDEAL_CENTAVOS, preco });
+  const casosEstudo: [string, number, number, [number, number][]][] = [
+    ["acima do teto", 120001, 1, []],
+    ["igual ao teto", 120000, 2, []],
+    // vizinho de 1 centavo acima da borda superior
+    ["ideal × 1,0101", 101010, 2, [[101002.03, 2]]],
+    // borda superior inclusiva
+    ["ideal × 1,01", 101000, 3, [[101002.02, 3]]],
+    ["igual ao ideal", 100000, 3, [[100002, 3]]],
+    // borda inferior inclusiva
+    ["ideal × 0,99", 99000, 3, [[99001.98, 3]]],
+    // vizinho de 1 centavo abaixo da borda inferior
+    ["ideal × 0,9899", 98990, 4, [[99001.97, 4]]],
+    ["igual ao competitivo", 90000, 4, []],
+    ["competitivo − 1", 89999, 5, []],
   ];
-  it.each(casosEstudo)("com estudo, %s (%i) = %i", (_r, preco, n) => {
+  it.each(casosEstudo)("com estudo, %s (%i) = %i", (_r, preco, n, bordas) => {
     const t3 = calcularNota(dados(), { estudo: com(preco) }).t3;
     expect(t3.n).toBe(n);
     expect(t3.origem).toBe("Estudo de Mercado MAX");
+    for (const [p, esperado] of bordas) {
+      expect({ preco: p, n: calcularNota(dados(), { estudo: comCentavos(p) }).t3.n }).toEqual({
+        preco: p,
+        n: esperado,
+      });
+    }
   });
 
   it.each([1, 2, 3, 4, 5])("escolha do corretor %i vale %i", (n) => {
@@ -170,7 +198,14 @@ describe("T3 — posição do preço (16)", () => {
 
 describe("T4 — plano de marketing (14)", () => {
   // 200 pontos vencidos: cada ponto = 0,5%.
-  const casos: [string, number, number, string][] = [
+  const T = {
+    1: "Até 20% — aumentar muito as ações",
+    2: "Acima de 20% até 40% — aumentar as ações",
+    3: "Acima de 40% até 60% — quase dentro do esperado",
+    4: "Acima de 60% até 80% — dentro do esperado",
+    5: "Acima de 80% — marketing completo",
+  } as const;
+  const casos: [string, number, 1 | 2 | 3 | 4 | 5, string][] = [
     ["0%", 0, 1, "0,0%"],
     ["20,0%", 40, 1, "20,0%"],
     ["20,5%", 41, 2, "20,5%"],
@@ -182,12 +217,15 @@ describe("T4 — plano de marketing (14)", () => {
     ["80,5%", 161, 5, "80,5%"],
     ["100%", 200, 5, "100,0%"],
   ];
-  it.each(casos)("%s = nota %i", (_r, feitos, n, pctTexto) => {
+  it.each(casos)("%s (%i de 200 pontos) = nota %i", (_r, feitos, n, pctTexto) => {
     const t4 = calcularNota(
       dados({ plano_pontos_feitos_vencidos: feitos, plano_pontos_vencidos: 200 }),
     ).t4;
-    expect(t4.n).toBe(n);
-    expect(t4.pctTexto).toBe(pctTexto);
+    expect({ n: t4.n, pctTexto: t4.pctTexto, texto: t4.texto }).toEqual({
+      n,
+      pctTexto,
+      texto: T[n],
+    });
   });
 
   it('nenhuma ação vencida = 5, "Nada venceu ainda — plano em dia", e não deixa provisória', () => {
@@ -308,7 +346,7 @@ describe("Faixa provisória (4)", () => {
       provisoria: true,
       totalTexto: "9 a 16",
     });
-    expect(r.faixa.id).toBe("baixa");
+    expect(r.faixa?.id).toBe("baixa");
   });
 
   it("falta só T3: min = soma + 1, max = soma + 5", () => {
@@ -336,7 +374,7 @@ describe("Faixa provisória (4)", () => {
   it("nada falta: min = max, sem faixa provisória", () => {
     const r = calcularNota({ ...A, t3_posicao_preco: 2, t5_posicionamento: 4 });
     expect(r).toMatchObject({ total: 13, max: 13, faltam: 0, provisoria: false, totalTexto: "13" });
-    expect(r.faixa.id).toBe("media");
+    expect(r.faixa?.id).toBe("media");
   });
 });
 

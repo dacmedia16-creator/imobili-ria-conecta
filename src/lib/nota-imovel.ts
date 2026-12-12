@@ -76,14 +76,20 @@ export interface ResultadoNota {
   t3: TopicoNota;
   t4: TopicoPlano;
   t5: TopicoNota;
+  /**
+   * Sem data de assinatura não há nota (SPEC §3: "Nota disponível depois da assinatura").
+   * Diferente de provisória: aqui não existe selo nem faixa, e `total`/`max`/`faixa` são null.
+   */
+  semNota: boolean;
   /** Soma das notas + 1 por tópico que falta (o pior caso). Com nada faltando, é a nota. */
-  total: number;
+  total: number | null;
   /** Melhor caso das respostas que faltam. Igual a `total` quando nada falta. */
-  max: number;
+  max: number | null;
+  /** Quantas respostas do corretor (T3/T5) faltam. */
   faltam: number;
-  faixa: FaixaNota;
+  faixa: FaixaNota | null;
   provisoria: boolean;
-  /** "9 a 16" (provisória) ou "16". */
+  /** "9 a 16" (provisória), "16" ou "Nota disponível depois da assinatura". */
   totalTexto: string;
   /** No máximo 3, por urgência. */
   passos: string[];
@@ -198,12 +204,21 @@ function estudoValido(s: EstudoMercado | null | undefined): EstudoMercado | null
   return ok ? s : null;
 }
 
+function centavos(reais: number): number {
+  return Math.round(reais * 100);
+}
+
 function topico3(estudo: EstudoMercado | null, escolha: number | null): TopicoNota {
   if (estudo) {
-    const { preco, competitivo, ideal, teto } = estudo;
+    // Valores em reais com centavos: compara em centavos inteiros para não errar na borda
+    // por causa da conta em ponto flutuante (ex.: ideal 100.002,00 → 101.002,02 e 99.001,98 = 3).
+    const preco = centavos(estudo.preco);
+    const competitivo = centavos(estudo.competitivo);
+    const ideal = centavos(estudo.ideal);
+    const teto = centavos(estudo.teto);
     let n: number;
     if (preco > teto) n = 1;
-    // "No mercado" = até 1% do valor ideal; comparação sem divisão para não errar na borda.
+    // "No mercado" = até 1% do valor ideal (inclusive); sem divisão, só inteiros.
     else if (Math.abs(preco - ideal) * 100 <= ideal) n = 3;
     else if (preco > ideal) n = 2;
     else if (preco >= competitivo) n = 4;
@@ -253,10 +268,14 @@ function topico4(e: NotaImovelDados): TopicoPlano {
   // Comparação exata em inteiros, sem arredondar (20,0% = 1; 20,5% = 2).
   const f = feito * 100;
   if (f <= 20 * vencido) return { n: 1, texto: "Até 20% — aumentar muito as ações", ...base };
-  if (f <= 40 * vencido) return { n: 2, texto: "21% a 40% — aumentar as ações", ...base };
-  if (f <= 60 * vencido) return { n: 3, texto: "41% a 60% — quase dentro do esperado", ...base };
-  if (f <= 80 * vencido) return { n: 4, texto: "61% a 80% — dentro do esperado", ...base };
-  return { n: 5, texto: "81% a 100% — marketing completo", ...base };
+  // Textos seguem os cortes exatos: 20,5% fica em "acima de 20% até 40%".
+  if (f <= 40 * vencido)
+    return { n: 2, texto: "Acima de 20% até 40% — aumentar as ações", ...base };
+  if (f <= 60 * vencido)
+    return { n: 3, texto: "Acima de 40% até 60% — quase dentro do esperado", ...base };
+  if (f <= 80 * vencido)
+    return { n: 4, texto: "Acima de 60% até 80% — dentro do esperado", ...base };
+  return { n: 5, texto: "Acima de 80% — marketing completo", ...base };
 }
 
 // ---------------------------------------------------------------- T5
@@ -323,6 +342,8 @@ function proximosPassos(
 
 // ---------------------------------------------------------------- cálculo
 
+export const TEXTO_SEM_NOTA = "Nota disponível depois da assinatura";
+
 /** Maior nota possível de cada tópico (para o melhor caso da faixa provisória). */
 const MAX_TOPICO = { t1: 5, t2: 5, t3: 5, t4: 5, t5: 4 } as const;
 
@@ -357,6 +378,21 @@ export function calcularNota(
     t5: topico5(escolhaT5),
   };
 
+  if (dias === null) {
+    // Sem assinatura: não há nota nem faixa provisória (a falta de T3/T5 não importa aqui).
+    return {
+      ...r,
+      semNota: true,
+      total: null,
+      max: null,
+      faltam: 0,
+      faixa: null,
+      provisoria: false,
+      totalTexto: TEXTO_SEM_NOTA,
+      passos: [],
+    };
+  }
+
   const chaves = ["t1", "t2", "t3", "t4", "t5"] as const;
   const faltando = chaves.filter((k) => r[k].n === null);
   const soma = chaves.reduce((a, k) => a + (r[k].n ?? 0), 0);
@@ -367,6 +403,7 @@ export function calcularNota(
 
   return {
     ...r,
+    semNota: false,
     total,
     max,
     faltam: faltando.length,

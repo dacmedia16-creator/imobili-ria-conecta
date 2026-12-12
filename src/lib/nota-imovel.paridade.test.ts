@@ -48,7 +48,7 @@ describe("Paridade com a maquete (extras, fora do N)", () => {
     expect([r.t1.n, r.t2.n, r.t3.n, r.t4.n, r.t5.n]).toEqual([2, 3, 2, 5, 4]);
     expect(r.t4.pctTexto).toBe("91,4%");
     expect(r).toMatchObject({ total: 16, max: 16, provisoria: false });
-    expect(r.faixa.nome).toBe("Boa");
+    expect(r.faixa?.nome).toBe("Boa");
     expect(r.passos).toEqual([
       "Plano em dia e sem visitas: rever o preço com o proprietário.",
       "Preço acima do mercado: apresentar o Estudo de Mercado MAX ao proprietário.",
@@ -71,7 +71,7 @@ describe("Paridade com a maquete (extras, fora do N)", () => {
     );
     expect([r.t1.n, r.t2.n, r.t3.n, r.t4.n, r.t5.n]).toEqual([3, 2, 3, 1, 3]);
     expect(r).toMatchObject({ total: 12, max: 12, provisoria: false });
-    expect(r.faixa.nome).toBe("Média");
+    expect(r.faixa?.nome).toBe("Média");
     expect(r.passos).toEqual([
       "A exclusividade vence em 24 dias: preparar a renovação com o proprietário.",
       "Colocar o plano em dia: 22 ações essenciais atrasadas.",
