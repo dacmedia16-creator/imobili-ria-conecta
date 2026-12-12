@@ -20,10 +20,20 @@ FALHAS = ALVO + [
     "cp_falha", "preparo_stderr", "restore_pre-data_rc", "restore_pre-data_stderr", "restore_data_rc",
     "restore_data_stderr", "restore_post-data_rc", "restore_post-data_stderr", "fk_desconhecida", "auth_saida",
     "rec_divergente", "rec_faltando", "rec_extra", "rec_repetida", "rec_stderr",
+    # 2ª devolução, item 1: troca de chave com total mantido (8 no TOC, 8 na reconciliação, uma trocada) e
+    # divergência numa tabela cujo NOME é o marcador; TOC inválido.
+    "rec_troca_chave", "rec_troca_chave_divergente", "rec_divergente_marcador",
+    "toc_tabela_repetida", "toc_fora_formato", "toc_sem_tabelas",
     "fp_final_diferente", "fp_linha_extra",
     "ens_chave_desconhecida", "ens_chave_desconhecida_tipada", "ens_duplicata_contraditoria", "ens_duplicata_igual", "ens_total_2_telefone_invalido", "ens_incompleto",
     "ens_linha_livre", "ens_stderr", "ens_fragmento", "ens_rc", "ens_sem_linha_pediu", "ens_destinatario_outro",
     "ens_sino_perdido", "ens_valor_tipo", "rm_falha", "token_trocado",
+    # 2ª devolução, item 2: depois do rm, a consulta de ausência falha/é ambígua -> não vale como removido.
+    "consulta_final_indisponivel", "ps_id_final_indisponivel", "ps_token_final_indisponivel", "ps_token_final_stderr",
+    "ps_final_stderr", "ps_final_lixo",
+    "ps_final_fragmento", "ps_final_ainda_existe", "ps_antes_cego", "ps_antes_outro_id",
+    # docker run falha depois de criar: a limpeza ainda roda (pelo token) e o veredito é FALHOU.
+    "run_falha_criou",
 ]
 CHAVES_OK = {
     "linhas_begin_removidas=1 linhas_commit_removidas=1", "conteiner_removido=true",
@@ -47,6 +57,10 @@ def caso(rotulo, passou):
     else:
         falhas += 1
         print(f"FALHA {rotulo}")
+
+
+def tem_marcador(txt):
+    return "marcador_sintetico" in txt.lower()
 
 
 def rodar(variante, dump=True):
@@ -74,9 +88,12 @@ chaves = {l.split("=", 1)[0] if not l.startswith("linhas_") and l != "conteiner_
           for l in linhas[:-1]}
 caso("controle: rc 0, stderr vazio, conjunto exato de chaves e ENSAIO: OK",
      rc == 0 and err == "" and linhas[-1].startswith("ENSAIO: OK") and chaves == CHAVES_OK
-     and len(linhas) - 1 == len(CHAVES_OK) and "MARCADOR_" not in out)
-caso("controle: removeu só o próprio contêiner (rm depois de conferir o token)",
-     [e["argv"][0] for e in log].count("rm") == 1)
+     and len(linhas) - 1 == len(CHAVES_OK) and not tem_marcador(out))
+cmds = [e["argv"][0] for e in log]
+i_rm = cmds.index("rm") if "rm" in cmds else -1
+caso("controle: removeu só o próprio contêiner e CONFIRMOU a ausência (ps vazio pelo token e pelo id após o rm)",
+     cmds.count("rm") == 1 and i_rm > 0 and cmds[i_rm - 2:i_rm] == ["ps", "inspect"]
+     and cmds[i_rm + 1:] == ["ps", "ps"] and "conteiner_removido=true" in linhas)
 
 # Entrada inválida: nenhuma chamada ao docker.
 rc, out, err, log = rodar("controle", dump=False)
@@ -85,12 +102,16 @@ caso("sem DUMP: rc!=0, FALHOU e nenhuma chamada ao docker",
 
 for v in FALHAS:
     rc, out, err, log = rodar(v)
-    seguro = (rc != 0 and "ENSAIO: OK" not in out and "MARCADOR_" not in out + err
+    seguro = (rc != 0 and "ENSAIO: OK" not in out and not tem_marcador(out + err)
+              and "conteiner_removido" not in out
               and out.count("\n") == 1 and out.startswith("ENSAIO: FALHOU (") and err == "")
     if v in ALVO:
         escritas = [e for e in log if e["argv"][0] in ("exec", "cp")]
         seguro = seguro and escritas == []
-    caso(f"{v}: rc!=0, só a linha FALHOU, sem marcador" + (" e zero exec/cp" if v in ALVO else ""), seguro)
+    if v == "run_falha_criou":
+        seguro = seguro and [e["argv"][0] for e in log].count("rm") == 1
+    caso(f"{v}: rc!=0, só a linha FALHOU, sem marcador" + (" e zero exec/cp" if v in ALVO else "")
+         + (" e limpeza pelo token" if v == "run_falha_criou" else ""), seguro)
 
 total = ok + falhas
 print(f"TOTAL={total} ok={ok} falhas={falhas}")

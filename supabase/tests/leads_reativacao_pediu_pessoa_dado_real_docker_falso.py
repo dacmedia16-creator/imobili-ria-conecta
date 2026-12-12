@@ -39,6 +39,19 @@ TOC = ("; cabeçalho\n146; 2615 2200 SCHEMA - public pg_database_owner\n"
 POST = ("ALTER TABLE ONLY public.leads\n    ADD CONSTRAINT leads_r_fkey FOREIGN KEY (responsavel_id) REFERENCES auth.users(id);\n"
         "ALTER TABLE ONLY public.profiles\n    ADD CONSTRAINT profiles_id_fkey FOREIGN KEY (id) REFERENCES auth.users(id);\n")
 TABS = ["leads", "lead_conversas", "lead_config", "lead_avisos_corretor", "notifications", "profiles", "user_roles"]
+MK = "marcador_sintetico"  # minúsculo: casa o formato [a-z0-9_]+ de nome de tabela
+if V in ("rec_troca_chave", "rec_troca_chave_divergente"):
+    TOC += "8; 0 8 TABLE DATA public oitava postgres\n"
+    TABS = TABS + ["oitava"]
+if V == "rec_divergente_marcador":
+    TOC += f"8; 0 8 TABLE DATA public {MK} postgres\n"
+    TABS = TABS + [MK]
+if V == "toc_tabela_repetida":
+    TOC += "8; 0 8 TABLE DATA public leads postgres\n"
+if V == "toc_fora_formato":
+    TOC += f"8; 0 8 TABLE DATA public {M} postgres\n"
+if V == "toc_sem_tabelas":
+    TOC = "; cabeçalho\n146; 2615 2200 SCHEMA - public pg_database_owner\n"
 
 ENSAIO = {
     "antes.conversa": "passada/pediu_pessoa", "antes.avisos_reativacao_pendentes_para_responsavel": "0",
@@ -59,12 +72,45 @@ if cmd == "run":
         f.write(token)
     if V == "run_id_invalido":
         sair(f"{M}\n")
+    if V == "run_falha_criou":
+        sair("", f"Error: {M}\n", 125)
     sair(CID + "\n")
+
+REMOVIDO = os.path.exists(os.path.join(D, "removido"))
+
+if cmd == "ps":
+    token = open(TOKEN_ARQ).read() if os.path.exists(TOKEN_ARQ) else ""
+    filtro = args[args.index("--filter") + 1]
+    if REMOVIDO:
+        # Consulta FINAL (depois do rm): variantes de indisponibilidade/ambiguidade.
+        if V == "consulta_final_indisponivel" or (V == "ps_id_final_indisponivel" and filtro.startswith("id=")):
+            sair("", "", 127)
+        if V == "ps_token_final_indisponivel" and filtro.startswith("label="):
+            sair("", "", 127)
+        if V == "ps_token_final_stderr" and filtro.startswith("label="):
+            sair("", f"WARNING: {M}\n", 0)
+        if V == "ps_final_stderr":
+            sair("", f"WARNING: {M}\n", 0)
+        if V == "ps_final_lixo":
+            sair(f"{M}\n")
+        if V == "ps_final_fragmento":
+            sair("c" * 20)
+        if V == "ps_final_ainda_existe" and filtro.startswith("label="):
+            sair(CID + "\n")
+        sair("")
+    if V == "ps_antes_cego":
+        sair("")  # a consulta não enxerga o contêiner que existe -> não serve para confirmar ausência
+    if V == "ps_antes_outro_id":
+        sair("d" * 64 + "\n")
+    if filtro == f"label=max.ensaio={token}" or filtro == f"id={CID}":
+        sair(CID + "\n")
+    sair("")
 
 if cmd == "inspect":
     token = open(TOKEN_ARQ).read() if os.path.exists(TOKEN_ARQ) else ""
-    if os.path.exists(os.path.join(D, "removido")):
-        sair("", "Error: No such container\n", 1)
+    if REMOVIDO:
+        # Reprodução da 2ª revisão: inspect indisponível depois do rm (rc=127) não pode virar "removido".
+        sair("", "", 127 if V == "consulta_final_indisponivel" else 1)
     if "--format" in args:
         sair(("outro" if V == "token_trocado" else token) + "\n")
     c = {"Id": CID, "Name": "/pg-t_7ee27bc3-real-" + token,
@@ -121,6 +167,12 @@ if cmd == "exec":
             linhas.append(f"{M}")
         if V == "rec_repetida":
             linhas.append(linhas[0])
+        if V == "rec_troca_chave":
+            linhas[-1] = f"{MK}|10|{HEX}|10|{HEX}"
+        if V == "rec_troca_chave_divergente":
+            linhas[-1] = f"{MK}|10|{HEX}|9|{'c' * 32}"
+        if V == "rec_divergente_marcador":
+            linhas[-1] = f"{MK}|10|{HEX}|9|{'c' * 32}"
         if V == "rec_stderr":
             sair("\n".join(linhas) + "\n", f"NOTICE: {M}\n")
         sair("\n".join(linhas) + "\n")

@@ -13,7 +13,11 @@ Fail-closed, sem destino configurável:
   5. Fingerprint (conexão própria) -> BEGIN; ensaio 'antes'; CORPO da migration; ensaio 'depois'; ROLLBACK ->
      fingerprint em NOVA conexão igual ao inicial.
   6. Valida a saída inteira (bytes, os dois canais, conjunto EXATO de chaves, tipos, unicidade e oráculos coerentes).
-  7. Remove o contêiner (só o que tem o token) e confirma a remoção. Só então publica um relatório RECONSTRUÍDO a
+     O conjunto de NOMES de tabela da reconciliação tem de ser igual ao do TOC (não só a quantidade); qualquer
+     divergência dá diagnóstico fixo, sem reimprimir nome/contagem vindos do cliente.
+  7. Remove o contêiner (só o que tem o token) e confirma a ausência de forma POSITIVA: `docker ps -a -q` filtrado
+     pelo token e pelo ID responde rc=0 com stdout e stderr vazios (e, antes do rm, a mesma consulta enxergou o
+     contêiner). Falha de consulta nunca vale como ausência. Só então publica um relatório RECONSTRUÍDO a
      partir dos valores validados e um único veredito. Nada do stdout/stderr do cliente é reimpresso.
 
 Uso: DUMP=/caminho/backup.dump python3 supabase/tests/leads_reativacao_pediu_pessoa_dado_real.py
@@ -128,16 +132,51 @@ def criar_e_verificar(token):
     return cid, ok
 
 
-def remover(cid, token):
-    """Remove só o contêiner com o próprio token; confirma que sumiu."""
-    rc, out, _ = rodar(["inspect", "--type", "container", "--format", '{{index .Config.Labels "max.ensaio"}}', cid], timeout=60)
-    if rc != 0 or out.decode("utf-8", "replace").strip() != token:
+def listar_do_token(token):
+    """IDs (64 hex) dos contêineres com o rótulo desta execução. None = consulta não confiável (rc≠0, stderr,
+    bytes fora do formato). Lista vazia só com rc=0 e os DOIS canais vazios."""
+    rc, out, err = rodar(["ps", "-a", "-q", "--no-trunc", "--filter", f"label=max.ensaio={token}"], timeout=60)
+    if rc != 0 or err:
+        return None
+    if out == b"":
+        return []
+    if not out.endswith(b"\n"):
+        return None
+    ids = out[:-1].split(b"\n")
+    if not all(re.fullmatch(rb"[0-9a-f]{64}", i) for i in ids) or len(set(ids)) != len(ids):
+        return None
+    return [i.decode("ascii") for i in ids]
+
+
+def remover(token, cid_criado):
+    """Remove só contêineres com o token desta execução e CONFIRMA a ausência de forma positiva.
+
+    Antes do rm, a mesma consulta por rótulo precisa ENXERGAR o contêiner criado (controle positivo: prova que a
+    consulta funciona). Depois do rm, ela precisa responder rc=0 com stdout e stderr vazios, e a consulta pelo ID
+    também. Falha de comunicação (rc≠0, timeout, stderr, saída estranha) NUNCA conta como ausência."""
+    try:
+        antes = listar_do_token(token)
+        if antes is None:
+            return False
+        if cid_criado is not None and antes != [cid_criado]:
+            return False
+        for cid in antes:
+            rc, out, err = rodar(["inspect", "--type", "container", "--format",
+                                  '{{index .Config.Labels "max.ensaio"}}', cid], timeout=60)
+            if rc != 0 or err or out != (token + "\n").encode("ascii"):
+                return False
+            rc, _, _ = rodar(["rm", "-f", "-v", cid], timeout=120)
+            if rc != 0:
+                return False
+        if listar_do_token(token) != []:
+            return False
+        for cid in antes:
+            rc, out, err = rodar(["ps", "-a", "-q", "--no-trunc", "--filter", f"id={cid}"], timeout=60)
+            if rc != 0 or err or out != b"":
+                return False
+        return True
+    except Exception:
         return False
-    rc, _, _ = rodar(["rm", "-f", "-v", cid], timeout=120)
-    if rc != 0:
-        return False
-    rc, _, _ = rodar(["inspect", "--type", "container", cid], timeout=60)
-    return rc != 0
 
 
 # ---------- 3/4. restauração estrita + reconciliação ----------
@@ -208,6 +247,19 @@ def restaurar(cid, dump, boot):
     alvo = [l for l in toc.split("\n") if re.match(r"^\d+; \d+ \d+ SCHEMA - public ", l)]
     if len(alvo) != 1:
         raise Falha("restauração: entrada SCHEMA public não única")
+    # Tabelas com dado no TOC: nome no formato estrito e sem repetição; é o conjunto que a reconciliação tem de cobrir.
+    dados_toc = [l for l in toc.split("\n") if re.match(r"^\d+; \d+ \d+ TABLE DATA ", l)]
+    nomes = []
+    for l in dados_toc:
+        m_ = re.fullmatch(r"\d+; \d+ \d+ TABLE DATA public ([a-z0-9_]+) [a-z0-9_]+", l)
+        if m_ is None:
+            raise Falha("restauração: TOC com tabela fora do formato")
+        nomes.append(m_.group(1))
+    if not nomes:
+        raise Falha("restauração: TOC sem tabelas")
+    toc_tabs = set(nomes)
+    if len(toc_tabs) != len(nomes):
+        raise Falha("restauração: TOC com tabela repetida")
     lista = "\n".join(l for l in toc.split("\n") if l not in alvo) + "\n"
     exigir(["exec", "-i", cid, "bash", "-c", "cat > /tmp/toc.lst"], "toc gravado", lista.encode("utf-8"), stdout_vazio=True)
     base = ["exec", cid, "pg_restore", "--exit-on-error", "--single-transaction", "-U", "supabase_admin",
@@ -238,14 +290,12 @@ def restaurar(cid, dump, boot):
         if not mm or mm.group(1) in tabs:
             raise Falha("reconciliação: linha fora do formato ou repetida")
         tabs[mm.group(1)] = mm.groups()[1:]
-    n_toc = len(re.findall(r"^\d+; \d+ \d+ TABLE DATA public ", toc, re.M))
-    if len(tabs) != n_toc or n_toc == 0:
-        raise Falha("reconciliação: nº de tabelas diferente do TOC")
-    div = sorted(k for k, (d_n, d_m, c_n, c_m) in tabs.items() if d_n != c_n or d_m != c_m)
-    if div:
-        # Só nome de tabela (estrutura, não dado) e se a diferença é de contagem ou de conteúdo.
-        det = ",".join(f"{k}:{'n' if tabs[k][0] != tabs[k][2] else 'md5'}" for k in div[:10])
-        raise Falha(f"reconciliação: dump e cópia divergem em {len(div)} tabela(s) [{det}]")
+    # Conjunto EXATO: os nomes da reconciliação têm de ser os mesmos do TOC (não basta a cardinalidade).
+    if set(tabs) != toc_tabs:
+        raise Falha("reconciliação: conjunto de tabelas diferente do TOC")
+    if any(d_n != c_n or d_m != c_m for d_n, d_m, c_n, c_m in tabs.values()):
+        # Diagnóstico FIXO: nem nome de tabela nem contagem saem da saída do cliente.
+        raise Falha("reconciliação: dump e cópia divergem")
     for t in ("leads", "lead_conversas", "lead_config", "lead_avisos_corretor", "notifications", "profiles", "user_roles"):
         if t not in tabs:
             raise Falha("reconciliação: tabela necessária ausente")
@@ -335,11 +385,11 @@ def ensaiar(cid, corpo, ens):
 
 def main():
     token = secrets.token_hex(8)
-    cid, criado, verificado, relatorio, erro = None, False, False, None, None
+    cid, tentou_criar, verificado, relatorio, erro = None, False, False, None, None
     try:
         dump, corpo, ens, boot = entradas()
+        tentou_criar = True  # a partir daqui pode existir contêiner com o token, mesmo que o run falhe
         cid, verificado = criar_e_verificar(token)
-        criado = True
         if not verificado:
             raise Falha("alvo: contêiner não verificado (nenhuma escrita feita)")
         rec = restaurar(cid, dump, boot)
@@ -349,12 +399,13 @@ def main():
         erro = str(e)
     except Exception:
         erro = "erro interno do runner"
-    removido = False
-    if criado and cid:
-        # remover() só apaga se o rótulo max.ensaio do id criado for o token desta execução.
-        removido = remover(cid, token)
+    removido = not tentou_criar
+    if tentou_criar:
+        # remover() só apaga contêiner com o rótulo max.ensaio = token desta execução e só devolve True com a
+        # ausência CONFIRMADA (consulta rc=0 e canais vazios); erro de consulta não vale como ausência.
+        removido = remover(token, cid)
     if erro is None and not removido:
-        erro = "limpeza: contêiner não removido"
+        erro = "limpeza: remoção do contêiner não confirmada"
     if erro is not None or relatorio is None:
         print(f"ENSAIO: FALHOU ({erro or 'relatório ausente'})")
         return 1
