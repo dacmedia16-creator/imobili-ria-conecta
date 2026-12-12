@@ -566,3 +566,37 @@ describe("devolução 1 do #603: pedido de link x menção x negativa", () => {
     expect(r.resposta).not.toMatch(/bairro Avenida Ipanema/i);
   });
 });
+
+// Devolução 2 do revisor no PR #603 (HEAD 782b8cd7) + matriz do MAX Principal (12/12): a negativa vale para a
+// oração inteira (até o fim da frase ou um contraste explícito), inclusive objetos coordenados por "nem/e/ou/,".
+// Texto FINAL de responderEEnviar, com modo equipe e redação ligados.
+describe("devolução 2 do #603: negativa cobre todos os objetos da oração", () => {
+  const c2 = FIX.casos["2"];
+  const d = (): DadosQualificacao => ({ aquecer: true, interesse: true });
+  for (const t of [
+    "Não quero o link nem as fotos.",
+    "Não precisa mandar fotos e vídeos.",
+    "Não me manda o link.",
+    "Obrigado pelo link!",
+    "Não quero fotos, nem link, nem endereço.",
+    "Já vi as fotos",
+    "Não precisa, já tenho o link e as fotos.",
+  ])
+    it(`sem URL: '${t}'`, async () => {
+      const r = await turno(ctxDe(c2.anuncio, d()), t);
+      expect(r.resposta).not.toMatch(/https?:\/\//);
+    });
+  for (const t of [
+    "Manda o link, por favor.",
+    "Já vi as fotos e me manda o link?",
+    "Já vi as fotos, mas me manda o link?",
+    "Não quero as fotos, mas me manda o link.",
+    "Qual imóvel foi? E me manda o link?",
+    "Manda o link e qual o valor do condomínio?",
+  ])
+    it(`com URL: '${t}'`, async () => {
+      const r = await turno(ctxDe(c2.anuncio, d()), t);
+      expect(r.resposta).toContain(LINK(c2.anuncio));
+      expect(r.resposta).not.toMatch(PROIBIDO);
+    });
+});

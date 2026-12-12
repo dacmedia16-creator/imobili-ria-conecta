@@ -1193,71 +1193,67 @@ export function pedeOutrasOpcoes(texto: string): boolean {
   );
 }
 // --- Conversa de teste de Denis, d8907e38 (t_37cf21e3) ------------------------------------------------
-/** Fotos ou vídeo: a Nicole manda de novo o link do anúncio (nunca promete mandar fotos avulsas). */
-export function pediuFotos(texto: string): boolean {
-  return trechos(texto).some(
-    (n) => /\b(fotos?|videos?|imagens?|fotinhas?)\b/.test(n) && !RECUSA_OU_JA_VIU.test(n),
-  );
-}
-/** "não quero", "não precisa", agradecimento: vale só para o trecho em que aparece (devolução 1 do PR #601). */
-const RECUSA_OU_JA_VIU = /\b(nao (quero|precisa)|obrigad[oa]s?|valeu|brigad[oa])\b/;
-const OBJETO_LINK = "(fotos?|videos?|imagens?|fotinhas?|link|site|anuncio)";
 /**
- * Devolução 1 do PR #603: a negativa e a constatação valem só para o objeto a que se referem. "Já vi as fotos e
- * me manda o link?" = tira "já vi as fotos" e sobra o pedido; "Não me manda o link" = tira a negativa inteira.
+ * Devolução 2 do PR #603 (regra do MAX Principal, 12/12): a fala é dividida em ORAÇÕES e cada uma é marcada como
+ * afirmativa ou negada; nenhum trecho de texto é apagado. A oração termina no fim da frase (. ; ! ? quebra de
+ * linha) ou num contraste explícito ("mas", "porém", "só que", "entretanto", ", me manda", "e me manda"). "nem",
+ * "e", "ou" e vírgula ficam DENTRO do alcance da negativa: "Não quero o link nem as fotos" = tudo negado.
  */
-const tirarNegativaEJaVi = (n: string) =>
-  n
-    .replace(
-      new RegExp(
-        `\\bja (vi|recebi|tenho|abri|olhei|vimos|peguei)( (as|os|o|a|esse|essa|este|esta|seu|sua|todas|todos)){0,2} ${OBJETO_LINK}\\b`,
-        "g",
-      ),
-      " ",
-    )
-    // Só a negativa de pedido ("não me manda", "não precisa mandar", "não quero"); "não consegui abrir o link"
-    // é reclamação e continua valendo como pedido de reenvio.
-    .replace(
-      new RegExp(
-        `\\bnao (precisa|quero|me|mand|envi|pass)\\w*( [a-z]+){0,3}? ${OBJETO_LINK}\\b`,
-        "g",
-      ),
-      " ",
-    )
-    .replace(/\s+/g, " ")
-    .trim();
-/** Divide a fala em trechos (pontuação e "mas/porém/só que"): "Já vi as fotos, mas me manda o link?" = 2 trechos. */
-const trechos = (texto: string) =>
-  norm(texto)
-    .split(/[,.;!?\n]+|\b(?:mas|porem|so que|entretanto)\b/)
-    .map((t) => tirarNegativaEJaVi(t.trim()))
-    .filter(Boolean);
-/** Partes da fala que são pergunta (terminam em "?"), para "link?" / "tem o site?" contarem como pedido. */
-const perguntas = (texto: string) =>
-  (norm(texto).match(/[^.;!?\n]*\?/g) ?? []).map((t) => tirarNegativaEJaVi(t.trim()));
-/** Verbo/fórmula de pedido: "manda", "me passa", "pode", "quero", "cadê", "por favor"... ("Obrigado pelo link" não). */
-const VERBO_PEDIDO =
-  /\b(mand|envi|pass|mostr|compartilh|encaminh|quer|quero|gostaria|precis|pode|poderia|consegue|da pra|me da|cade|kd|qual|tem|teria|tens|por ?favor|pfv|pf)\w*/;
+type Oracao = { t: string; pergunta: boolean; negada: boolean };
+const OBJETO_LINK_RE = /\b(fotos?|videos?|imagens?|fotinhas?|link|site|anuncio)\b/;
+/** Pedido que abre uma oração nova depois de vírgula ou "e": ", me manda o link", "e me passa o endereço",
+ * ", só me manda as fotos". */
+const NOVO_PEDIDO =
+  /(?:,|\be\b)\s+(?=(?:so |entao |agora )?(?:me |pra mim |por favor )?(?:mand|envi|pass|mostr|compartilh|encaminh)\w*\b)/;
+/**
+ * Negativa ou constatação que vale para a oração inteira: "não quero", "não precisa", "não me manda", "já vi",
+ * "já tenho", agradecimento. "Não me passou o link" e "não consegui abrir o link" NÃO negam o pedido (reclamação).
+ */
+const NEGA_ORACAO =
+  /\bnao (quero|queria|precisa|preciso|precisaria|precisamos|necessito|e (necessario|preciso))\b|\bnao (me |pra mim )?(mand|envi|pass|mostr|encaminh)(a|e|ar|em)\b|\bdispenso\b|\bja (vi|recebi|tenho|temos|abri|olhei|vimos|peguei|recebemos)\b|\b(obrigad[oa]s?|valeu|brigad[oa]s?|agradeco)\b/;
 /** "O link não abre", "não consegui abrir o link", "tá quebrado": reclamação = reenviar o link (como na main). */
 const LINK_COM_PROBLEMA =
   /\bnao (consegui|consigo|abre|abriu|abri|funciona|funcionou|carrega|carregou|esta abrindo|ta abrindo)\b|\b(quebrad|errad|bugad|expirad)\w*|\babre nao\b/;
+function oracoes(texto: string): Oracao[] {
+  const out: Oracao[] = [];
+  for (const m of norm(texto).matchAll(/([^.;!?\n]+)([.;!?\n]*)/g)) {
+    const pergunta = m[2].includes("?");
+    for (const parte of m[1].split(/\b(?:mas|porem|so que|entretanto)\b/))
+      for (const pedaco of parte.split(NOVO_PEDIDO)) {
+        const t = pedaco.replace(/^[\s,]+|[\s,]+$/g, "").replace(/\s+/g, " ");
+        if (!t) continue;
+        const reclamacao = OBJETO_LINK_RE.test(t) && LINK_COM_PROBLEMA.test(t);
+        out.push({ t, pergunta, negada: !reclamacao && NEGA_ORACAO.test(t) });
+      }
+  }
+  return out;
+}
+/** Fotos ou vídeo: a Nicole manda de novo o link do anúncio (nunca promete mandar fotos avulsas). */
+export function pediuFotos(texto: string): boolean {
+  return oracoes(texto).some(
+    (o) => !o.negada && /\b(fotos?|videos?|imagens?|fotinhas?)\b/.test(o.t),
+  );
+}
+/** Verbo/fórmula de pedido: "manda", "me passa", "pode", "quero", "cadê", "por favor"... ("Obrigado pelo link" não). */
+const VERBO_PEDIDO =
+  /\b(mand|envi|pass|mostr|compartilh|encaminh|quer|quero|gostaria|precis|pode|poderia|consegue|da pra|me da|cade|kd|qual|tem|teria|tens|por ?favor|pfv|pf)\w*/;
 /**
  * t_d5d81a01 (regras 1 e 3 de Denis, 11/12): pedido de link, foto, vídeo, endereço, localização, "onde fica" ou
  * site = a Victoria manda o link do anúncio do imóvel em foco (texto fixo). Erro comum de digitação conta
  * ("Made foto", "Aonde fica msm?"). Pergunta só de bairro ("qual o bairro?") segue a resposta de localização.
+ * Só oração AFIRMATIVA conta (devolução 2 do PR #603).
  */
 export function pediuLink(texto: string): boolean {
   if (pediuFotos(texto)) return true;
-  const qs = perguntas(texto);
-  return trechos(texto).some(
-    (n) =>
-      !RECUSA_OU_JA_VIU.test(n) &&
+  return oracoes(texto).some(
+    ({ t: n, pergunta, negada }) =>
+      !negada &&
       // "link"/"site" só com pedido (verbo, "por favor", pergunta ou a palavra sozinha): menção não manda link.
       ((/\b(link|site)\b/.test(n) &&
         (VERBO_PEDIDO.test(n) ||
           LINK_COM_PROBLEMA.test(n) ||
           /^(o |e o |e )?(link|site)( do anuncio| do imovel| dele| dela)?$/.test(n) ||
-          qs.some((q) => q.includes(n)))) ||
+          pergunta)) ||
         /\b(mand|envi|pass|mostr)\w* (me |pra mim )?(o |esse |este |a )?anuncio\b/.test(n) ||
         /\bendere[cs]o\b|\blocaliza(cao|coes)\b|\b(a)?onde (fica|e|ficaria)\b|\bqual (a )?rua\b/.test(
           n,
