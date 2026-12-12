@@ -640,6 +640,11 @@ export function dataBr(d: string | null | undefined): string {
 }
 
 /** Data/hora no fuso de São Paulo (para mostrar o prazo e "preenchida em"). */
+/** Nome do Excel em lote com o dia de São Paulo (não o do relógio local, que no servidor é UTC). */
+export function fichasXlsxFileName(d = new Date()): string {
+  return `ficha-colaboradores-${diaSp(d.toISOString())}.xlsx`;
+}
+
 export function dataHoraSp(iso: string | null | undefined): string {
   if (!iso) return "";
   const t = Date.parse(iso);
