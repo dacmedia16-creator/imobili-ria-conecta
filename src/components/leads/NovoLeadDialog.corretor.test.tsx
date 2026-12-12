@@ -68,10 +68,12 @@ describe("NovoLeadDialog para gestor (comportamento de antes)", () => {
     ["gestor=true", true],
     ["sem a prop (LeadsPagina)", undefined],
   ] as const) {
-    it(`${nome}: Responsável com 'Distribuição automática' e Imóvel de interesse aparecem`, () => {
+    // t_d0b4389b (adendo 6 de Denis, 12/12): a opção vazia do Responsável virou "Fica comigo" (sem rodízio).
+    it(`${nome}: Responsável com 'Fica comigo' e Imóvel de interesse aparecem`, () => {
       abrir(g);
       expect(document.getElementById("lead-resp")).not.toBeNull();
-      expect(screen.getByText(/Distribuição automática/)).toBeTruthy();
+      expect(screen.getByRole("option", { name: "Fica comigo" })).toBeTruthy();
+      expect(screen.queryByText(/Distribuição automática/)).toBeNull();
       expect(document.getElementById("lead-imovel")).not.toBeNull();
       expect(screen.queryByText("O lead fica com você.")).toBeNull();
     });

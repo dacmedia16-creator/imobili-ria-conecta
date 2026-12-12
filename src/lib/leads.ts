@@ -1,6 +1,8 @@
 // Leads — piloto P1 (card t_2472761a; "sim" de Denis em 24/10/2026). Lógica pura, sem imports.
 // O banco (migration 20261025120000_leads_piloto) é a proteção real: RLS por imobiliária + módulo
 // "leads" + RPCs que validam papel e etapa. Aqui só ficam rótulos, ordem e filtros da tela.
+// t_d0b4389b: só o TIPO Funil vem do CRM (import type: some no build, sem dependência em tempo de execução).
+import type { Funil } from "@/lib/crm";
 
 export const ETAPAS = [
   "novo",
@@ -414,6 +416,8 @@ export type NovoLeadForm = {
   mensagem: string;
   captureId: string;
   responsavelId: string;
+  /** t_d0b4389b: funil em que o lead nasce. Ausente = "venda" (criarLead sempre envia `_funil`). */
+  funil?: Funil;
 };
 
 /**
@@ -727,6 +731,9 @@ export function mensagemErroLead(msg: string): string {
   if (m.includes("apenas gestor")) return "Só gestor ou administrador pode fazer isso.";
   if (m.includes("lead nao encontrado")) return "Lead não encontrado ou sem acesso.";
   if (m.includes("responsavel invalido")) return "Responsável inválido para esta imobiliária.";
+  // t_d0b4389b (adendo de Denis 12/12): quem cadastrou não atende leads e não escolheu responsável.
+  if (m.includes("escolha o corretor responsavel")) return "Escolha o corretor responsável.";
+  if (m.includes("funil invalido")) return "Escolha Venda, Captação ou Locação.";
   if (m.includes("captacao nao encontrada")) return "Captação não encontrada nesta imobiliária.";
   if (m.includes("leads_contato")) return "Informe telefone ou e-mail.";
   if (m.includes("aceite o lead")) return "Aceite o lead antes de registrar o atendimento.";

@@ -1,0 +1,38 @@
+# Catálogo da suíte lead_criar_funil (t_d0b4389b): 37 rótulos = 26 da SPEC §9.1 (T23/T25 trocados pelo adendo) + 11 do adendo.
+T01 gestor cria venda: funil venda e etapa novo
+T02 gestor cria captacao: funil captacao e etapa novo
+T03 gestor cria locacao: funil locacao e etapa novo
+T04 corretor cria venda: funil venda, etapa novo, responsavel = ele
+T05 corretor cria captacao: funil captacao, etapa novo, responsavel = ele
+T06 corretor cria locacao: funil locacao, etapa novo, responsavel = ele
+T07 team leader cria locacao: funil locacao, etapa novo
+T08 gestor sem _funil (chamada antiga de 7 argumentos) -> venda
+T09 corretor sem _funil (chamada antiga) -> venda
+T10 _funil NULL -> 22023 Funil invalido e 0 leads novos
+T11 gestor com _funil invalido -> 22023 e 0 leads novos
+T12 corretor com _funil invalido -> 22023 e 0 leads novos
+T13 corretor com _responsavel_id de outro e funil valido -> 42501 e 0 leads
+T14 papel sem permissao (financeiro) com locacao -> 42501 e 0 leads
+T15 anon sem EXECUTE na assinatura de 8 argumentos (e portao de papel antes do funil)
+T16 sem login (anon e authenticated sem sub) -> 42501 e 0 leads
+T17 authenticated e service_role tem EXECUTE; PUBLIC nao
+T18 gestor da org B cria locacao: lead so na B; gestor e corretor da A nao o veem; nada novo na A
+T19 corretor da org B cria captacao: so na B; contagem da A inalterada
+T20 exatamente 1 lead_criar em pg_proc (sem sobrecarga)
+T21 SECURITY DEFINER e search_path vazio iguais aos de antes
+T22 gestor, locacao, com responsavel: funil locacao, prazo de aceite, 1 aviso ao escolhido, 0 eventos funil
+T23 gestor, captacao, sem responsavel: fica com o gestor, aceito, sem prazo, sem rodizio nem aviso, 0 eventos funil
+T24 corretor, locacao: sem conversa/mensagem da IA, sem_prazo, 0 aviso, 0 eventos funil
+T25 gestor com imovel de interesse e sem responsavel: fica com o gestor (nao com o captador); vinculo gravado
+T26 rollback: so a assinatura de 7, md5 = corpo de 20270304, ACL igual; migration de novo -> 8
+A01 corretor com _responsavel_id = ele mesmo: fica com ele, aceito, sem prazo, sem IA
+A02 team leader sem responsavel: fica com ele, aceito, sem prazo, sem IA
+A03 team leader com _responsavel_id = ele mesmo: fica com ele, sem IA
+A04 admin sem responsavel: fica com o admin, aceito, sem prazo, 0 aviso, sem IA
+A05 nenhum lead manual passou por lead_distribuir: ponteiro do rodizio intacto, sem banco, sem lead sem dono
+A06 IA ligada: nenhum lead manual (gestor, admin, corretor, TL; com e sem responsavel) tem conversa, mensagem ou evento ia
+A07 marca app.lead_sem_ia volta a vazio depois do lead_criar
+A08 lead de integracao (lead_inserir direto) continua entrando na IA igual a antes (1 conversa, 1 mensagem, 1 evento)
+A09 gestor que nao pode ser responsavel e sem responsavel -> 22023 Escolha o corretor responsavel e 0 leads
+A10 o mesmo gestor escolhendo o responsavel: cria normalmente (controle positivo de A09)
+A11 lead_inserir, IA, distribuir, notificar, crm_definir_funil, RLS e gatilhos iguais; leads existentes intactos
