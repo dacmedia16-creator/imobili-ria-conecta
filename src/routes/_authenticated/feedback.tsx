@@ -437,7 +437,7 @@ function Review({
   /** Cartão do Imovelweb (maquete 11/12; ajuste de Denis 12/12, t_19d86a81): 2 números e "Coletado em", ou
    * "—" sem número confiável. Sem aviso de falha/desatualização para nenhum papel. */
   const cartaoIw = (j: ImovelwebJanelas) => {
-    const c = cartaoImovelweb(j);
+    const c = cartaoImovelweb(j, { hoje: hojeSaoPaulo() });
     return (
       <div data-testid="imovelweb-janelas">
         <div className="mt-1 grid grid-cols-1 gap-2 min-[421px]:grid-cols-2">

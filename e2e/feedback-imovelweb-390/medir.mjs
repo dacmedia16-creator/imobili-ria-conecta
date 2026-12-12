@@ -47,6 +47,7 @@ const CASOS =
         ["variante23", "corretor"],
       ]
     : [
+        ["variante7", "corretor"],
         ["variante9", "corretor"],
         ["variante23", "corretor"],
         ["normal", "corretor"],
@@ -145,6 +146,7 @@ for (const [cenario, papel] of CASOS) {
             card.innerText,
           ) || Boolean(card.querySelector("[class*=amber],[role=status]")),
         tracos: (card.innerText.match(/—/g) || []).length,
+        temSoma: /\b536\b/.test(card.innerText) && /\b1\.455\b/.test(card.innerText),
         temColetadoEm: /Coletado em \d{2}\/\d{2}\/\d{4}/.test(card.innerText),
       };
     });
@@ -167,9 +169,11 @@ for (const [cenario, papel] of CASOS) {
       const esperado =
         !m.faixa &&
         !m.temAviso &&
-        (comNumero
-          ? m.temNumero416 && m.temColetadoEm
-          : !m.temNumero416 && m.tracos === 2 && !m.temColetadoEm);
+        (cenario === "variante7"
+          ? m.temSoma && m.temColetadoEm && m.tracos === 0
+          : comNumero
+            ? m.temNumero416 && m.temColetadoEm
+            : !m.temNumero416 && m.tracos === 2 && !m.temColetadoEm);
       const vnc = !m.temChromeVnc;
       if (!(ok && esperado && vnc)) falhas++;
       console.log(`${ok && esperado && vnc ? "PASS" : "FAIL"} ${nome} — ${m.texto}`);

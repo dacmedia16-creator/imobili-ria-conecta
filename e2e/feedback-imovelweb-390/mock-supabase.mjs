@@ -76,8 +76,9 @@ const zap = (d) => ({
 });
 function dados() {
   // Variantes do mesmo imóvel (devolução 2): a de 4 dias + outra só lida há 9 ou 23 dias.
-  if (CENARIO === "variante9" || CENARIO === "variante23") {
-    const idade = CENARIO === "variante9" ? 9 : 23;
+  // variante7 (devolução do ajuste 12/12): as duas válidas, 4 e 7 dias → soma 536 / 1.455, data mais antiga.
+  if (CENARIO === "variante7" || CENARIO === "variante9" || CENARIO === "variante23") {
+    const idade = CENARIO === "variante7" ? 7 : CENARIO === "variante9" ? 9 : 23;
     const outra = {
       ...iw(idade),
       listing_code: COD.replace("-", "x"),

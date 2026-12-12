@@ -50,6 +50,9 @@ export const SNAPSHOT_SELECT =
  * confirmar que "contato" do endpoint novo é o mesmo do atual (decisão de Denis, 11/12/2026).
  */
 export const IMOVELWEB_CONTATOS_JANELAS = false;
+/** Soma de códigos variantes coletados em dias diferentes só vale se a coleta mais antiga tiver até 8 dias
+ * (coleta semanal + 1 dia de folga, SPEC D6). Acima disso a soma seria parcial → "—", sem texto de aviso. */
+export const IMOVELWEB_DIAS_DESATUALIZADO = 8;
 
 /** Um número do cartão do Imovelweb. `views` nulo = "sem dado" (coluna nula ou com erro). */
 export interface JanelaImovelweb {
@@ -62,6 +65,8 @@ export interface ImovelwebJanelas {
   total: JanelaImovelweb;
   /** Data do "Coletado em" (com variantes, a mais antiga das coletas somadas). */
   coletadoEm: string;
+  /** Com variantes somadas: a coleta MAIS NOVA entre elas (≠ coletadoEm = soma de dias diferentes). */
+  coletadoAte?: string;
   /** A coleta mais recente deu erro e não trouxe nenhum dos dois números. */
   falhou: boolean;
   /** Soma incompleta: uma variante do mesmo imóvel só tem leitura fora do recorte da tela. O número da outra
@@ -163,9 +168,10 @@ function juntaJanelas(
     coletadoEm: a.coletadoEm < b.coletadoEm ? a.coletadoEm : b.coletadoEm,
     // Uma variante sem número deixa o imóvel sem número confiável (nunca meio número).
     falhou: a.falhou || b.falhou,
-    // Variantes coletadas em dias diferentes (ex.: 4 e 9 dias): a soma juntaria datas incompatíveis e não
-    // caberia num só "Coletado em" → sem número confiável (devolução 2 de t_5b6cc20a; mantida sem aviso).
-    incompleto: Boolean(a.incompleto || b.incompleto) || a.coletadoEm !== b.coletadoEm,
+    // Variantes coletadas em dias diferentes: a soma só vale se a mais antiga tiver até 8 dias (cartaoImovelweb
+    // confere com a data de hoje). 4+7 soma (data mais antiga); 4+9 e 4+23 viram "—", sem aviso.
+    coletadoAte: [a.coletadoAte ?? a.coletadoEm, b.coletadoAte ?? b.coletadoEm].sort().at(-1),
+    incompleto: Boolean(a.incompleto || b.incompleto),
   };
 }
 
@@ -404,32 +410,37 @@ export interface CartaoImovelweb {
 /**
  * O que o cartão do Imovelweb mostra (ajuste de Denis 12/12, t_19d86a81): os dois números e "Coletado em
  * dd/mm/aaaa" — a data já diz de quando é o dado, sem aviso de desatualização, falha de coleta ou conexão
- * para nenhum papel. Sem número confiável (soma incompleta de variantes, variantes coletadas em dias
- * diferentes, coleta com erro em tudo ou só leitura antiga): "—" nos dois, sem texto. Nunca número parcial.
+ * para nenhum papel. Sem número confiável (variante vencida ao lado de uma recente, soma de variantes de dias
+ * diferentes com a mais antiga acima de 8 dias, coleta com erro em tudo, nenhum dos dois números ou só leitura
+ * antiga): "—" nos dois, sem texto. Nunca número parcial.
  */
 export function cartaoImovelweb(
   j: ImovelwebJanelas,
-  opts: { contatos?: boolean; coletadoEm?: string } = {},
+  opts: { contatos?: boolean; coletadoEm?: string; hoje?: string } = {},
 ): CartaoImovelweb {
   const contatos = opts.contatos ?? IMOVELWEB_CONTATOS_JANELAS;
-  if (j.incompleto || j.falhou) {
-    const traco = (rotulo: string) => ({ rotulo, valor: "—", detalhe: null, semDado: true });
-    return { colunas: [traco("Últimos 180 dias"), traco("Total no Imovelweb")], rodape: null };
+  const traco = (rotulo: string) => ({ rotulo, valor: "—", detalhe: null, semDado: true });
+  const semNumero = {
+    colunas: [traco("Últimos 180 dias"), traco("Total no Imovelweb")],
+    rodape: null,
+  };
+  if (j.incompleto || j.falhou) return semNumero;
+  // Soma de variantes de dias diferentes: só com a mais antiga em até 8 dias (sem `hoje` = não confia).
+  if (j.coletadoAte && j.coletadoAte !== j.coletadoEm) {
+    const dias = opts.hoje ? diasDesde(j.coletadoEm, opts.hoje) : null;
+    if (dias == null || dias > IMOVELWEB_DIAS_DESATUALIZADO) return semNumero;
   }
+  // Nenhum dos dois números (ex.: linha antiga, sem as colunas novas): "—", sem rodapé.
+  if (j.d180.views == null && j.total.views == null) return semNumero;
   const col = (rotulo: string, x: JanelaImovelweb) => {
     if (x.views == null) return { rotulo, valor: "sem dado", detalhe: null, semDado: true };
     const c = contatos && x.contacts != null ? ` · ${nBR(x.contacts)} contatos` : "";
     return { rotulo, valor: nBR(x.views), detalhe: `visualizações${c}`, semDado: false };
   };
   const colunas = [col("Últimos 180 dias", j.d180), col("Total no Imovelweb", j.total)];
-  const nenhum = colunas.every((c) => c.semDado);
   const rodape =
     `Coletado em ${fmtDate(opts.coletadoEm ?? j.coletadoEm)}` +
-    (nenhum
-      ? " · ainda sem números neste formato (não mostramos o número de 30 dias no lugar)"
-      : j.total.views != null
-        ? " · o total é tudo o que o Imovelweb guarda deste anúncio"
-        : "");
+    (j.total.views != null ? " · o total é tudo o que o Imovelweb guarda deste anúncio" : "");
   return { colunas, rodape };
 }
 

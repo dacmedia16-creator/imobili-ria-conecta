@@ -433,15 +433,27 @@ describe("Feedback MAX — regras do cartão Imovelweb (§12 F3)", () => {
     ).toBeTruthy();
   });
 
-  it("R6 linha antiga (colunas novas nulas) → 'sem dado' nos dois, sem o 30 dias no lugar", async () => {
+  it("R6 linha antiga (colunas novas nulas) → '—' nos dois, sem rodapé e sem o 30 dias no lugar; uma só ausente segue com a outra", async () => {
     executados++;
     const antiga = Object.fromEntries(Object.keys(novas).map((k) => [k, null]));
     snapshots = [iw(antiga), zap()];
     loginComo(U.dono, ["corretor"]);
     const card = (await abrirCartao())!;
-    expect(within(card).getAllByText("sem dado")).toHaveLength(2);
-    expect(within(card).queryByText("55")).toBeNull();
-    expect(card.textContent).toContain("não mostramos o número de 30 dias no lugar");
+    const janelas = within(card).getByTestId("imovelweb-janelas");
+    expect(within(janelas).getAllByText("—")).toHaveLength(2);
+    expect(within(janelas).queryByText("sem dado")).toBeNull();
+    expect(janelas.textContent).not.toMatch(/Coletado em|55|não mostramos/);
+    expect(janelas.textContent).not.toMatch(PROIBIDO);
+    // Controle: só o 180d ausente → o total da janela válida continua (e nunca o 30 dias no lugar).
+    await limpar();
+    snapshots = [iw({ views_180d: null, impressions_180d: null, contacts_180d: null }), zap()];
+    const card2 = (await abrirCartao())!;
+    const j2 = within(card2).getByTestId("imovelweb-janelas");
+    expect(within(j2).getByText("1.231")).toBeTruthy();
+    expect(within(j2).getByText("sem dado")).toBeTruthy();
+    expect(within(j2).queryByText("—")).toBeNull();
+    expect(j2.textContent).toContain("Coletado em 08/12/2026");
+    expect(j2.textContent).not.toMatch(/\b55\b/);
   });
 
   it("R7 error_180d afeta só o 180d (total e data seguem)", async () => {
@@ -550,8 +562,32 @@ describe("Feedback MAX — regras do cartão Imovelweb (§12 F3)", () => {
     const texto = screen.getByText("Prévia do que o proprietário recebe").parentElement!
       .textContent!;
     expect(texto).not.toMatch(/Imovelweb/);
-    // Dois códigos variantes do mesmo imóvel, um lido há 9 dias e outro há 4: a soma (416+120=536) juntaria
-    // datas diferentes → "—", sem "Coletado em".
+    // Positivo: duas variantes válidas, lidas há 7 e há 4 dias (a mais antiga dentro dos 8 dias) → a soma
+    // completa (416+120=536 / 1.231+224=1.455) com a data MAIS ANTIGA no "Coletado em", sem aviso.
+    await limpar();
+    xmlAtivo = [];
+    snapshots = [
+      iw({ collected_on: "2026-12-05" }),
+      iw({
+        collected_on: "2026-12-08",
+        listing_code: "630601001x12",
+        views_180d: 120,
+        views_total: 224,
+      }),
+    ];
+    card = (await abrirCartao())!;
+    expect(
+      within(within(card).getByText("Últimos 180 dias").parentElement!).getByText("536"),
+    ).toBeTruthy();
+    expect(
+      within(within(card).getByText("Total no Imovelweb").parentElement!).getByText("1.455"),
+    ).toBeTruthy();
+    expect(card.textContent).toContain("Coletado em 05/12/2026");
+    expect(card.textContent).not.toMatch(/Coletado em 08\/12/);
+    expect(within(card).queryByText("—")).toBeNull();
+    expect(card.textContent).not.toMatch(PROIBIDO);
+    // Dois códigos variantes do mesmo imóvel, um lido há 9 dias e outro há 4: a mais antiga passou dos 8 dias,
+    // a soma (416+120=536) não é confiável → "—", sem "Coletado em" e sem aviso.
     await limpar();
     xmlAtivo = [];
     snapshots = [
