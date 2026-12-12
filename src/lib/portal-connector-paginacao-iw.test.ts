@@ -13,6 +13,8 @@ import { createHash } from "node:crypto";
 import type { Duplex } from "node:stream";
 // @ts-expect-error módulo JS do serviço da VPS (sem tipos)
 import { createConnector, COLLECT_DROP_LIMIT } from "../../services/portal-connector/connector.mjs";
+// @ts-expect-error módulo JS do serviço da VPS (sem tipos)
+import { createDb } from "../../services/portal-connector/db.mjs";
 
 const DIR = fileURLToPath(new URL("../../services/portal-connector/", import.meta.url));
 
@@ -96,7 +98,9 @@ function postagens(
 }
 
 // Chrome falso: responde ao /json/new, à navegação (com o cabeçalho de sessão do painel) e aos fetch da página.
-async function fakeCdp(pages: Posting[][]) {
+// Página = lista de anúncios, ou { corpo } para devolver um corpo HTTP 200 arbitrário (ex.: sem o campo postings).
+type Pagina = Posting[] | { corpo: unknown };
+async function fakeCdp(pages: Pagina[]) {
   const server = http.createServer((req, res) => {
     const port = (server.address() as AddressInfo).port;
     if (req.url?.startsWith("/json/new")) {
@@ -142,8 +146,11 @@ async function fakeCdp(pages: Posting[][]) {
       if (!f) return reply({ result: { type: "number", value: 1 } });
       const url: string = JSON.parse(f[1]);
       const pg = url.match(/v2\/postings\?page=(\d+)/);
+      const pagina = pg ? pages[Number(pg[1]) - 1] : undefined;
       const body = pg
-        ? { postings: pages[Number(pg[1]) - 1] ?? [] }
+        ? pagina && !Array.isArray(pagina)
+          ? pagina.corpo
+          : { postings: pagina ?? [] }
         : { impressions: 10, views: 2, leadUsers: 0, from: "2026-11-12", to: "2026-12-11" };
       reply({ result: { type: "string", value: JSON.stringify({ ok: body }) } });
     });
@@ -188,6 +195,10 @@ function coletar(cdp: string) {
 }
 
 let stop: (() => void) | null = null;
+const parar = () => {
+  stop?.();
+  stop = null;
+};
 afterEach(() => {
   stop?.();
   stop = null;
@@ -231,36 +242,134 @@ describe("coletor Imovelweb: paginação lê todos os anúncios ONLINE", () => {
   }, 60_000);
 });
 
-describe("conector: trava de leitura cortada (queda > 20% contra a última boa)", () => {
+describe("coletor Imovelweb: página HTTP 200 sem lista é falha, não fim (t_16345bf2, item 4)", () => {
+  for (const [nome, corpo] of [
+    ["sem o campo postings", { total: 300 }],
+    ["postings nulo", { postings: null }],
+    ["postings objeto", { postings: { itens: [] } }],
+    ["postings texto", { postings: "x" }],
+  ] as const) {
+    it(`página 2 ${nome}: sai com falha e não grava JSON (antes: fim normal com só a página 1)`, async () => {
+      const cdp = await fakeCdp([postagens(50, 3000, [0, 1]), { corpo }]);
+      stop = cdp.close;
+      const r = await coletar(cdp.url);
+      expect(r.code, r.out).toBe(1);
+      expect(r.json).toBeNull();
+      expect(r.out.trim()).toBe(
+        "FALHA imovelweb: Imovelweb lista sem dados na pagina 2 (ja lidos 50)",
+      );
+    }, 60_000);
+  }
+
+  it("página com lista explicitamente vazia continua sendo o fim normal", async () => {
+    const cdp = await fakeCdp([postagens(50, 4000, [0]), { corpo: { postings: [] } }]);
+    stop = cdp.close;
+    const r = await coletar(cdp.url);
+    expect(r.code, r.out).toBe(0);
+    expect(r.json?.online_all).toBe(50);
+  }, 60_000);
+});
+
+// Trava do conector pelo ADAPTADOR REAL (db.mjs) com fetch falso: a consulta da régua, o portal_mark_failed e o
+// portal_login_ingest são as requisições HTTP de verdade que o serviço faz (item 5 da revisão t_a5e4ec7a).
+describe("conector: trava de leitura cortada pelo adaptador real (db.mjs + fetch falso)", () => {
   const ORIGIN = "https://janela.example.test";
   const APP = "https://adm.example.test";
+  const API = "https://banco.example.test";
   const ORG = "00000000-0000-4000-8000-000000000001";
+  const TICKET = "t1aaaaaa-0000-4000-8000-000000000001";
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  type Run = {
+    organization_id: string;
+    portal: string;
+    collected_on: string;
+    status: string;
+    listings_ok: number;
+  };
+  type Chamada = {
+    metodo: string;
+    caminho: string;
+    url: URL;
+    corpo: Record<string, unknown> | null;
+  };
 
-  async function rodar(lastGood: number, n: number) {
-    const state = { ticket: "issued", finished: [] as unknown[][] };
+  // PostgREST falso: avalia de verdade os filtros eq/gt/gte/lt, a ordem e o limit da consulta de portal_collection_runs.
+  function bancoFalso(runs: Run[]) {
+    const chamadas: Chamada[] = [];
+    let ticket = "issued";
+    const resp = (status: number, corpo: unknown = null) =>
+      new Response(corpo === null ? null : JSON.stringify(corpo), { status });
+    const fetchImpl = async (u: string, init: RequestInit = {}) => {
+      const url = new URL(u);
+      const corpo = init.body ? JSON.parse(String(init.body)) : null;
+      chamadas.push({ metodo: init.method ?? "GET", caminho: url.pathname, url, corpo });
+      switch (url.pathname) {
+        case "/rest/v1/rpc/portal_login_claim":
+          ticket = "claimed";
+          return resp(200, { id: TICKET, organization_id: ORG, portal: "imovelweb" });
+        case "/rest/v1/rpc/portal_login_finish":
+          ticket = String(corpo?._status);
+          return resp(204);
+        case "/rest/v1/rpc/portal_login_ingest":
+          ticket = "done";
+          return resp(200, { ok: 1, error: 0 });
+        case "/rest/v1/rpc/portal_mark_failed":
+          return resp(204);
+        case "/rest/v1/portal_login_tickets":
+          return resp(200, [{ status: ticket }]);
+        case "/rest/v1/portal_collection_runs": {
+          let linhas = [...runs];
+          for (const [k, v] of url.searchParams.entries()) {
+            const [op, ...resto] = v.split(".");
+            const val = resto.join(".");
+            const f = (r: Run) => {
+              const x = (r as unknown as Record<string, string | number>)[k];
+              if (op === "eq") return String(x) === val;
+              if (op === "gt") return Number(x) > Number(val);
+              if (op === "gte") return String(x) >= val;
+              if (op === "lt") return String(x) < val;
+              return true;
+            };
+            if (["eq", "gt", "gte", "lt"].includes(op)) linhas = linhas.filter(f);
+          }
+          const ordem = (url.searchParams.get("order") ?? "").split(",").filter(Boolean);
+          linhas.sort((a, b) => {
+            for (const o of ordem) {
+              const [c, dir] = o.split(".");
+              const x = (a as unknown as Record<string, string | number>)[c];
+              const y = (b as unknown as Record<string, string | number>)[c];
+              if (x !== y) return (x < y ? -1 : 1) * (dir === "desc" ? -1 : 1);
+            }
+            return 0;
+          });
+          return resp(200, linhas.slice(0, Number(url.searchParams.get("limit") ?? 1000)));
+        }
+      }
+      return resp(404);
+    };
+    return {
+      chamadas,
+      fetchImpl,
+      get ticket() {
+        return ticket;
+      },
+    };
+  }
+
+  // nowMs: instante "agora" do conector. collect: o que o coletor devolveu.
+  async function rodar(runs: Run[], n: number, nowMs: number) {
+    const banco = bancoFalso(runs);
+    const db = createDb({
+      api: API,
+      anonKey: "anon",
+      serviceKey: "sb_secret_teste",
+      fetchImpl: banco.fetchImpl,
+    });
     const vnc = http.createServer((_q, s) => {
       s.writeHead(200);
       s.end("vnc");
     });
     const items = Array.from({ length: n }, (_, i) => ({ code: `C${i}`, views: 1, contacts: 0 }));
-    const db = {
-      claim: vi.fn(async () => {
-        state.ticket = "claimed";
-        return {
-          id: "t1aaaaaa-0000-4000-8000-000000000001",
-          organization_id: ORG,
-          portal: "imovelweb",
-        };
-      }),
-      finish: vi.fn(async (...a: unknown[]) => {
-        state.finished.push(a);
-        state.ticket = String(a[1]);
-      }),
-      ingest: vi.fn(async () => ({ ok: n, error: 0 })),
-      lastGood: vi.fn(async () => lastGood),
-      ticketStatus: vi.fn(async () => state.ticket),
-    };
     const docker = {
       start: vi.fn(async () => {
         if (!vnc.listening) await new Promise<void>((r) => vnc.listen(0, "127.0.0.1", () => r()));
@@ -271,7 +380,7 @@ describe("conector: trava de leitura cortada (queda > 20% contra a última boa)"
     };
     const { server } = createConnector(
       { origin: ORIGIN, appOrigin: APP, allowedOrgs: [ORG], pollMs: 20 },
-      { docker, db, log: () => {} },
+      { docker, db, log: () => {}, now: () => nowMs },
     );
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
     stop = () => {
@@ -287,31 +396,78 @@ describe("conector: trava de leitura cortada (queda > 20% contra a última boa)"
     });
     const cookie = (open.headers.get("set-cookie") ?? "").split(";")[0];
     await fetch(`${base}/collect`, { method: "POST", headers: { cookie, origin: ORIGIN } });
-    for (
-      let i = 0;
-      i < 200 && !db.ingest.mock.calls.length && !state.finished.some((a) => a[1] === "failed");
-      i++
-    )
-      await sleep(10);
-    return { db, state };
+    for (let i = 0; i < 300 && !["done", "failed"].includes(banco.ticket); i++) await sleep(10);
+    await sleep(30);
+    const de = (p: string) => banco.chamadas.filter((c) => c.caminho === p);
+    return { banco, de };
   }
 
-  it("queda acima do limite: não grava e fecha a janela com motivo fixo", async () => {
+  const run = (collected_on: string, listings_ok: number, extra: Partial<Run> = {}): Run => ({
+    organization_id: ORG,
+    portal: "imovelweb",
+    collected_on,
+    status: "ok",
+    listings_ok,
+    ...extra,
+  });
+  // 12/12/2026 01:30 UTC = 11/12/2026 22:30 em SP: o "hoje" da trava é 2026-12-11 (não o dia UTC).
+  const AGORA = Date.parse("2026-12-12T01:30:00Z");
+
+  it("régua = maior ok dos 30 dias civis anteriores de SP, sem hoje, org e portal certos; corte chama portal_mark_failed", async () => {
     expect(COLLECT_DROP_LIMIT).toBe(0.2);
-    const { db, state } = await rodar(714, 99);
-    expect(db.lastGood).toHaveBeenCalledWith(ORG, "imovelweb");
-    expect(db.ingest).not.toHaveBeenCalled();
-    expect(state.finished).toContainEqual([
-      "t1aaaaaa-0000-4000-8000-000000000001",
-      "failed",
-      "dados_incompletos",
-    ]);
+    const runs = [
+      run("2026-12-11", 2000), // hoje em SP: fora da régua
+      run("2026-11-10", 3000), // 31 dias antes: fora
+      run("2026-11-11", 700), // 30 dias antes: dentro (limite inferior inclusivo)
+      run("2026-12-10", 600),
+      run("2026-12-09", 43), // a leitura cortada que ficou ok não vira a régua (é menor)
+      run("2026-12-08", 5000, { status: "partial" }),
+      run("2026-12-08", 5000, { organization_id: "00000000-0000-4000-8000-000000000009" }),
+      run("2026-12-08", 5000, { portal: "zap" }),
+    ];
+    const { de } = await rodar(runs, 99, AGORA);
+    const q = de("/rest/v1/portal_collection_runs")[0].url.searchParams;
+    expect(q.getAll("collected_on")).toEqual(["gte.2026-11-11", "lt.2026-12-11"]);
+    expect(q.get("organization_id")).toBe(`eq.${ORG}`);
+    expect(q.get("portal")).toBe("eq.imovelweb");
+    expect(q.get("status")).toBe("eq.ok");
+    expect(de("/rest/v1/rpc/portal_login_ingest")).toHaveLength(0);
+    const mf = de("/rest/v1/rpc/portal_mark_failed");
+    expect(mf).toHaveLength(1);
+    expect(mf[0].corpo).toEqual({
+      _org: ORG,
+      _portal: "imovelweb",
+      _on: "2026-12-11",
+      _message:
+        "Coleta cortada: 99 anúncios contra 700 da última boa (2026-11-11); queda acima de 20%. Leitura anterior mantida.",
+    });
+    // a mensagem não bate no regex do gatilho que marca a conexão como caída
+    expect(String(mf[0].corpo?._message)).not.toMatch(
+      /(sessão.*caiu|login expirado|sessão não encontrada|sem sessão|sessão recusada|HTTP 401)/i,
+    );
+    const fim = de("/rest/v1/rpc/portal_login_finish").map((c) => c.corpo);
+    expect(fim).toContainEqual({
+      _id: TICKET,
+      _status: "failed",
+      _updated: null,
+      _reason: "dados_incompletos",
+    });
   });
 
-  it("queda de até 20% (ou sem leitura boa anterior) grava normalmente", async () => {
-    expect((await rodar(714, 572)).db.ingest).toHaveBeenCalledTimes(1);
-    stop?.();
-    stop = null;
-    expect((await rodar(0, 5)).db.ingest).toHaveBeenCalledTimes(1);
+  it("queda de até 20% grava; hoje (SP) e dias fora da janela não contam como régua", async () => {
+    // 560 = exatamente 20% abaixo de 700: grava
+    let r = await rodar([run("2026-11-11", 700)], 560, AGORA);
+    expect(r.de("/rest/v1/rpc/portal_login_ingest")).toHaveLength(1);
+    expect(r.de("/rest/v1/rpc/portal_mark_failed")).toHaveLength(0);
+    parar();
+    // só existe leitura boa HOJE (em SP) e uma de 31 dias atrás: sem régua, grava
+    r = await rodar([run("2026-12-11", 2000), run("2026-11-10", 3000)], 99, AGORA);
+    expect(r.de("/rest/v1/rpc/portal_login_ingest")).toHaveLength(1);
+    expect(r.de("/rest/v1/rpc/portal_mark_failed")).toHaveLength(0);
+    parar();
+    // às 02:59 UTC de 12/12 ainda é 11/12 em SP; às 03:00 UTC vira 12/12 e a leitura de 11/12 passa a ser régua
+    r = await rodar([run("2026-12-11", 2000)], 99, Date.parse("2026-12-12T03:00:00Z"));
+    expect(r.de("/rest/v1/rpc/portal_login_ingest")).toHaveLength(0);
+    expect(r.de("/rest/v1/rpc/portal_mark_failed")[0].corpo?._on).toBe("2026-12-12");
   });
 });

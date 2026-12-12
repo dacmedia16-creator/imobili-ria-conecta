@@ -1,0 +1,12 @@
+sem semanal hoje: conector não reaproveita 180d/total de outro dia
+ordem semanal->conector: 180d preservado
+ordem semanal->conector: total preservado
+ordem semanal->conector: 30d e run são os do conector
+ordem semanal->conector: erro de 180d e total preservados por janela
+ordem conector->semanal: 180d e total do semanal gravados
+ordem conector->semanal: semanal substitui o dia e ontem fica intacto
+outra org no mesmo dia: 180d/total não são reaproveitados
+anúncio só do conector: 180d/total ficam NULL
+item com chave da janela substitui a janela inteira
+rollback volta portal_ingest ao corpo da F1
+assinatura, SECURITY DEFINER, search_path e REVOKE inalterados

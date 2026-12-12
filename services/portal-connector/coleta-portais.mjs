@@ -80,8 +80,11 @@ async function imovelweb() {
     // shortcut: 200 páginas × 50 = 10 mil anúncios; acima disso falha em vez de girar sem fim.
     if (page > 200) { await tab.close(); throw new Error('Imovelweb lista passou de 200 paginas'); }
     const g = await getJson(`/avisos-api/panel/api/v2/postings?page=${page}&limit=50&searchParameters=sort:modifiedNewer&onlineFirst=true`);
-    const r = g.err ? { err: g.err } : { total: g.ok.total ?? g.ok.totalElements ?? null, p: (g.ok.postings || []).map(p => ({ id: p.postingId, code: p.internalCode, st: p.stateAndDates?.[0]?.status, ops: (p.pricesOperationTypes || []).map(o => String(o.operationType)) })) };
-    if (r.err) { await tab.close(); throw new Error('Imovelweb lista HTTP ' + r.err + ' na pagina ' + page + ' (ja lidos ' + items.length + ')'); }
+    if (g.err) { await tab.close(); throw new Error('Imovelweb lista HTTP ' + g.err + ' na pagina ' + page + ' (ja lidos ' + items.length + ')'); }
+    // HTTP 200 sem a lista (campo ausente, nulo ou fora do formato) é FALHA, não fim da paginação (t_16345bf2): a
+    // leitura não é gravada. Fim só em página com lista explicitamente vazia ou inteira sem ONLINE.
+    if (!Array.isArray(g.ok?.postings)) { await tab.close(); throw new Error('Imovelweb lista sem dados na pagina ' + page + ' (ja lidos ' + items.length + ')'); }
+    const r = { total: g.ok.total ?? g.ok.totalElements ?? null, p: g.ok.postings.map(p => ({ id: p?.postingId, code: p?.internalCode, st: p?.stateAndDates?.[0]?.status, ops: (p?.pricesOperationTypes || []).map(o => String(o.operationType)) })) };
     total ??= r.total;
     const on = r.p.filter(p => p.st === 'ONLINE');
     for (const p of on) { const k = String(p.id); if (vistos.has(k)) continue; vistos.add(k); items.push(p); }

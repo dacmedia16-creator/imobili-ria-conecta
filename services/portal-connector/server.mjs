@@ -3,6 +3,7 @@
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { createConnector } from './connector.mjs';
+import { createDb } from './db.mjs';
 import { createCnmRelay } from './cnm-relay.mjs';
 import { CNM_RELAY_PORT, checkCnmNetwork, inSubnet24, windowRunArgs } from './window-args.mjs';
 
@@ -88,40 +89,8 @@ const docker = {
   stop: name => run(['stop', '--time', '2', name], { limit: 200, timeout: 20_000 }),
 };
 
-async function rest(path, { method = 'GET', body, bearer } = {}) {
-  const headers = { 'content-type': 'application/json' };
-  headers.apikey = bearer ? anonKey : serviceKey;
-  if (bearer) headers.authorization = `Bearer ${bearer}`;
-  else if (!serviceKey.startsWith('sb_')) headers.authorization = `Bearer ${serviceKey}`; // chave antiga em formato JWT
-  const r = await fetch(`${api}${path}`, { method, headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(15_000) });
-  if (!r.ok) throw new Error(`banco ${r.status}`);
-  return r.status === 204 ? null : r.json();
-}
-const db = {
-  claim: (token, jwt) => rest('/rest/v1/rpc/portal_login_claim', { method: 'POST', body: { _token: token }, bearer: jwt }),
-  // _reason: código fixo (FAILURE_REASONS); o banco recusa qualquer outro texto.
-  async finish(id, status, reason = null) {
-    const call = withReason => rest('/rest/v1/rpc/portal_login_finish', { method: 'POST',
-      body: { _id: id, _status: status, _updated: null, ...(withReason ? { _reason: reason } : {}) } });
-    if (!reason) return call(false);
-    // shortcut: banco ainda sem a migration 20261204060000 (função de 3 argumentos) -> fecha o ticket sem o motivo;
-    // o motivo continua no journal. Remover quando a migration estiver em produção.
-    return call(true).catch(e => (/^banco 404/.test(e.message) ? call(false) : Promise.reject(e)));
-  },
-  ingest: (id, window, items, total) => rest('/rest/v1/rpc/portal_login_ingest', { method: 'POST', body: { _id: id, _window: window, _items: items, _total: total } }),
-  // Melhor leitura boa ('ok') dos últimos 30 dias: base da trava de leitura cortada. Sem histórico = 0 (sem trava).
-  async lastGood(org, portal) {
-    const since = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
-    const rows = await rest(`/rest/v1/portal_collection_runs?organization_id=eq.${encodeURIComponent(org)}` +
-      `&portal=eq.${encodeURIComponent(portal)}&status=eq.ok&listings_ok=gt.0&collected_on=gte.${since}` +
-      '&select=listings_ok&order=listings_ok.desc&limit=1');
-    return Number(rows?.[0]?.listings_ok) || 0;
-  },
-  async ticketStatus(id) {
-    const rows = await rest(`/rest/v1/portal_login_tickets?id=eq.${encodeURIComponent(id)}&select=status`);
-    return rows.length === 1 ? rows[0].status : 'revoked';
-  },
-};
+// Adaptador do banco em db.mjs (testável com fetch falso; t_16345bf2).
+const db = createDb({ api, anonKey, serviceKey });
 
 // Erro inesperado não pode derrubar o serviço e deixar navegadores logados sem dono.
 process.on('unhandledRejection', () => {});
