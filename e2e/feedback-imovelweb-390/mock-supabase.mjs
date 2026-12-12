@@ -75,6 +75,29 @@ const zap = (d) => ({
   error: null,
 });
 function dados() {
+  // Variantes do mesmo imóvel (devolução 2): a de 4 dias + outra só lida há 9 ou 23 dias.
+  if (CENARIO === "variante9" || CENARIO === "variante23") {
+    const idade = CENARIO === "variante9" ? 9 : 23;
+    const outra = {
+      ...iw(idade),
+      listing_code: COD.replace("-", "x"),
+      views_180d: 120,
+      views_total: 224,
+    };
+    return {
+      snaps: [iw(4), outra, zap(4)],
+      runs: [
+        {
+          organization_id: ORG,
+          portal: "imovelweb",
+          collected_on: dia(4),
+          status: "ok",
+          message: null,
+        },
+      ],
+      xml: false,
+    };
+  }
   if (CENARIO === "vencido")
     // Ativo no XML; última leitura do Imovelweb há 23 dias (fora do recorte de 22 dias da tela).
     return {

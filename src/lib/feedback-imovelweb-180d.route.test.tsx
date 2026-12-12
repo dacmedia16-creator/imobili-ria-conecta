@@ -615,6 +615,33 @@ describe("Feedback MAX — regras do cartão Imovelweb (§12 F3)", () => {
       "Sem atualização desde 03/12/2026.",
     );
     expect(card.textContent).not.toMatch(/536|1\.455|Coletado em 08\/12/);
+    // Recortes cruzados (devolução 2): controle só com a variante de 4 dias → números normais.
+    await limpar();
+    snapshots = [iw({ collected_on: "2026-12-08" })];
+    card = (await abrirCartao())!;
+    expect(within(card).queryByTestId("imovelweb-faixa")).toBeNull();
+    expect(within(card).getByText("416")).toBeTruthy();
+    expect(within(card).getByText("1.231")).toBeTruthy();
+    expect(card.textContent).toContain("Coletado em 08/12/2026");
+    // Mesma variante de 4 dias + outra variante só lida há 23 dias (fora do recorte de 22): a data antiga
+    // governa o cartão → faixa, sem 416/1.231 como atuais e sem somar o número antigo (120).
+    await limpar();
+    snapshots = [
+      iw({ collected_on: "2026-12-08" }),
+      iw({
+        collected_on: "2026-11-19",
+        listing_code: "630601001x12",
+        views_180d: 120,
+        views_total: 224,
+      }),
+    ];
+    card = (await abrirCartao())!;
+    expect(within(card).getByTestId("imovelweb-faixa").textContent).toContain(
+      "Sem atualização desde 19/11/2026.",
+    );
+    expect(card.textContent).not.toMatch(/416|1\.231|536|1\.455|120|Coletado em/);
+    // A leitura antiga da variante não aparece como segundo cartão (fica só a faixa na linha do Imovelweb).
+    expect(screen.queryByTestId("imovelweb-vencido")).toBeNull();
     // 8 dias exatos: 04/12 → 12/12 às 22h em SP (já 13/12 em UTC). Conta o dia de SP, não o de UTC.
     await limpar();
     vi.setSystemTime(new Date("2026-12-13T01:00:00Z"));

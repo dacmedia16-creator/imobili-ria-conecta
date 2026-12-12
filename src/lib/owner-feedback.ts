@@ -354,24 +354,58 @@ export const IMOVELWEB_DIAS_BUSCA_ANTIGA = 90;
  * 22 dias da tela: o cartão aparece como faixa "Sem atualização desde dd/mm", sem número, em vez de sumir
  * (devolução 1, t_5b6cc20a). Vai num campo próprio (`imovelwebVencido`), fora de `lines`: texto, PDF,
  * semelhantes e histórico (30 dias) não mudam. Leitura antiga nunca vira número na tela.
+ *
+ * Variante vencida ao lado de uma recente (ex.: 630601001-12 lido há 4 dias e 630601001x12 só há 23):
+ * a data antiga continua governando o cartão (devolução 2, t_5b6cc20a). Só o frescor (`ultimaColetaBoa`)
+ * da linha do Imovelweb muda; os números (inclusive os de 30 dias) não mudam e nada antigo é somado.
+ * Uma variante só é "vencida" se o código EXATO não tem leitura no recorte recente (`recentes`): leituras
+ * antigas de um código que também foi lido agora são só histórico.
+ * Ressalva do desenho: a busca vai até IMOVELWEB_DIAS_BUSCA_ANTIGA dias; uma variante lida pela última vez
+ * antes disso deixa de ser vista (o teto não é regra aprovada na SPEC).
  */
 export function aplicarImovelwebAntigo<T extends ListingFeedback>(
   listings: T[],
   antigas: Snapshot[],
+  recentes: Pick<Snapshot, "portal" | "listing_code">[] = [],
 ): T[] {
-  const ultimaBoa = new Map<string, string | null>(); // chave do imóvel → última coleta boa (null = nenhuma)
+  const lidosAgora = new Set(
+    recentes.filter((r) => r.portal === "imovelweb").map((r) => r.listing_code),
+  );
+  // Por código exato (variante) vencido: a última coleta boa dele (null = nenhuma).
+  const porVariante = new Map<string, string | null>();
   for (const r of antigas) {
-    if (r.portal !== "imovelweb") continue;
-    const k = codeKey(r.listing_code);
-    const atual = ultimaBoa.get(k) ?? null;
+    if (r.portal !== "imovelweb" || lidosAgora.has(r.listing_code)) continue;
+    const atual = porVariante.get(r.listing_code) ?? null;
     const boa = coletaBoa(r) ? r.collected_on : null;
-    ultimaBoa.set(k, atual && (!boa || atual > boa) ? atual : boa);
+    porVariante.set(r.listing_code, atual && (!boa || atual > boa) ? atual : boa);
+  }
+  // Por imóvel: a variante vencida mais antiga manda (sem data = nunca teve coleta boa = vence tudo).
+  const ultimaBoa = new Map<string, string | null>();
+  for (const [codigo, data] of porVariante) {
+    const k = codeKey(codigo);
+    ultimaBoa.set(k, ultimaBoa.has(k) ? maisAntiga(ultimaBoa.get(k) ?? null, data) : data);
   }
   if (!ultimaBoa.size) return listings;
   return listings.map((l) => {
     const k = codeKey(l.code);
-    if (!ultimaBoa.has(k) || l.lines.some((x) => x.portal === "imovelweb")) return l;
+    if (!ultimaBoa.has(k)) return l;
     const data = ultimaBoa.get(k) ?? null;
+    if (l.lines.some((x) => x.portal === "imovelweb")) {
+      return {
+        ...l,
+        lines: l.lines.map((x) =>
+          x.portal === "imovelweb" && x.janelas
+            ? {
+                ...x,
+                janelas: {
+                  ...x.janelas,
+                  ultimaColetaBoa: maisAntiga(x.janelas.ultimaColetaBoa, data),
+                },
+              }
+            : x,
+        ),
+      };
+    }
     const vazio = { views: null, contacts: null };
     return {
       ...l,

@@ -233,7 +233,7 @@ function FeedbackPage() {
 
   const { listings, foraDaRemax } = useMemo(() => {
     const m = mergeXmlBase(xmlBase, groupByListing(rows));
-    return { ...m, listings: aplicarImovelwebAntigo(m.listings, iwAntigo) };
+    return { ...m, listings: aplicarImovelwebAntigo(m.listings, iwAntigo, rows) };
   }, [xmlBase, rows, iwAntigo]);
   const brokers = useMemo(
     () =>

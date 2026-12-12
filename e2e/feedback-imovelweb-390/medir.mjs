@@ -44,8 +44,11 @@ const CASOS =
     ? [
         ["normal", "corretor"],
         ["falha", "corretor"],
+        ["variante23", "corretor"],
       ]
     : [
+        ["variante9", "corretor"],
+        ["variante23", "corretor"],
         ["normal", "corretor"],
         ["falha", "corretor"],
         ["falha", "gestor"],
