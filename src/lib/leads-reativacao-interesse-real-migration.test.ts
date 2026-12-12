@@ -46,23 +46,22 @@ describe("Reativação — interesse só com sinal claro (G1, migration 20270419
     expect(MIG.match(/^COMMIT;$/gm)).toHaveLength(1);
   });
 
-  it("assinaturas preservadas: só retorno_receber/motivo_nao são recriadas, com os mesmos atributos do rollback (produção)", () => {
+  it("assinaturas preservadas: só retorno_receber é recriada, com os mesmos atributos do rollback (produção)", () => {
     const mig = funcoes(MIG);
     const rb = funcoes(RB);
     const novas = [
       "lead_aquecer_adiamento(_n text)",
+      "lead_aquecer_recusa_clara(_t text)",
       "lead_aquecer_nao_claro(_t text)",
+      "lead_aquecer_motivo_reativacao(_t text)",
       "lead_aquecer_sinal_claro(_t text)",
       "lead_aquecer_duvida(_t text)",
     ];
-    const recriadas = [
-      "lead_aquecer_motivo_nao(_t text)",
-      "lead_aquecer_retorno_receber(_token text, _msg jsonb)",
-    ];
+    const recriadas = ["lead_aquecer_retorno_receber(_token text, _msg jsonb)"];
     expect([...mig.keys()].sort()).toEqual([...novas, ...recriadas].sort());
     expect([...rb.keys()].sort()).toEqual([...recriadas].sort());
     for (const f of recriadas) expect(mig.get(f)).toBe(rb.get(f)); // RETURNS, LANGUAGE, volatilidade, SECURITY, search_path
-    expect(mig.get(recriadas[1])).toMatch(/SECURITY DEFINER\n SET search_path TO ''/);
+    expect(mig.get(recriadas[0])).toMatch(/SECURITY DEFINER\n SET search_path TO ''/);
     for (const f of novas) {
       expect(mig.get(f)).toMatch(/LANGUAGE sql\n IMMUTABLE\n SET search_path TO ''/);
       expect(mig.get(f)).not.toMatch(/SECURITY DEFINER/);
@@ -74,8 +73,9 @@ describe("Reativação — interesse só com sinal claro (G1, migration 20270419
     expect(topo).not.toMatch(/\bTO (anon|authenticated|PUBLIC)\b/);
   });
 
-  it("não reescreve lead_aquecer_resposta_tipo nem as auxiliares que lead_aquecer_indicacao usa", () => {
+  it("não reescreve lead_aquecer_resposta_tipo, lead_aquecer_motivo_nao nem as auxiliares que lead_aquecer_indicacao usa", () => {
     for (const f of [
+      "lead_aquecer_motivo_nao",
       "lead_aquecer_resposta_tipo",
       "lead_aquecer_indicacao",
       "lead_aquecer_recusa",
@@ -98,27 +98,48 @@ describe("Reativação — interesse só com sinal claro (G1, migration 20270419
     // As 4 funções novas são puras (SQL IMMUTABLE só com SELECT).
     for (const f of [
       "lead_aquecer_adiamento",
+      "lead_aquecer_recusa_clara",
       "lead_aquecer_nao_claro",
+      "lead_aquecer_motivo_reativacao",
       "lead_aquecer_sinal_claro",
       "lead_aquecer_duvida",
-    ])
+    ]) {
+      expect(corpo(MIG, f)).not.toBe("");
       expect(corpo(MIG, f)).not.toMatch(/\b(UPDATE|DELETE|INSERT)\b/);
+    }
   });
 
-  it("diff mínimo: retorno_receber = corpo de produção + só as linhas da regra nova; nenhuma linha de produção some além de 3 trocadas", () => {
+  it("diff mínimo: retorno_receber = corpo de produção + só as linhas da regra nova", () => {
     const novo = corpo(MIG, "lead_aquecer_retorno_receber").split("\n");
     const prod = corpo(RB, "lead_aquecer_retorno_receber").split("\n");
     expect(prod.length).toBeGreaterThan(250);
     const somem = prod.filter((l) => !novo.includes(l));
-    expect(somem).toEqual([
+    // Trocadas: guarda pós-retomada (2), repergunta (1) e as 6 leituras do motivo do "não" (passam a usar _mot).
+    expect(somem).toHaveLength(9);
+    expect(somem).toContain(
       "  ELSIF _c.aquecer_reativacao AND _tipo = 'texto' AND public.lead_aquecer_desistencia(_texto) THEN",
+    );
+    expect(somem).toContain(
       "                        AND public.lead_aquecer_resposta_tipo(m.texto) = 'sim') THEN",
-      "     AND public.lead_aquecer_neutra(_texto) THEN",
-    ]);
+    );
+    expect(somem).toContain("     AND public.lead_aquecer_neutra(_texto) THEN");
+    expect(somem.filter((l) => l.includes("public.lead_aquecer_motivo_nao(_texto)"))).toHaveLength(
+      6,
+    );
     const extras = novo.filter((l) => !prod.includes(l));
-    expect(extras.length).toBeLessThanOrEqual(20);
-    expect(extras.join("\n")).toContain("public.lead_aquecer_nao_claro(_texto)");
-    expect(extras.join("\n")).toContain("(public.lead_aquecer_neutra(_texto) OR _duvida)");
+    expect(extras.length).toBeLessThanOrEqual(30);
+    const ex = extras.join("\n");
+    expect(ex).toContain("public.lead_aquecer_nao_claro(_texto)");
+    expect(ex).toContain("(public.lead_aquecer_neutra(_texto) OR _duvida)");
+    // Devolução 1: a dúvida conta só DEPOIS do envio desta tentativa; dúvida não vale como "sim" claro; o motivo novo só
+    // vale na Reativação (fora dela, lead_aquecer_motivo_nao como hoje).
+    expect(ex).toContain("AND m.created_at >= _a.enviado_em\n");
+    expect(ex).not.toMatch(/_a\.enviado_em - interval/);
+    expect(ex).toContain("AND NOT public.lead_aquecer_duvida(m.texto)) THEN");
+    expect(ex).toContain(
+      "_mot := CASE WHEN _c.aquecer_reativacao AND _tipo = 'texto' THEN public.lead_aquecer_motivo_reativacao(_texto)",
+    );
+    expect(ex).toContain("ELSE public.lead_aquecer_motivo_nao(_texto) END;");
     // A repergunta continua a mesma (mesmo texto, evento e limite de 1 por lead).
     expect(novo.join("\n")).toContain("Só para eu entender: você ainda está procurando imóvel?");
     expect(novo.join("\n")).toContain(
@@ -126,18 +147,29 @@ describe("Reativação — interesse só com sinal claro (G1, migration 20270419
     );
   });
 
-  it("migration e rollback têm a trava de md5 do corpo vigente; rollback remove as 4 novas", () => {
+  it("migration e rollback têm a trava de md5 do corpo vigente; rollback remove as 6 novas", () => {
     for (const s of [MIG, RB]) {
       expect(s).toContain("'5003f63df1d6988fa61215fc0d55a6d5'");
       expect(s).toContain("'499e27217f8b177d171f9e63edc25b28'");
     }
-    for (const f of ["adiamento", "nao_claro", "sinal_claro", "duvida"])
+    for (const f of [
+      "adiamento",
+      "recusa_clara",
+      "nao_claro",
+      "motivo_reativacao",
+      "sinal_claro",
+      "duvida",
+    ])
       expect(RB).toMatch(new RegExp(`DROP FUNCTION public\\.lead_aquecer_${f}\\(text\\);`));
   });
 
   it("fixture: 45 casos anonimizados (só falas do cliente) e a suíte SQL usa exatamente essa fixture", () => {
     const casos = JSON.parse(FIX) as { id: string; esperado: string; cliente: string[] }[];
     expect(casos).toHaveLength(45);
+    // Devolução 1, item 4: chaves sintéticas na ordem (caso-01..caso-45), nenhum id da origem.
+    expect(casos.map((c) => c.id)).toEqual(
+      Array.from({ length: 45 }, (_, i) => `caso-${String(i + 1).padStart(2, "0")}`),
+    );
     for (const c of casos) {
       expect(Object.keys(c).sort()).toEqual(["cliente", "esperado", "id"]);
       expect(["interesse", "sem_interesse", "nao_lead", "sem_sinal", "duvida"]).toContain(

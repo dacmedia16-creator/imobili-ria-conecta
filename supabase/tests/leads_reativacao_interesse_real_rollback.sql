@@ -1,6 +1,6 @@
 -- Suíte do ROLLBACK da 20270419120000 (t_ca0a10a7). Roda pelo runner do kit DEPOIS de [migration, rollback]:
--- as 2 funções alteradas voltam ao corpo vigente da produção (md5 de 12/12/2026) com os mesmos atributos e permissões,
--- as 4 novas somem, e o comportamento antigo volta ("Mais" na 1ª resposta = retomado). Total = 4.
+-- retorno_receber volta ao corpo vigente da produção (md5 de 12/12/2026) e motivo_nao segue intacto, com os mesmos
+-- atributos e permissões, as 6 novas somem, e o comportamento antigo volta ("Mais" na 1ª resposta = retomado). Total = 4.
 CREATE TEMP TABLE r(ok bool, msg text);
 CREATE FUNCTION pg_temp.ok(_ok bool, _msg text) RETURNS void LANGUAGE sql AS
   $$ INSERT INTO r VALUES (coalesce(_ok, false), _msg) $$;
@@ -8,7 +8,7 @@ CREATE FUNCTION pg_temp.id(_k text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SE
 
 SELECT pg_temp.ok(md5(pg_get_functiondef('public.lead_aquecer_retorno_receber(text,jsonb)'::regprocedure)) = '5003f63df1d6988fa61215fc0d55a6d5'
                   AND md5(pg_get_functiondef('public.lead_aquecer_motivo_nao(text)'::regprocedure)) = '499e27217f8b177d171f9e63edc25b28',
-                  'rollback: retorno_receber e motivo_nao voltam ao corpo vigente (md5)');
+                  'rollback: retorno_receber volta ao corpo vigente e motivo_nao segue intacto (md5)');
 SELECT pg_temp.ok((SELECT count(*) FROM pg_proc p
                     WHERE p.oid IN ('public.lead_aquecer_retorno_receber(text,jsonb)'::regprocedure, 'public.lead_aquecer_motivo_nao(text)'::regprocedure)
                       AND p.prosecdef = (p.proname = 'lead_aquecer_retorno_receber') AND p.proconfig = ARRAY['search_path=""']
@@ -16,8 +16,10 @@ SELECT pg_temp.ok((SELECT count(*) FROM pg_proc p
                       AND p.proacl::text = '{postgres=X/postgres,service_role=X/postgres}') = 2,
                   'rollback: atributos e permissões iguais aos vigentes');
 SELECT pg_temp.ok(to_regprocedure('public.lead_aquecer_adiamento(text)') IS NULL AND to_regprocedure('public.lead_aquecer_nao_claro(text)') IS NULL
-                  AND to_regprocedure('public.lead_aquecer_sinal_claro(text)') IS NULL AND to_regprocedure('public.lead_aquecer_duvida(text)') IS NULL,
-                  'rollback: as 4 funções novas somem');
+                  AND to_regprocedure('public.lead_aquecer_sinal_claro(text)') IS NULL AND to_regprocedure('public.lead_aquecer_duvida(text)') IS NULL
+                  AND to_regprocedure('public.lead_aquecer_recusa_clara(text)') IS NULL
+                  AND to_regprocedure('public.lead_aquecer_motivo_reativacao(text)') IS NULL,
+                  'rollback: as 6 funções novas somem');
 
 -- Comportamento antigo de volta: "Mais" na 1ª resposta da Reativação = retomado.
 SET LOCAL session_replication_role = replica;

@@ -1,6 +1,7 @@
--- Rollback da migration 20270419120000_leads_reativacao_interesse_real (t_ca0a10a7): volta lead_aquecer_retorno_receber e lead_aquecer_motivo_nao aos
--- corpos vigentes da PRODUÇÃO (copiados byte a byte de pg_get_functiondef em 12/12/2026) e remove as 4 funções novas.
--- Não apaga nem altera dado (a migration também não alterou). Confere md5 e atributos no fim e aborta se diferirem.
+-- Rollback da migration 20270419120000_leads_reativacao_interesse_real (t_ca0a10a7): volta lead_aquecer_retorno_receber ao corpo vigente da PRODUÇÃO
+-- (copiado byte a byte de pg_get_functiondef em 12/12/2026) e remove as 6 funções novas. lead_aquecer_motivo_nao não foi
+-- alterada pela migration (só conferida). Não apaga nem altera dado (a migration também não alterou). Confere md5 e
+-- atributos no fim e aborta se diferirem.
 BEGIN;
 
 CREATE OR REPLACE FUNCTION public.lead_aquecer_retorno_receber(_token text, _msg jsonb)
@@ -292,24 +293,11 @@ BEGIN
 END $function$
 ;
 
-CREATE OR REPLACE FUNCTION public.lead_aquecer_motivo_nao(_t text)
- RETURNS text
- LANGUAGE sql
- IMMUTABLE
- SET search_path TO ''
-AS $function$
-  SELECT CASE
-    WHEN public.lead_aquecer_corretor(_t) THEN 'corretor'
-    WHEN n ~ 'ja (comprei|compramos|comprou|aluguei|alugamos|achei|encontrei|encontramos|fechei|fechamos|consegui|finalizei|finalizamos|adquiri|adquirimos|tenho|temos)|(acabei|acabamos) de (comprar|fechar|adquirir)|(finalizei|finalizamos) a compra|fech(ei|amos) (o )?negocio' THEN 'ja_comprou'
-    WHEN n ~ '(desisti|desistimos|nao procuro mais|nao preciso mais|nao (estou|to|tou|esta|estamos) (mais )?procurando|nao (estou|to|tou|estamos) mais|(dei|demos) (um tempo|uma pausa))' THEN 'desistiu'
-    ELSE 'sem_interesse' END
-  FROM (SELECT public.lead_ia_norm(coalesce(_t, '')) AS n) x
-$function$
-;
-
 DROP FUNCTION public.lead_aquecer_duvida(text);
 DROP FUNCTION public.lead_aquecer_sinal_claro(text);
+DROP FUNCTION public.lead_aquecer_motivo_reativacao(text);
 DROP FUNCTION public.lead_aquecer_nao_claro(text);
+DROP FUNCTION public.lead_aquecer_recusa_clara(text);
 DROP FUNCTION public.lead_aquecer_adiamento(text);
 
 DO $g$

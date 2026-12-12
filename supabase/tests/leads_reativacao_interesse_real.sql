@@ -5,7 +5,7 @@
 -- (só falas do cliente; o vitest confere que o bloco abaixo é idêntico à fixture).
 -- Cada caso: lead fictício da Reativação em modo teste (modo_real=false, aquecer_ativo=false: nada é enviado), cada fala
 -- passa por public.lead_aquecer_retorno_receber (caminho real do Worker) e o estado final é conferido.
--- Total = 60 (ver leads_reativacao_interesse_real.catalogo.txt) = 45 casos + 4 acesso + 11 extras.
+-- Total = 68 (ver leads_reativacao_interesse_real.catalogo.txt) = 45 casos + 4 acesso + 19 extras.
 -- Sem a migration (controle), falham exatamente os rótulos listados em run-leads-reativacao-interesse-real.sh.
 
 CREATE TEMP TABLE r(ok bool, msg text);
@@ -67,18 +67,18 @@ BEGIN
           encode(extensions.digest(pg_temp.tok('B'), 'sha256'), 'hex'));
   -- Leads 1..45 = casos reais; 101.. = extras (A); 201 = extra fora da Reativação (B). Todos da Reativação em A
   -- (origem 'outro' + externo_id 'c2s-reativ:%'), sem responsável, convite enviado ontem e ainda sem resposta.
-  FOR k IN SELECT generate_series(1, 45) UNION ALL SELECT generate_series(101, 110) UNION ALL SELECT 201 LOOP
+  FOR k IN SELECT generate_series(1, 45) UNION ALL SELECT generate_series(101, 114) UNION ALL SELECT generate_series(201, 203) LOOP
     INSERT INTO public.leads (id, organization_id, nome, telefone, origem, externo_id, etapa, funil, sem_prazo, created_at)
-    VALUES (pg_temp.id('lead-' || k), CASE WHEN k = 201 THEN B ELSE A END, 'Cliente Ficticio ' || k, pg_temp.tel(k), 'outro',
+    VALUES (pg_temp.id('lead-' || k), CASE WHEN k >= 201 THEN B ELSE A END, 'Cliente Ficticio ' || k, pg_temp.tel(k), 'outro',
             'c2s-reativ:tca0a10a7-' || k, 'novo', 'venda', true, now() - interval '400 days');
     INSERT INTO public.lead_conversas (id, organization_id, lead_id, canal, estado, passo, encerrada_em, resumo)
-    VALUES (pg_temp.id('cv-' || k), CASE WHEN k = 201 THEN B ELSE A END, pg_temp.id('lead-' || k), 'teste', 'parada', 'fim', now(),
+    VALUES (pg_temp.id('cv-' || k), CASE WHEN k >= 201 THEN B ELSE A END, pg_temp.id('lead-' || k), 'teste', 'parada', 'fim', now(),
             'Conversa aberta pelo aquecimento de lead parado.') RETURNING id INTO _cv;
     INSERT INTO public.lead_aquecer (organization_id, lead_id, conversa_id, estado, modo_real, enviado_em, created_at)
-    VALUES (CASE WHEN k = 201 THEN B ELSE A END, pg_temp.id('lead-' || k), _cv, 'enviado', false,
+    VALUES (CASE WHEN k >= 201 THEN B ELSE A END, pg_temp.id('lead-' || k), _cv, 'enviado', false,
             now() - interval '1 day', now() - interval '1 day');
     INSERT INTO public.lead_mensagens (organization_id, conversa_id, autor, texto, status, created_at)
-    VALUES (CASE WHEN k = 201 THEN B ELSE A END, _cv, 'ia', 'Oi! Aqui é a Victoria. Você ainda está procurando imóvel?',
+    VALUES (CASE WHEN k >= 201 THEN B ELSE A END, _cv, 'ia', 'Oi! Aqui é a Victoria. Você ainda está procurando imóvel?',
             'nao_enviada', now() - interval '1 day');
   END LOOP;
 END $$;
@@ -104,11 +104,12 @@ SELECT pg_temp.ok(
       AND p.proname IN ('lead_aquecer_motivo_nao', 'lead_aquecer_retorno_receber')
       AND p.proacl::text = '{postgres=X/postgres,service_role=X/postgres}' AND p.proconfig = ARRAY['search_path=""']) = 2
   AND (SELECT count(*) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
-      AND p.proname IN ('lead_aquecer_adiamento', 'lead_aquecer_nao_claro', 'lead_aquecer_sinal_claro', 'lead_aquecer_duvida')
+      AND p.proname IN ('lead_aquecer_adiamento', 'lead_aquecer_recusa_clara', 'lead_aquecer_nao_claro',
+                        'lead_aquecer_motivo_reativacao', 'lead_aquecer_sinal_claro', 'lead_aquecer_duvida')
       AND p.proconfig = ARRAY['search_path=""'] AND NOT p.prosecdef AND p.provolatile = 'i'
       AND has_function_privilege('service_role', p.oid, 'EXECUTE')
       AND NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE')
-      AND NOT EXISTS (SELECT 1 FROM aclexplode(p.proacl) x WHERE x.grantee = 0)) = 4
+      AND NOT EXISTS (SELECT 1 FROM aclexplode(p.proacl) x WHERE x.grantee = 0)) = 6
   AND (SELECT prosecdef AND provolatile = 'v' FROM pg_proc WHERE oid = 'public.lead_aquecer_retorno_receber(text,jsonb)'::regprocedure)
   AND NOT has_function_privilege('anon', 'public.lead_aquecer_retorno_receber(text,jsonb)', 'EXECUTE')
   AND NOT has_function_privilege('authenticated', 'public.lead_aquecer_retorno_receber(text,jsonb)', 'EXECUTE'),
@@ -118,7 +119,7 @@ SELECT pg_temp.ok(
 DO $$
 DECLARE c jsonb; t text; i int := 0; j int; _r text;
 BEGIN
-  FOR c IN SELECT value FROM jsonb_array_elements('[{"id": "e2bd1f1b", "esperado": "interesse", "cliente": ["Oi, estou bem e você ?", "Pesquisei várias opções", "Poderia por gentileza me enviar o link ? \nEstou procurando para uma cliente .", "Orçamento máximo 320000,00", "Ok"]}, {"id": "dd977e50", "esperado": "interesse", "cliente": ["Sim estou", "Bom dia Victoria", "Ola. Me liguem. É melhor pessoal", "Me enviem foto", "Não me lembro da casa"]}, {"id": "72a08460", "esperado": "interesse", "cliente": ["Vc tem meu histórico aí. Pra eu lembrar qual casa é essa.?", "Por 295k né?", "Tendi.   O proprietário aprecia uma permuta?", "Vc não é atendente virtual né?"]}, {"id": "11ee0e94", "esperado": "interesse", "cliente": ["Boa tarde, Victoria.\nA Caixa Liberou 95 mil apenas para financiamento, busco apto neste valor no Carandá ou Altos do Ipanema Sorocaba", "Qual região você teria nesse valor?", "Zona norte seria minha preferência", "Zona Leste"]}, {"id": "6b2ee4b7", "esperado": "sem_interesse", "cliente": ["o problema é a entrada , que vou ter que levantar", "ok", "às casas são muito pequenas pelo o valor , agente está optando para comprar em campinas, Hortolândia e Sumaré", "e região que é mais em conta e às casas é maiores"]}, {"id": "408f47c0", "esperado": "duvida", "cliente": ["Oi bom dia", "Estava vendo um AP no Cecília mas não deu certo"]}, {"id": "796d684a", "esperado": "interesse", "cliente": ["Qual casa seria?", "Teria Foto?", "Eu acho que me interesso sim", "Gostaria de ver financiamento", "Obrigada", "Essa mesmo", "Estava vendo se aprovava já um comprador na casa", "Por isso não entrei mais contato"]}, {"id": "32686a77", "esperado": "interesse", "cliente": ["Oi bom dia!", "tudo bem?", "estou procurando uma casa terrea em condominio", "apartamento ja comprei"]}, {"id": "ee230838", "esperado": "interesse", "cliente": ["Sim, sobrado no Jardim São Guilherme"]}, {"id": "10b9c7a9", "esperado": "interesse", "cliente": ["Olá Bom dia...", "Manda o link...", "Pode ser apartamento térreo ou no máximo 1o.andar.", "Nas imediações do Bairro Jardim Dos Estados."]}, {"id": "a2a5533f", "esperado": "interesse", "cliente": ["Ola", "Seria para venda ou aluguel?", "Gostaria sim", "As condições para pagamentos", "Aguardo"]}, {"id": "b7ec3f06", "esperado": "interesse", "cliente": ["Bom dia", "Ainda não comprei", "Mande as informações desse por favor", "Sim, outras opções e mais informações desse de 139", "Condomínio?", "Esse Village da serra é condomínio?", "Não quero", "Tem que ser condomínio", "Não entrou em contato"]}, {"id": "0540faf8", "esperado": "interesse", "cliente": ["Sim", "Poço te ligar", "Agora", "Oi"]}, {"id": "1492d2b2", "esperado": "interesse", "cliente": ["Qual valor", "Ac permuta por terreno?", "Terreno 10x25.\nParque três meninos.\nAvaliação 350.000"]}, {"id": "b46c541c", "esperado": "interesse", "cliente": ["Olá  tudo bem ?", "Em Sorocaba  certo ?", "Pode me passar mais informações  sobre o imóvel"]}, {"id": "2e070d6c", "esperado": "interesse", "cliente": ["Bom dia", "Zona leste com 2 banheiros pode ser apartamento ou casa", "Até 420 mil", "Qual era mesmo?", "Meu marido não gostou da localização", "Sim", "É zona leste?", "Pode enviar essa então", "Fotos"]}, {"id": "526b7bb9", "esperado": "interesse", "cliente": ["Oi boa tarde ela precisa vender a casa no Júlio de Mesquita filho", "Pra depois comprar o apartamento", "300 mil o terreno é grande", "Obrigada"]}, {"id": "bad366be", "esperado": "interesse", "cliente": ["Ainda estou", "Sim poderia mandar algumas fotos"]}, {"id": "178796ef", "esperado": "sem_sinal", "cliente": ["Bom dia", "Tudo bem"]}, {"id": "b12450c1", "esperado": "interesse", "cliente": ["Boa tarde Victoria tudo bem", "Imóvel na Francisco Xavier de Barros"]}, {"id": "88ca0801", "esperado": "sem_sinal", "cliente": ["Ola, tudo bem?"]}, {"id": "d72fe210", "esperado": "sem_interesse", "cliente": ["Oi vitória, estou fora do país, no ano que vem retorno. Obrigada"]}, {"id": "04ae33cf", "esperado": "nao_lead", "cliente": ["Bom dia Victoria.\nObrigado por sua mensagem. \nSou seu colega, corretor, admirador da sua empresa Única Escolha.\nTrabalho Jundiaquara e região de Araçoiaba da Serra. Se precisar de imóvel aqui me chame. \nDevo ter pego um imóvel seu em pesquisa,  não lembro qual foi este imóvel. \nGrande abraço."]}, {"id": "01b479ec", "esperado": "sem_interesse", "cliente": ["Oi bom dia", "Vou deixar pro ano que vem , obrigado"]}, {"id": "b5c38b15", "esperado": "sem_interesse", "cliente": ["Oi Victoria, ainda estou a procura de um apartamento p comprar mas, deixei p resolver isso no próximo ano", "Ok, obrigada e igualmente 🙏", "No momento não"]}, {"id": "8f7be3ab", "esperado": "interesse", "cliente": ["Bom dia", "Pode quero próximo  do centro", "Para comprar", "Dois dormitórios", "300,000", "Em Sorocaba", "Com garagem  de uma suíte", "Ok obgda"]}, {"id": "98e202ce", "esperado": "interesse", "cliente": ["Olá, boa tarde", "Ainda tenho interesse", "Estou sim", "Preciso de uma casa com 3 dormitórios com edícula ou com possibilidade da construção de mais um quarto com banheiro", "Você fala da cidade de Sorocaba?", "Meu teto máximo de valor é 500 mil"]}, {"id": "369eea59", "esperado": "interesse", "cliente": ["Oi Victoria, tudo bem e contigo?", "Menina eu até parei de ver pq tudo q eu gostava n tava dentro das minhas condições financeiras aí resolvi dar um tempo", "Tranquilo pode enviar msg sim", "Vivendas do Lago fica onde msm ?", "Por favor 🙏🏻", "Sim", "N custa saber", "Sobre o imóvel msm", "Tamanho do terreno é da construção", "Pode mandar"]}, {"id": "1afcc3e5", "esperado": "duvida", "cliente": ["Olá . Vai estamos procurando mais, obrigado"]}, {"id": "63383e67", "esperado": "interesse", "cliente": ["Oi bom dia td bm", "Eu procuro  imóvel  proximo.ao.centro", "Se.possivel claro", "Sim poe", "Por favor", "Casa", "Vc manda novamente  por favor  n faixa ate 300mil", "Eu nao me lembro  nais vc manda novamente  por gentileza"]}, {"id": "783a5c00", "esperado": "sem_sinal", "cliente": ["Mais"]}, {"id": "a1baf184", "esperado": "interesse", "cliente": ["Bom dia, não me lembro, onde fica jardim dos ipês?", "Poderia me enviar opções de terrenos à venda nesse local ?"]}, {"id": "039686d6", "esperado": "interesse", "cliente": ["Bom dia tudo bem", "Consegui sim nas mesmas região que te falei", "Não , até agora não consegui", "Por gentileza pode me enviar as opções", "Pose"]}, {"id": "4a5dd026", "esperado": "sem_interesse", "cliente": ["No momento nao estou interessada.\nObrigada."]}, {"id": "1e847f57", "esperado": "interesse", "cliente": ["Oie boa tarde, como está?\nFaz sim, por favor", "muito obrigada"]}, {"id": "8ac16497", "esperado": "sem_interesse", "cliente": ["Olá agradeço contato nao estou em busca imóvel minha filha 6 anos vê vídeo meu Cel deve ser clicado em anúncio"]}, {"id": "411fdd13", "esperado": "interesse", "cliente": ["Aonde fica msm?", "Bom dia", "Tem foto? Não me recordo"]}, {"id": "031a4f62", "esperado": "sem_interesse", "cliente": ["bom dia, Victoria. Tudo bem?\nnão, obrigada"]}, {"id": "bd52f75c", "esperado": "interesse", "cliente": ["Sim", "Sim", "Quero ver a garagem", "Made foto", "Ok"]}, {"id": "b0de4d6f", "esperado": "interesse", "cliente": ["Tô sim , casa com edicula no central parque Sorocaba", "Alho diferente", "Se tiver em Araçoiaba tbm", "Com edícula também", "Próximo ao centro"]}, {"id": "90709ffe", "esperado": "sem_interesse", "cliente": ["Boa tarde não estou mais interessado obrigado pela atenção"]}, {"id": "145c46f4", "esperado": "sem_interesse", "cliente": ["Bom dia", "Desculpe n responder", "Ainda não achamos imóvel", "Mas também decidi esperar", "Provavelmente em 2028 irei procurar apartamento"]}, {"id": "e5dff75c", "esperado": "interesse", "cliente": ["Olá tudo bem?", "Sim, algo que aceite permuta"]}, {"id": "1b79dabc", "esperado": "sem_interesse", "cliente": ["Bom dia tudo. Bem . Meus pais ainda não se resolveram. Idade avançada são bem devagar . Neste momento vamos deixar para ver ano que vem . Fico grato pelo contato.", "Muito obrigado e bom dia"]}, {"id": "64a45c05", "esperado": "interesse", "cliente": ["Oi Victória, tudo bem? Aquele cliente não me respondeu mais... voce tem outro apartamento no Eden?", "Legal, pode me mandar o link?", "O link do anuncio, por favor", "Quero falar com um corretor"]}]'::jsonb) LOOP
+  FOR c IN SELECT value FROM jsonb_array_elements('[{"id": "caso-01", "esperado": "interesse", "cliente": ["Oi, estou bem e você ?", "Pesquisei várias opções", "Poderia por gentileza me enviar o link ? \nEstou procurando para uma cliente .", "Orçamento máximo 320000,00", "Ok"]}, {"id": "caso-02", "esperado": "interesse", "cliente": ["Sim estou", "Bom dia Victoria", "Ola. Me liguem. É melhor pessoal", "Me enviem foto", "Não me lembro da casa"]}, {"id": "caso-03", "esperado": "interesse", "cliente": ["Vc tem meu histórico aí. Pra eu lembrar qual casa é essa.?", "Por 295k né?", "Tendi.   O proprietário aprecia uma permuta?", "Vc não é atendente virtual né?"]}, {"id": "caso-04", "esperado": "interesse", "cliente": ["Boa tarde, Victoria.\nA Caixa Liberou 95 mil apenas para financiamento, busco apto neste valor no Carandá ou Altos do Ipanema Sorocaba", "Qual região você teria nesse valor?", "Zona norte seria minha preferência", "Zona Leste"]}, {"id": "caso-05", "esperado": "sem_interesse", "cliente": ["o problema é a entrada , que vou ter que levantar", "ok", "às casas são muito pequenas pelo o valor , agente está optando para comprar em campinas, Hortolândia e Sumaré", "e região que é mais em conta e às casas é maiores"]}, {"id": "caso-06", "esperado": "duvida", "cliente": ["Oi bom dia", "Estava vendo um AP no Cecília mas não deu certo"]}, {"id": "caso-07", "esperado": "interesse", "cliente": ["Qual casa seria?", "Teria Foto?", "Eu acho que me interesso sim", "Gostaria de ver financiamento", "Obrigada", "Essa mesmo", "Estava vendo se aprovava já um comprador na casa", "Por isso não entrei mais contato"]}, {"id": "caso-08", "esperado": "interesse", "cliente": ["Oi bom dia!", "tudo bem?", "estou procurando uma casa terrea em condominio", "apartamento ja comprei"]}, {"id": "caso-09", "esperado": "interesse", "cliente": ["Sim, sobrado no Jardim São Guilherme"]}, {"id": "caso-10", "esperado": "interesse", "cliente": ["Olá Bom dia...", "Manda o link...", "Pode ser apartamento térreo ou no máximo 1o.andar.", "Nas imediações do Bairro Jardim Dos Estados."]}, {"id": "caso-11", "esperado": "interesse", "cliente": ["Ola", "Seria para venda ou aluguel?", "Gostaria sim", "As condições para pagamentos", "Aguardo"]}, {"id": "caso-12", "esperado": "interesse", "cliente": ["Bom dia", "Ainda não comprei", "Mande as informações desse por favor", "Sim, outras opções e mais informações desse de 139", "Condomínio?", "Esse Village da serra é condomínio?", "Não quero", "Tem que ser condomínio", "Não entrou em contato"]}, {"id": "caso-13", "esperado": "interesse", "cliente": ["Sim", "Poço te ligar", "Agora", "Oi"]}, {"id": "caso-14", "esperado": "interesse", "cliente": ["Qual valor", "Ac permuta por terreno?", "Terreno 10x25.\nParque três meninos.\nAvaliação 350.000"]}, {"id": "caso-15", "esperado": "interesse", "cliente": ["Olá  tudo bem ?", "Em Sorocaba  certo ?", "Pode me passar mais informações  sobre o imóvel"]}, {"id": "caso-16", "esperado": "interesse", "cliente": ["Bom dia", "Zona leste com 2 banheiros pode ser apartamento ou casa", "Até 420 mil", "Qual era mesmo?", "Meu marido não gostou da localização", "Sim", "É zona leste?", "Pode enviar essa então", "Fotos"]}, {"id": "caso-17", "esperado": "interesse", "cliente": ["Oi boa tarde ela precisa vender a casa no Júlio de Mesquita filho", "Pra depois comprar o apartamento", "300 mil o terreno é grande", "Obrigada"]}, {"id": "caso-18", "esperado": "interesse", "cliente": ["Ainda estou", "Sim poderia mandar algumas fotos"]}, {"id": "caso-19", "esperado": "sem_sinal", "cliente": ["Bom dia", "Tudo bem"]}, {"id": "caso-20", "esperado": "interesse", "cliente": ["Boa tarde Victoria tudo bem", "Imóvel na Francisco Xavier de Barros"]}, {"id": "caso-21", "esperado": "sem_sinal", "cliente": ["Ola, tudo bem?"]}, {"id": "caso-22", "esperado": "sem_interesse", "cliente": ["Oi vitória, estou fora do país, no ano que vem retorno. Obrigada"]}, {"id": "caso-23", "esperado": "nao_lead", "cliente": ["Bom dia Victoria.\nObrigado por sua mensagem. \nSou seu colega, corretor, admirador da sua empresa Única Escolha.\nTrabalho Jundiaquara e região de Araçoiaba da Serra. Se precisar de imóvel aqui me chame. \nDevo ter pego um imóvel seu em pesquisa,  não lembro qual foi este imóvel. \nGrande abraço."]}, {"id": "caso-24", "esperado": "sem_interesse", "cliente": ["Oi bom dia", "Vou deixar pro ano que vem , obrigado"]}, {"id": "caso-25", "esperado": "sem_interesse", "cliente": ["Oi Victoria, ainda estou a procura de um apartamento p comprar mas, deixei p resolver isso no próximo ano", "Ok, obrigada e igualmente 🙏", "No momento não"]}, {"id": "caso-26", "esperado": "interesse", "cliente": ["Bom dia", "Pode quero próximo  do centro", "Para comprar", "Dois dormitórios", "300,000", "Em Sorocaba", "Com garagem  de uma suíte", "Ok obgda"]}, {"id": "caso-27", "esperado": "interesse", "cliente": ["Olá, boa tarde", "Ainda tenho interesse", "Estou sim", "Preciso de uma casa com 3 dormitórios com edícula ou com possibilidade da construção de mais um quarto com banheiro", "Você fala da cidade de Sorocaba?", "Meu teto máximo de valor é 500 mil"]}, {"id": "caso-28", "esperado": "interesse", "cliente": ["Oi Victoria, tudo bem e contigo?", "Menina eu até parei de ver pq tudo q eu gostava n tava dentro das minhas condições financeiras aí resolvi dar um tempo", "Tranquilo pode enviar msg sim", "Vivendas do Lago fica onde msm ?", "Por favor 🙏🏻", "Sim", "N custa saber", "Sobre o imóvel msm", "Tamanho do terreno é da construção", "Pode mandar"]}, {"id": "caso-29", "esperado": "duvida", "cliente": ["Olá . Vai estamos procurando mais, obrigado"]}, {"id": "caso-30", "esperado": "interesse", "cliente": ["Oi bom dia td bm", "Eu procuro  imóvel  proximo.ao.centro", "Se.possivel claro", "Sim poe", "Por favor", "Casa", "Vc manda novamente  por favor  n faixa ate 300mil", "Eu nao me lembro  nais vc manda novamente  por gentileza"]}, {"id": "caso-31", "esperado": "sem_sinal", "cliente": ["Mais"]}, {"id": "caso-32", "esperado": "interesse", "cliente": ["Bom dia, não me lembro, onde fica jardim dos ipês?", "Poderia me enviar opções de terrenos à venda nesse local ?"]}, {"id": "caso-33", "esperado": "interesse", "cliente": ["Bom dia tudo bem", "Consegui sim nas mesmas região que te falei", "Não , até agora não consegui", "Por gentileza pode me enviar as opções", "Pose"]}, {"id": "caso-34", "esperado": "sem_interesse", "cliente": ["No momento nao estou interessada.\nObrigada."]}, {"id": "caso-35", "esperado": "interesse", "cliente": ["Oie boa tarde, como está?\nFaz sim, por favor", "muito obrigada"]}, {"id": "caso-36", "esperado": "sem_interesse", "cliente": ["Olá agradeço contato nao estou em busca imóvel minha filha 6 anos vê vídeo meu Cel deve ser clicado em anúncio"]}, {"id": "caso-37", "esperado": "interesse", "cliente": ["Aonde fica msm?", "Bom dia", "Tem foto? Não me recordo"]}, {"id": "caso-38", "esperado": "sem_interesse", "cliente": ["bom dia, Victoria. Tudo bem?\nnão, obrigada"]}, {"id": "caso-39", "esperado": "interesse", "cliente": ["Sim", "Sim", "Quero ver a garagem", "Made foto", "Ok"]}, {"id": "caso-40", "esperado": "interesse", "cliente": ["Tô sim , casa com edicula no central parque Sorocaba", "Alho diferente", "Se tiver em Araçoiaba tbm", "Com edícula também", "Próximo ao centro"]}, {"id": "caso-41", "esperado": "sem_interesse", "cliente": ["Boa tarde não estou mais interessado obrigado pela atenção"]}, {"id": "caso-42", "esperado": "sem_interesse", "cliente": ["Bom dia", "Desculpe n responder", "Ainda não achamos imóvel", "Mas também decidi esperar", "Provavelmente em 2028 irei procurar apartamento"]}, {"id": "caso-43", "esperado": "interesse", "cliente": ["Olá tudo bem?", "Sim, algo que aceite permuta"]}, {"id": "caso-44", "esperado": "sem_interesse", "cliente": ["Bom dia tudo. Bem . Meus pais ainda não se resolveram. Idade avançada são bem devagar . Neste momento vamos deixar para ver ano que vem . Fico grato pelo contato.", "Muito obrigado e bom dia"]}, {"id": "caso-45", "esperado": "interesse", "cliente": ["Oi Victória, tudo bem? Aquele cliente não me respondeu mais... voce tem outro apartamento no Eden?", "Legal, pode me mandar o link?", "O link do anuncio, por favor", "Quero falar com um corretor"]}]'::jsonb) LOOP
     i := i + 1; j := 0;
     FOR t IN SELECT jsonb_array_elements_text(c->'cliente') LOOP
       j := j + 1;
@@ -129,51 +130,51 @@ BEGIN
     END LOOP;
   END LOOP;
 END $$;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 01 e2bd1f1b (interesse): termina em retomado (interesse)') FROM pg_temp.fim(1) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 02 dd977e50 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(2) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 03 72a08460 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(3) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 04 11ee0e94 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(4) e;
-SELECT pg_temp.ok(e.estado = 'nao', 'caso 05 6b2ee4b7 (sem_interesse): termina em nao') FROM pg_temp.fim(5) e;
-SELECT pg_temp.ok(e.estado <> 'retomado' AND e.reperguntas <= 1, 'caso 06 408f47c0 (duvida): não termina em retomado; no máximo 1 repergunta') FROM pg_temp.fim(6) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 07 796d684a (interesse): termina em retomado (interesse)') FROM pg_temp.fim(7) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 08 32686a77 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(8) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 09 ee230838 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(9) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 10 10b9c7a9 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(10) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 11 a2a5533f (interesse): termina em retomado (interesse)') FROM pg_temp.fim(11) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 12 b7ec3f06 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(12) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 13 0540faf8 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(13) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 14 1492d2b2 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(14) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 15 b46c541c (interesse): termina em retomado (interesse)') FROM pg_temp.fim(15) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 16 2e070d6c (interesse): termina em retomado (interesse)') FROM pg_temp.fim(16) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 17 526b7bb9 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(17) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 18 bad366be (interesse): termina em retomado (interesse)') FROM pg_temp.fim(18) e;
-SELECT pg_temp.ok(e.estado <> 'retomado' AND e.reperguntas <= 1, 'caso 19 178796ef (sem_sinal): não termina em retomado; no máximo 1 repergunta') FROM pg_temp.fim(19) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 20 b12450c1 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(20) e;
-SELECT pg_temp.ok(e.estado <> 'retomado' AND e.reperguntas <= 1, 'caso 21 88ca0801 (sem_sinal): não termina em retomado; no máximo 1 repergunta') FROM pg_temp.fim(21) e;
-SELECT pg_temp.ok(e.estado = 'nao', 'caso 22 d72fe210 (sem_interesse): termina em nao') FROM pg_temp.fim(22) e;
-SELECT pg_temp.ok(e.estado = 'nao', 'caso 23 04ae33cf (nao_lead): termina em nao') FROM pg_temp.fim(23) e;
-SELECT pg_temp.ok(e.estado = 'nao', 'caso 24 01b479ec (sem_interesse): termina em nao') FROM pg_temp.fim(24) e;
-SELECT pg_temp.ok(e.estado = 'nao', 'caso 25 b5c38b15 (sem_interesse): termina em nao') FROM pg_temp.fim(25) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 26 8f7be3ab (interesse): termina em retomado (interesse)') FROM pg_temp.fim(26) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 27 98e202ce (interesse): termina em retomado (interesse)') FROM pg_temp.fim(27) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 28 369eea59 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(28) e;
-SELECT pg_temp.ok(e.estado <> 'retomado' AND e.reperguntas <= 1, 'caso 29 1afcc3e5 (duvida): não termina em retomado; no máximo 1 repergunta') FROM pg_temp.fim(29) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 30 63383e67 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(30) e;
-SELECT pg_temp.ok(e.estado <> 'retomado' AND e.reperguntas <= 1, 'caso 31 783a5c00 (sem_sinal): não termina em retomado; no máximo 1 repergunta') FROM pg_temp.fim(31) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 32 a1baf184 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(32) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 33 039686d6 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(33) e;
-SELECT pg_temp.ok(e.estado = 'nao', 'caso 34 4a5dd026 (sem_interesse): termina em nao') FROM pg_temp.fim(34) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 35 1e847f57 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(35) e;
-SELECT pg_temp.ok(e.estado = 'nao', 'caso 36 8ac16497 (sem_interesse): termina em nao') FROM pg_temp.fim(36) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 37 411fdd13 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(37) e;
-SELECT pg_temp.ok(e.estado = 'nao', 'caso 38 031a4f62 (sem_interesse): termina em nao') FROM pg_temp.fim(38) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 39 bd52f75c (interesse): termina em retomado (interesse)') FROM pg_temp.fim(39) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 40 b0de4d6f (interesse): termina em retomado (interesse)') FROM pg_temp.fim(40) e;
-SELECT pg_temp.ok(e.estado = 'nao', 'caso 41 90709ffe (sem_interesse): termina em nao') FROM pg_temp.fim(41) e;
-SELECT pg_temp.ok(e.estado = 'nao', 'caso 42 145c46f4 (sem_interesse): termina em nao') FROM pg_temp.fim(42) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 43 e5dff75c (interesse): termina em retomado (interesse)') FROM pg_temp.fim(43) e;
-SELECT pg_temp.ok(e.estado = 'nao', 'caso 44 1b79dabc (sem_interesse): termina em nao') FROM pg_temp.fim(44) e;
-SELECT pg_temp.ok(e.estado = 'retomado', 'caso 45 64a45c05 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(45) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-01 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(1) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-02 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(2) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-03 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(3) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-04 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(4) e;
+SELECT pg_temp.ok(e.estado = 'nao', 'caso-05 (sem_interesse): termina em nao') FROM pg_temp.fim(5) e;
+SELECT pg_temp.ok(e.estado <> 'retomado' AND e.reperguntas <= 1, 'caso-06 (duvida): não termina em retomado; no máximo 1 repergunta') FROM pg_temp.fim(6) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-07 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(7) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-08 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(8) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-09 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(9) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-10 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(10) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-11 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(11) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-12 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(12) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-13 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(13) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-14 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(14) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-15 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(15) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-16 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(16) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-17 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(17) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-18 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(18) e;
+SELECT pg_temp.ok(e.estado <> 'retomado' AND e.reperguntas <= 1, 'caso-19 (sem_sinal): não termina em retomado; no máximo 1 repergunta') FROM pg_temp.fim(19) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-20 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(20) e;
+SELECT pg_temp.ok(e.estado <> 'retomado' AND e.reperguntas <= 1, 'caso-21 (sem_sinal): não termina em retomado; no máximo 1 repergunta') FROM pg_temp.fim(21) e;
+SELECT pg_temp.ok(e.estado = 'nao', 'caso-22 (sem_interesse): termina em nao') FROM pg_temp.fim(22) e;
+SELECT pg_temp.ok(e.estado = 'nao', 'caso-23 (nao_lead): termina em nao') FROM pg_temp.fim(23) e;
+SELECT pg_temp.ok(e.estado = 'nao', 'caso-24 (sem_interesse): termina em nao') FROM pg_temp.fim(24) e;
+SELECT pg_temp.ok(e.estado = 'nao', 'caso-25 (sem_interesse): termina em nao') FROM pg_temp.fim(25) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-26 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(26) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-27 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(27) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-28 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(28) e;
+SELECT pg_temp.ok(e.estado <> 'retomado' AND e.reperguntas <= 1, 'caso-29 (duvida): não termina em retomado; no máximo 1 repergunta') FROM pg_temp.fim(29) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-30 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(30) e;
+SELECT pg_temp.ok(e.estado <> 'retomado' AND e.reperguntas <= 1, 'caso-31 (sem_sinal): não termina em retomado; no máximo 1 repergunta') FROM pg_temp.fim(31) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-32 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(32) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-33 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(33) e;
+SELECT pg_temp.ok(e.estado = 'nao', 'caso-34 (sem_interesse): termina em nao') FROM pg_temp.fim(34) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-35 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(35) e;
+SELECT pg_temp.ok(e.estado = 'nao', 'caso-36 (sem_interesse): termina em nao') FROM pg_temp.fim(36) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-37 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(37) e;
+SELECT pg_temp.ok(e.estado = 'nao', 'caso-38 (sem_interesse): termina em nao') FROM pg_temp.fim(38) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-39 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(39) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-40 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(40) e;
+SELECT pg_temp.ok(e.estado = 'nao', 'caso-41 (sem_interesse): termina em nao') FROM pg_temp.fim(41) e;
+SELECT pg_temp.ok(e.estado = 'nao', 'caso-42 (sem_interesse): termina em nao') FROM pg_temp.fim(42) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-43 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(43) e;
+SELECT pg_temp.ok(e.estado = 'nao', 'caso-44 (sem_interesse): termina em nao') FROM pg_temp.fim(44) e;
+SELECT pg_temp.ok(e.estado = 'retomado', 'caso-45 (interesse): termina em retomado (interesse)') FROM pg_temp.fim(45) e;
 
 -- ---------------------------------------------------------------- extras
 -- (a) dúvida: 1 repergunta (nunca 2), lead segue aguardando, sem responsável.
@@ -211,8 +212,9 @@ SELECT pg_temp.ok((SELECT count(*) FROM (VALUES
     ('public.lead_aquecer_neutra(text)', '19b617789299d6778e2316278c7ab9a1'),
     ('public.lead_aquecer_corretor(text)', '49e704a6ed7c1c33d83309a1626ff581'),
     ('public.lead_ia_e_optout(text)', 'bc3e718a81bf351e4c21bfd6f6b5b3dd'),
-    ('public.lead_ia_norm(text)', '5d47b4b97b7cb14b44757a298caf02f0')) v(f, h)
-   WHERE md5(pg_get_functiondef(v.f::regprocedure)) = v.h) = 9,
+    ('public.lead_ia_norm(text)', '5d47b4b97b7cb14b44757a298caf02f0'),
+    ('public.lead_aquecer_motivo_nao(text)', '499e27217f8b177d171f9e63edc25b28')) v(f, h)
+   WHERE md5(pg_get_functiondef(v.f::regprocedure)) = v.h) = 10,
   'extra (f) lead_aquecer_indicacao e as auxiliares que ela usa: corpo igual ao vigente (md5)');
 -- (g) recusa: motivo sem_interesse e a mesma mensagem de saída de hoje (com o convite do treinamento, 1x por telefone).
 DO $f$ BEGIN PERFORM pg_temp.fala('A', 107, 'g1', 'No momento nao estou interessada. Obrigada.'); END $f$;
@@ -232,6 +234,54 @@ SELECT pg_temp.ok(e.estado = 'retomado', 'extra (h) retomado + adiamento, já di
 DO $f$ BEGIN PERFORM pg_temp.fala('B', 201, 'i1', 'Mais'); END $f$;
 SELECT pg_temp.ok(e.estado = 'retomado' AND e.reperguntas = 0,
                   'extra (i) fora da Reativação (aquecer_reativacao desligado): "Mais" continua retomado como hoje') FROM pg_temp.fim(201) e;
+
+-- ---------------------------------------------------------------- devolução 1
+-- (j) Mensagem de dúvida gravada na conversa 30 s ANTES do envio desta tentativa não pode pular a 1ª repergunta.
+INSERT INTO public.lead_mensagens (organization_id, conversa_id, autor, texto, status, created_at)
+SELECT a.organization_id, a.conversa_id, 'cliente', 'Mais', 'recebida', a.enviado_em - interval '30 seconds'
+  FROM public.lead_aquecer a WHERE a.lead_id = pg_temp.id('lead-110');
+DO $f$ BEGIN PERFORM pg_temp.fala('A', 110, 'j1', 'Pesquisei várias opções'); END $f$;
+SELECT pg_temp.ok(e.estado = 'enviado' AND e.reperguntas = 1 AND e.responsavel IS NULL,
+                  'extra (j) dúvida do cliente ANTES do envio não conta: 1ª dúvida da tentativa fica aguardando com 1 repergunta') FROM pg_temp.fim(110) e;
+DO $f$ BEGIN PERFORM pg_temp.fala('A', 110, 'j2', 'Mais'); END $f$;
+SELECT pg_temp.ok(e.estado = 'retomado' AND e.reperguntas = 1 AND e.responsavel = pg_temp.id('DONO'),
+                  'extra (j) 2ª dúvida da mesma tentativa: retomado, sem 2ª repergunta') FROM pg_temp.fim(110) e;
+-- (k) Dúvida classificada "sim" pelo legado ("procurando mais, obrigado") NÃO é "sim" claro: depois de passar a
+-- interesse pela 2ª dúvida, um adiamento ainda tira o lead da lista (nao/desistiu) com a mesma mensagem de saída.
+DO $f$ BEGIN PERFORM pg_temp.fala('A', 111, 'k1', 'Vai estamos procurando mais, obrigado.'); END $f$;
+SELECT pg_temp.ok(e.estado = 'enviado' AND e.reperguntas = 1,
+                  'extra (k) dúvida ("procurando mais, obrigado"): aguardando com 1 repergunta') FROM pg_temp.fim(111) e;
+DO $f$ BEGIN PERFORM pg_temp.fala('A', 111, 'k2', 'Mais'); END $f$;
+DO $f$ BEGIN PERFORM pg_temp.fala('A', 111, 'k3', 'Mas também decidi esperar.'); END $f$;
+SELECT pg_temp.ok(e.estado = 'nao' AND e.motivo = 'desistiu' AND e.reperguntas = 1
+                  AND (SELECT m.texto FROM public.lead_mensagens m JOIN public.lead_aquecer a ON a.saida_msg_id = m.id
+                        WHERE a.lead_id = pg_temp.id('lead-111'))
+                      = public.lead_aquecer_saida_texto('nao', 'desistiu', true, 'Imobiliaria Ficticia A')
+                  AND EXISTS (SELECT 1 FROM public.lead_eventos v WHERE v.lead_id = pg_temp.id('lead-111') AND v.para = 'aquecer_retomado')
+                  AND EXISTS (SELECT 1 FROM public.lead_eventos v WHERE v.lead_id = pg_temp.id('lead-111') AND v.para = 'aquecer_nao'
+                               AND v.nota LIKE '%(desistiu). Saiu de "Responderam com interesse".'),
+                  'extra (k) dúvida + dúvida (retomado) + adiamento: nao/desistiu (dúvida não é "sim" claro), mensagem de saída') FROM pg_temp.fim(111) e;
+-- (l) Recusa explícita classificada "nao" pelo legado: na Reativação o motivo é sem_interesse (não desistiu).
+DO $f$ BEGIN PERFORM pg_temp.fala('A', 112, 'l1', 'Não estou procurando imóvel.'); END $f$;
+SELECT pg_temp.ok(e.estado = 'nao' AND e.motivo = 'sem_interesse'
+                  AND (SELECT m.texto FROM public.lead_mensagens m JOIN public.lead_aquecer a ON a.saida_msg_id = m.id
+                        WHERE a.lead_id = pg_temp.id('lead-112'))
+                      = public.lead_aquecer_saida_texto('nao', 'sem_interesse', true, 'Imobiliaria Ficticia A'),
+                  'extra (l) recusa explícita na 1ª resposta ("Não estou procurando imóvel."): nao/sem_interesse e a mesma saída') FROM pg_temp.fim(112) e;
+-- (m) Já em "Responderam com interesse" por pergunta (sinal claro) e depois recusa explícita: sai com sem_interesse.
+DO $f$ BEGIN PERFORM pg_temp.fala('A', 113, 'm1', 'Qual o valor?'); END $f$;
+DO $f$ BEGIN PERFORM pg_temp.fala('A', 113, 'm2', 'Não estou procurando imóvel.'); END $f$;
+SELECT pg_temp.ok(e.estado = 'nao' AND e.motivo = 'sem_interesse'
+                  AND EXISTS (SELECT 1 FROM public.lead_eventos v WHERE v.lead_id = pg_temp.id('lead-113') AND v.para = 'aquecer_nao'
+                               AND v.nota LIKE '%(sem interesse). Saiu de "Responderam com interesse".'),
+                  'extra (m) retomado ("Qual o valor?") + recusa explícita: nao/sem_interesse, saiu de "Responderam com interesse"') FROM pg_temp.fim(113) e;
+-- (n) Fora da Reativação (B) o motivo e a classificação seguem os de hoje.
+DO $f$ BEGIN PERFORM pg_temp.fala('B', 202, 'n1', 'Não, obrigado. Vou aguardar.'); END $f$;
+SELECT pg_temp.ok(e.estado = 'nao' AND e.motivo = 'sem_interesse',
+                  'extra (n) fora da Reativação: "Não, obrigado. Vou aguardar." continua nao/sem_interesse (motivo legado)') FROM pg_temp.fim(202) e;
+DO $f$ BEGIN PERFORM pg_temp.fala('B', 203, 'n2', 'Vou deixar pro ano que vem'); END $f$;
+SELECT pg_temp.ok(e.estado = 'retomado' AND e.reperguntas = 0,
+                  'extra (n) fora da Reativação: "Vou deixar pro ano que vem" não vira "não" (regra só da Reativação)') FROM pg_temp.fim(203) e;
 
 -- ---------------------------------------------------------------- resultado (protocolo do kit)
 SELECT CASE WHEN ok THEN 'ok    ' ELSE 'FALHA ' END || msg FROM r;

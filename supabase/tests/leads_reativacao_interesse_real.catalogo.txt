@@ -1,49 +1,49 @@
-# Catálogo da suíte leads_reativacao_interesse_real.sql (t_ca0a10a7). Total = 60 = 45 casos reais + 4 acesso + 11 extras
-caso 01 e2bd1f1b (interesse): termina em retomado (interesse)
-caso 02 dd977e50 (interesse): termina em retomado (interesse)
-caso 03 72a08460 (interesse): termina em retomado (interesse)
-caso 04 11ee0e94 (interesse): termina em retomado (interesse)
-caso 05 6b2ee4b7 (sem_interesse): termina em nao
-caso 06 408f47c0 (duvida): não termina em retomado; no máximo 1 repergunta
-caso 07 796d684a (interesse): termina em retomado (interesse)
-caso 08 32686a77 (interesse): termina em retomado (interesse)
-caso 09 ee230838 (interesse): termina em retomado (interesse)
-caso 10 10b9c7a9 (interesse): termina em retomado (interesse)
-caso 11 a2a5533f (interesse): termina em retomado (interesse)
-caso 12 b7ec3f06 (interesse): termina em retomado (interesse)
-caso 13 0540faf8 (interesse): termina em retomado (interesse)
-caso 14 1492d2b2 (interesse): termina em retomado (interesse)
-caso 15 b46c541c (interesse): termina em retomado (interesse)
-caso 16 2e070d6c (interesse): termina em retomado (interesse)
-caso 17 526b7bb9 (interesse): termina em retomado (interesse)
-caso 18 bad366be (interesse): termina em retomado (interesse)
-caso 19 178796ef (sem_sinal): não termina em retomado; no máximo 1 repergunta
-caso 20 b12450c1 (interesse): termina em retomado (interesse)
-caso 21 88ca0801 (sem_sinal): não termina em retomado; no máximo 1 repergunta
-caso 22 d72fe210 (sem_interesse): termina em nao
-caso 23 04ae33cf (nao_lead): termina em nao
-caso 24 01b479ec (sem_interesse): termina em nao
-caso 25 b5c38b15 (sem_interesse): termina em nao
-caso 26 8f7be3ab (interesse): termina em retomado (interesse)
-caso 27 98e202ce (interesse): termina em retomado (interesse)
-caso 28 369eea59 (interesse): termina em retomado (interesse)
-caso 29 1afcc3e5 (duvida): não termina em retomado; no máximo 1 repergunta
-caso 30 63383e67 (interesse): termina em retomado (interesse)
-caso 31 783a5c00 (sem_sinal): não termina em retomado; no máximo 1 repergunta
-caso 32 a1baf184 (interesse): termina em retomado (interesse)
-caso 33 039686d6 (interesse): termina em retomado (interesse)
-caso 34 4a5dd026 (sem_interesse): termina em nao
-caso 35 1e847f57 (interesse): termina em retomado (interesse)
-caso 36 8ac16497 (sem_interesse): termina em nao
-caso 37 411fdd13 (interesse): termina em retomado (interesse)
-caso 38 031a4f62 (sem_interesse): termina em nao
-caso 39 bd52f75c (interesse): termina em retomado (interesse)
-caso 40 b0de4d6f (interesse): termina em retomado (interesse)
-caso 41 90709ffe (sem_interesse): termina em nao
-caso 42 145c46f4 (sem_interesse): termina em nao
-caso 43 e5dff75c (interesse): termina em retomado (interesse)
-caso 44 1b79dabc (sem_interesse): termina em nao
-caso 45 64a45c05 (interesse): termina em retomado (interesse)
+# Catálogo da suíte leads_reativacao_interesse_real.sql (t_ca0a10a7). Total = 68 = 45 casos reais + 4 acesso + 19 extras
+caso-01 (interesse): termina em retomado (interesse)
+caso-02 (interesse): termina em retomado (interesse)
+caso-03 (interesse): termina em retomado (interesse)
+caso-04 (interesse): termina em retomado (interesse)
+caso-05 (sem_interesse): termina em nao
+caso-06 (duvida): não termina em retomado; no máximo 1 repergunta
+caso-07 (interesse): termina em retomado (interesse)
+caso-08 (interesse): termina em retomado (interesse)
+caso-09 (interesse): termina em retomado (interesse)
+caso-10 (interesse): termina em retomado (interesse)
+caso-11 (interesse): termina em retomado (interesse)
+caso-12 (interesse): termina em retomado (interesse)
+caso-13 (interesse): termina em retomado (interesse)
+caso-14 (interesse): termina em retomado (interesse)
+caso-15 (interesse): termina em retomado (interesse)
+caso-16 (interesse): termina em retomado (interesse)
+caso-17 (interesse): termina em retomado (interesse)
+caso-18 (interesse): termina em retomado (interesse)
+caso-19 (sem_sinal): não termina em retomado; no máximo 1 repergunta
+caso-20 (interesse): termina em retomado (interesse)
+caso-21 (sem_sinal): não termina em retomado; no máximo 1 repergunta
+caso-22 (sem_interesse): termina em nao
+caso-23 (nao_lead): termina em nao
+caso-24 (sem_interesse): termina em nao
+caso-25 (sem_interesse): termina em nao
+caso-26 (interesse): termina em retomado (interesse)
+caso-27 (interesse): termina em retomado (interesse)
+caso-28 (interesse): termina em retomado (interesse)
+caso-29 (duvida): não termina em retomado; no máximo 1 repergunta
+caso-30 (interesse): termina em retomado (interesse)
+caso-31 (sem_sinal): não termina em retomado; no máximo 1 repergunta
+caso-32 (interesse): termina em retomado (interesse)
+caso-33 (interesse): termina em retomado (interesse)
+caso-34 (sem_interesse): termina em nao
+caso-35 (interesse): termina em retomado (interesse)
+caso-36 (sem_interesse): termina em nao
+caso-37 (interesse): termina em retomado (interesse)
+caso-38 (sem_interesse): termina em nao
+caso-39 (interesse): termina em retomado (interesse)
+caso-40 (interesse): termina em retomado (interesse)
+caso-41 (sem_interesse): termina em nao
+caso-42 (sem_interesse): termina em nao
+caso-43 (interesse): termina em retomado (interesse)
+caso-44 (sem_interesse): termina em nao
+caso-45 (interesse): termina em retomado (interesse)
 acesso: sem login (anon) não chama lead_aquecer_retorno_receber: 42501 e nada muda
 acesso: logado (authenticated) não chama lead_aquecer_retorno_receber: 42501 e nada muda
 acesso: token de OUTRA imobiliária não acha o lead de A (desconhecido) e nada muda
@@ -59,3 +59,11 @@ extra (g) recusa na 1ª resposta: motivo sem_interesse e a mesma mensagem de sa�
 extra (g) adiamento na 1ª resposta: motivo desistiu
 extra (h) retomado + adiamento, já distribuído: não mexe (continua retomado)
 extra (i) fora da Reativação (aquecer_reativacao desligado): "Mais" continua retomado como hoje
+extra (j) dúvida do cliente ANTES do envio não conta: 1ª dúvida da tentativa fica aguardando com 1 repergunta
+extra (j) 2ª dúvida da mesma tentativa: retomado, sem 2ª repergunta
+extra (k) dúvida ("procurando mais, obrigado"): aguardando com 1 repergunta
+extra (k) dúvida + dúvida (retomado) + adiamento: nao/desistiu (dúvida não é "sim" claro), mensagem de saída
+extra (l) recusa explícita na 1ª resposta ("Não estou procurando imóvel."): nao/sem_interesse e a mesma saída
+extra (m) retomado ("Qual o valor?") + recusa explícita: nao/sem_interesse, saiu de "Responderam com interesse"
+extra (n) fora da Reativação: "Não, obrigado. Vou aguardar." continua nao/sem_interesse (motivo legado)
+extra (n) fora da Reativação: "Vou deixar pro ano que vem" não vira "não" (regra só da Reativação)

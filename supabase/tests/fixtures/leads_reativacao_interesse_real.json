@@ -1,6 +1,6 @@
 [
  {
-  "id": "e2bd1f1b",
+  "id": "caso-01",
   "esperado": "interesse",
   "cliente": [
    "Oi, estou bem e você ?",
@@ -11,7 +11,7 @@
   ]
  },
  {
-  "id": "dd977e50",
+  "id": "caso-02",
   "esperado": "interesse",
   "cliente": [
    "Sim estou",
@@ -22,7 +22,7 @@
   ]
  },
  {
-  "id": "72a08460",
+  "id": "caso-03",
   "esperado": "interesse",
   "cliente": [
    "Vc tem meu histórico aí. Pra eu lembrar qual casa é essa.?",
@@ -32,7 +32,7 @@
   ]
  },
  {
-  "id": "11ee0e94",
+  "id": "caso-04",
   "esperado": "interesse",
   "cliente": [
    "Boa tarde, Victoria.\nA Caixa Liberou 95 mil apenas para financiamento, busco apto neste valor no Carandá ou Altos do Ipanema Sorocaba",
@@ -42,7 +42,7 @@
   ]
  },
  {
-  "id": "6b2ee4b7",
+  "id": "caso-05",
   "esperado": "sem_interesse",
   "cliente": [
    "o problema é a entrada , que vou ter que levantar",
@@ -52,7 +52,7 @@
   ]
  },
  {
-  "id": "408f47c0",
+  "id": "caso-06",
   "esperado": "duvida",
   "cliente": [
    "Oi bom dia",
@@ -60,7 +60,7 @@
   ]
  },
  {
-  "id": "796d684a",
+  "id": "caso-07",
   "esperado": "interesse",
   "cliente": [
    "Qual casa seria?",
@@ -74,7 +74,7 @@
   ]
  },
  {
-  "id": "32686a77",
+  "id": "caso-08",
   "esperado": "interesse",
   "cliente": [
    "Oi bom dia!",
@@ -84,14 +84,14 @@
   ]
  },
  {
-  "id": "ee230838",
+  "id": "caso-09",
   "esperado": "interesse",
   "cliente": [
    "Sim, sobrado no Jardim São Guilherme"
   ]
  },
  {
-  "id": "10b9c7a9",
+  "id": "caso-10",
   "esperado": "interesse",
   "cliente": [
    "Olá Bom dia...",
@@ -101,7 +101,7 @@
   ]
  },
  {
-  "id": "a2a5533f",
+  "id": "caso-11",
   "esperado": "interesse",
   "cliente": [
    "Ola",
@@ -112,7 +112,7 @@
   ]
  },
  {
-  "id": "b7ec3f06",
+  "id": "caso-12",
   "esperado": "interesse",
   "cliente": [
    "Bom dia",
@@ -127,7 +127,7 @@
   ]
  },
  {
-  "id": "0540faf8",
+  "id": "caso-13",
   "esperado": "interesse",
   "cliente": [
    "Sim",
@@ -137,7 +137,7 @@
   ]
  },
  {
-  "id": "1492d2b2",
+  "id": "caso-14",
   "esperado": "interesse",
   "cliente": [
    "Qual valor",
@@ -146,7 +146,7 @@
   ]
  },
  {
-  "id": "b46c541c",
+  "id": "caso-15",
   "esperado": "interesse",
   "cliente": [
    "Olá  tudo bem ?",
@@ -155,7 +155,7 @@
   ]
  },
  {
-  "id": "2e070d6c",
+  "id": "caso-16",
   "esperado": "interesse",
   "cliente": [
    "Bom dia",
@@ -170,7 +170,7 @@
   ]
  },
  {
-  "id": "526b7bb9",
+  "id": "caso-17",
   "esperado": "interesse",
   "cliente": [
    "Oi boa tarde ela precisa vender a casa no Júlio de Mesquita filho",
@@ -180,7 +180,7 @@
   ]
  },
  {
-  "id": "bad366be",
+  "id": "caso-18",
   "esperado": "interesse",
   "cliente": [
    "Ainda estou",
@@ -188,7 +188,7 @@
   ]
  },
  {
-  "id": "178796ef",
+  "id": "caso-19",
   "esperado": "sem_sinal",
   "cliente": [
    "Bom dia",
@@ -196,7 +196,7 @@
   ]
  },
  {
-  "id": "b12450c1",
+  "id": "caso-20",
   "esperado": "interesse",
   "cliente": [
    "Boa tarde Victoria tudo bem",
@@ -204,28 +204,28 @@
   ]
  },
  {
-  "id": "88ca0801",
+  "id": "caso-21",
   "esperado": "sem_sinal",
   "cliente": [
    "Ola, tudo bem?"
   ]
  },
  {
-  "id": "d72fe210",
+  "id": "caso-22",
   "esperado": "sem_interesse",
   "cliente": [
    "Oi vitória, estou fora do país, no ano que vem retorno. Obrigada"
   ]
  },
  {
-  "id": "04ae33cf",
+  "id": "caso-23",
   "esperado": "nao_lead",
   "cliente": [
    "Bom dia Victoria.\nObrigado por sua mensagem. \nSou seu colega, corretor, admirador da sua empresa Única Escolha.\nTrabalho Jundiaquara e região de Araçoiaba da Serra. Se precisar de imóvel aqui me chame. \nDevo ter pego um imóvel seu em pesquisa,  não lembro qual foi este imóvel. \nGrande abraço."
   ]
  },
  {
-  "id": "01b479ec",
+  "id": "caso-24",
   "esperado": "sem_interesse",
   "cliente": [
    "Oi bom dia",
@@ -233,7 +233,7 @@
   ]
  },
  {
-  "id": "b5c38b15",
+  "id": "caso-25",
   "esperado": "sem_interesse",
   "cliente": [
    "Oi Victoria, ainda estou a procura de um apartamento p comprar mas, deixei p resolver isso no próximo ano",
@@ -242,7 +242,7 @@
   ]
  },
  {
-  "id": "8f7be3ab",
+  "id": "caso-26",
   "esperado": "interesse",
   "cliente": [
    "Bom dia",
@@ -256,7 +256,7 @@
   ]
  },
  {
-  "id": "98e202ce",
+  "id": "caso-27",
   "esperado": "interesse",
   "cliente": [
    "Olá, boa tarde",
@@ -268,7 +268,7 @@
   ]
  },
  {
-  "id": "369eea59",
+  "id": "caso-28",
   "esperado": "interesse",
   "cliente": [
    "Oi Victoria, tudo bem e contigo?",
@@ -284,14 +284,14 @@
   ]
  },
  {
-  "id": "1afcc3e5",
+  "id": "caso-29",
   "esperado": "duvida",
   "cliente": [
    "Olá . Vai estamos procurando mais, obrigado"
   ]
  },
  {
-  "id": "63383e67",
+  "id": "caso-30",
   "esperado": "interesse",
   "cliente": [
    "Oi bom dia td bm",
@@ -305,14 +305,14 @@
   ]
  },
  {
-  "id": "783a5c00",
+  "id": "caso-31",
   "esperado": "sem_sinal",
   "cliente": [
    "Mais"
   ]
  },
  {
-  "id": "a1baf184",
+  "id": "caso-32",
   "esperado": "interesse",
   "cliente": [
    "Bom dia, não me lembro, onde fica jardim dos ipês?",
@@ -320,7 +320,7 @@
   ]
  },
  {
-  "id": "039686d6",
+  "id": "caso-33",
   "esperado": "interesse",
   "cliente": [
    "Bom dia tudo bem",
@@ -331,14 +331,14 @@
   ]
  },
  {
-  "id": "4a5dd026",
+  "id": "caso-34",
   "esperado": "sem_interesse",
   "cliente": [
    "No momento nao estou interessada.\nObrigada."
   ]
  },
  {
-  "id": "1e847f57",
+  "id": "caso-35",
   "esperado": "interesse",
   "cliente": [
    "Oie boa tarde, como está?\nFaz sim, por favor",
@@ -346,14 +346,14 @@
   ]
  },
  {
-  "id": "8ac16497",
+  "id": "caso-36",
   "esperado": "sem_interesse",
   "cliente": [
    "Olá agradeço contato nao estou em busca imóvel minha filha 6 anos vê vídeo meu Cel deve ser clicado em anúncio"
   ]
  },
  {
-  "id": "411fdd13",
+  "id": "caso-37",
   "esperado": "interesse",
   "cliente": [
    "Aonde fica msm?",
@@ -362,14 +362,14 @@
   ]
  },
  {
-  "id": "031a4f62",
+  "id": "caso-38",
   "esperado": "sem_interesse",
   "cliente": [
    "bom dia, Victoria. Tudo bem?\nnão, obrigada"
   ]
  },
  {
-  "id": "bd52f75c",
+  "id": "caso-39",
   "esperado": "interesse",
   "cliente": [
    "Sim",
@@ -380,7 +380,7 @@
   ]
  },
  {
-  "id": "b0de4d6f",
+  "id": "caso-40",
   "esperado": "interesse",
   "cliente": [
    "Tô sim , casa com edicula no central parque Sorocaba",
@@ -391,14 +391,14 @@
   ]
  },
  {
-  "id": "90709ffe",
+  "id": "caso-41",
   "esperado": "sem_interesse",
   "cliente": [
    "Boa tarde não estou mais interessado obrigado pela atenção"
   ]
  },
  {
-  "id": "145c46f4",
+  "id": "caso-42",
   "esperado": "sem_interesse",
   "cliente": [
    "Bom dia",
@@ -409,7 +409,7 @@
   ]
  },
  {
-  "id": "e5dff75c",
+  "id": "caso-43",
   "esperado": "interesse",
   "cliente": [
    "Olá tudo bem?",
@@ -417,7 +417,7 @@
   ]
  },
  {
-  "id": "1b79dabc",
+  "id": "caso-44",
   "esperado": "sem_interesse",
   "cliente": [
    "Bom dia tudo. Bem . Meus pais ainda não se resolveram. Idade avançada são bem devagar . Neste momento vamos deixar para ver ano que vem . Fico grato pelo contato.",
@@ -425,7 +425,7 @@
   ]
  },
  {
-  "id": "64a45c05",
+  "id": "caso-45",
   "esperado": "interesse",
   "cliente": [
    "Oi Victória, tudo bem? Aquele cliente não me respondeu mais... voce tem outro apartamento no Eden?",

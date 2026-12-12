@@ -1,5 +1,5 @@
 # Catálogo da suíte leads_reativacao_interesse_real_rollback.sql (t_ca0a10a7). Total = 4
-rollback: retorno_receber e motivo_nao voltam ao corpo vigente (md5)
+rollback: retorno_receber volta ao corpo vigente e motivo_nao segue intacto (md5)
 rollback: atributos e permissões iguais aos vigentes
-rollback: as 4 funções novas somem
+rollback: as 6 funções novas somem
 rollback: comportamento antigo volta ("Mais" = retomado)

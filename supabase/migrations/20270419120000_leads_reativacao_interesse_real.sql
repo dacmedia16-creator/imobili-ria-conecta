@@ -6,14 +6,16 @@
 -- O que muda (só na Reativação, lead_config.aquecer_reativacao, e só para texto):
 --  1. Recusa e adiamento = "não" (estado 'nao', mesmo caminho e mesma mensagem de saída de hoje), na 1ª resposta e
 --     depois de 'retomado' enquanto o lead está no Reativo (mesmas condições de hoje: não distribuído, não perdido/ganho,
---     sem venda e sem "sim" claro desde a retomada). Motivo: adiamento = 'desistiu'; recusa nova = 'sem_interesse'.
+--     sem venda e sem "sim" claro desde a retomada; dúvida não conta como "sim" claro). Motivo (só na Reativação,
+--     via lead_aquecer_motivo_reativacao): recusa explícita = 'sem_interesse'; adiamento = 'desistiu'.
 --  2. Dúvida (sem sinal claro) não é interesse: a assistente pergunta de novo 1 vez (mesmo caminho do cumprimento,
---     evento aquecer_repergunta, no máximo 1 por lead). Se a próxima resposta continuar ambígua, aí passa ('retomado').
--- Não muda: lead_aquecer_resposta_tipo (e por isso lead_aquecer_indicacao), optout/SAIR, corretor, mídia, cumprimento
--- puro, aquecimento fora da Reativação, TS, ritmo, chips, lote, lead_config, RLS, CHECK e tela.
+--     evento aquecer_repergunta, no máximo 1 por lead). Se a próxima resposta DESTA tentativa (depois do envio)
+--     continuar ambígua, aí passa ('retomado').
+-- Não muda: lead_aquecer_resposta_tipo (e por isso lead_aquecer_indicacao), lead_aquecer_motivo_nao, optout/SAIR,
+-- corretor, mídia, cumprimento puro, aquecimento fora da Reativação, TS, ritmo, chips, lote, lead_config, RLS, CHECK, tela.
 -- Sem backfill: nenhuma linha de lead_aquecer/leads é alterada por esta migration.
--- CREATE OR REPLACE com a MESMA assinatura; corpos de partida = pg_get_functiondef da PRODUÇÃO em 12/12/2026
--- (md5 lead_aquecer_retorno_receber 5003f63df1d6988fa61215fc0d55a6d5, lead_aquecer_motivo_nao 499e27217f8b177d171f9e63edc25b28);
+-- CREATE OR REPLACE com a MESMA assinatura; corpo de partida = pg_get_functiondef da PRODUÇÃO em 12/12/2026
+-- (md5 lead_aquecer_retorno_receber 5003f63df1d6988fa61215fc0d55a6d5; lead_aquecer_motivo_nao 499e27217f8b177d171f9e63edc25b28 só conferido, não alterado);
 -- SECURITY DEFINER, search_path '', volatilidade e GRANT/REVOKE iguais aos vigentes ({postgres, service_role}).
 -- Desfazer: docs/sql/rollback/20270419120000_leads_reativacao_interesse_real.rollback.sql (corpos vigentes).
 BEGIN;
@@ -40,8 +42,23 @@ AS $function$
   SELECT coalesce(_n, '') ~ '(ano que vem|proximo ano|ano seguinte|\yem 20[2-9][0-9]\y|decidi (esperar|aguardar)|resolvi (esperar|aguardar)|(vou|vamos) (esperar|aguardar)|deix(ar|ei|amos|o) (p|pra|para|pro) (o )?(ano que vem|proximo ano|depois|resolver|ver)|(dei|demos) (um tempo|uma pausa)|fora do pais|mais (pra|para) frente)'
 $function$;
 
--- "Não" claro: recusa ou adiamento, ou só "não (obrigado)" depois de tirar cumprimento/agradecimento. Ganha de
--- "ainda procuro" (lead_aquecer_busca_ativa) na mesma mensagem. SAIR continua sendo optout (não entra aqui).
+-- Recusa explícita ("não estou (mais) interessada", "não estou em busca/procurando", "não me interessa", "estamos optando
+-- por outro lugar", ou só "não (obrigado)" depois de tirar cumprimento/agradecimento). Motivo: sem_interesse.
+CREATE OR REPLACE FUNCTION public.lead_aquecer_recusa_clara(_t text)
+ RETURNS boolean
+ LANGUAGE sql
+ IMMUTABLE
+ SET search_path TO ''
+AS $function$
+  SELECT n ~ '(nao (estou|to|tou|esta|estamos) (mais )?(interessad[oa]s?|em busca|buscando|procurando)|nao me interessa|(estou|estamos|esta|to|a gente esta|agente esta) optando (por|para))'
+      OR btrim(regexp_replace(regexp_replace(n,
+           '\y(oi+e?|ola+|opa|hey|bom dia|boa tarde|boa noite|tudo (bem|bom)|td (bem|bom|bm)|bem|e voce|e vc|victoria|vitoria|obrigad[oa]s?|obg|valeu|vlw|pela atencao|mui?to|mto|desculp\w*|ok)\y|[^a-z ]',
+           ' ', 'g'), '\s+', ' ', 'g')) ~ '^(nao|n)( obrigad[oa]s?)?$'
+  FROM (SELECT public.lead_ia_norm(coalesce(_t, '')) AS n) x
+$function$;
+
+-- "Não" claro = recusa explícita ou adiamento. Ganha de "ainda procuro" (lead_aquecer_busca_ativa) na mesma mensagem.
+-- SAIR continua sendo optout (não entra aqui).
 CREATE OR REPLACE FUNCTION public.lead_aquecer_nao_claro(_t text)
  RETURNS boolean
  LANGUAGE sql
@@ -49,12 +66,22 @@ CREATE OR REPLACE FUNCTION public.lead_aquecer_nao_claro(_t text)
  SET search_path TO ''
 AS $function$
   SELECT NOT public.lead_ia_e_optout(_t)
-     AND (public.lead_aquecer_adiamento(n)
-       OR n ~ '(nao (estou|to|tou|esta|estamos) (mais )?(interessad[oa]s?|em busca|buscando|procurando)|nao me interessa|(estou|estamos|esta|to|a gente esta|agente esta) optando (por|para))'
-       OR btrim(regexp_replace(regexp_replace(n,
-            '\y(oi+e?|ola+|opa|hey|bom dia|boa tarde|boa noite|tudo (bem|bom)|td (bem|bom|bm)|bem|e voce|e vc|victoria|vitoria|obrigad[oa]s?|obg|valeu|vlw|pela atencao|mui?to|mto|desculp\w*|ok)\y|[^a-z ]',
-            ' ', 'g'), '\s+', ' ', 'g')) ~ '^(nao|n)( obrigad[oa]s?)?$')
-  FROM (SELECT public.lead_ia_norm(coalesce(_t, '')) AS n) x
+     AND (public.lead_aquecer_adiamento(public.lead_ia_norm(coalesce(_t, ''))) OR public.lead_aquecer_recusa_clara(_t))
+$function$;
+
+-- Motivo do "não" SÓ na Reativação: corretor e "já comprei" como hoje; recusa explícita = sem_interesse; adiamento =
+-- desistiu; o resto = lead_aquecer_motivo_nao (igual a hoje). Fora da Reativação o retorno usa lead_aquecer_motivo_nao.
+CREATE OR REPLACE FUNCTION public.lead_aquecer_motivo_reativacao(_t text)
+ RETURNS text
+ LANGUAGE sql
+ IMMUTABLE
+ SET search_path TO ''
+AS $function$
+  SELECT CASE
+    WHEN public.lead_aquecer_motivo_nao(_t) IN ('corretor', 'ja_comprou') THEN public.lead_aquecer_motivo_nao(_t)
+    WHEN public.lead_aquecer_recusa_clara(_t) THEN 'sem_interesse'
+    WHEN public.lead_aquecer_adiamento(public.lead_ia_norm(coalesce(_t, ''))) THEN 'desistiu'
+    ELSE public.lead_aquecer_motivo_nao(_t) END
 $function$;
 
 -- Sinal claro de interesse: pergunta, pedido de foto/link/vídeo/endereço/valor/visita/ligação, características do
@@ -84,22 +111,6 @@ AS $function$
   FROM (SELECT public.lead_ia_norm(coalesce(_t, '')) AS n, public.lead_aquecer_resposta_tipo(_t) AS tp) x
 $function$;
 
-CREATE OR REPLACE FUNCTION public.lead_aquecer_motivo_nao(_t text)
- RETURNS text
- LANGUAGE sql
- IMMUTABLE
- SET search_path TO ''
-AS $function$
-  SELECT CASE
-    WHEN public.lead_aquecer_corretor(_t) THEN 'corretor'
-    WHEN n ~ 'ja (comprei|compramos|comprou|aluguei|alugamos|achei|encontrei|encontramos|fechei|fechamos|consegui|finalizei|finalizamos|adquiri|adquirimos|tenho|temos)|(acabei|acabamos) de (comprar|fechar|adquirir)|(finalizei|finalizamos) a compra|fech(ei|amos) (o )?negocio' THEN 'ja_comprou'
-    WHEN public.lead_aquecer_adiamento(n) THEN 'desistiu'
-    WHEN n ~ '(desisti|desistimos|nao procuro mais|nao preciso mais|nao (estou|to|tou|esta|estamos) (mais )?procurando|nao (estou|to|tou|estamos) mais|(dei|demos) (um tempo|uma pausa))' THEN 'desistiu'
-    ELSE 'sem_interesse' END
-  FROM (SELECT public.lead_ia_norm(coalesce(_t, '')) AS n) x
-$function$
-;
-
 CREATE OR REPLACE FUNCTION public.lead_aquecer_retorno_receber(_token text, _msg jsonb)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -109,7 +120,7 @@ AS $function$
 DECLARE _c public.lead_config; _k public.lead_aquecer_chips; _num text; _ok boolean; _id text; _chave text; _tipo text; _texto text; _ev bigint;
   _a public.lead_aquecer; _cv public.lead_conversas; _cls text; _ctx jsonb; _n integer;
   _l public.leads; _conv boolean; _st text; _mid uuid; _txt text; _ia text; _hoje date := (now() AT TIME ZONE 'America/Sao_Paulo')::date;
-  _duvida boolean := false;
+  _duvida boolean := false; _mot text;
 BEGIN
   IF _token IS NULL OR _token !~ '^[A-Za-z0-9_-]{40,64}$' THEN RETURN jsonb_build_object('r', 'token'); END IF;
   SELECT * INTO _k FROM public.lead_aquecer_chips WHERE retorno_token_hash = encode(extensions.digest(_token, 'sha256'), 'hex');
@@ -234,10 +245,10 @@ BEGIN
     ELSIF _c.aquecer_reativacao AND _tipo = 'texto' AND _cls IN ('outro', 'sim') AND public.lead_aquecer_nao_claro(_texto) THEN
       _cls := 'nao';
     -- t_ca0a10a7 (G1): sem sinal claro de interesse é dúvida: pergunta de novo (1x). Só passa a interesse se a próxima
-    -- resposta continuar ambígua (já houve uma dúvida antes nesta reativação).
+    -- resposta continuar ambígua (já houve uma dúvida DEPOIS do envio desta tentativa; mensagem anterior não conta).
     ELSIF _c.aquecer_reativacao AND _tipo = 'texto' AND public.lead_aquecer_duvida(_texto) THEN
       _duvida := NOT EXISTS (SELECT 1 FROM public.lead_mensagens m WHERE m.conversa_id = _cv.id AND m.autor = 'cliente'
-                              AND m.created_at >= _a.enviado_em - interval '1 minute'
+                              AND m.created_at >= _a.enviado_em
                               AND public.lead_aquecer_duvida(m.texto));
       IF _duvida THEN _cls := 'outro'; END IF;
     END IF;
@@ -247,34 +258,37 @@ BEGIN
     IF _l.reativacao AND _l.reativo_distribuido_em IS NULL AND _l.etapa NOT IN ('perdido', 'ganho') AND _l.sale_id IS NULL
        AND NOT EXISTS (SELECT 1 FROM public.lead_mensagens m WHERE m.conversa_id = _cv.id AND m.autor = 'cliente'
                         AND m.created_at >= coalesce(_a.retomado_em, _a.respondeu_em, _a.enviado_em) - interval '1 minute'
-                        AND public.lead_aquecer_resposta_tipo(m.texto) = 'sim' AND NOT public.lead_aquecer_nao_claro(m.texto)) THEN
+                        AND public.lead_aquecer_resposta_tipo(m.texto) = 'sim' AND NOT public.lead_aquecer_nao_claro(m.texto)
+                        AND NOT public.lead_aquecer_duvida(m.texto)) THEN
       _cls := 'nao';
     END IF;
   END IF;
   IF _cls IN ('optout', 'nao') THEN
+    _mot := CASE WHEN _c.aquecer_reativacao AND _tipo = 'texto' THEN public.lead_aquecer_motivo_reativacao(_texto)
+                 ELSE public.lead_aquecer_motivo_nao(_texto) END;
     IF _cv.estado = 'ativa' THEN
       UPDATE public.lead_conversas SET estado = 'parada', passo = 'fim', encerrada_em = now(), updated_at = now() WHERE id = _cv.id;
     END IF;
     _ctx := public.lead_ia_registrar_cliente(_cv.id, _texto, 'recebida');
-    UPDATE public.lead_aquecer SET estado = _cls, motivo = CASE WHEN _cls = 'nao' THEN public.lead_aquecer_motivo_nao(_texto) END,
+    UPDATE public.lead_aquecer SET estado = _cls, motivo = CASE WHEN _cls = 'nao' THEN _mot END,
            respondeu_em = coalesce(respondeu_em, now()), finalizado_em = now(), updated_at = now()
      WHERE id = _a.id;
     INSERT INTO public.lead_eventos (organization_id, lead_id, tipo, para, nota)
     VALUES (_a.organization_id, _a.lead_id, 'ia', 'aquecer_' || _cls,
             CASE WHEN _cls = 'optout' THEN 'Aquecimento: o cliente pediu para não receber mais mensagens (SAIR).'
-                 WHEN public.lead_aquecer_motivo_nao(_texto) = 'corretor' THEN 'Reativação: a pessoa se identificou como corretor/colega (não é comprador). Encerrado, sem convite do treinamento.'
+                 WHEN _mot = 'corretor' THEN 'Reativação: a pessoa se identificou como corretor/colega (não é comprador). Encerrado, sem convite do treinamento.'
                  WHEN _a.estado = 'retomado' THEN 'Reativação: depois de responder, o cliente disse que não procura mais imóvel ('
-                      || replace(public.lead_aquecer_motivo_nao(_texto), '_', ' ') || '). Saiu de "Responderam com interesse".'
+                      || replace(_mot, '_', ' ') || '). Saiu de "Responderam com interesse".'
                  ELSE 'Aquecimento: o cliente respondeu que não procura mais imóvel ('
-                      || replace(public.lead_aquecer_motivo_nao(_texto), '_', ' ') || '). Encerrado.' END);
+                      || replace(_mot, '_', ' ') || '). Encerrado.' END);
     UPDATE public.lead_ia_retorno_eventos SET resultado = 'ok', conversa_id = _cv.id WHERE id = _ev;
     -- t_5fcada08: UMA resposta (confirmação do SAIR / agradecimento do "não") com o convite do treinamento, no máximo
     -- 1 convite por telefone. Não conta no limite diário (não é lead_aquecer_envios) e sai pelo MESMO chip.
     IF _c.aquecer_reativacao AND (_cls = 'optout' OR _a.estado IS DISTINCT FROM 'nao') THEN
       SELECT * INTO _l FROM public.leads WHERE id = _a.lead_id;
       _conv := NOT public.lead_aquecer_convite_usado(_l.telefone)
-               AND (_cls = 'optout' OR public.lead_aquecer_motivo_nao(_texto) <> 'corretor');
-      _txt := public.lead_aquecer_saida_texto(_cls, public.lead_aquecer_motivo_nao(_texto), _conv, public.lead_ia_org_nome(_c.organization_id));
+               AND (_cls = 'optout' OR _mot <> 'corretor');
+      _txt := public.lead_aquecer_saida_texto(_cls, _mot, _conv, public.lead_ia_org_nome(_c.organization_id));
       IF _txt IS NOT NULL THEN
         INSERT INTO public.lead_mensagens (organization_id, conversa_id, autor, texto, status)
         VALUES (_a.organization_id, _cv.id, 'sistema', _txt,
@@ -403,10 +417,12 @@ END $function$
 ;
 
 -- Permissões iguais às das auxiliares vigentes: só postgres (dono) e service_role executam.
-REVOKE ALL ON FUNCTION public.lead_aquecer_adiamento(text), public.lead_aquecer_nao_claro(text),
+REVOKE ALL ON FUNCTION public.lead_aquecer_adiamento(text), public.lead_aquecer_recusa_clara(text),
+  public.lead_aquecer_nao_claro(text), public.lead_aquecer_motivo_reativacao(text),
   public.lead_aquecer_sinal_claro(text), public.lead_aquecer_duvida(text)
   FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.lead_aquecer_adiamento(text), public.lead_aquecer_nao_claro(text),
+GRANT EXECUTE ON FUNCTION public.lead_aquecer_adiamento(text), public.lead_aquecer_recusa_clara(text),
+  public.lead_aquecer_nao_claro(text), public.lead_aquecer_motivo_reativacao(text),
   public.lead_aquecer_sinal_claro(text), public.lead_aquecer_duvida(text)
   TO service_role;
 
