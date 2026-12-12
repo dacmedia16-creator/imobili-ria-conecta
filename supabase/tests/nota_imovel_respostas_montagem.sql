@@ -4,9 +4,11 @@
 -- 2) Cria 2 imobiliárias fictícias (A e B) com captação exclusiva ligada e os papéis da matriz da SPEC §9:
 --      A: AA admin · SA super_admin · GL gestor líder do captor · TL team leader líder (colíder) · GX gestor de outra
 --         equipe · CA corretor captor · CX outro corretor · FA financeiro
+--         GY gestor da equipe Y · CY corretor da equipe Y (dono da captação KY, de OUTRA equipe da mesma imobiliária)
 --      B: BA admin
 --    Captações de A: K1 e K2 aprovadas (alvo), K3 aprovada (sem resposta), KR rascunho, KA aprovada arquivada,
---    KF finalizada (arquivada com motivo), KD descartada. B: KB aprovada. Cada uma com 1 linha em exclusive_plan_done.
+--    KF finalizada (arquivada com motivo), KD descartada, KY aprovada de outra equipe (prova que gestor/TL leem só
+--    a própria equipe). B: KB aprovada. As aprovadas ativas têm 1 linha em exclusive_plan_done.
 -- 3) Fotografa (a) contagem + md5 de exclusive_captures e exclusive_plan_done e (b) o catálogo do schema public,
 --    para a suíte provar "não altera dados existentes" e "rollback devolve o catálogo".
 -- Não imprime nada (só DO/CREATE; o psql roda com -q).
@@ -65,23 +67,25 @@ BEGIN
   INSERT INTO public.organizations (id, slug, nome, status) VALUES
     (A, 'teste-nota-imovel-a', 'Imobiliaria Ficticia Nota A', 'ativa'),
     (B, 'teste-nota-imovel-b', 'Imobiliaria Ficticia Nota B', 'ativa');
-  INSERT INTO auth.users (id) SELECT pg_temp.id(k) FROM unnest(ARRAY['AA','SA','GL','TL','GX','CA','CX','FA','BA']) k;
+  INSERT INTO auth.users (id) SELECT pg_temp.id(k) FROM unnest(ARRAY['AA','SA','GL','TL','GX','CA','CX','FA','GY','CY','BA']) k;
   INSERT INTO public.profiles (id, nome, ativo, organization_id)
   SELECT pg_temp.id(k), 'Pessoa Ficticia ' || k, true, CASE WHEN k = 'BA' THEN B ELSE A END
-    FROM unnest(ARRAY['AA','SA','GL','TL','GX','CA','CX','FA','BA']) k;
+    FROM unnest(ARRAY['AA','SA','GL','TL','GX','CA','CX','FA','GY','CY','BA']) k;
   INSERT INTO public.organization_members (organization_id, user_id, ativo)
   SELECT CASE WHEN k = 'BA' THEN B ELSE A END, pg_temp.id(k), true
-    FROM unnest(ARRAY['AA','SA','GL','TL','GX','CA','CX','FA','BA']) k;
+    FROM unnest(ARRAY['AA','SA','GL','TL','GX','CA','CX','FA','GY','CY','BA']) k;
   INSERT INTO public.user_roles (user_id, role, organization_id)
   SELECT pg_temp.id(x[1]), x[2]::public.app_role, CASE WHEN x[1] = 'BA' THEN B ELSE A END
     FROM (SELECT string_to_array(r, ':') x FROM unnest(ARRAY['AA:admin','SA:super_admin','GL:gestor',
-      'TL:team_leader','GX:gestor','CA:corretor','CX:corretor','FA:financeiro','BA:admin']) r) s;
+      'TL:team_leader','GX:gestor','CA:corretor','CX:corretor','FA:financeiro','GY:gestor','CY:corretor','BA:admin']) r) s;
   INSERT INTO public.teams (id, lider_id, nome, organization_id) VALUES
     (pg_temp.id('TA'), pg_temp.id('GL'), 'Equipe Ficticia A', A),
-    (pg_temp.id('TX'), pg_temp.id('GX'), 'Equipe Ficticia X', A);
+    (pg_temp.id('TX'), pg_temp.id('GX'), 'Equipe Ficticia X', A),
+    (pg_temp.id('TY'), pg_temp.id('GY'), 'Equipe Ficticia Y', A);
   INSERT INTO public.team_co_leaders (team_id, user_id, organization_id) VALUES (pg_temp.id('TA'), pg_temp.id('TL'), A);
   INSERT INTO public.team_members (membro_id, team_id, organization_id) VALUES
-    (pg_temp.id('CA'), pg_temp.id('TA'), A), (pg_temp.id('CX'), pg_temp.id('TX'), A);
+    (pg_temp.id('CA'), pg_temp.id('TA'), A), (pg_temp.id('CX'), pg_temp.id('TX'), A),
+    (pg_temp.id('CY'), pg_temp.id('TY'), A);
   INSERT INTO public.organization_modules (organization_id, module, enabled)
   SELECT o, 'captacao_exclusiva', true FROM unnest(ARRAY[A, B]) o
   ON CONFLICT (organization_id, module) DO UPDATE SET enabled = true;
@@ -97,10 +101,11 @@ BEGIN
          CASE WHEN x[5] = 'fin' THEN 'fim_exclusividade' END
     FROM (SELECT string_to_array(r, ':') x FROM unnest(ARRAY[
       'K1:CA:aprovada:A:-', 'K2:CA:aprovada:A:-', 'K3:CA:aprovada:A:-', 'KR:CA:rascunho:A:-',
-      'KA:CA:aprovada:A:arq', 'KF:CA:aprovada:A:fin', 'KD:CA:rascunho:A:desc', 'KB:BA:aprovada:B:-']) r) s;
+      'KA:CA:aprovada:A:arq', 'KF:CA:aprovada:A:fin', 'KD:CA:rascunho:A:desc', 'KY:CY:aprovada:A:-',
+      'KB:BA:aprovada:B:-']) r) s;
   INSERT INTO public.exclusive_plan_done (id, organization_id, capture_id, action_id, done_on, done_by, semana)
   SELECT pg_temp.id('PD-' || k), c.organization_id, c.id, pg_temp.id('ACAO'), current_date - 3, c.captor_id, 1
-    FROM unnest(ARRAY['K1','K2','K3','KB']) k JOIN public.exclusive_captures c ON c.id = pg_temp.id(k);
+    FROM unnest(ARRAY['K1','K2','K3','KY','KB']) k JOIN public.exclusive_captures c ON c.id = pg_temp.id(k);
 END $$;
 SET LOCAL session_replication_role = origin;
 

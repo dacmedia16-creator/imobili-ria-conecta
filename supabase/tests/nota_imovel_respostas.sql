@@ -9,8 +9,6 @@
 CREATE TEMP TABLE r (n serial, ok bool, msg text);
 CREATE FUNCTION pg_temp.ok(_ok bool, _msg text) RETURNS void LANGUAGE sql AS
   $$ INSERT INTO r (ok, msg) VALUES (coalesce(_ok, false), _msg) $$;   -- NULL conta como FALHA
-CREATE TEMP TABLE _vis (k text PRIMARY KEY, v bigint);
-GRANT ALL ON _vis TO PUBLIC;
 
 -- Executa _sql como a pessoa _k (JWT igual ao do PostgREST) ou como anônimo ('anon'); devolve só o SQLSTATE do
 -- erro (NULL = passou). Volta para o superusuário no fim, com ou sem erro.
@@ -75,55 +73,82 @@ SELECT pg_temp.ok(pg_temp.como('SA', pg_temp.resp('K2', NULL, 1)) IS NULL
   'gravar: super_admin grava T5 (linha atualizada com o valor)');
 
 -- ============ 12 negativos de escrita: 6 papéis × (erro 42501; nada criado nem alterado) ============
--- Cada papel tenta atualizar K1 (já respondida) e criar K3 (sem resposta), com T3 e T5.
-CREATE TEMP TABLE _neg (k text PRIMARY KEY, papel text, erros text, antes text, depois text, k3 boolean);
-INSERT INTO _neg (k, papel) VALUES ('GL', 'gestor líder do captor'), ('GX', 'gestor não líder'),
-  ('CX', 'outro corretor'), ('FA', 'financeiro'), ('BA', 'admin de outra imobiliária'), ('anon', 'anônimo (sem login)');
-DO $d$ DECLARE _k text; _antes text; _e text;
+-- Cada pessoa tenta atualizar K1 (já respondida) e criar K3 (sem resposta), com T3 e T5. A linha de liderança
+-- testa as DUAS pessoas que leem a captação mas não gravam: o gestor líder (GL) e o team leader colíder (TL).
+-- O estado da tabela é comparado logo antes e logo depois das chamadas de CADA pessoa.
+CREATE TEMP TABLE _neg (k text PRIMARY KEY, papel text, quem text[], erros text, intacto boolean);
+INSERT INTO _neg (k, papel, quem) VALUES
+  ('GL', 'gestor e team leader líderes do captor', ARRAY['GL', 'TL']), ('GX', 'gestor não líder', ARRAY['GX']),
+  ('CX', 'outro corretor', ARRAY['CX']), ('FA', 'financeiro', ARRAY['FA']),
+  ('BA', 'admin de outra imobiliária', ARRAY['BA']), ('anon', 'anônimo (sem login)', ARRAY['anon']);
+DO $d$ DECLARE _n record; _q text; _antes text; _e text; _todos text; _intacto boolean;
 BEGIN
-  FOR _k IN SELECT k FROM _neg ORDER BY k LOOP
-    _antes := pg_temp.tab();
-    _e := concat_ws(',', coalesce(pg_temp.como(_k, pg_temp.resp('K1', 1, 2)), 'nenhum'),
-                         coalesce(pg_temp.como(_k, pg_temp.resp('K3', 1, NULL)), 'nenhum'),
-                         coalesce(pg_temp.como(_k, pg_temp.resp('K3', NULL, 1)), 'nenhum'));
-    UPDATE _neg SET erros = _e, antes = _antes, depois = pg_temp.tab(),
-                    k3 = EXISTS (SELECT 1 FROM public.nota_imovel_respostas WHERE capture_id = pg_temp.id('K3'))
-     WHERE k = _k;
+  FOR _n IN SELECT k, quem FROM _neg ORDER BY k LOOP
+    _todos := NULL; _intacto := true;
+    FOREACH _q IN ARRAY _n.quem LOOP
+      -- Mede e depois DESFAZ (subtransação): se uma pessoa gravar indevidamente, a falha fica só no rótulo dela e
+      -- não contamina os testes seguintes. As variáveis do PL/pgSQL sobrevivem ao desfazer.
+      BEGIN
+        _antes := pg_temp.tab();
+        _e := concat_ws(',', coalesce(pg_temp.como(_q, pg_temp.resp('K1', 1, 2)), 'nenhum'),
+                             coalesce(pg_temp.como(_q, pg_temp.resp('K3', 1, NULL)), 'nenhum'),
+                             coalesce(pg_temp.como(_q, pg_temp.resp('K3', NULL, 1)), 'nenhum'));
+        _intacto := _intacto AND pg_temp.tab() = _antes
+                    AND NOT EXISTS (SELECT 1 FROM public.nota_imovel_respostas WHERE capture_id = pg_temp.id('K3'));
+        _todos := concat_ws(';', _todos, _q || '=' || _e);
+        RAISE EXCEPTION USING ERRCODE = 'TNEG0';
+      EXCEPTION WHEN SQLSTATE 'TNEG0' THEN NULL;
+      END;
+    END LOOP;
+    UPDATE _neg SET erros = _todos, intacto = _intacto WHERE k = _n.k;
   END LOOP;
 END $d$;
-SELECT pg_temp.ok(erros = '42501,42501,42501', 'negar gravar: ' || papel || ' — erro 42501') FROM _neg ORDER BY k;
-SELECT pg_temp.ok(antes = depois AND NOT k3, 'negar gravar: ' || papel || ' — nada criado nem alterado')
-  FROM _neg ORDER BY k;
+SELECT pg_temp.ok(erros = (SELECT string_agg(q || '=42501,42501,42501', ';' ORDER BY o) FROM unnest(quem) WITH ORDINALITY u(q, o)),
+  'negar gravar: ' || papel || ' — erro 42501') FROM _neg ORDER BY k;
+SELECT pg_temp.ok(intacto, 'negar gravar: ' || papel || ' — nada criado nem alterado') FROM _neg ORDER BY k;
 
--- ============ 10 de leitura direta na tabela (RLS) ============
--- K1 e K2 (imobiliária A) respondidas acima; KB (imobiliária B) recebe 1 linha agora, para provar o isolamento.
+-- ============ 10 de leitura direta na tabela (RLS): conjunto EXATO de captações visíveis ============
+-- Respostas existentes: K1 e K2 (equipe TA do captor CA, imobiliária A, gravadas acima); KY (equipe TY, outra
+-- equipe da MESMA imobiliária A, gravada agora pelo próprio dono CY pela função); KB (imobiliária B).
+-- Gestor/TL líderes de TA têm de ver K1,K2 e NÃO KY; admin/super_admin de A veem K1,K2,KY; ninguém de A vê KB.
+CREATE TEMP TABLE _ky AS SELECT pg_temp.como('CY', pg_temp.resp('KY', 4, 2)) AS erro;
 INSERT INTO public.nota_imovel_respostas (capture_id, organization_id, t3_posicao_preco, t3_em, respondido_por)
 VALUES (pg_temp.id('KB'), pg_temp.id('B'), 3, now(), pg_temp.id('BA'));
-CREATE TEMP TABLE _ler (k text PRIMARY KEY, papel text, ve_a bigint, ve_total bigint, ord int);
-INSERT INTO _ler (k, papel, ve_a, ve_total, ord) VALUES
-  ('CA', 'captor (dono)', 2, 2, 1), ('AA', 'admin', 2, 2, 2), ('SA', 'super_admin', 2, 2, 3),
-  ('GL', 'gestor líder do captor', 2, 2, 4), ('TL', 'team leader líder do captor', 2, 2, 5),
-  ('GX', 'gestor não líder', 0, 0, 6), ('CX', 'outro corretor', 0, 0, 7), ('FA', 'financeiro', 0, 0, 8),
-  ('BA', 'admin de outra imobiliária', 0, 1, 9);
-DO $d$ DECLARE _k text; _e1 text; _e2 text;
+CREATE TEMP TABLE _chave (nome text PRIMARY KEY, id uuid UNIQUE);
+INSERT INTO _chave SELECT k, pg_temp.id(k) FROM unnest(ARRAY['K1','K2','K3','KR','KA','KF','KD','KY','KB']) k;
+GRANT SELECT ON _chave TO PUBLIC;
+CREATE TEMP TABLE _visto (k text PRIMARY KEY, v text);
+GRANT ALL ON _visto TO PUBLIC;
+CREATE TEMP TABLE _ler (k text PRIMARY KEY, papel text, espera text, ord int);
+INSERT INTO _ler (k, papel, espera, ord) VALUES
+  ('CA', 'captor (dono)', 'K1,K2', 1), ('AA', 'admin', 'K1,K2,KY', 2), ('SA', 'super_admin', 'K1,K2,KY', 3),
+  ('GL', 'gestor líder do captor', 'K1,K2', 4), ('TL', 'team leader líder do captor', 'K1,K2', 5),
+  ('GX', 'gestor não líder', '', 6), ('CX', 'outro corretor', '', 7), ('FA', 'financeiro', '', 8),
+  ('BA', 'admin de outra imobiliária', 'KB', 9);
+DO $d$ DECLARE _k text; _e text;
 BEGIN
   FOR _k IN SELECT k FROM _ler ORDER BY ord LOOP
-    _e1 := pg_temp.como(_k, format('INSERT INTO _vis SELECT %L, count(*) FROM public.nota_imovel_respostas '
-      || 'WHERE capture_id IN (%L, %L)', 'a:' || _k, pg_temp.id('K1'), pg_temp.id('K2')));
-    _e2 := pg_temp.como(_k, format('INSERT INTO _vis SELECT %L, count(*) FROM public.nota_imovel_respostas',
-      't:' || _k));
-    IF _e1 IS NOT NULL OR _e2 IS NOT NULL THEN INSERT INTO _vis VALUES ('erro:' || _k, 1); END IF;
+    -- Captação desconhecida aparece como '?' (nunca some do conjunto).
+    _e := pg_temp.como(_k, format('INSERT INTO _visto SELECT %L, coalesce(string_agg(coalesce(c.nome, ''?''), '','' '
+      || 'ORDER BY coalesce(c.nome, ''?'')), '''') FROM public.nota_imovel_respostas x LEFT JOIN _chave c ON c.id = x.capture_id',
+      _k));
+    IF _e IS NOT NULL THEN INSERT INTO _visto VALUES ('erro:' || _k, _e); END IF;
   END LOOP;
 END $d$;
-SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM _vis WHERE k = 'erro:' || l.k)
-    AND (SELECT v FROM _vis WHERE k = 'a:' || l.k) = l.ve_a AND (SELECT v FROM _vis WHERE k = 't:' || l.k) = l.ve_total,
-  CASE WHEN l.ve_a > 0 THEN 'ler: ' || l.papel || ' vê as respostas da captação'
-       WHEN l.k = 'BA' THEN 'ler: ' || l.papel || ' — 0 linhas da imobiliária A (só a própria)'
+-- Pré-condição dos conjuntos: as 4 respostas existem (vistas pelo superusuário) e a de KY foi gravada sem erro.
+CREATE TEMP TABLE _pre AS SELECT (SELECT erro FROM _ky) IS NULL
+  AND (SELECT string_agg(c.nome, ',' ORDER BY c.nome) FROM public.nota_imovel_respostas x JOIN _chave c ON c.id = x.capture_id)
+      = 'K1,K2,KB,KY'
+  AND (SELECT count(*) FROM public.nota_imovel_respostas) = 4 AS ok;
+SELECT pg_temp.ok((SELECT ok FROM _pre) AND NOT EXISTS (SELECT 1 FROM _visto WHERE k = 'erro:' || l.k)
+    AND (SELECT v FROM _visto WHERE k = l.k) = l.espera,
+  CASE WHEN l.k = 'BA' THEN 'ler: ' || l.papel || ' — 0 linhas da imobiliária A (só a própria)'
+       WHEN l.espera <> '' THEN 'ler: ' || l.papel || ' vê as respostas da captação'
        ELSE 'ler: ' || l.papel || ' — 0 linhas' END)
   FROM _ler l ORDER BY l.ord;
 -- Anônimo: não tem SELECT na tabela (42501) e, portanto, 0 linhas.
-SELECT pg_temp.ok(pg_temp.como('anon', format('INSERT INTO _vis SELECT %L, count(*) FROM public.nota_imovel_respostas',
-    't:anon')) = '42501' AND NOT EXISTS (SELECT 1 FROM _vis WHERE k = 't:anon'),
+SELECT pg_temp.ok(pg_temp.como('anon', 'INSERT INTO _visto SELECT ''anon'', count(*)::text FROM public.nota_imovel_respostas')
+    = '42501' AND NOT EXISTS (SELECT 1 FROM _visto WHERE k = 'anon'),
   'ler: anônimo (sem login) — 0 linhas (sem permissão de leitura)');
 
 -- ============ 11 regras ============

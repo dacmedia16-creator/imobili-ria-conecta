@@ -6,13 +6,13 @@ gravar: admin grava T3 (linha criada com o valor)
 gravar: admin grava T5 (linha atualizada com o valor)
 gravar: super_admin grava T3 (linha atualizada com o valor)
 gravar: super_admin grava T5 (linha atualizada com o valor)
-negar gravar: gestor líder do captor — erro 42501
+negar gravar: gestor e team leader líderes do captor — erro 42501
 negar gravar: gestor não líder — erro 42501
 negar gravar: outro corretor — erro 42501
 negar gravar: financeiro — erro 42501
 negar gravar: admin de outra imobiliária — erro 42501
 negar gravar: anônimo (sem login) — erro 42501
-negar gravar: gestor líder do captor — nada criado nem alterado
+negar gravar: gestor e team leader líderes do captor — nada criado nem alterado
 negar gravar: gestor não líder — nada criado nem alterado
 negar gravar: outro corretor — nada criado nem alterado
 negar gravar: financeiro — nada criado nem alterado
