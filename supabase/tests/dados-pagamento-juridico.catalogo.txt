@@ -1,0 +1,48 @@
+# Catálogo da suíte dados-pagamento-juridico (t_419563a9). TOTAL = 47 = 12 cadastro + 12 cópia por venda + 12 RPC + 8 escrita + 3 regras.
+cdp ver: admin
+cdp ver: super_admin
+cdp ver: financeiro
+cdp ver: juridico (completo, todos da org)
+cdp ver: gestor (só o próprio)
+cdp ver: team_leader (só o próprio)
+cdp ver: corretor dono (só o próprio)
+cdp ver: outro corretor (não vê o alheio)
+cdp ver: admin de OUTRA org (0)
+cdp ver: sem login (42501)
+cdp ver: juridico de OUTRA org (0)
+cdp ver: juridico inativo (0)
+sdp ver: admin
+sdp ver: super_admin
+sdp ver: financeiro
+sdp ver: juridico (venda liberada)
+sdp ver: gestor
+sdp ver: team_leader
+sdp ver: corretor dono
+sdp ver: outro corretor
+sdp ver: admin de OUTRA org (0)
+sdp ver: sem login (42501)
+sdp ver: juridico de OUTRA org (0)
+sdp ver: juridico em venda rascunho (0)
+rpc: admin completo
+rpc: super_admin completo
+rpc: financeiro completo
+rpc: juridico completo
+rpc: gestor mascarado
+rpc: team_leader mascarado
+rpc: corretor colega mascarado
+rpc: corretor dono vê o próprio completo
+rpc: admin de OUTRA org (42501)
+rpc: juridico de OUTRA org (42501)
+rpc: sem login (42501)
+rpc: juridico em venda rascunho (42501)
+escrita: juridico insere cadastro de outra pessoa (42501, nenhuma linha nova)
+escrita: juridico altera cadastro alheio (0 linhas, valor intacto)
+escrita: juridico apaga cadastro alheio (0 linhas, linha existe)
+escrita: juridico insere em sale_dados_pagamento (42501, contagem igual)
+escrita: juridico altera sale_dados_pagamento (42501, valor intacto)
+escrita: juridico apaga sale_dados_pagamento (42501, linha existe)
+escrita: juridico grava o PRÓPRIO cadastro (permitido, inalterado)
+escrita: salvar_dados_pagamento_venda inalterada (jurídico segue com o comportamento de 16/10)
+regra: demais policies (org_isolation, usuario_ativo, cdp_inserir/alterar/apagar_proprio) com fingerprint igual ao anterior
+regra: RPC com mesma assinatura, 18 colunas, SECURITY DEFINER STABLE e search_path vazio
+regra: grants da RPC (anon sem EXECUTE; authenticated com)
