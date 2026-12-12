@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 // t_16345bf2 (revisão t_a5e4ec7a item 1): a leitura do conector (só 30d) não apaga 180d/total do mesmo dia.
 // Conferência estática no CI. A prova no banco, com os dois produtores no mesmo dia e nas duas ordens, é a suíte SQL
 // supabase/tests/portal_ingest_preserva.sql (runner do kit, run-portal-ingest-preserva.sh: 12/12; MODO=antes 9/12).
-const nome = "20270420120000_portal_ingest_preserva_180d_total";
+const nome = "20270415150000_portal_ingest_preserva_180d_total";
 const ler = (rel: string) => {
   const u = new URL(rel, import.meta.url);
   return existsSync(u) ? readFileSync(u, "utf8") : "";

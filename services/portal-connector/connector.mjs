@@ -5,7 +5,7 @@
 import http from 'node:http';
 import net from 'node:net';
 import { randomBytes } from 'node:crypto';
-import { metricPayload } from './metrics.mjs';
+import { isExplicitEmpty, metricPayload } from './metrics.mjs';
 
 export const PORTAL_LOGIN_URLS = Object.freeze({
   zap: 'https://canalpro.grupozap.com/',
@@ -207,7 +207,9 @@ export function createConnector(config, deps) {
     try {
       await db.finish(job.id, 'collecting');
       const collected = await docker.collect(job.container, job.portal);
-      const { items, total } = metricPayload(collected);
+      // Zero explícito (t_39366509): passa pela trava como qualquer leitura; depois dela, continua sem ingest.
+      const vazio = isExplicitEmpty(collected);
+      const { items, total } = vazio ? { items: [], total: 0 } : metricPayload(collected);
       // Trava (t_ef55495a/t_16345bf2): leitura com mais de 20% menos anúncios que a melhor leitura boa ('ok') dos 30
       // dias civis anteriores (dia de SP, sem hoje) é tratada como cortada (ex.: paginação parou no meio): não grava,
       // registra o dia como 'failed' (portal_mark_failed, que não sobrescreve dia já gravado como ok/partial) e fecha a
@@ -221,6 +223,7 @@ export function createConnector(config, deps) {
           throw new Error('Coleta cortada');
         }
       }
+      if (vazio) throw new Error('Dados incompletos'); // leitura vazia nunca é gravada (todos os portais)
       const result = await db.ingest(job.id, WINDOW[job.portal], items, total);
       if (job.state !== 'collecting') return; // revogado no meio: o banco já recusou ou o vigia encerrou
       job.updated = Number(result?.ok) || 0;

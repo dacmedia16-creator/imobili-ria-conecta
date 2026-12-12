@@ -2,7 +2,7 @@
 # Suíte portal_ingest_preserva (cartão t_16345bf2; revisão t_a5e4ec7a item 1). Chama o runner do kit da fábrica COMO
 # ESTÁ (fabrica/kit-testes/runner-sql.sh v3). Tudo numa ÚNICA transação desfeita, nesta ordem:
 #   base (mínimo de que as migrations do portal dependem) -> migrations REAIS do portal até a F1 -> marca_f1 ->
-#   migration 20270420120000 -> rollback -> marca_rb -> migration (reaplica) -> suíte (12). N = 12.
+#   migration 20270415150000 -> rollback -> marca_rb -> migration (reaplica) -> suíte (12). N = 12.
 # Banco: Postgres descartável sem rede (imagem public.ecr.aws/supabase/postgres:17.6.1.165). Nunca produção.
 #   PSQL="docker exec -i <contêiner> psql -U supabase_admin -d postgres" bash supabase/tests/run-portal-ingest-preserva.sh
 #   MODO=antes ... controle negativo: migration e rollback trocados pelo arquivo vazio portal_ingest_preserva_vazio.sql
@@ -12,7 +12,7 @@ DIR=$(cd "$(dirname "$0")" && pwd)
 RAIZ=$(cd "$DIR/../.." && pwd)
 KIT=${KIT:-/data/hermes-workspaces/max-tecnologia/fabrica/kit-testes/runner-sql.sh}
 M="$RAIZ/supabase/migrations"
-V=20270420120000
+V=20270415150000
 MIG="$M/${V}_portal_ingest_preserva_180d_total.sql"
 RB="$RAIZ/supabase/rollback/${V}_portal_ingest_preserva_180d_total.sql"
 if [ "${MODO:-depois}" = antes ]; then

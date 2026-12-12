@@ -357,7 +357,7 @@ describe("conector: trava de leitura cortada pelo adaptador real (db.mjs + fetch
   }
 
   // nowMs: instante "agora" do conector. collect: o que o coletor devolveu.
-  async function rodar(runs: Run[], n: number, nowMs: number) {
+  async function rodar(runs: Run[], n: number, nowMs: number, coletado?: Record<string, unknown>) {
     const banco = bancoFalso(runs);
     const db = createDb({
       api: API,
@@ -375,7 +375,7 @@ describe("conector: trava de leitura cortada pelo adaptador real (db.mjs + fetch
         if (!vnc.listening) await new Promise<void>((r) => vnc.listen(0, "127.0.0.1", () => r()));
         return { name: "max-portal-x", port: (vnc.address() as AddressInfo).port };
       }),
-      collect: vi.fn(async () => ({ online: n, items })),
+      collect: vi.fn(async () => coletado ?? { online: n, items }),
       stop: vi.fn(async () => {}),
     };
     const { server } = createConnector(
@@ -469,5 +469,59 @@ describe("conector: trava de leitura cortada pelo adaptador real (db.mjs + fetch
     r = await rodar([run("2026-12-11", 2000)], 99, Date.parse("2026-12-12T03:00:00Z"));
     expect(r.de("/rest/v1/rpc/portal_login_ingest")).toHaveLength(0);
     expect(r.de("/rest/v1/rpc/portal_mark_failed")[0].corpo?._on).toBe("2026-12-12");
+  });
+
+  // Revisão t_a5e4ec7a, comentário 3703 (t_39366509): lista explicitamente vazia é fim válido do coletor. Com histórico
+  // positivo, ler ZERO é o corte mais forte: consulta a régua, registra failed uma vez e não grava. Antes, metricPayload
+  // recusava items: [] antes da régua (0 consultas, 0 mark_failed).
+  it("corte para zero (online 0, items []) com histórico: consulta a régua, portal_mark_failed 1 vez, sem ingest", async () => {
+    const { de } = await rodar([run("2026-11-11", 700)], 0, AGORA, { online: 0, items: [] });
+    expect(de("/rest/v1/portal_collection_runs")).toHaveLength(1);
+    expect(de("/rest/v1/rpc/portal_login_ingest")).toHaveLength(0);
+    const mf = de("/rest/v1/rpc/portal_mark_failed");
+    expect(mf).toHaveLength(1);
+    expect(mf[0].corpo).toEqual({
+      _org: ORG,
+      _portal: "imovelweb",
+      _on: "2026-12-11",
+      _message:
+        "Coleta cortada: 0 anúncios contra 700 da última boa (2026-11-11); queda acima de 20%. Leitura anterior mantida.",
+    });
+    expect(de("/rest/v1/rpc/portal_login_finish").map((c) => c.corpo)).toContainEqual({
+      _id: TICKET,
+      _status: "failed",
+      _updated: null,
+      _reason: "dados_incompletos",
+    });
+  });
+
+  it("zero sem histórico não grava leitura vazia (sem ingest, sem mark_failed); página malformada nem consulta a régua", async () => {
+    // zero, sem régua: continua recusado como dados incompletos (nunca ingest vazio)
+    let r = await rodar([], 0, AGORA, { online: 0, items: [] });
+    expect(r.de("/rest/v1/portal_collection_runs")).toHaveLength(1);
+    expect(r.de("/rest/v1/rpc/portal_login_ingest")).toHaveLength(0);
+    expect(r.de("/rest/v1/rpc/portal_mark_failed")).toHaveLength(0);
+    expect(r.de("/rest/v1/rpc/portal_login_finish").map((c) => c.corpo)).toContainEqual({
+      _id: TICKET,
+      _status: "failed",
+      _updated: null,
+      _reason: "dados_incompletos",
+    });
+    parar();
+    // malformados (sem lista, lista que não é array, lista vazia com total positivo, item inválido): falha sem régua
+    for (const coletado of [
+      { online: 0 },
+      { online: 0, items: null },
+      { online: 0, items: {} },
+      { online: 5, items: [] },
+      { online: 1, items: [{ code: "C0", views: -1, contacts: 0 }] },
+    ]) {
+      r = await rodar([run("2026-11-11", 700)], 0, AGORA, coletado);
+      expect(r.de("/rest/v1/portal_collection_runs")).toHaveLength(0);
+      expect(r.de("/rest/v1/rpc/portal_mark_failed")).toHaveLength(0);
+      expect(r.de("/rest/v1/rpc/portal_login_ingest")).toHaveLength(0);
+      expect(r.banco.ticket).toBe("failed");
+      parar();
+    }
   });
 });

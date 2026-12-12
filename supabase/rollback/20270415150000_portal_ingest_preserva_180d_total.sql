@@ -1,7 +1,7 @@
--- Rollback de 20270420120000_portal_ingest_preserva_180d_total.sql (cartão t_16345bf2).
+-- Rollback de 20270415150000_portal_ingest_preserva_180d_total.sql (cartão t_16345bf2).
 -- Volta portal_ingest ao corpo da F1 (20270415130000), byte a byte: mesma assinatura, SECURITY DEFINER,
 -- search_path = '' e REVOKE iguais. Efeito: o conector volta a apagar 180d/total do mesmo dia (defeito conhecido).
--- Nenhuma coluna ou dado é alterado. Depois de rodar, remover a linha 20270420120000 de
+-- Nenhuma coluna ou dado é alterado. Depois de rodar, remover a linha 20270415150000 de
 -- supabase_migrations.schema_migrations.
 BEGIN;
 

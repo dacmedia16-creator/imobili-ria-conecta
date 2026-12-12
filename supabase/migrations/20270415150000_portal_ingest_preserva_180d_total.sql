@@ -18,7 +18,7 @@
 --
 -- CREATE OR REPLACE com a MESMA assinatura, SECURITY DEFINER, search_path = '' e o mesmo REVOKE. Sem coluna, sem
 -- RLS e sem outra função alterada (portal_login_ingest, portal_mark_failed e o gatilho de conexões não mudam).
--- Rollback: supabase/rollback/20270420120000_portal_ingest_preserva_180d_total.sql (volta ao corpo da F1).
+-- Rollback: supabase/rollback/20270415150000_portal_ingest_preserva_180d_total.sql (volta ao corpo da F1).
 BEGIN;
 
 CREATE OR REPLACE FUNCTION public.portal_ingest(_org uuid, _portal text, _on date, _window text,
