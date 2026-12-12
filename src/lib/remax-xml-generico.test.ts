@@ -141,10 +141,10 @@ describe("modo genérico — parseVrsync e coleta", () => {
     ])
       expect(urlAnuncioSegura(u), String(u)).toBeNull();
   });
-  it("RE/MAX (Única Escolha) continua guardando só link remax.com.br", () => {
+  it("RE/MAX (Única Escolha): link montado pelo código real, nunca o link do feed (t_d5d81a01)", () => {
     const r = item({ code: "123456789-12" });
-    expect(mapXmlListing(r)?.url).toBeNull();
-    expect(mapXmlListing(r.replace("https://imobiliaria-exemplo.test/imovel/42", "https://www.remax.com.br/imoveis/x"))?.url).toBe("https://www.remax.com.br/imoveis/x");
+    expect(mapXmlListing(r)?.url).toBe("https://www.remax.com.br/123456789-12");
+    expect(mapXmlListing(r.replace("https://imobiliaria-exemplo.test/imovel/42", "http://remax.com.br/123456789-12"))?.url).toBe("https://www.remax.com.br/123456789-12");
   });
   it("a coleta genérica avisa o modo ao banco; a RE/MAX continua com 4 argumentos", async () => {
     const ingest = vi.fn().mockResolvedValue({ status: "ok" });
