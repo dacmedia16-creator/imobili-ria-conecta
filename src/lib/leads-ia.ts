@@ -1199,14 +1199,48 @@ export function pediuFotos(texto: string): boolean {
     (n) => /\b(fotos?|videos?|imagens?|fotinhas?)\b/.test(n) && !RECUSA_OU_JA_VIU.test(n),
   );
 }
-/** "já vi", "não quero", "não precisa": vale só para o trecho em que aparece (devolução 1 do PR #601). */
-const RECUSA_OU_JA_VIU = /\b(nao (quero|precisa)|ja vi)\b/;
+/** "não quero", "não precisa", agradecimento: vale só para o trecho em que aparece (devolução 1 do PR #601). */
+const RECUSA_OU_JA_VIU = /\b(nao (quero|precisa)|obrigad[oa]s?|valeu|brigad[oa])\b/;
+const OBJETO_LINK = "(fotos?|videos?|imagens?|fotinhas?|link|site|anuncio)";
+/**
+ * Devolução 1 do PR #603: a negativa e a constatação valem só para o objeto a que se referem. "Já vi as fotos e
+ * me manda o link?" = tira "já vi as fotos" e sobra o pedido; "Não me manda o link" = tira a negativa inteira.
+ */
+const tirarNegativaEJaVi = (n: string) =>
+  n
+    .replace(
+      new RegExp(
+        `\\bja (vi|recebi|tenho|abri|olhei|vimos|peguei)( (as|os|o|a|esse|essa|este|esta|seu|sua|todas|todos)){0,2} ${OBJETO_LINK}\\b`,
+        "g",
+      ),
+      " ",
+    )
+    // Só a negativa de pedido ("não me manda", "não precisa mandar", "não quero"); "não consegui abrir o link"
+    // é reclamação e continua valendo como pedido de reenvio.
+    .replace(
+      new RegExp(
+        `\\bnao (precisa|quero|me|mand|envi|pass)\\w*( [a-z]+){0,3}? ${OBJETO_LINK}\\b`,
+        "g",
+      ),
+      " ",
+    )
+    .replace(/\s+/g, " ")
+    .trim();
 /** Divide a fala em trechos (pontuação e "mas/porém/só que"): "Já vi as fotos, mas me manda o link?" = 2 trechos. */
 const trechos = (texto: string) =>
   norm(texto)
     .split(/[,.;!?\n]+|\b(?:mas|porem|so que|entretanto)\b/)
-    .map((t) => t.trim())
+    .map((t) => tirarNegativaEJaVi(t.trim()))
     .filter(Boolean);
+/** Partes da fala que são pergunta (terminam em "?"), para "link?" / "tem o site?" contarem como pedido. */
+const perguntas = (texto: string) =>
+  (norm(texto).match(/[^.;!?\n]*\?/g) ?? []).map((t) => tirarNegativaEJaVi(t.trim()));
+/** Verbo/fórmula de pedido: "manda", "me passa", "pode", "quero", "cadê", "por favor"... ("Obrigado pelo link" não). */
+const VERBO_PEDIDO =
+  /\b(mand|envi|pass|mostr|compartilh|encaminh|quer|quero|gostaria|precis|pode|poderia|consegue|da pra|me da|cade|kd|qual|tem|teria|tens|por ?favor|pfv|pf)\w*/;
+/** "O link não abre", "não consegui abrir o link", "tá quebrado": reclamação = reenviar o link (como na main). */
+const LINK_COM_PROBLEMA =
+  /\bnao (consegui|consigo|abre|abriu|abri|funciona|funcionou|carrega|carregou|esta abrindo|ta abrindo)\b|\b(quebrad|errad|bugad|expirad)\w*|\babre nao\b/;
 /**
  * t_d5d81a01 (regras 1 e 3 de Denis, 11/12): pedido de link, foto, vídeo, endereço, localização, "onde fica" ou
  * site = a Victoria manda o link do anúncio do imóvel em foco (texto fixo). Erro comum de digitação conta
@@ -1214,10 +1248,16 @@ const trechos = (texto: string) =>
  */
 export function pediuLink(texto: string): boolean {
   if (pediuFotos(texto)) return true;
+  const qs = perguntas(texto);
   return trechos(texto).some(
     (n) =>
       !RECUSA_OU_JA_VIU.test(n) &&
-      (/\b(link|site)\b/.test(n) ||
+      // "link"/"site" só com pedido (verbo, "por favor", pergunta ou a palavra sozinha): menção não manda link.
+      ((/\b(link|site)\b/.test(n) &&
+        (VERBO_PEDIDO.test(n) ||
+          LINK_COM_PROBLEMA.test(n) ||
+          /^(o |e o |e )?(link|site)( do anuncio| do imovel| dele| dela)?$/.test(n) ||
+          qs.some((q) => q.includes(n)))) ||
         /\b(mand|envi|pass|mostr)\w* (me |pra mim )?(o |esse |este |a )?anuncio\b/.test(n) ||
         /\bendere[cs]o\b|\blocaliza(cao|coes)\b|\b(a)?onde (fica|e|ficaria)\b|\bqual (a )?rua\b/.test(
           n,
@@ -2370,7 +2410,13 @@ export async function proximaResposta(
 
   // t_79f3ebdc: "Qual imóvel foi?" = diz o imóvel do cadastro (tipo, bairro, cidade e características), sem
   // preço e sem link; texto fixo (o modelo não reescreve nem acrescenta valor). Sem ficha: segue o fluxo de antes.
-  if (perguntouQualImovel(texto) && !dados.parecido_atual && !imovelEmFoco(dados)) {
+  // Devolução 1 do PR #603: "Qual imóvel foi? E me manda o link?" = o pedido de link vence (cai no bloco abaixo).
+  if (
+    perguntouQualImovel(texto) &&
+    !pediuLink(texto) &&
+    !dados.parecido_atual &&
+    !imovelEmFoco(dados)
+  ) {
     const desc = descreverImovel(ficha);
     if (desc) {
       dados.ficha_enviada = true;

@@ -501,3 +501,68 @@ describe("devolução 1: intenções combinadas no texto final", () => {
     expect(r.resposta).not.toMatch(/https?:\/\//);
   });
 });
+
+// Devolução 1 do revisor no PR #603 (HEAD 24ded1e6): prioridade do pedido de link e intenção (pedido x menção x
+// negativa), sempre no texto FINAL de responderEEnviar com modo equipe e redação ligados.
+describe("devolução 1 do #603: pedido de link x menção x negativa", () => {
+  const c2 = FIX.casos["2"];
+  const d = (): DadosQualificacao => ({ aquecer: true, interesse: true });
+  it("1) 'Qual imóvel foi? E me manda o link?' -> o link exato (o pedido não perde para o fecho)", async () => {
+    const r = await turno(
+      ctxDe("630591114-53", { aquecer: true }),
+      "Qual imóvel foi? E me manda o link?",
+    );
+    expect(r.resposta).toContain(LINK("630591114-53"));
+    expect(r.resposta).not.toMatch(PROIBIDO);
+    expect(r.fim).toBeNull();
+  });
+  it("1) controle: 'Qual imóvel foi?' sozinho descreve o imóvel, sem link", async () => {
+    const r = await turno(ctxDe("630591114-53", { aquecer: true }), "Qual imóvel foi?");
+    expect(r.resposta).toMatch(/na Avenida Ipanema/);
+    expect(r.resposta).not.toMatch(/https?:\/\//);
+  });
+  it("2) 'Já vi as fotos e me manda o link?' -> link", async () => {
+    const r = await turno(ctxDe(c2.anuncio, d()), "Já vi as fotos e me manda o link?");
+    expect(r.resposta).toContain(LINK(c2.anuncio));
+    expect(r.resposta).not.toMatch(PROIBIDO);
+  });
+  for (const t of [
+    "Não me manda o link.",
+    "Obrigado pelo link!",
+    "Não precisa mandar as fotos",
+    "Já recebi o link, obrigada",
+  ])
+    it(`2) negativa/menção '${t}' -> sem link`, async () => {
+      const r = await turno(ctxDe(c2.anuncio, d()), t);
+      expect(r.resposta).not.toMatch(/https?:\/\//);
+    });
+  it("2) controles: pedido, pedido depois de já ter visto, 'link?' e link que não abre -> link", async () => {
+    for (const t of [
+      "Manda o link",
+      "Já vi as fotos, mas me manda o link?",
+      "link?",
+      "O link não abre",
+      "Não consegui abrir o link",
+    ]) {
+      const r = await turno(ctxDe(c2.anuncio, d()), t);
+      expect(r.resposta).toContain(LINK(c2.anuncio));
+    }
+  });
+  it("3) (b) com redação e modo equipe ligados: 'Qual imóvel foi?' diz 'na Avenida Ipanema', sem 'bairro'", async () => {
+    const r = await turno(ctxDe("630591114-53", { aquecer: true }), "Qual imóvel foi?");
+    expect(r.resposta).toMatch(/na Avenida Ipanema/);
+    expect(r.resposta).not.toMatch(/bairro Avenida Ipanema/i);
+  });
+  it("3) (b) com redação e modo equipe ligados: o modelo escreve 'no bairro Avenida Ipanema' e o texto final sai 'na Avenida Ipanema'", async () => {
+    const c = FIX.casos["1"];
+    const corpos: string[] = [];
+    const r = await turno(ctxDe(c.anuncio, { aquecer: true }), c.pediu_outro!, {
+      parecidos: [parecidoDe(c.parecido!)],
+      modelo: "Tenho uma casa no bairro Avenida Ipanema, em Sorocaba. Quer ver?",
+      corpos,
+    });
+    expect(corpos.length).toBeGreaterThan(0); // a redação rodou de verdade
+    expect(r.resposta).toContain("Avenida Ipanema");
+    expect(r.resposta).not.toMatch(/bairro Avenida Ipanema/i);
+  });
+});
