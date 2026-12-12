@@ -393,6 +393,20 @@ const DEVOLUCAO_1: [string, Celula, Celula][] = [
     cel(PESSOA, "fim", "pediu_pessoa"),
     cel(PESSOA, "fim", "pediu_pessoa"),
   ],
+  // Devolução 2 (PR #607, HEAD b09dd33e, comentário 3723): dispensar o próprio envio continua indo para uma
+  // pessoa, sem URL. «preço» é o motivo da recusa («porque já vi o preço»), não o objeto recusado.
+  [
+    "Manda o link. Não precisa mais mandar porque já vi o preço.",
+    cel(PESSOA, "fim", "pediu_pessoa"),
+    cel(PESSOA, "fim", "pediu_pessoa"),
+  ],
+  [
+    "Manda o link, não precisa mandar, já vi o preço.",
+    cel(PESSOA, "fim", "pediu_pessoa"),
+    cel(PESSOA, "fim", "pediu_pessoa"),
+  ],
+  // Controle: a recusa de OUTRO objeto (antes do motivo) segue sem cancelar o link.
+  ["Manda o link, não precisa mandar outra opção.", cel(LINK_ANUNCIO), cel(LINK_ANUNCIO)],
 ];
 describe("F1b devolução 1: aceite com objeto, recusa de visita e rejeição em outro trecho", () => {
   for (const [fala, sem, com] of DEVOLUCAO_1)

@@ -1235,8 +1235,13 @@ function pedidoNaFrase(n: string, pergunta: boolean): boolean {
  * preço, visita) e não cita link/foto/endereço. Ex.: "não quero outra opção". Ele não cancela o pedido de link. */
 function negaOutroObjeto(t: string): boolean {
   if (!NEGACAO.test(t) || OBJETO_LINK.test(t)) return false;
-  const sem = t.replace(TAXA_RE, "");
-  return pedeOutrasOpcoes(t) || QUER_VISITA.test(t) || TEMAS.some((x) => TEMA_RE[x].test(sem));
+  // Devolução 2 (comentário 3723): o objeto recusado vem antes do motivo. "Não precisa mais mandar porque já vi o
+  // preço" recusa o ENVIO (preço é o motivo), então continua contando como negação e vai para uma pessoa.
+  const recusa = t.split(/\b(?:porque|pq|por que|pois|ja que|ja vi|ja sei|ja tenho)\b/)[0];
+  const sem = recusa.replace(TAXA_RE, "");
+  return (
+    pedeOutrasOpcoes(recusa) || QUER_VISITA.test(recusa) || TEMAS.some((x) => TEMA_RE[x].test(sem))
+  );
 }
 export function intencaoLink(texto: string): IntencaoLink {
   // Decisão 3685: a guarda olha a MENSAGEM INTEIRA, sem verificação frase a frase e sem exceção. F1b (devolução 1):
