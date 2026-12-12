@@ -5,7 +5,7 @@
 import http from 'node:http';
 import net from 'node:net';
 import { randomBytes } from 'node:crypto';
-import { metricPayload } from './metrics.mjs';
+import { isExplicitEmpty, metricPayload } from './metrics.mjs';
 
 export const PORTAL_LOGIN_URLS = Object.freeze({
   zap: 'https://canalpro.grupozap.com/',
@@ -17,6 +17,12 @@ const LABELS = { zap: 'Zap / Canal Pro', imovelweb: 'Imovelweb', cliqueimudei: '
 // Mesmo período usado pela coleta semanal (gravar-coleta.py): só Imovelweb tem janela confirmada.
 const WINDOW = { imovelweb: 'last30', zap: 'unknown', cliqueimudei: 'unknown', chavesnamao: 'unknown' };
 const FINAL = new Set(['done', 'failed', 'revoked']);
+// Queda máxima aceita no número de anúncios em relação à melhor leitura boa recente (mesma regra do gravar-coleta.py).
+export const COLLECT_DROP_LIMIT = 0.2;
+// Mensagem gravada em portal_collection_runs no corte: só números e data, igual à do gravar-coleta.py. Não bate no
+// regex de "sessão caída" do gatilho portal_connection_from_run (a conexão não é marcada como desconectada).
+export const collectCutMessage = (n, prev) => `Coleta cortada: ${n} anúncios contra ${prev.listings_ok} da última boa ` +
+  `(${prev.collected_on}); queda acima de ${Math.round(COLLECT_DROP_LIMIT * 100)}%. Leitura anterior mantida.`;
 
 const PAGE_CSP = "default-src 'none'; frame-src 'self'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; " +
   "img-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
@@ -40,7 +46,8 @@ export const CNM_DAILY_LIMIT_MSG = 'Limite diário do Chaves na Mão atingido. T
 // O teto por execução só zera na próxima leitura automática (véspera/coleta de segunda e quinta), não à meia-noite.
 export const CNM_EXEC_LIMIT_MSG = 'Limite de uso do Chaves na Mão atingido por agora. Tente de novo depois da próxima ' +
   'leitura automática (segunda ou quinta).';
-const diaBR = (ms) => new Date(ms - 3 * 3600e3).toISOString().slice(0, 10);
+// Dia civil de São Paulo (UTC−3, sem horário de verão desde 2019): o mesmo em que portal_login_ingest grava.
+export const diaBR = (ms) => new Date(ms - 3 * 3600e3).toISOString().slice(0, 10);
 export function cnmQuota(state, nowMs = Date.now()) {
   if (!state || typeof state !== 'object') return null;
   const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : NaN);
@@ -54,7 +61,7 @@ export function failureReason(err) {
   if (/CDP_BLOQUEADO/.test(m)) return 'cdp_bloqueado';
   if (/sess[aã]o n[aã]o encontrada|login expirado/i.test(m)) return 'sessao_nao_encontrada';
   if (/lista (HTTP )?\d{3}|lista sem dados|HTTP \d{3}/i.test(m)) return 'portal_recusou';
-  if (/Dados incompletos/.test(m)) return 'dados_incompletos';
+  if (/Dados incompletos|Coleta cortada/.test(m)) return 'dados_incompletos';
   if (/duplicados/.test(m)) return 'anuncios_duplicados';
   if (/Total inv[aá]lido/.test(m)) return 'total_invalido';
   if (/^banco \d{3}/.test(m)) return 'gravacao_recusada';
@@ -200,7 +207,23 @@ export function createConnector(config, deps) {
     try {
       await db.finish(job.id, 'collecting');
       const collected = await docker.collect(job.container, job.portal);
-      const { items, total } = metricPayload(collected);
+      // Zero explícito (t_39366509): passa pela trava como qualquer leitura; depois dela, continua sem ingest.
+      const vazio = isExplicitEmpty(collected);
+      const { items, total } = vazio ? { items: [], total: 0 } : metricPayload(collected);
+      // Trava (t_ef55495a/t_16345bf2): leitura com mais de 20% menos anúncios que a melhor leitura boa ('ok') dos 30
+      // dias civis anteriores (dia de SP, sem hoje) é tratada como cortada (ex.: paginação parou no meio): não grava,
+      // registra o dia como 'failed' (portal_mark_failed, que não sobrescreve dia já gravado como ok/partial) e fecha a
+      // janela com motivo fixo. A leitura anterior continua valendo. Só Imovelweb (mesma regra do gravar-coleta.py).
+      if (job.portal === 'imovelweb') {
+        const hoje = diaBR(now());
+        const prev = await db.lastGood(job.organization_id, job.portal, hoje);
+        if (prev && total < prev.listings_ok * (1 - COLLECT_DROP_LIMIT)) {
+          await db.markFailed(job.organization_id, job.portal, hoje, collectCutMessage(total, prev))
+            .catch((e) => logFailure(job, 'gravacao_recusada', e));
+          throw new Error('Coleta cortada');
+        }
+      }
+      if (vazio) throw new Error('Dados incompletos'); // leitura vazia nunca é gravada (todos os portais)
       const result = await db.ingest(job.id, WINDOW[job.portal], items, total);
       if (job.state !== 'collecting') return; // revogado no meio: o banco já recusou ou o vigia encerrou
       job.updated = Number(result?.ok) || 0;

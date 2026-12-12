@@ -27,6 +27,7 @@ LISTA=(
   "cnm-relay.mjs:$O/app/cnm-relay.mjs:644"
   "coleta-portais.mjs:$O/app/coleta-portais.mjs:644"
   "connector.mjs:$O/app/connector.mjs:644"
+  "db.mjs:$O/app/db.mjs:644"
   "Dockerfile:$O/app/Dockerfile:644"
   "metrics.mjs:$O/app/metrics.mjs:644"
   "server.mjs:$O/app/server.mjs:644"
