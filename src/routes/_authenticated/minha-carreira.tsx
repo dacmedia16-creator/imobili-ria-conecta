@@ -44,6 +44,7 @@ import {
   NotaErroLinha,
   NotaSelo,
   NotaSeloReserva,
+  podeTerNota,
   useNotasDaLista,
 } from "@/components/minha-carreira/NotaSelo";
 import { ABAS_CARREIRA, ROTULO_ABA, abaCarreira, type AbaCarreira } from "@/lib/gestao-diaria";
@@ -433,7 +434,7 @@ function MinhaCarreiraConteudo() {
                     {captacoes.map((c) => (
                       <li key={c.capture_id} className="flex flex-wrap items-center gap-2 py-2.5">
                         {/* Nota do imóvel F4 (t_57f2fbb5): selo ou o espaço dele enquanto carrega. */}
-                        {notas.estado === "carregando" && c.status === "aprovada" ? (
+                        {notas.estado === "carregando" && podeTerNota(c.status) ? (
                           <NotaSeloReserva id={c.capture_id} />
                         ) : notas.estado === "ok" ? (
                           <NotaSelo

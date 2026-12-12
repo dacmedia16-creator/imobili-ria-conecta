@@ -74,6 +74,14 @@ const LISTRADO =
 /** Mesmo tamanho no selo e na reserva de espaço (a tela não pula quando a nota chega). */
 const CAIXA = "flex h-[52px] w-[76px] shrink-0 flex-col items-center justify-center rounded-lg";
 
+/**
+ * Linhas de minhas_captacoes que podem receber nota (reserva de espaço enquanto carrega). A F3 só devolve
+ * captação aprovada; minhas_captacoes mostra como "vendida" a aprovada com venda ligada, que a F3 ainda devolve.
+ * Rascunho, em análise, devolvida e finalizada nunca têm nota. Não muda a regra da nota (quem decide é a F3).
+ */
+export const podeTerNota = (status: string | null | undefined) =>
+  status === "aprovada" || status === "vendida";
+
 /** Espaço do selo enquanto a nota carrega. */
 export function NotaSeloReserva({ id }: { id: string }) {
   return (

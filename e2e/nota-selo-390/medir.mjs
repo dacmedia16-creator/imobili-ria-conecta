@@ -124,6 +124,8 @@ try {
   // Fecha avisos de outras áreas ("Complete seu cadastro" etc.) que não são desta fatia.
   const fecharAvisos = `(() => { const d = [...document.querySelectorAll('button')].find(e => /^(Agora não|Preencher depois)$/.test((e.textContent || '').trim())); if (d) d.click(); return true; })()`;
   const UL = "[data-testid=minhas-captacoes]";
+  const LINHA_1 = "000000000001"; // 1ª aprovada
+  const LINHA_VENDIDA = "000000000005"; // aprovada assinada com venda ligada (minhas_captacoes: "vendida")
   const estados = {};
   const alvos = [];
   const prints = [];
@@ -157,9 +159,10 @@ try {
     if (estado === "selos") dentroDoAppShell = m.dentroDoAppShell;
     await print(estado);
   };
-  // Posição da caixa do selo (ou da reserva) e do texto do imóvel, relativas à linha da lista.
-  const posicao = `(() => {
-    const li = document.querySelector(${JSON.stringify(UL)} + ' > li');
+  // Posição da caixa do selo (ou da reserva) e do texto do imóvel, relativas à linha da lista. `fim` = final do
+  // capture_id da linha (1ª aprovada e a vendida, devolução 1).
+  const posicao = (fim) => `(() => {
+    const li = [...document.querySelectorAll(${JSON.stringify(UL)} + ' > li')].find(l => l.querySelector('[data-testid$="${fim}"]'));
     if (!li) return null;
     const caixa = li.querySelector('[data-testid^=nota-selo]');
     const texto = li.querySelector('div.min-w-0');
@@ -188,23 +191,28 @@ try {
   await em("Page.navigate", { url: `${APP}/minha-carreira?aba=pendencias` });
   const antes = await ate(
     "a reserva do selo",
-    `(() => { ${fecharAvisos}; const p = ${posicao}; return p && p.reserva ? p : null; })()`,
+    `(() => { ${fecharAvisos}; const p = ${posicao(LINHA_1)}; const v = ${posicao(LINHA_VENDIDA)}; return p && p.reserva && v && v.reserva ? { p, v } : null; })()`,
   );
   await medir("carregando");
 
   // 2) Selos prontos: mesmo lugar, mesmo tamanho; o texto do imóvel não se mexe.
   const depois = await ate(
     "o selo",
-    `(() => { const p = ${posicao}; return p && !p.reserva ? p : null; })()`,
+    `(() => { const p = ${posicao(LINHA_1)}; const v = ${posicao(LINHA_VENDIDA)}; return p && !p.reserva && v && !v.reserva ? { p, v } : null; })()`,
   );
   await ate(
     "todos os selos",
-    `document.querySelectorAll('${UL} a[data-testid^=nota-selo], ${UL} [role=img][data-testid^=nota-selo]').length === 3`,
+    `document.querySelectorAll('${UL} a[data-testid^=nota-selo], ${UL} [role=img][data-testid^=nota-selo]').length === 4`,
   );
   const selos = await avaliar(
     `[...document.querySelectorAll('${UL} [data-testid^=nota-selo]')].map(e => e.textContent.trim())`,
   );
   await medir("selos");
+  // Print também da linha da vendida (fica abaixo da dobra no print do quadro).
+  await avaliar(
+    `(() => { const e = document.querySelector('${UL} [data-testid$="${LINHA_VENDIDA}"]'); e.scrollIntoView({ block: 'center' }); return true; })()`,
+  );
+  await print("selos-vendida");
   const contagem = await fetch(`${MOCK}/__chamadas`).then((r) => r.json());
   const chamadasNota = contagem.nota;
   const chamadasCaps = contagem.caps;
@@ -223,13 +231,21 @@ try {
     `location.pathname === '/feedback' ? location.pathname + location.search : null`,
     60000,
   );
+  // Devolução 1: não basta a URL. A guarda real (owner_feedback_enabled) tem de deixar entrar e o detalhe do
+  // imóvel tocado tem de abrir sozinho (título "Imóvel <código>"), sem mais nenhum toque.
+  const detalhe = await ate(
+    "o detalhe do imóvel no Feedback",
+    `(() => { const h = document.querySelector('h1'); return location.pathname === '/feedback' && h && /^Imóvel /.test(h.textContent.trim()) ? h.textContent.trim().split(' · ')[0] : null; })()`,
+    60000,
+  );
+  await print("detalhe");
 
   // 4) RPC falha (função ainda não publicada): lista intacta + linha discreta com "Tentar de novo".
   await cenario("falha");
   await em("Page.navigate", { url: `${APP}/minha-carreira?aba=pendencias` });
   await ate(
     "a linha de erro",
-    `(() => { ${fecharAvisos}; return !!document.querySelector('[data-testid=nota-erro]') && document.querySelectorAll('${UL} > li').length === 4; })()`,
+    `(() => { ${fecharAvisos}; return !!document.querySelector('[data-testid=nota-erro]') && document.querySelectorAll('${UL} > li').length === 5; })()`,
   );
   await medir("erro");
 
@@ -240,9 +256,11 @@ try {
     alvos,
     menores: alvos.filter((a) => a.altura < 44 || a.largura < 44),
     selos,
-    salto: { caixa: dif(antes.c, depois.c), texto: dif(antes.t, depois.t) },
+    salto: { caixa: dif(antes.p.c, depois.p.c), texto: dif(antes.p.t, depois.p.t) },
+    saltoVendida: { caixa: dif(antes.v.c, depois.v.c), texto: dif(antes.v.t, depois.v.t) },
     toquesAteFeedback: toques,
     destino,
+    detalhe,
     prints,
     chamadasNota,
     chamadasCaps,

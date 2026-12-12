@@ -31,6 +31,10 @@ const st = vi.hoisted(() => ({
   /** Simula vazamento do servidor: linhas a mais devolvidas pela RPC (a tela tem de ignorar). */
   extrasNota: [] as unknown[],
   navegou: [] as { to: string; search?: unknown }[],
+  /** Módulo Feedback ao proprietário ligado (owner_feedback_enabled). */
+  feedbackLigado: true,
+  /** Anúncios com números dos portais (portal_listing_snapshots), por responsável. */
+  anuncios: [] as Record<string, unknown>[],
   banco: null as unknown as (
     rota: string,
     body: Record<string, unknown>,
@@ -51,7 +55,7 @@ vi.mock("@/integrations/supabase/client", async () => {
       ? caminho.slice("/rest/v1/rpc/".length).split("?")[0]
       : caminho.split("?")[0];
     if (rota === "nota_imovel_dados" && st.segurar) await st.segurar;
-    const r = st.banco(rota, body);
+    const r = st.banco(rota, { ...body, __url: caminho });
     return new Response(r.status === 204 ? null : JSON.stringify(r.body), {
       status: r.status,
       headers: { "content-type": "application/json" },
@@ -81,9 +85,11 @@ vi.mock("@tanstack/react-router", async (original) => {
   const { createElement: h } = await import("react");
   return {
     ...real,
-    createFileRoute: () => (options: Record<string, unknown>) => ({
+    createFileRoute: (rota: string) => (options: Record<string, unknown>) => ({
       options,
-      useSearch: () => ({ aba: "pendencias" }),
+      // O Feedback recebe o search da última navegação (o toque no selo); a carreira, a aba de pendências.
+      useSearch: () =>
+        rota.includes("feedback") ? (st.navegou.at(-1)?.search ?? {}) : { aba: "pendencias" },
     }),
     redirect: (opts: unknown) => opts,
     useNavigate: () => () => Promise.resolve(),
@@ -194,6 +200,22 @@ function nota(n: number, over: Partial<NotaImovelDados> = {}): NotaImovelDados {
     ...over,
   };
 }
+/** Leitura do ZAP de um anúncio fictício (portal_listing_snapshots, colunas do SNAPSHOT_SELECT). */
+function anuncio(codigo: string, responsavel: string, views: number): Record<string, unknown> {
+  return {
+    portal: "zap",
+    collected_on: new Date(Date.now() - 2 * 864e5).toISOString().slice(0, 10),
+    listing_code: codigo,
+    broker_id: responsavel,
+    window_kind: "cumulative",
+    window_from: null,
+    window_to: null,
+    impressions: null,
+    views,
+    contacts: 3,
+    error: null,
+  };
+}
 const resp = (t3: number, t5: number) => ({
   t3_posicao_preco: t3,
   t3_em: "2026-12-01T12:00:00Z",
@@ -236,6 +258,14 @@ st.banco = (rota, _body) => {
     );
   }
   if (rota === "exclusive_capture_enabled") return ok(Boolean(s));
+  // Guarda real do Feedback (owner-feedback-module): só abre com o módulo ligado na imobiliária.
+  if (rota === "owner_feedback_enabled") return ok(Boolean(s) && st.feedbackLigado);
+  if (rota === "/rest/v1/portal_listing_snapshots") {
+    // RLS portal_snap_read: só os anúncios do responsável (captor), na org da sessão. A leitura antiga só do
+    // Imovelweb (portal=eq.imovelweb) volta vazia: os anúncios fictícios são do ZAP.
+    if (!s || String(_body.__url ?? "").includes("portal=eq.imovelweb")) return ok([]);
+    return ok(st.anuncios.filter((a) => a.broker_id === s.userId && ORG_DE[a.broker_id] === s.org));
+  }
   if (rota === "current_org_id") return ok(s?.org ?? null);
   if (rota.startsWith("/rest/v1/")) return ok([]);
   return ok([]); // demais blocos da tela (pendências, oportunidades, vouchers...) vazios
@@ -287,6 +317,8 @@ beforeEach(() => {
   st.segurar = null;
   st.extrasNota = [];
   st.navegou = [];
+  st.feedbackLigado = true;
+  st.anuncios = [];
   captacoes = [];
   notas = [];
 });
@@ -457,14 +489,25 @@ describe("F4 — selo na lista Minhas captações (rota real /minha-carreira)", 
 
   it("carregando: espaço do selo reservado com o mesmo tamanho (sem salto)", async () => {
     executados++;
-    captacoes = [cap(1, CORRETOR), cap(2, CORRETOR, { status: "rascunho" })];
-    notas = [com(1, CORRETOR, resp(3, 3))];
+    // Devolução 1: minhas_captacoes mostra como "vendida" a aprovada assinada com venda ligada, e a F3 ainda
+    // devolve a nota dela (status aprovada, sem finalização). Essa linha também reserva o espaço.
+    captacoes = [
+      cap(1, CORRETOR),
+      cap(2, CORRETOR, { status: "rascunho" }),
+      cap(3, CORRETOR, { status: "vendida" }),
+      cap(4, CORRETOR, { status: "finalizada" }),
+    ];
+    notas = [com(1, CORRETOR, resp(3, 3)), com(3, CORRETOR, resp(2, 2))];
     let liberar: () => void = () => {};
     st.segurar = new Promise<void>((ok) => (liberar = ok));
     await abrir(SESSOES.corretor);
     const reserva = await screen.findByTestId(`nota-selo-reserva-${id(1)}`);
-    // Rascunho nunca tem nota: não reserva espaço para ele.
+    // Rascunho e finalizada nunca têm nota (a F3 não devolve): não reservam espaço.
     expect(screen.queryByTestId(`nota-selo-reserva-${id(2)}`)).toBeNull();
+    expect(screen.queryByTestId(`nota-selo-reserva-${id(4)}`)).toBeNull();
+    const reservaVendida = screen.getByTestId(`nota-selo-reserva-${id(3)}`);
+    const liVendida = reservaVendida.closest("li")!;
+    expect(liVendida.firstElementChild).toBe(reservaVendida);
     const tamanho = (e: Element) =>
       e.className
         .split(/\s+/)
@@ -479,23 +522,59 @@ describe("F4 — selo na lista Minhas captações (rota real /minha-carreira)", 
     expect(tamanho(selo)).toEqual(antes);
     expect(selo.closest("li")).toBe(li);
     expect(li.firstElementChild).toBe(selo);
+    // A vendida ganha o selo no mesmo lugar e com o mesmo tamanho da reserva.
+    const seloVendida = await screen.findByTestId(`nota-selo-${id(3)}`);
+    expect(tamanho(seloVendida)).toEqual(antes);
+    expect(liVendida.firstElementChild).toBe(seloVendida);
+    expect(screen.queryByTestId(`nota-selo-${id(4)}`)).toBeNull();
   });
 
-  it("1 toque no selo abre o detalhe no Feedback do imóvel", async () => {
+  it("1 toque no selo abre o detalhe do imóvel certo no Feedback (guarda real ligada)", async () => {
     executados++;
-    captacoes = [cap(1, CORRETOR, { listing_code: "900001-1" })];
-    notas = [com(1, CORRETOR, resp(3, 3))];
+    captacoes = [
+      cap(1, CORRETOR, { listing_code: "900001-1" }),
+      cap(2, CORRETOR, { listing_code: "900002-1" }),
+    ];
+    notas = [com(1, CORRETOR, resp(3, 3)), com(2, CORRETOR, resp(2, 2))];
+    // Dois anúncios do corretor com números dos portais; o toque tem de abrir o do selo tocado (900002-1).
+    st.anuncios = [anuncio("900001-1", CORRETOR, 111), anuncio("900002-1", CORRETOR, 222)];
+    // Controles (devolução 1), cada um tem de reprovar este teste: NOTA_FIXTURE_ANTIGA=1 (fixture antiga: módulo
+    // desligado e sem anúncio), =guarda (só o módulo desligado) e =anuncio (só sem o anúncio).
+    const controle = process.env.NOTA_FIXTURE_ANTIGA;
+    if (controle === "1" || controle === "guarda") st.feedbackLigado = false;
+    if (controle === "1" || controle === "anuncio") st.anuncios = [];
     await abrir(SESSOES.corretor);
     await notasProntas();
-    fireEvent.click(await screen.findByTestId(`nota-selo-${id(1)}`));
-    expect(st.navegou).toEqual([{ to: "/feedback", search: { codigo: "900001-1" } }]);
-    // A rota real do Feedback aceita o código e abre direto o imóvel (?codigo=).
-    const validar = (
+    fireEvent.click(await screen.findByTestId(`nota-selo-${id(2)}`));
+    expect(st.navegou).toEqual([{ to: "/feedback", search: { codigo: "900002-1" } }]);
+    cleanup();
+    // Destino: a ROTA REAL do Feedback, com a guarda verdadeira (owner_feedback_enabled) e o ?codigo= do toque.
+    const destino = (
       RotaFeedback as unknown as {
-        options: { validateSearch: (r: Record<string, unknown>) => unknown };
+        options: {
+          validateSearch: (r: Record<string, unknown>) => unknown;
+          beforeLoad: () => Promise<void>;
+          component: () => ReactNode;
+        };
       }
-    ).options.validateSearch;
-    expect(validar({ codigo: "900001-1" })).toEqual({ codigo: "900001-1" });
+    ).options;
+    expect(destino.validateSearch({ codigo: "900002-1" })).toEqual({ codigo: "900002-1" });
+    await destino.beforeLoad(); // reprova (redirect) se o módulo estiver desligado
+    render(createElement(destino.component));
+    // Sem nenhum toque a mais: o detalhe do imóvel tocado já está aberto (título + números dele).
+    const titulo = await screen.findByRole(
+      "heading",
+      { level: 1, name: /Imóvel 900002-1/ },
+      {
+        timeout: 4000,
+      },
+    );
+    expect(titulo.textContent).not.toContain("900001-1");
+    expect(screen.queryByText("Feedback ao proprietário")).toBeNull(); // não ficou na lista
+    expect(document.body.textContent).toContain("222");
+    expect(st.calls.some((c) => c.path.startsWith("/rest/v1/rpc/owner_feedback_enabled"))).toBe(
+      true,
+    );
   });
 
   it("nota de captação fora da lista do corretor é ignorada", async () => {
@@ -524,21 +603,25 @@ describe("F4 — selo na lista Minhas captações (rota real /minha-carreira)", 
     expect(Object.keys(r.estados).sort()).toEqual(["carregando", "erro", "selos"]);
     for (const [nome, m] of Object.entries(r.estados))
       expect({ nome, rolagem: m.rolagemHorizontal }).toEqual({ nome, rolagem: false });
-    expect(r.selos).toEqual(["24 · Alta", "9 a 16 · provisória", "12 · Média"]);
-    // 2 selos com anúncio ligado são links (o 3º, sem anúncio, não tem Feedback para abrir).
-    expect(r.alvos.filter((a) => a.texto.startsWith("Nota"))).toHaveLength(2);
+    expect(r.selos).toEqual(["24 · Alta", "9 a 16 · provisória", "12 · Média", "19 · Boa"]);
+    // 3 selos com anúncio ligado são links (o da linha 3, sem anúncio, não tem Feedback para abrir).
+    expect(r.alvos.filter((a) => a.texto.startsWith("Nota"))).toHaveLength(3);
     expect(r.alvos.some((a) => a.texto === "Tentar de novo")).toBe(true);
     expect(r.menores).toEqual([]);
     // Sem salto: a reserva e o selo ocupam o mesmo lugar; o texto do imóvel não se mexe.
     expect(r.salto).toEqual({ caixa: 0, texto: 0 });
+    // Também na linha da vendida (devolução 1).
+    expect(r.saltoVendida).toEqual({ caixa: 0, texto: 0 });
     expect(r.toquesAteFeedback).toBe(1);
     expect(r.destino).toBe("/feedback?codigo=900001-1");
+    // Guarda real ligada e anúncio fornecido: o detalhe do imóvel tocado abre (não só a URL).
+    expect(r.detalhe).toBe("Imóvel 900001-1");
     // No `vite dev` o StrictMode do React repete os efeitos ao montar (igual para todas as chamadas da tela).
     // A contagem exata (=1) é a do teste "uma única chamada" acima; aqui: nota junto de minhas_captacoes,
     // nunca uma por captação (3 selos).
     expect(r.chamadasNota).toBeGreaterThanOrEqual(1);
     expect(r.chamadasNota).toBe(r.chamadasCaps);
-    expect(r.prints.length).toBe(3);
+    expect(r.prints.length).toBe(5);
   }, 300_000);
 
   it("uma única chamada a nota_imovel_dados para a lista inteira (sem parâmetro)", async () => {
@@ -638,6 +721,8 @@ type Medida = {
   menores: { estado: string; texto: string; altura: number; largura: number }[];
   selos: string[];
   salto: { caixa: number; texto: number };
+  saltoVendida: { caixa: number; texto: number };
+  detalhe: string;
   toquesAteFeedback: number;
   destino: string;
   prints: string[];
@@ -668,6 +753,8 @@ async function medirNoChrome390(): Promise<Medida> {
       imovel: "Casa térrea — Bairro Fictício com nome bem comprido 3",
     }),
     cap(4, CORRETOR, { status: "rascunho", listing_code: null }),
+    // Aprovada assinada com venda ligada: minhas_captacoes mostra "vendida"; a F3 ainda devolve a nota.
+    cap(5, CORRETOR, { status: "vendida", listing_code: "900005-1" }),
   ].map(({ captor: _c, org: _o, ...c }) => c);
   const notasVivas = [
     nota(1, { propostas30: 1, visitas30: 4, ...resp(5, 4) }),
@@ -684,7 +771,10 @@ async function medirNoChrome390(): Promise<Medida> {
       plano_pontos_vencidos: 100,
       ...resp(2, 3),
     }),
+    nota(5, { visitas30: 1, ...resp(3, 3) }),
   ];
+  // Anúncio do 1º selo com números do ZAP (o Feedback abre o detalhe dele).
+  const anuncioVivo = anuncio("900001-1", CORRETOR, 333);
   let cenario = "lento";
   let chamadasNotaVivas = 0;
   let chamadasCapsVivas = 0;
@@ -767,11 +857,15 @@ async function medirNoChrome390(): Promise<Medida> {
         return envia(200, capsVivas);
       }
       if (rpc === "exclusive_capture_enabled") return envia(200, true);
+      // Guarda real do Feedback ligada (devolução 1).
+      if (rpc === "owner_feedback_enabled") return envia(200, true);
       if (rpc === "is_platform_super_admin") return envia(200, false);
       if (rpc === "current_org_id") return envia(200, A);
       if (rpc === "ficha_minha_situacao") return envia(200, { aplica: false });
       return envia(200, []);
     }
+    if (url.startsWith("/rest/v1/portal_listing_snapshots"))
+      return envia(200, logado && !url.includes("portal=eq.imovelweb") ? [anuncioVivo] : []);
     return objeto ? envia(406, { code: "PGRST116" }) : envia(200, []);
   });
   await new Promise<void>((ok) => servidor.listen(0, "127.0.0.1", () => ok()));
