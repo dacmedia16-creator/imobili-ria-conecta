@@ -17,6 +17,8 @@ const LABELS = { zap: 'Zap / Canal Pro', imovelweb: 'Imovelweb', cliqueimudei: '
 // Mesmo período usado pela coleta semanal (gravar-coleta.py): só Imovelweb tem janela confirmada.
 const WINDOW = { imovelweb: 'last30', zap: 'unknown', cliqueimudei: 'unknown', chavesnamao: 'unknown' };
 const FINAL = new Set(['done', 'failed', 'revoked']);
+// Queda máxima aceita no número de anúncios em relação à melhor leitura boa recente (mesma regra do gravar-coleta.py).
+export const COLLECT_DROP_LIMIT = 0.2;
 
 const PAGE_CSP = "default-src 'none'; frame-src 'self'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; " +
   "img-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
@@ -54,7 +56,7 @@ export function failureReason(err) {
   if (/CDP_BLOQUEADO/.test(m)) return 'cdp_bloqueado';
   if (/sess[aã]o n[aã]o encontrada|login expirado/i.test(m)) return 'sessao_nao_encontrada';
   if (/lista (HTTP )?\d{3}|lista sem dados|HTTP \d{3}/i.test(m)) return 'portal_recusou';
-  if (/Dados incompletos/.test(m)) return 'dados_incompletos';
+  if (/Dados incompletos|Coleta cortada/.test(m)) return 'dados_incompletos';
   if (/duplicados/.test(m)) return 'anuncios_duplicados';
   if (/Total inv[aá]lido/.test(m)) return 'total_invalido';
   if (/^banco \d{3}/.test(m)) return 'gravacao_recusada';
@@ -201,6 +203,11 @@ export function createConnector(config, deps) {
       await db.finish(job.id, 'collecting');
       const collected = await docker.collect(job.container, job.portal);
       const { items, total } = metricPayload(collected);
+      // Trava (t_ef55495a): leitura com mais de 20% menos anúncios que a melhor leitura boa dos últimos 30 dias é
+      // tratada como cortada (ex.: paginação parou no meio): não grava, e a leitura anterior continua valendo.
+      // Só Imovelweb (mesma regra do gravar-coleta.py): é o portal cuja paginação já cortou leituras (07/12 e 11/12).
+      const prev = job.portal === 'imovelweb' ? await db.lastGood?.(job.organization_id, job.portal) : 0;
+      if (prev > 0 && total < prev * (1 - COLLECT_DROP_LIMIT)) throw new Error('Coleta cortada');
       const result = await db.ingest(job.id, WINDOW[job.portal], items, total);
       if (job.state !== 'collecting') return; // revogado no meio: o banco já recusou ou o vigia encerrou
       job.updated = Number(result?.ok) || 0;

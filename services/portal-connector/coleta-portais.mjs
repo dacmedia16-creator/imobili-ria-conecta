@@ -72,15 +72,20 @@ async function imovelweb() {
       return r;
     }
   };
-  const items = []; let page = 1; let total = null;
+  // Lê TODOS os ONLINE (t_481bbe28/t_ef55495a): antes parava na 1ª página com qualquer anúncio fora de ONLINE
+  // (99 de 1446 em 11/12). Agora filtra ONLINE em todas as páginas e só para em página vazia ou página inteira sem
+  // ONLINE; repetido por postingId (a lista desliza entre páginas quando alguém edita um anúncio) entra uma vez só.
+  const items = []; const vistos = new Set(); let page = 1; let total = null;
   while (true) {
+    // shortcut: 200 páginas × 50 = 10 mil anúncios; acima disso falha em vez de girar sem fim.
+    if (page > 200) { await tab.close(); throw new Error('Imovelweb lista passou de 200 paginas'); }
     const g = await getJson(`/avisos-api/panel/api/v2/postings?page=${page}&limit=50&searchParameters=sort:modifiedNewer&onlineFirst=true`);
-    const r = g.err ? { err: g.err } : { total: g.ok.total ?? g.ok.totalElements ?? null, p: g.ok.postings.map(p => ({ id: p.postingId, code: p.internalCode, st: p.stateAndDates?.[0]?.status, ops: (p.pricesOperationTypes || []).map(o => String(o.operationType)) })) };
+    const r = g.err ? { err: g.err } : { total: g.ok.total ?? g.ok.totalElements ?? null, p: (g.ok.postings || []).map(p => ({ id: p.postingId, code: p.internalCode, st: p.stateAndDates?.[0]?.status, ops: (p.pricesOperationTypes || []).map(o => String(o.operationType)) })) };
     if (r.err) { await tab.close(); throw new Error('Imovelweb lista HTTP ' + r.err + ' na pagina ' + page + ' (ja lidos ' + items.length + ')'); }
     total ??= r.total;
     const on = r.p.filter(p => p.st === 'ONLINE');
-    items.push(...on);
-    if (on.length < r.p.length || r.p.length === 0 || items.length >= MAX) break; // onlineFirst: acabaram os ativos
+    for (const p of on) { const k = String(p.id); if (vistos.has(k)) continue; vistos.add(k); items.push(p); }
+    if (r.p.length === 0 || on.length === 0 || items.length >= MAX) break;
     page++; await sleep(600);
   }
   const opsCount = {}; items.forEach(p => p.ops.forEach(o => (opsCount[o] = (opsCount[o] || 0) + 1)));

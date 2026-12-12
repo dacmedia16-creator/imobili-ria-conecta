@@ -109,6 +109,14 @@ const db = {
     return call(true).catch(e => (/^banco 404/.test(e.message) ? call(false) : Promise.reject(e)));
   },
   ingest: (id, window, items, total) => rest('/rest/v1/rpc/portal_login_ingest', { method: 'POST', body: { _id: id, _window: window, _items: items, _total: total } }),
+  // Melhor leitura boa ('ok') dos últimos 30 dias: base da trava de leitura cortada. Sem histórico = 0 (sem trava).
+  async lastGood(org, portal) {
+    const since = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+    const rows = await rest(`/rest/v1/portal_collection_runs?organization_id=eq.${encodeURIComponent(org)}` +
+      `&portal=eq.${encodeURIComponent(portal)}&status=eq.ok&listings_ok=gt.0&collected_on=gte.${since}` +
+      '&select=listings_ok&order=listings_ok.desc&limit=1');
+    return Number(rows?.[0]?.listings_ok) || 0;
+  },
   async ticketStatus(id) {
     const rows = await rest(`/rest/v1/portal_login_tickets?id=eq.${encodeURIComponent(id)}&select=status`);
     return rows.length === 1 ? rows[0].status : 'revoked';
