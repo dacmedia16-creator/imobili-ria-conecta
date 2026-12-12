@@ -1,0 +1,41 @@
+# Catálogo da suíte nota_imovel_respostas.sql (Nota do imóvel F2, t_2274a578). TOTAL = 39 =
+# 6 positivos de escrita + 12 negativos de escrita (6 papéis × 2) + 10 de leitura + 11 regras (SPEC t_cdf9952f §13-F2).
+gravar: captor grava T3 (linha criada com o valor)
+gravar: captor grava T5 (linha atualizada com o valor)
+gravar: admin grava T3 (linha criada com o valor)
+gravar: admin grava T5 (linha atualizada com o valor)
+gravar: super_admin grava T3 (linha atualizada com o valor)
+gravar: super_admin grava T5 (linha atualizada com o valor)
+negar gravar: gestor e team leader líderes do captor — erro 42501
+negar gravar: gestor não líder — erro 42501
+negar gravar: outro corretor — erro 42501
+negar gravar: financeiro — erro 42501
+negar gravar: admin de outra imobiliária — erro 42501
+negar gravar: anônimo (sem login) — erro 42501
+negar gravar: gestor e team leader líderes do captor — nada criado nem alterado
+negar gravar: gestor não líder — nada criado nem alterado
+negar gravar: outro corretor — nada criado nem alterado
+negar gravar: financeiro — nada criado nem alterado
+negar gravar: admin de outra imobiliária — nada criado nem alterado
+negar gravar: anônimo (sem login) — nada criado nem alterado
+ler: captor (dono) vê as respostas da captação
+ler: admin vê as respostas da captação
+ler: super_admin vê as respostas da captação
+ler: gestor líder do captor vê as respostas da captação
+ler: team leader líder do captor vê as respostas da captação
+ler: gestor não líder — 0 linhas
+ler: outro corretor — 0 linhas
+ler: financeiro — 0 linhas
+ler: admin de outra imobiliária — 0 linhas da imobiliária A (só a própria)
+ler: anônimo (sem login) — 0 linhas (sem permissão de leitura)
+regra: T3=0 recusado e nada gravado
+regra: T3=6 recusado e nada gravado
+regra: T5=5 recusado e nada gravado (nem o T3 enviado junto)
+regra: nova resposta atualiza a mesma linha (1 linha por captação)
+regra: enviar só T3 não apaga T5 nem o t5_em; sem nenhum valor é recusado
+regra: organization_id vem da captação, nunca do chamador
+regra: captação não aprovada, finalizada, arquivada ou descartada recusa e nada é gravado
+regra: authenticated sem INSERT/UPDATE/DELETE na tabela (só SELECT com RLS)
+regra: anon sem EXECUTE (PUBLIC também não); SECURITY DEFINER com search_path vazio
+regra: não altera dados existentes (contagem e md5 de exclusive_captures e exclusive_plan_done)
+regra: rollback devolve o catálogo igual ao inicial
