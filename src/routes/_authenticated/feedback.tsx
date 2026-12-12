@@ -21,6 +21,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import {
+  cartaoImovelweb,
   diagnosis,
   groupByListing,
   mergeXmlBase,
@@ -28,6 +29,8 @@ import {
   totalContacts,
   totalViews,
   whatsappLink,
+  SNAPSHOT_SELECT,
+  type ColetaImovelweb,
   type ListingFeedback,
   type Snapshot,
   type XmlBaseRow,
@@ -150,9 +153,7 @@ function FeedbackPage() {
         for (let from = 0; ; from += 1000) {
           const q = db
             .from("portal_listing_snapshots")
-            .select(
-              "portal,collected_on,listing_code,broker_id,window_kind,window_from,window_to,impressions,views,contacts,error",
-            )
+            .select(SNAPSHOT_SELECT)
             .gte("collected_on", since)
             .order("id")
             .range(from, from + 999);
@@ -408,6 +409,25 @@ function Review({
     };
   }, [listing.code, paidTick]);
   const acesso = paidTrafficAccess(podeLancar);
+  // Cartão do Imovelweb: motivo da falha da coleta só para a administração (RLS de portal_collection_runs).
+  const { hasAny } = useAuth();
+  const admin = hasAny(["admin", "super_admin"]);
+  const [coletaIw, setColetaIw] = useState<ColetaImovelweb | null>(null);
+  useEffect(() => {
+    if (!admin) return;
+    let alive = true;
+    db.from("portal_collection_runs")
+      .select("collected_on,status,message")
+      .eq("portal", "imovelweb")
+      .order("collected_on", { ascending: false })
+      .limit(1)
+      .then(({ data, error }) => {
+        if (alive && !error) setColetaIw(((data ?? [])[0] as ColetaImovelweb) ?? null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [admin]);
   const paid = useMemo(() => summarizePaid(paidEntries, periodo), [paidEntries, periodo]);
   // Visitas presenciais do Visita MAX no período do relatório (t_d3ea95ad). Sem dados = card some.
   const [visitaRows, setVisitaRows] = useState<VisitaFeedbackRow[]>([]);
@@ -688,7 +708,49 @@ function Review({
           {listing.lines.map((l) => (
             <div key={l.portal} className="rounded-md border p-2">
               <div className="font-medium">{l.label}</div>
-              {l.error ? (
+              {l.janelas ? (
+                (() => {
+                  const c = cartaoImovelweb(l.janelas, {
+                    hoje: hojeSaoPaulo(),
+                    admin,
+                    coleta: coletaIw,
+                    coletadoEm: l.collectedOn,
+                  });
+                  return c.tipo === "faixa" ? (
+                    <div
+                      role="status"
+                      data-testid="imovelweb-faixa"
+                      className="mt-1 rounded-md border border-amber-300 bg-amber-50 p-2 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
+                    >
+                      {c.aviso}
+                      {c.motivoAdmin && <div className="font-semibold">{c.motivoAdmin}</div>}
+                    </div>
+                  ) : (
+                    <div data-testid="imovelweb-janelas">
+                      <div className="mt-1 grid grid-cols-1 gap-2 min-[421px]:grid-cols-2">
+                        {c.colunas.map((col) => (
+                          <div key={col.rotulo} className="min-w-0">
+                            <div className="text-xs text-muted-foreground">{col.rotulo}</div>
+                            <div
+                              className={
+                                col.semDado
+                                  ? "text-base italic text-muted-foreground"
+                                  : "text-xl font-bold tabular-nums"
+                              }
+                            >
+                              {col.valor}
+                            </div>
+                            {col.detalhe && (
+                              <div className="text-xs text-muted-foreground">{col.detalhe}</div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                      <div className="mt-1 text-xs text-muted-foreground">{c.rodape}</div>
+                    </div>
+                  );
+                })()
+              ) : l.error ? (
                 <div className="text-amber-700 dark:text-amber-400">
                   Sem atualização nesta semana.
                 </div>

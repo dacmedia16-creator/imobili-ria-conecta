@@ -27,6 +27,47 @@ export interface Snapshot {
   views: number | null;
   contacts: number | null;
   error: string | null;
+  // Imovelweb, janelas próprias (migration 20270418120000, F1). Nulas = "sem dado"; cada uma tem o próprio erro.
+  // Opcionais: os outros portais e as linhas antigas não têm.
+  views_180d?: number | null;
+  impressions_180d?: number | null;
+  contacts_180d?: number | null;
+  window_180_from?: string | null;
+  window_180_to?: string | null;
+  error_180d?: string | null;
+  views_total?: number | null;
+  impressions_total?: number | null;
+  contacts_total?: number | null;
+  error_total?: string | null;
+}
+
+/** Colunas do select do Feedback: as de 30 dias (texto/PDF/semelhantes) + as janelas do Imovelweb (só o cartão). */
+export const SNAPSHOT_SELECT =
+  "portal,collected_on,listing_code,broker_id,window_kind,window_from,window_to,impressions,views,contacts,error,views_180d,impressions_180d,contacts_180d,window_180_from,window_180_to,error_180d,views_total,impressions_total,contacts_total,error_total";
+
+/**
+ * Contatos dos 180 dias e do total no cartão do Imovelweb. DESLIGADO até a conferência C7 da coleta (F2)
+ * confirmar que "contato" do endpoint novo é o mesmo do atual (decisão de Denis, 11/12/2026).
+ */
+export const IMOVELWEB_CONTATOS_JANELAS = false;
+/** Coleta semanal + 1 dia de folga: mais que isso, o número antigo é ocultado (SPEC D6). */
+export const IMOVELWEB_DIAS_DESATUALIZADO = 8;
+
+/** Um número do cartão do Imovelweb. `views` nulo = "sem dado" (coluna nula ou com erro). */
+export interface JanelaImovelweb {
+  views: number | null;
+  contacts: number | null;
+}
+
+export interface ImovelwebJanelas {
+  d180: JanelaImovelweb;
+  total: JanelaImovelweb;
+  /** Última coleta sem erro deste anúncio (data da faixa "Sem atualização desde"). */
+  ultimaColetaBoa: string | null;
+  /** A coleta mais recente deu erro e não trouxe nenhum dos dois números. */
+  falhou: boolean;
+  /** Erro da linha (curto, ex.: "HTTP 401"); só a administração vê. */
+  erro: string | null;
 }
 
 export const PORTAL_LABEL: Record<PortalKey, string> = {
@@ -53,6 +94,8 @@ export interface PortalLine {
   /** Janela da coleta (só "últimos 30 dias" tem datas); usada como período padrão do relatório. */
   windowFrom?: string | null;
   windowTo?: string | null;
+  /** Só Imovelweb: "Últimos 180 dias" e "Total no Imovelweb" do cartão. Nunca vem do número de 30 dias. */
+  janelas?: ImovelwebJanelas;
 }
 
 export interface ListingFeedback {
@@ -95,6 +138,28 @@ function juntaLinha(a: PortalLine, b: PortalLine): PortalLine {
     periodText: a.periodText === b.periodText ? a.periodText : "período a confirmar",
     confirmed: confirmed && a.periodText === b.periodText,
     collectedOn: a.collectedOn > b.collectedOn ? a.collectedOn : b.collectedOn,
+    janelas: juntaJanelas(a.janelas, b.janelas),
+  };
+}
+
+/** Soma só quando os dois têm número: um "sem dado" deixa a soma "sem dado" (nunca meio número). */
+const soma2 = (a: number | null, b: number | null) => (a == null || b == null ? null : a + b);
+function juntaJanelas(
+  a: ImovelwebJanelas | undefined,
+  b: ImovelwebJanelas | undefined,
+): ImovelwebJanelas | undefined {
+  if (!a || !b) return a ?? b;
+  const j = (x: JanelaImovelweb, y: JanelaImovelweb): JanelaImovelweb => ({
+    views: soma2(x.views, y.views),
+    contacts: soma2(x.contacts, y.contacts),
+  });
+  const boas = [a.ultimaColetaBoa, b.ultimaColetaBoa].filter(Boolean) as string[];
+  return {
+    d180: j(a.d180, b.d180),
+    total: j(a.total, b.total),
+    ultimaColetaBoa: boas.length ? boas.sort().at(-1)! : null,
+    falhou: a.falhou || b.falhou,
+    erro: a.erro ?? b.erro,
   };
 }
 
@@ -224,6 +289,7 @@ export function groupByListing(rows: Snapshot[]): ListingFeedback[] {
         collectedOn: cur.collected_on,
         windowFrom: cur.window_kind === "last30" ? cur.window_from : null,
         windowTo: cur.window_kind === "last30" ? cur.window_to : null,
+        ...(p === "imovelweb" ? { janelas: janelasImovelweb(cur, hist) } : {}),
       });
     }
     out.push({
@@ -239,6 +305,109 @@ export function groupByListing(rows: Snapshot[]): ListingFeedback[] {
   }
   return out.sort((a, b) => totalViews(b) - totalViews(a) || a.code.localeCompare(b.code));
 }
+
+/** Cada janela vale sozinha: erro dela (ou coluna nula) = sem dado. O número de 30 dias nunca entra aqui. */
+function janelasImovelweb(cur: Snapshot, hist: Snapshot[]): ImovelwebJanelas {
+  const jan = (
+    v: number | null | undefined,
+    c: number | null | undefined,
+    e: string | null | undefined,
+  ): JanelaImovelweb =>
+    e
+      ? { views: null, contacts: null }
+      : { views: v ?? null, contacts: v == null ? null : (c ?? null) };
+  const d180 = jan(cur.views_180d, cur.contacts_180d, cur.error_180d);
+  const total = jan(cur.views_total, cur.contacts_total, cur.error_total);
+  return {
+    d180,
+    total,
+    // Coleta "boa" = trouxe algum número (30 dias, 180 dias ou total); a do dia com erro em tudo não conta.
+    ultimaColetaBoa:
+      hist.find((r) => !r.error || r.views_180d != null || r.views_total != null)?.collected_on ??
+      null,
+    falhou: Boolean(cur.error) && d180.views == null && total.views == null,
+    erro: cur.error,
+  };
+}
+
+/** Última coleta do Imovelweb na imobiliária (portal_collection_runs: só a administração lê). */
+export interface ColetaImovelweb {
+  collected_on: string;
+  status: string;
+  message: string | null;
+}
+
+export type CartaoImovelweb =
+  | { tipo: "faixa"; aviso: string; motivoAdmin: string | null }
+  | {
+      tipo: "numeros";
+      colunas: { rotulo: string; valor: string; detalhe: string | null; semDado: boolean }[];
+      rodape: string;
+    };
+
+/** Texto do corretor quando a informação está velha: sem jargão técnico e sem culpar ninguém. */
+export const AVISO_IMOVELWEB_CORRETOR =
+  "Estamos resolvendo a conexão com o Imovelweb; os números antigos foram ocultados para não enganar.";
+
+/**
+ * O que o cartão do Imovelweb mostra. Faixa âmbar (sem número) quando a coleta falhou ou a última coleta boa
+ * tem mais de 8 dias; o motivo técnico (mensagem da coleta) só vai para a administração.
+ */
+export function cartaoImovelweb(
+  j: ImovelwebJanelas,
+  opts: {
+    hoje: string;
+    admin: boolean;
+    coleta?: ColetaImovelweb | null;
+    contatos?: boolean;
+    coletadoEm: string;
+  },
+): CartaoImovelweb {
+  const contatos = opts.contatos ?? IMOVELWEB_CONTATOS_JANELAS;
+  const base = j.ultimaColetaBoa;
+  const dias = base ? diasDesde(base, opts.hoje) : null;
+  const velha = !base || (dias != null && dias > IMOVELWEB_DIAS_DESATUALIZADO);
+  // Coleta da imobiliária que falhou depois da última coleta boa. Só a administração lê
+  // portal_collection_runs (RLS); para o corretor a falha aparece pelo próprio anúncio (erro ou > 8 dias).
+  const run = opts.admin ? opts.coleta : null;
+  const runFalhou = run?.status === "failed" && (!base || run.collected_on > base);
+  if (j.falhou || velha || runFalhou) {
+    const desde = base ? `Sem atualização desde ${fmtDate(base)}.` : "Sem atualização recente.";
+    let motivo: string | null = null;
+    if (opts.admin) {
+      motivo =
+        runFalhou && run?.message
+          ? run.message
+          : runFalhou
+            ? "A última coleta do Imovelweb falhou."
+            : j.falhou
+              ? `A coleta deste anúncio deu erro${j.erro ? ` (${j.erro})` : ""}.`
+              : `A última coleta boa do Imovelweb tem mais de ${IMOVELWEB_DIAS_DESATUALIZADO} dias.`;
+    }
+    return {
+      tipo: "faixa",
+      aviso: opts.admin ? desde : `${desde} ${AVISO_IMOVELWEB_CORRETOR}`,
+      motivoAdmin: motivo,
+    };
+  }
+  const col = (rotulo: string, x: JanelaImovelweb) => {
+    if (x.views == null) return { rotulo, valor: "sem dado", detalhe: null, semDado: true };
+    const c = contatos && x.contacts != null ? ` · ${nBR(x.contacts)} contatos` : "";
+    return { rotulo, valor: nBR(x.views), detalhe: `visualizações${c}`, semDado: false };
+  };
+  const colunas = [col("Últimos 180 dias", j.d180), col("Total no Imovelweb", j.total)];
+  const nenhum = colunas.every((c) => c.semDado);
+  const rodape =
+    `Coletado em ${fmtDate(opts.coletadoEm)}` +
+    (nenhum
+      ? " · ainda sem números neste formato (não mostramos o número de 30 dias no lugar)"
+      : j.total.views != null
+        ? " · o total é tudo o que o Imovelweb guarda deste anúncio"
+        : "");
+  return { tipo: "numeros", colunas, rodape };
+}
+
+const nBR = (x: number) => x.toLocaleString("pt-BR");
 
 export function totalViews(l: ListingFeedback): number {
   return l.lines.reduce((s, x) => s + (x.views ?? 0), 0);
