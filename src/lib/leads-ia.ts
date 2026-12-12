@@ -1194,73 +1194,68 @@ export function pedeOutrasOpcoes(texto: string): boolean {
 }
 // --- Conversa de teste de Denis, d8907e38 (t_37cf21e3) ------------------------------------------------
 /**
- * Devolução 2 do PR #603 (regra do MAX Principal, 12/12): a fala é dividida em ORAÇÕES e cada uma é marcada como
- * afirmativa ou negada; nenhum trecho de texto é apagado. A oração termina no fim da frase (. ; ! ? quebra de
- * linha) ou num contraste explícito ("mas", "porém", "só que", "entretanto", ", me manda", "e me manda"). "nem",
- * "e", "ou" e vírgula ficam DENTRO do alcance da negativa: "Não quero o link nem as fotos" = tudo negado.
+ * Plano B do PR #603 (MAX Principal, 12/12): UMA função decide o pedido de link, foto, vídeo, endereço ou site,
+ * sem tentar interpretar negação:
+ *   1. a frase cita link/foto/vídeo/endereço/site E tem negação (não, nem, nunca, jamais, sem, nada) = "pessoa":
+ *      a Victoria não manda URL, responde texto fixo curto e passa a um corretor (vale para "O link não abre.");
+ *   2. sem negação, com pedido afirmativo (manda, envia, pode mandar, me passa, qual o link, onde fica...) =
+ *      "pedido": a URL exata do anúncio. "Já vi" não bloqueia se houver pedido;
+ *   3. sem negação e sem pedido ("Já vi as fotos", "Obrigado pelo link!") = null: fluxo normal.
+ * A negação conta por FRASE (fim em . ! ? ; ou quebra de linha): em "Tem foto? Não me recordo" (caso real 4) o
+ * "não" está em outra frase, sem objeto, e o pedido vale. Uma frase "pessoa" decide a fala inteira.
  */
-type Oracao = { t: string; pergunta: boolean; negada: boolean };
-const OBJETO_LINK_RE = /\b(fotos?|videos?|imagens?|fotinhas?|link|site|anuncio)\b/;
-/** Pedido que abre uma oração nova depois de vírgula ou "e": ", me manda o link", "e me passa o endereço",
- * ", só me manda as fotos". */
-const NOVO_PEDIDO =
-  /(?:,|\be\b)\s+(?=(?:so |entao |agora )?(?:me |pra mim |por favor )?(?:mand|envi|pass|mostr|compartilh|encaminh)\w*\b)/;
-/**
- * Negativa ou constatação que vale para a oração inteira: "não quero", "não precisa", "não me manda", "já vi",
- * "já tenho", agradecimento. "Não me passou o link" e "não consegui abrir o link" NÃO negam o pedido (reclamação).
- */
-const NEGA_ORACAO =
-  /\bnao (quero|queria|precisa|preciso|precisaria|precisamos|necessito|e (necessario|preciso))\b|\bnao (me |pra mim )?(mand|envi|pass|mostr|encaminh)(a|e|ar|em)\b|\bdispenso\b|\bja (vi|recebi|tenho|temos|abri|olhei|vimos|peguei|recebemos)\b|\b(obrigad[oa]s?|valeu|brigad[oa]s?|agradeco)\b/;
-/** "O link não abre", "não consegui abrir o link", "tá quebrado": reclamação = reenviar o link (como na main). */
-const LINK_COM_PROBLEMA =
-  /\bnao (consegui|consigo|abre|abriu|abri|funciona|funcionou|carrega|carregou|esta abrindo|ta abrindo)\b|\b(quebrad|errad|bugad|expirad)\w*|\babre nao\b/;
-function oracoes(texto: string): Oracao[] {
-  const out: Oracao[] = [];
-  for (const m of norm(texto).matchAll(/([^.;!?\n]+)([.;!?\n]*)/g)) {
-    const pergunta = m[2].includes("?");
-    for (const parte of m[1].split(/\b(?:mas|porem|so que|entretanto)\b/))
-      for (const pedaco of parte.split(NOVO_PEDIDO)) {
-        const t = pedaco.replace(/^[\s,]+|[\s,]+$/g, "").replace(/\s+/g, " ");
-        if (!t) continue;
-        const reclamacao = OBJETO_LINK_RE.test(t) && LINK_COM_PROBLEMA.test(t);
-        out.push({ t, pergunta, negada: !reclamacao && NEGA_ORACAO.test(t) });
-      }
-  }
-  return out;
-}
-/** Fotos ou vídeo: a Nicole manda de novo o link do anúncio (nunca promete mandar fotos avulsas). */
-export function pediuFotos(texto: string): boolean {
-  return oracoes(texto).some(
-    (o) => !o.negada && /\b(fotos?|videos?|imagens?|fotinhas?)\b/.test(o.t),
-  );
-}
+export type IntencaoLink = "pedido" | "pessoa" | null;
+/** Objetos que, citados junto de uma negação, levam a fala para uma pessoa. */
+const OBJETO_LINK =
+  /\b(fotos?|videos?|imagens?|fotinhas?|link|site|endere[cs]o|localiza(cao|coes))\b|\b(a)?onde (fica|e|ficaria)\b|\bqual (a )?rua\b/;
+const NEGACAO = /\b(nao|nem|nunca|jamais|sem|nada)\b/;
+const LOCAL =
+  /\bendere[cs]o\b|\blocaliza(cao|coes)\b|\b(a)?onde (fica|e|ficaria)\b|\bqual (a )?rua\b/;
 /** Verbo/fórmula de pedido: "manda", "me passa", "pode", "quero", "cadê", "por favor"... ("Obrigado pelo link" não). */
 const VERBO_PEDIDO =
-  /\b(mand|envi|pass|mostr|compartilh|encaminh|quer|quero|gostaria|precis|pode|poderia|consegue|da pra|me da|cade|kd|qual|tem|teria|tens|por ?favor|pfv|pf)\w*/;
-/**
- * t_d5d81a01 (regras 1 e 3 de Denis, 11/12): pedido de link, foto, vídeo, endereço, localização, "onde fica" ou
- * site = a Victoria manda o link do anúncio do imóvel em foco (texto fixo). Erro comum de digitação conta
- * ("Made foto", "Aonde fica msm?"). Pergunta só de bairro ("qual o bairro?") segue a resposta de localização.
- * Só oração AFIRMATIVA conta (devolução 2 do PR #603).
- */
-export function pediuLink(texto: string): boolean {
-  if (pediuFotos(texto)) return true;
-  return oracoes(texto).some(
-    ({ t: n, pergunta, negada }) =>
-      !negada &&
-      // "link"/"site" só com pedido (verbo, "por favor", pergunta ou a palavra sozinha): menção não manda link.
-      ((/\b(link|site)\b/.test(n) &&
-        (VERBO_PEDIDO.test(n) ||
-          LINK_COM_PROBLEMA.test(n) ||
-          /^(o |e o |e )?(link|site)( do anuncio| do imovel| dele| dela)?$/.test(n) ||
-          pergunta)) ||
-        /\b(mand|envi|pass|mostr)\w* (me |pra mim )?(o |esse |este |a )?anuncio\b/.test(n) ||
-        /\bendere[cs]o\b|\blocaliza(cao|coes)\b|\b(a)?onde (fica|e|ficaria)\b|\bqual (a )?rua\b/.test(
-          n,
-        )),
+  /\b(mand|made|envi|pass|mostr|compartilh|encaminh|quer|quero|gostaria|precis|pode|poderia|consegue|da pra|me da|cade|kd|qual|tem|teria|tens|por ?favor|pfv|pf)\w*/;
+function pedidoNaFrase(n: string, pergunta: boolean): boolean {
+  if (LOCAL.test(n)) return true;
+  if (/\b(mand|envi|pass|mostr)\w* (me |pra mim )?(o |esse |este |a )?anuncio\b/.test(n))
+    return true;
+  if (!/\b(fotos?|videos?|imagens?|fotinhas?|link|site)\b/.test(n)) return false;
+  return (
+    VERBO_PEDIDO.test(n) ||
+    pergunta ||
+    // A palavra sozinha: "Fotos", "o link do anúncio".
+    /^(e )?(as |os |o |a )?(fotos?|videos?|imagens?|fotinhas?|link|site)( do anuncio| do imovel| dele| dela)?$/.test(
+      n,
+    )
   );
 }
+export function intencaoLink(texto: string): IntencaoLink {
+  let pedido = false;
+  for (const m of norm(texto).matchAll(/([^.;!?\n]+)([.;!?\n]*)/g)) {
+    const n = m[1].replace(/[\s,]+/g, " ").trim();
+    if (!n) continue;
+    if (NEGACAO.test(n)) {
+      if (OBJETO_LINK.test(n)) return "pessoa";
+      continue; // frase negada sem objeto ("Não me recordo"): nunca é pedido
+    }
+    if (pedidoNaFrase(n, m[2].includes("?"))) pedido = true;
+  }
+  return pedido ? "pedido" : null;
+}
+/**
+ * t_d5d81a01 (regras 1 e 3 de Denis, 11/12): pedido AFIRMATIVO de link, foto, vídeo, endereço, localização,
+ * "onde fica" ou site = a Victoria manda o link do anúncio do imóvel em foco (texto fixo). Erro comum de
+ * digitação conta ("Made foto", "Aonde fica msm?"). Ver intencaoLink.
+ */
+export function pediuLink(texto: string): boolean {
+  return intencaoLink(texto) === "pedido";
+}
+/** Fotos ou vídeo pedidos: a Victoria manda de novo o link do anúncio (nunca promete mandar fotos avulsas). */
+export function pediuFotos(texto: string): boolean {
+  return pediuLink(texto) && /\b(fotos?|videos?|imagens?|fotinhas?)\b/.test(norm(texto));
+}
 export const SEM_LINK = "Não tenho o link desse anúncio aqui.";
+/** Plano B: fala com negação sobre link/foto/endereço não é interpretada; vai para uma pessoa (pediu_pessoa). */
+export const LINK_PARA_PESSOA = "Vou pedir para um corretor te ajudar com isso.";
 /** t_79f3ebdc: "Qual imóvel foi?", "que imóvel é esse?", "qual é a casa?": o lead não lembra de qual anúncio se trata. */
 export function perguntouQualImovel(texto: string): boolean {
   const n = norm(texto);
@@ -2403,6 +2398,17 @@ export async function proximaResposta(
     return perguntarOuBuscar(b2, "Combinado!");
   }
   if (tipoPendente && NAO_GOSTOU.test(n) && !tipoDito) return continuar("Entendi! Que tipo de imóvel você prefere, então?");
+
+  // Plano B do PR #603 (12/12): link/foto/vídeo/endereço/site citado com negação ("Não quero o link nem as
+  // fotos", "O link não abre") não é interpretado: texto fixo curto, sem URL, e passa a um corretor.
+  if (intencaoLink(texto) === "pessoa")
+    return fim(
+      dados,
+      "pediu_pessoa",
+      LINK_PARA_PESSOA,
+      FALHA_PADRAO,
+      `Cliente falou do link/foto/endereço com negação: "${curto(texto, 120)}". Atender por uma pessoa. Dados até aqui: ${parcial()}`,
+    );
 
   // t_79f3ebdc: "Qual imóvel foi?" = diz o imóvel do cadastro (tipo, bairro, cidade e características), sem
   // preço e sem link; texto fixo (o modelo não reescreve nem acrescenta valor). Sem ficha: segue o fluxo de antes.

@@ -20,6 +20,7 @@ import {
 import {
   ehRua,
   SEM_LINK,
+  intencaoLink,
   type ContextoIa,
   type DadosQualificacao,
   type FichaIa,
@@ -536,14 +537,8 @@ describe("devolução 1 do #603: pedido de link x menção x negativa", () => {
       const r = await turno(ctxDe(c2.anuncio, d()), t);
       expect(r.resposta).not.toMatch(/https?:\/\//);
     });
-  it("2) controles: pedido, pedido depois de já ter visto, 'link?' e link que não abre -> link", async () => {
-    for (const t of [
-      "Manda o link",
-      "Já vi as fotos, mas me manda o link?",
-      "link?",
-      "O link não abre",
-      "Não consegui abrir o link",
-    ]) {
+  it("2) controles: pedido, pedido depois de já ter visto e 'link?' -> link", async () => {
+    for (const t of ["Manda o link", "Já vi as fotos, mas me manda o link?", "link?"]) {
       const r = await turno(ctxDe(c2.anuncio, d()), t);
       expect(r.resposta).toContain(LINK(c2.anuncio));
     }
@@ -567,30 +562,33 @@ describe("devolução 1 do #603: pedido de link x menção x negativa", () => {
   });
 });
 
-// Devolução 2 do revisor no PR #603 (HEAD 782b8cd7) + matriz do MAX Principal (12/12): a negativa vale para a
-// oração inteira (até o fim da frase ou um contraste explícito), inclusive objetos coordenados por "nem/e/ou/,".
+// Plano B do PR #603 (MAX Principal, 12/12, comentário 3677): negação + link/foto/vídeo/endereço/site = uma pessoa
+// atende (sem URL, pediu_pessoa); sem negação e com pedido = URL exata; sem negação e sem pedido = fluxo normal.
 // Texto FINAL de responderEEnviar, com modo equipe e redação ligados.
-describe("devolução 2 do #603: negativa cobre todos os objetos da oração", () => {
+describe("plano B do #603: negação vai para uma pessoa; pedido afirmativo recebe o link", () => {
   const c2 = FIX.casos["2"];
   const d = (): DadosQualificacao => ({ aquecer: true, interesse: true });
   for (const t of [
     "Não quero o link nem as fotos.",
     "Não precisa mandar fotos e vídeos.",
+    "Não precisa mandar fotos e enviar o link.",
+    "Não quero o link errado.",
     "Não me manda o link.",
-    "Obrigado pelo link!",
-    "Não quero fotos, nem link, nem endereço.",
-    "Já vi as fotos",
-    "Não precisa, já tenho o link e as fotos.",
+    "Não quero as fotos, mas me manda o link.",
+    "O link não abre.",
   ])
-    it(`sem URL: '${t}'`, async () => {
+    it(`pessoa, sem URL: '${t}'`, async () => {
       const r = await turno(ctxDe(c2.anuncio, d()), t);
       expect(r.resposta).not.toMatch(/https?:\/\//);
+      expect(r.resposta).not.toMatch(PROIBIDO);
+      expect(r.fim).toBe("pediu_pessoa");
+      expect(r.resumo).toContain("com negação");
     });
   for (const t of [
     "Manda o link, por favor.",
     "Já vi as fotos e me manda o link?",
     "Já vi as fotos, mas me manda o link?",
-    "Não quero as fotos, mas me manda o link.",
+    "Já vi as fotos, pode me mandar o link?",
     "Qual imóvel foi? E me manda o link?",
     "Manda o link e qual o valor do condomínio?",
   ])
@@ -598,5 +596,22 @@ describe("devolução 2 do #603: negativa cobre todos os objetos da oração", (
       const r = await turno(ctxDe(c2.anuncio, d()), t);
       expect(r.resposta).toContain(LINK(c2.anuncio));
       expect(r.resposta).not.toMatch(PROIBIDO);
+      // Dúvida sem resposta na reativação já passa ao responsável ("qualificado", t_58a9a47d); nunca "pessoa".
+      expect(r.fim).not.toBe("pediu_pessoa");
     });
+  for (const t of ["Já vi as fotos", "Obrigado pelo link!"])
+    it(`sem URL, fluxo normal: '${t}'`, async () => {
+      const r = await turno(ctxDe(c2.anuncio, d()), t);
+      expect(r.resposta).not.toMatch(/https?:\/\//);
+      expect(r.fim).not.toBe("pediu_pessoa");
+    });
+  it("unidade: intencaoLink decide numa função só (pessoa / pedido / null)", () => {
+    expect(intencaoLink("Não quero o link errado.")).toBe("pessoa");
+    expect(intencaoLink("O link não abre.")).toBe("pessoa");
+    expect(intencaoLink("Já vi as fotos, pode me mandar o link?")).toBe("pedido");
+    expect(intencaoLink("Tem foto? Não me recordo")).toBe("pedido"); // caso real 4: o "não" é de outra frase
+    expect(intencaoLink("Já vi as fotos")).toBeNull();
+    expect(intencaoLink("Obrigado pelo link!")).toBeNull();
+    expect(intencaoLink("Não quero visitar agora")).toBeNull(); // negação sem link/foto: fora desta regra
+  });
 });
