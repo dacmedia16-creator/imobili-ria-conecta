@@ -14,7 +14,7 @@
 -- CREATE OR REPLACE com a MESMA assinatura; corpos de partida = pg_get_functiondef da PRODUÇÃO em 11/12/2026
 -- (md5 lead_ia_passar debad7fa06851bd12a3deb5295383f86, lead_reativo_aviso_texto 3df908dcb1b7fab28f2ffd397edb6fae);
 -- SECURITY DEFINER, search_path '' , volatilidade e GRANT/REVOKE iguais aos vigentes.
--- Desfazer: docs/sql/rollback/20270417130000_leads_reativacao_pediu_pessoa_whats.rollback.sql (corpos vigentes).
+-- Desfazer: docs/sql/rollback/20270415140000_leads_reativacao_pediu_pessoa_whats.rollback.sql (corpos vigentes).
 BEGIN;
 
 -- Trava: só aplica sobre os corpos vigentes conferidos (se alguém mudou as funções, para e não sobrescreve).

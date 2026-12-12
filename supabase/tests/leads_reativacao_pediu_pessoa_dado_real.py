@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ensaio com DADO REAL (t_7ee27bc3, migration 20270417130000) numa cópia descartável do backup de produção.
+"""Ensaio com DADO REAL (t_7ee27bc3, migration 20270415140000) numa cópia descartável do backup de produção.
 
 Fail-closed, sem destino configurável:
   1. Lê e confere TODAS as entradas antes de criar qualquer coisa (dump, migration com exatamente 1 BEGIN;/COMMIT;,
@@ -36,7 +36,7 @@ IMAGEM = "public.ecr.aws/supabase/postgres:17.6.1.165"
 LEAD = "5f846ddc-7bd5-4bd6-acd6-6ff1af40515e"
 DIR = os.path.dirname(os.path.abspath(__file__))
 RAIZ = os.path.dirname(os.path.dirname(DIR))
-MIG = os.path.join(RAIZ, "supabase/migrations/20270417130000_leads_reativacao_pediu_pessoa_whats.sql")
+MIG = os.path.join(RAIZ, "supabase/migrations/20270415140000_leads_reativacao_pediu_pessoa_whats.sql")
 ENSAIO = os.path.join(DIR, "leads_reativacao_pediu_pessoa_dado_real.sql")
 BOOT = os.path.join(RAIZ, "supabase/multiempresa/clone-bootstrap.sql")
 DOCKER = os.environ.get("DOCKER", "docker")
