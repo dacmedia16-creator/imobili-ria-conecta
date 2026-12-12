@@ -1,0 +1,74 @@
+# Catálogo da suíte A (t_508dca89). TOTAL = 73 = 56 matriz + 8 equivalência + 2 chamadas + 3 escrita + 3 catálogo + 1 Reativo.
+admin_a×L1
+admin_a×L2
+admin_a×L3
+admin_a×L4
+admin_a×L5
+admin_a×L6
+admin_a×L7
+admin_b×L1
+admin_b×L2
+admin_b×L3
+admin_b×L4
+admin_b×L5
+admin_b×L6
+admin_b×L7
+anon×L1
+anon×L2
+anon×L3
+anon×L4
+anon×L5
+anon×L6
+anon×L7
+corretor_a×L1
+corretor_a×L2
+corretor_a×L3
+corretor_a×L4
+corretor_a×L5
+corretor_a×L6
+corretor_a×L7
+corretor_c×L1
+corretor_c×L2
+corretor_c×L3
+corretor_c×L4
+corretor_c×L5
+corretor_c×L6
+corretor_c×L7
+gestor_a×L1
+gestor_a×L2
+gestor_a×L3
+gestor_a×L4
+gestor_a×L5
+gestor_a×L6
+gestor_a×L7
+so_locacao_a×L1
+so_locacao_a×L2
+so_locacao_a×L3
+so_locacao_a×L4
+so_locacao_a×L5
+so_locacao_a×L6
+so_locacao_a×L7
+tl_a×L1
+tl_a×L2
+tl_a×L3
+tl_a×L4
+tl_a×L5
+tl_a×L6
+tl_a×L7
+equivalencia: admin_a
+equivalencia: admin_b
+equivalencia: anon
+equivalencia: corretor_a
+equivalencia: corretor_c
+equivalencia: gestor_a
+equivalencia: so_locacao_a
+equivalencia: tl_a
+chamadas pode_ver por mensagem: tl_a
+chamadas pode_ver por mensagem: gestor_a
+escrita negada: insert corretor_a
+escrita negada: update corretor_a
+escrita negada: delete corretor_a
+catalogo: so lead_mensagens_read FOR SELECT TO authenticated
+catalogo: RESTRICTIVE org_isolation e zz_mt_modulo_leads mantidas
+catalogo: texto EXISTS correlacionado sem IN (SELECT
+dono do Reativo ve L6

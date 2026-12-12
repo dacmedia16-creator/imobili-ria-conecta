@@ -1,4 +1,4 @@
--- Suíte do ROLLBACK da 20270417130000 (t_7ee27bc3). Roda pelo runner do kit DEPOIS de [migration, rollback]:
+-- Suíte do ROLLBACK da 20270415140000 (t_7ee27bc3). Roda pelo runner do kit DEPOIS de [migration, rollback]:
 -- as duas funções voltam ao corpo vigente da produção (md5 de 11/12/2026), com os mesmos atributos e permissões, e
 -- o comportamento antigo volta (pediu_pessoa na Reativação = só sino, 0 aviso). Total = 5.
 CREATE TEMP TABLE r(ok bool, msg text);

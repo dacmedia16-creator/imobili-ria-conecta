@@ -164,6 +164,18 @@ export function urlAnuncioSegura(u: string | null | undefined): string | null {
   }
 }
 
+/** Código RE/MAX aceito (o mesmo padrão de mapXmlListing e do banco). */
+export const CODIGO_REMAX_RE = /^[0-9]{9}-[0-9]{1,6}$/;
+/**
+ * t_d5d81a01 (Denis 11/12/2026): link do anúncio RE/MAX montado pelo código real. Conferido no site em 11/12:
+ * https://www.remax.com.br/630591114-53 abre o próprio anúncio (HTTP 200); código inexistente = 410.
+ * Código fora do padrão = null (sem link). Passa em urlAnuncioSegura / xml_url_anuncio_ok do banco.
+ */
+export function linkAnuncioRemax(code: string | null | undefined): string | null {
+  const c = (code ?? "").trim();
+  return CODIGO_REMAX_RE.test(c) ? `https://www.remax.com.br/${c}` : null;
+}
+
 const hostDe = (u: string) => new URL(u).hostname.toLowerCase().replace(/^www\./, "");
 
 /** Atributo period="Monthly|Yearly" do <Iptu>. */
@@ -189,7 +201,7 @@ export function mapXmlListing(item: string, modo: ModoXml = "remax"): XmlListing
   const negocio = generico ? NEGOCIO[tx.toLowerCase()] : tx === "For Sale" ? "venda" : undefined;
   if (!negocio) return null;
   const code = (tag(item, "ListingID") ?? "").trim();
-  if (!(generico ? CODIGO_GENERICO_RE : /^[0-9]{9}-[0-9]{1,6}$/).test(code)) return null;
+  if (!(generico ? CODIGO_GENERICO_RE : CODIGO_REMAX_RE).test(code)) return null;
   const details = tag(item, "Details") ?? "";
   // <Location> do imóvel vem antes de <ContactInfo> (que tem a própria <Location> do escritório).
   const contact = tag(item, "ContactInfo") ?? "";
@@ -214,13 +226,10 @@ export function mapXmlListing(item: string, modo: ModoXml = "remax"): XmlListing
     banheiros: int(tag(details, "Bathrooms")),
     vagas: int(tag(details, "Garage")),
     preco: num(tag(details, "ListPrice"), 1, 1e11),
-    // RE/MAX: só remax.com.br (como sempre). Genérico (t_25fe1197): o link do anúncio no site da própria
-    // imobiliária, se for seguro; parseVrsync ainda descarta o que não for do domínio principal do feed.
-    url: generico
-      ? urlAnuncioSegura(url)
-      : url && /^https?:\/\/(www\.)?remax\.com\.br\//.test(url)
-        ? url.slice(0, 300)
-        : null,
+    // RE/MAX (t_d5d81a01): o link é montado pelo código real (o feed manda http://remax.com.br/<código>, que a
+    // trava do banco recusa). Genérico (t_25fe1197): o link do anúncio no site da própria imobiliária, se for
+    // seguro; parseVrsync ainda descarta o que não for do domínio principal do feed.
+    url: generico ? urlAnuncioSegura(url) : linkAnuncioRemax(code),
   };
   if (!generico)
     return {

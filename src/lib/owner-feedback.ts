@@ -27,6 +27,51 @@ export interface Snapshot {
   views: number | null;
   contacts: number | null;
   error: string | null;
+  // Imovelweb, janelas próprias (migration 20270415130000, F1). Nulas = "sem dado"; cada uma tem o próprio erro.
+  // Opcionais: os outros portais e as linhas antigas não têm.
+  views_180d?: number | null;
+  impressions_180d?: number | null;
+  contacts_180d?: number | null;
+  window_180_from?: string | null;
+  window_180_to?: string | null;
+  error_180d?: string | null;
+  views_total?: number | null;
+  impressions_total?: number | null;
+  contacts_total?: number | null;
+  error_total?: string | null;
+}
+
+/** Colunas do select do Feedback: as de 30 dias (texto/PDF/semelhantes) + as janelas do Imovelweb (só o cartão). */
+export const SNAPSHOT_SELECT =
+  "portal,collected_on,listing_code,broker_id,window_kind,window_from,window_to,impressions,views,contacts,error,views_180d,impressions_180d,contacts_180d,window_180_from,window_180_to,error_180d,views_total,impressions_total,contacts_total,error_total";
+
+/**
+ * Contatos dos 180 dias e do total no cartão do Imovelweb. DESLIGADO até a conferência C7 da coleta (F2)
+ * confirmar que "contato" do endpoint novo é o mesmo do atual (decisão de Denis, 11/12/2026).
+ */
+export const IMOVELWEB_CONTATOS_JANELAS = false;
+/** Soma de códigos variantes coletados em dias diferentes só vale se a coleta mais antiga tiver até 8 dias
+ * (coleta semanal + 1 dia de folga, SPEC D6). Acima disso a soma seria parcial → "—", sem texto de aviso. */
+export const IMOVELWEB_DIAS_DESATUALIZADO = 8;
+
+/** Um número do cartão do Imovelweb. `views` nulo = "sem dado" (coluna nula ou com erro). */
+export interface JanelaImovelweb {
+  views: number | null;
+  contacts: number | null;
+}
+
+export interface ImovelwebJanelas {
+  d180: JanelaImovelweb;
+  total: JanelaImovelweb;
+  /** Data do "Coletado em" (com variantes, a mais antiga das coletas somadas). */
+  coletadoEm: string;
+  /** Com variantes somadas: a coleta MAIS NOVA entre elas (≠ coletadoEm = soma de dias diferentes). */
+  coletadoAte?: string;
+  /** A coleta mais recente deu erro e não trouxe nenhum dos dois números. */
+  falhou: boolean;
+  /** Soma incompleta: uma variante do mesmo imóvel só tem leitura fora do recorte da tela. O número da outra
+   * seria parcial, então o cartão mostra "—" (ajuste de Denis 12/12, t_19d86a81: sem texto de aviso). */
+  incompleto?: boolean;
 }
 
 export const PORTAL_LABEL: Record<PortalKey, string> = {
@@ -53,6 +98,8 @@ export interface PortalLine {
   /** Janela da coleta (só "últimos 30 dias" tem datas); usada como período padrão do relatório. */
   windowFrom?: string | null;
   windowTo?: string | null;
+  /** Só Imovelweb: "Últimos 180 dias" e "Total no Imovelweb" do cartão. Nunca vem do número de 30 dias. */
+  janelas?: ImovelwebJanelas;
 }
 
 export interface ListingFeedback {
@@ -64,6 +111,8 @@ export interface ListingFeedback {
   noXml?: boolean;
   /** Nome do corretor no XML quando não está ligado a ninguém do ADM (só admin recebe). */
   corretorXml?: string | null;
+  /** Só a tela: Imovelweb lido antes da janela de 22 dias (cartão com "—", sem número). Fora de `lines`. */
+  imovelwebVencido?: ImovelwebJanelas;
 }
 
 /** Linha de feedback_xml_base(): anúncio de venda do XML com o corretor do ADM já resolvido. */
@@ -79,9 +128,12 @@ const somaN = (a: number | null, b: number | null) =>
 
 /** Duas linhas do MESMO portal para o mesmo imóvel (ex.: 630601201-93 e 630601201x93 no Zap) viram uma. */
 function juntaLinha(a: PortalLine, b: PortalLine): PortalLine {
+  // Cartão do Imovelweb: as janelas das variantes sempre se juntam (a falha ou o atraso de uma não some).
+  const janelas = juntaJanelas(a.janelas, b.janelas);
+  const comJanelas = (x: PortalLine) => (janelas ? { ...x, janelas } : x);
   // Só uma com número válido: fica ela (a outra deu erro de coleta).
-  if (a.error && !b.error) return b;
-  if (b.error && !a.error) return a;
+  if (a.error && !b.error) return comJanelas(b);
+  if (b.error && !a.error) return comJanelas(a);
   const confirmed = a.confirmed && b.confirmed;
   return {
     ...a,
@@ -95,6 +147,31 @@ function juntaLinha(a: PortalLine, b: PortalLine): PortalLine {
     periodText: a.periodText === b.periodText ? a.periodText : "período a confirmar",
     confirmed: confirmed && a.periodText === b.periodText,
     collectedOn: a.collectedOn > b.collectedOn ? a.collectedOn : b.collectedOn,
+    ...(janelas ? { janelas } : {}),
+  };
+}
+
+/** Soma só quando os dois têm número: um "sem dado" deixa a soma "sem dado" (nunca meio número). */
+const soma2 = (a: number | null, b: number | null) => (a == null || b == null ? null : a + b);
+function juntaJanelas(
+  a: ImovelwebJanelas | undefined,
+  b: ImovelwebJanelas | undefined,
+): ImovelwebJanelas | undefined {
+  if (!a || !b) return a ?? b;
+  const j = (x: JanelaImovelweb, y: JanelaImovelweb): JanelaImovelweb => ({
+    views: soma2(x.views, y.views),
+    contacts: soma2(x.contacts, y.contacts),
+  });
+  return {
+    d180: j(a.d180, b.d180),
+    total: j(a.total, b.total),
+    coletadoEm: a.coletadoEm < b.coletadoEm ? a.coletadoEm : b.coletadoEm,
+    // Uma variante sem número deixa o imóvel sem número confiável (nunca meio número).
+    falhou: a.falhou || b.falhou,
+    // Variantes coletadas em dias diferentes: a soma só vale se a mais antiga tiver até 8 dias (cartaoImovelweb
+    // confere com a data de hoje). 4+7 soma (data mais antiga); 4+9 e 4+23 viram "—", sem aviso.
+    coletadoAte: [a.coletadoAte ?? a.coletadoEm, b.coletadoAte ?? b.coletadoEm].sort().at(-1),
+    incompleto: Boolean(a.incompleto || b.incompleto),
   };
 }
 
@@ -224,6 +301,7 @@ export function groupByListing(rows: Snapshot[]): ListingFeedback[] {
         collectedOn: cur.collected_on,
         windowFrom: cur.window_kind === "last30" ? cur.window_from : null,
         windowTo: cur.window_kind === "last30" ? cur.window_to : null,
+        ...(p === "imovelweb" ? { janelas: janelasImovelweb(cur, hist) } : {}),
       });
     }
     out.push({
@@ -239,6 +317,134 @@ export function groupByListing(rows: Snapshot[]): ListingFeedback[] {
   }
   return out.sort((a, b) => totalViews(b) - totalViews(a) || a.code.localeCompare(b.code));
 }
+
+/** Cada janela vale sozinha: erro dela (ou coluna nula) = sem dado. O número de 30 dias nunca entra aqui. */
+function janelasImovelweb(cur: Snapshot, hist: Snapshot[]): ImovelwebJanelas {
+  const jan = (
+    v: number | null | undefined,
+    c: number | null | undefined,
+    e: string | null | undefined,
+  ): JanelaImovelweb =>
+    e
+      ? { views: null, contacts: null }
+      : { views: v ?? null, contacts: v == null ? null : (c ?? null) };
+  const d180 = jan(cur.views_180d, cur.contacts_180d, cur.error_180d);
+  const total = jan(cur.views_total, cur.contacts_total, cur.error_total);
+  return {
+    d180,
+    total,
+    coletadoEm: cur.collected_on,
+    falhou: Boolean(cur.error) && d180.views == null && total.views == null,
+  };
+}
+
+/** Colunas da leitura das coletas antigas do Imovelweb (antes da janela de 22 dias da tela). */
+export const SNAPSHOT_SELECT_IMOVELWEB_ANTIGO =
+  "portal,collected_on,listing_code,broker_id,error,views_180d,views_total";
+/** Até onde a tela procura uma leitura antiga do Imovelweb (além disso o cartão some). */
+export const IMOVELWEB_DIAS_BUSCA_ANTIGA = 90;
+
+/**
+ * Leituras do Imovelweb que ficaram fora da janela de 22 dias da tela (t_5b6cc20a; texto de aviso retirado a
+ * pedido de Denis em 12/12, t_19d86a81). Nenhuma leitura antiga vira número:
+ * - anúncio que segue na lista (ex.: ativo no XML) só com leitura antiga: o cartão aparece com "—" nos dois
+ *   números (campo próprio `imovelwebVencido`, fora de `lines`: texto, PDF, semelhantes e histórico não mudam);
+ * - variante vencida ao lado de uma recente (ex.: 630601001-12 lido há 4 dias e 630601001x12 só há 23): o
+ *   número da recente seria parcial, então a linha do Imovelweb fica `incompleto` ("—"). Os números de 30 dias
+ *   não mudam e nada antigo é somado.
+ * Uma variante só é "vencida" se o código EXATO não tem leitura no recorte recente (`recentes`): leituras
+ * antigas de um código que também foi lido agora são só histórico.
+ * Ressalva do desenho: a busca vai até IMOVELWEB_DIAS_BUSCA_ANTIGA dias; uma variante lida pela última vez
+ * antes disso deixa de ser vista (o teto não é regra aprovada na SPEC).
+ */
+export function aplicarImovelwebAntigo<T extends ListingFeedback>(
+  listings: T[],
+  antigas: Snapshot[],
+  recentes: Pick<Snapshot, "portal" | "listing_code">[] = [],
+): T[] {
+  const lidosAgora = new Set(
+    recentes.filter((r) => r.portal === "imovelweb").map((r) => r.listing_code),
+  );
+  // Imóveis (chave sem o separador da variante) com alguma variante só lida antes do recorte.
+  const vencidos = new Map<string, string>();
+  for (const r of antigas) {
+    if (r.portal !== "imovelweb" || lidosAgora.has(r.listing_code)) continue;
+    const k = codeKey(r.listing_code);
+    const atual = vencidos.get(k);
+    if (!atual || r.collected_on > atual) vencidos.set(k, r.collected_on);
+  }
+  if (!vencidos.size) return listings;
+  return listings.map((l) => {
+    const k = codeKey(l.code);
+    if (!vencidos.has(k)) return l;
+    if (l.lines.some((x) => x.portal === "imovelweb")) {
+      return {
+        ...l,
+        lines: l.lines.map((x) =>
+          x.portal === "imovelweb" && x.janelas
+            ? { ...x, janelas: { ...x.janelas, incompleto: true } }
+            : x,
+        ),
+      };
+    }
+    const vazio = { views: null, contacts: null };
+    return {
+      ...l,
+      imovelwebVencido: {
+        d180: vazio,
+        total: vazio,
+        coletadoEm: vencidos.get(k)!,
+        falhou: false,
+        incompleto: true,
+      },
+    };
+  });
+}
+
+export interface CartaoImovelweb {
+  colunas: { rotulo: string; valor: string; detalhe: string | null; semDado: boolean }[];
+  /** "Coletado em dd/mm/aaaa ..."; null quando não há número confiável (só "—"). */
+  rodape: string | null;
+}
+
+/**
+ * O que o cartão do Imovelweb mostra (ajuste de Denis 12/12, t_19d86a81): os dois números e "Coletado em
+ * dd/mm/aaaa" — a data já diz de quando é o dado, sem aviso de desatualização, falha de coleta ou conexão
+ * para nenhum papel. Sem número confiável (variante vencida ao lado de uma recente, soma de variantes de dias
+ * diferentes com a mais antiga acima de 8 dias, coleta com erro em tudo, nenhum dos dois números ou só leitura
+ * antiga): "—" nos dois, sem texto. Nunca número parcial.
+ */
+export function cartaoImovelweb(
+  j: ImovelwebJanelas,
+  opts: { contatos?: boolean; coletadoEm?: string; hoje?: string } = {},
+): CartaoImovelweb {
+  const contatos = opts.contatos ?? IMOVELWEB_CONTATOS_JANELAS;
+  const traco = (rotulo: string) => ({ rotulo, valor: "—", detalhe: null, semDado: true });
+  const semNumero = {
+    colunas: [traco("Últimos 180 dias"), traco("Total no Imovelweb")],
+    rodape: null,
+  };
+  if (j.incompleto || j.falhou) return semNumero;
+  // Soma de variantes de dias diferentes: só com a mais antiga em até 8 dias (sem `hoje` = não confia).
+  if (j.coletadoAte && j.coletadoAte !== j.coletadoEm) {
+    const dias = opts.hoje ? diasDesde(j.coletadoEm, opts.hoje) : null;
+    if (dias == null || dias > IMOVELWEB_DIAS_DESATUALIZADO) return semNumero;
+  }
+  // Nenhum dos dois números (ex.: linha antiga, sem as colunas novas): "—", sem rodapé.
+  if (j.d180.views == null && j.total.views == null) return semNumero;
+  const col = (rotulo: string, x: JanelaImovelweb) => {
+    if (x.views == null) return { rotulo, valor: "sem dado", detalhe: null, semDado: true };
+    const c = contatos && x.contacts != null ? ` · ${nBR(x.contacts)} contatos` : "";
+    return { rotulo, valor: nBR(x.views), detalhe: `visualizações${c}`, semDado: false };
+  };
+  const colunas = [col("Últimos 180 dias", j.d180), col("Total no Imovelweb", j.total)];
+  const rodape =
+    `Coletado em ${fmtDate(opts.coletadoEm ?? j.coletadoEm)}` +
+    (j.total.views != null ? " · o total é tudo o que o Imovelweb guarda deste anúncio" : "");
+  return { colunas, rodape };
+}
+
+const nBR = (x: number) => x.toLocaleString("pt-BR");
 
 export function totalViews(l: ListingFeedback): number {
   return l.lines.reduce((s, x) => s + (x.views ?? 0), 0);

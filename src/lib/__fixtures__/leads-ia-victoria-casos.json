@@ -1,0 +1,28 @@
+{
+  "origem": "t_880e24ce: 6 conversas reais da Victoria (RE/MAX Única Escolha, reativação, 01 a 10/12/2026), anonimizadas. Só as falas do cliente e os dados públicos do anúncio no XML; sem nome, telefone nem id de conversa.",
+  "imoveis_xml": {
+    "630591114-53": { "tipo": "Residential / Apartment", "bairro": "Avenida Ipanema", "cidade": "Sorocaba", "quartos": 2, "vagas": 1, "preco": 179999, "url": "http://remax.com.br/630591114-53" },
+    "630601265-5": { "tipo": "Residential / Apartment", "bairro": "Éden", "cidade": "Sorocaba", "quartos": 2, "vagas": 1, "preco": 175000, "url": "http://remax.com.br/630601265-5" },
+    "630601093-103": { "tipo": "Residential / Home", "bairro": "Jardim Santa Rosália", "cidade": "Sorocaba", "quartos": 4, "vagas": 3, "preco": 305000, "url": "http://remax.com.br/630601093-103" },
+    "630601201-107": { "tipo": "Residential / Home", "bairro": "Jardim dos Estados", "cidade": "Sorocaba", "quartos": 4, "vagas": 5, "preco": 300000, "url": "http://remax.com.br/630601201-107" },
+    "630601031-125": { "tipo": "Residential / Apartment", "bairro": "Jardim Europa", "cidade": "Sorocaba", "quartos": 3, "vagas": 2, "preco": 380000, "url": "http://remax.com.br/630601031-125" },
+    "630601207-41": { "tipo": "Residential / Home", "bairro": "Jardim Sao Guilherme", "cidade": "Sorocaba", "quartos": 2, "vagas": 2, "preco": 345000, "url": "http://remax.com.br/630601207-41" },
+    "630601168-28": { "tipo": "Residential / Home", "bairro": "Cidade Jardim", "cidade": "Sorocaba", "quartos": 3, "vagas": 3, "preco": 410000, "url": "http://remax.com.br/630601168-28" },
+    "630601312-50": { "tipo": "Residential / Home", "bairro": "Jardim Gonçalves", "cidade": "Sorocaba", "quartos": 3, "vagas": 2, "preco": 410000, "url": "http://remax.com.br/630601312-50" },
+    "630591228-23": { "tipo": "Residential / Home", "bairro": "Jardim América", "cidade": "Boituva", "quartos": 3, "vagas": 4, "preco": 549000, "url": "http://remax.com.br/630591228-23" }
+  },
+  "casos": {
+    "1": {
+      "anuncio": "630601265-5",
+      "parecido": "630591114-53",
+      "pediu_outro": "Oi Victória, tudo bem? Aquele cliente não me respondeu mais... voce tem outro apartamento no Eden?",
+      "resposta_ia_antes": "Tenho sim! Tem outro apartamento no bairro Avenida Ipanema, com 2 quartos, por R$ 179.999. Gostou?",
+      "pedidos": ["Legal, pode me mandar o link?", "O link do anuncio, por favor"]
+    },
+    "2": { "anuncio": "630601201-107", "pedidos": ["Manda o link..."] },
+    "3": { "anuncio": "630601031-125", "pedidos": ["Poderia por gentileza me enviar o link ? \nEstou procurando para uma cliente ."] },
+    "4": { "anuncio": "630601207-41", "pedidos": ["Aonde fica msm?", "Tem foto? Não me recordo"] },
+    "5": { "anuncio": "630601312-50", "parecido": "630601168-28", "pedidos": ["Fotos"] },
+    "6": { "anuncio": "630591228-23", "pedidos": ["Made foto"] }
+  }
+}

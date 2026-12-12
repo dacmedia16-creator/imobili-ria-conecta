@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# t_7ee27bc3 (migration 20270417130000): roda as 3 provas com o runner do kit (fabrica/kit-testes/runner-sql.sh,
+# t_7ee27bc3 (migration 20270415140000): roda as 3 provas com o runner do kit (fabrica/kit-testes/runner-sql.sh,
 # chamado COMO ESTÁ). Banco descartável com a ESTRUTURA da produção, sem nenhuma linha de dado: pg_restore
 # --section pre-data/post-data de um dump só leitura + as permissões (entradas ACL) do dump, como em produção + o
 # bloco auth.* de supabase/multiempresa/clone-bootstrap.sql (auth.jwt()).
@@ -15,8 +15,8 @@ RAIZ=$(cd "$DIR/../.." && pwd)
 : "${PSQL:?defina PSQL (banco descartável; nunca produção)}"
 KIT=${KIT:-/data/hermes-workspaces/max-tecnologia/fabrica/kit-testes}
 R="$KIT/runner-sql.sh"
-MIG="$RAIZ/supabase/migrations/20270417130000_leads_reativacao_pediu_pessoa_whats.sql"
-RB="$RAIZ/docs/sql/rollback/20270417130000_leads_reativacao_pediu_pessoa_whats.rollback.sql"
+MIG="$RAIZ/supabase/migrations/20270415140000_leads_reativacao_pediu_pessoa_whats.sql"
+RB="$RAIZ/docs/sql/rollback/20270415140000_leads_reativacao_pediu_pessoa_whats.rollback.sql"
 S="$DIR/leads_reativacao_pediu_pessoa.sql"; CAT="$DIR/leads_reativacao_pediu_pessoa.catalogo.txt"
 SRB="$DIR/leads_reativacao_pediu_pessoa_rollback.sql"; CATRB="$DIR/leads_reativacao_pediu_pessoa_rollback.catalogo.txt"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT

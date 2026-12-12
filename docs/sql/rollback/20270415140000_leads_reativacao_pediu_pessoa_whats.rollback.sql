@@ -1,4 +1,4 @@
--- ROLLBACK da 20270417130000_leads_reativacao_pediu_pessoa_whats.sql (cartão t_7ee27bc3).
+-- ROLLBACK da 20270415140000_leads_reativacao_pediu_pessoa_whats.sql (cartão t_7ee27bc3).
 -- Recria lead_ia_passar(uuid,text,text) e lead_reativo_aviso_texto(uuid) EXATAMENTE como estão na produção em
 -- 11/12/2026 (pg_get_functiondef copiado byte a byte; md5 debad7fa06851bd12a3deb5295383f86 e
 -- 3df908dcb1b7fab28f2ffd397edb6fae), com SECURITY DEFINER, search_path '', volatilidade e permissões iguais.

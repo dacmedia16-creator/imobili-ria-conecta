@@ -37,6 +37,7 @@ import {
   regiaoDaConversa,
   respostaMidia,
   respostaAutomatica,
+  semBairroRua,
   type ContextoIa,
   type FiltroParecido,
   type ImovelEncontrado,
@@ -50,6 +51,7 @@ import {
   falasSemResposta,
   historicoDb,
   modoValidadorDb,
+  mostradosDe,
   redacaoLigadaDb,
   redigirResposta,
   type FalaHistorico,
@@ -622,6 +624,22 @@ export async function responderEEnviar(banco: RespostaBanco, msg: MensagemZion, 
         // t_58a9a47d: a frase da equipe não se repete na mesma conversa.
         ultimasIa: historico.filter((f) => f.autor === "ia").map((f) => f.texto),
       });
+    // t_d5d81a01 regra 4: rua no campo bairro nunca sai como \"bairro X\" no texto final (roteiro ou modelo).
+    if (banco.tipo !== "midia" && !semResposta) {
+      const bairros = [
+        ctx.ficha?.bairro,
+        ...[...mostradosDe(ctx.dados), ...mostradosDe(r.dados), ...(r.busca?.itens ?? [])].map(
+          (x) => x.bairro,
+        ),
+      ];
+      r = {
+        ...r,
+        resposta: semBairroRua(r.resposta, bairros),
+        resposta_falha: r.resposta_falha
+          ? semBairroRua(r.resposta_falha, bairros)
+          : r.resposta_falha,
+      };
+    }
     for (const u of usos)
       await deps.registrarUso(banco.organization_id!, c.conversa_id, u).catch(() => undefined);
     // _resposta_falha: o banco só diz "encaminhei" se gravou o registro e o aviso (t_fc4d9b27).

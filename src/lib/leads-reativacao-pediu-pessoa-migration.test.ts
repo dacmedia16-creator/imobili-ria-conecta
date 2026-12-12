@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 // ao responsável (lead_avisos_corretor, evento 'reativacao') e o texto ganha a linha 🙋. Falha antes (a migration não
 // existe) e passa depois. A prova no banco (26 casos + controle sem a migration + rollback 5) está em
 // supabase/tests/run-leads-reativacao-pediu-pessoa.sh (runner do kit).
-const nome = "20270417130000_leads_reativacao_pediu_pessoa_whats";
+const nome = "20270415140000_leads_reativacao_pediu_pessoa_whats";
 const urlMig = new URL(`../../supabase/migrations/${nome}.sql`, import.meta.url);
 const urlRb = new URL(`../../docs/sql/rollback/${nome}.rollback.sql`, import.meta.url);
 const ler = (u: URL) => (existsSync(u) ? readFileSync(u, "utf8") : "");

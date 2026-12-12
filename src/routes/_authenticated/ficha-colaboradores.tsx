@@ -36,6 +36,7 @@ import {
   iniciaisNome,
   inputSpParaIso,
   isoParaInputSp,
+  fichasXlsxFileName,
   linhaExport,
   opcoesDistintas,
   ORDEM_FICHA_PADRAO,
@@ -163,12 +164,7 @@ function FichaColaboradoresPage() {
           [...COLUNAS_EXPORT],
           alvo.map((c) => linhaExport(c, LABELS)),
         );
-        const p = (n: number) => String(n).padStart(2, "0");
-        baixarArquivo(
-          bytes,
-          `ficha-colaboradores-${hoje.getFullYear()}-${p(hoje.getMonth() + 1)}-${p(hoje.getDate())}.xlsx`,
-          TIPO_XLSX,
-        );
+        baixarArquivo(bytes, fichasXlsxFileName(hoje), TIPO_XLSX);
       } else if (uma) {
         // F4 (t_bcbbcad8): a ficha individual completa, com as mesmas seções e campos do cartão.
         const brand = await loadCurrentAgencyBrand();

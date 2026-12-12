@@ -1,4 +1,4 @@
--- Suíte do cartão t_7ee27bc3 (migration 20270417130000): na Reativação, o cliente que pede corretor ('pediu_pessoa')
+-- Suíte do cartão t_7ee27bc3 (migration 20270415140000): na Reativação, o cliente que pede corretor ('pediu_pessoa')
 -- gera WhatsApp real ao responsável (lead_avisos_corretor, evento 'reativacao'), e o texto do aviso ganha a linha 🙋.
 -- Roda SEMPRE pelo runner do kit (fabrica/kit-testes/runner-sql.sh), numa transação DESFEITA. Dados 100% fictícios.
 -- Sem a migration (controle), os rótulos (a), (f), (g) falham: ver run-leads-reativacao-pediu-pessoa.sh.

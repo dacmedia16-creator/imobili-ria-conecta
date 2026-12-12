@@ -31,7 +31,9 @@ const PROMESSA = /\{corretor\}|\bcorretor(a|es|as)?\b|\bconfirma(r|mos)? o horar
 /** Troca as frases de corretor/horário pelas da equipe (sem duplicar) e tira convite de visita. */
 export function textoModoEquipe(msg: string): string {
   if (!msg.trim()) return msg;
-  const partes = msg.trim().split(/(?<=[.!?])\s+/);
+  // t_d5d81a01 (devolução 1): o link do anúncio fecha o trecho (\"...anúncio: <link> O corretor confirma...\"),
+  // para a troca da frase de corretor nunca levar o link junto.
+  const partes = msg.trim().split(/(?<=[.!?])\s+|(?<=https?:\/\/\S+)\s+/);
   // Dia/período já anotado ("Sábado de manhã anotado!"): não pergunta de novo.
   const anotado = /\banotad[oa]\b/.test(norm(msg));
   const out: string[] = [];
@@ -77,7 +79,7 @@ function passarDuvidas(r: RespostaIa, texto: string, reativacao: boolean): Respo
   // Fica só o que a Victoria disse ao cliente (ex.: "Entendi!"): sai a frase da equipe e a pergunta do fim.
   const abertura = r.resposta
     .trim()
-    .split(/(?<=[.!?])\s+/)
+    .split(/(?<=[.!?])\s+|(?<=https?:\/\/\S+)\s+/)
     .filter((p) => !FRASES_EQUIPE.includes(p) && !p.trim().endsWith("?"))
     .join(" ");
   const i = abertura ? `${abertura} ` : "";

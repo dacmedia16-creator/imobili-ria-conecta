@@ -1,0 +1,33 @@
+# Catálogo da suíte portal_imovelweb_180d (cartão t_dc641893, spec t_0bc8ce51 §7 e §12 F1). Kit v3.
+# N = 31 = 10 papéis × 1 leitura + 10 papéis × 1 escrita direta negada (42501) + 11 regras.
+ver 180d/total: admin
+ver 180d/total: gestor/TL do liderado
+ver 180d/total: gestor/TL sem vínculo
+ver 180d/total: corretor dono
+ver 180d/total: outro corretor
+ver 180d/total: contratos
+ver 180d/total: corretor da locação
+ver 180d/total: vistoria
+ver 180d/total: outra imobiliária
+ver 180d/total: sem login
+escrita direta negada: admin
+escrita direta negada: gestor/TL do liderado
+escrita direta negada: gestor/TL sem vínculo
+escrita direta negada: corretor dono
+escrita direta negada: outro corretor
+escrita direta negada: contratos
+escrita direta negada: corretor da locação
+escrita direta negada: vistoria
+escrita direta negada: outra imobiliária
+escrita direta negada: sem login
+rollback devolve tabela e função ao original
+regra: grava 180d
+regra: grava total
+regra: linha antiga fica null
+regra: item sem campos novos grava null
+regra: erro só no 180d deixa total intacto
+regra: 30d nunca vira 180d
+regra: CHECK rejeita número negativo
+regra: CHECK rejeita número com error_*
+regra: assinatura de portal_ingest inalterada
+regra: EXECUTE negado a authenticated e anon

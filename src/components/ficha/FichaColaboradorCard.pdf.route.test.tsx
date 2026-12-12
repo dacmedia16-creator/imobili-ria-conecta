@@ -13,7 +13,7 @@
  * A prova de que o banco REAL recorta por organização está na F1; a matriz "outra imobiliária" da F4 é coberta por ela
  * (o PDF só recebe a linha que a RPC devolveu).
  *
- * TOTAL = 19 = 12 (comportamento) + 3 (matriz +) + 4 (matriz −). Conferido no afterAll (it.skip, .only, filtro ou caso
+ * TOTAL = 20 = 13 (comportamento) + 3 (matriz +) + 4 (matriz −). Conferido no afterAll (it.skip, .only, filtro ou caso
  * a menos derrubam a suíte). Dados 100% fictícios; nenhum teste imprime nome, e-mail, telefone ou CPF.
  */
 import { createElement, type ComponentType, type ReactNode } from "react";
@@ -844,7 +844,7 @@ async function baixarNoChrome390(
 }
 
 // ---------------------------------------------------------------- suíte
-const TOTAL_ESPERADO = 19;
+const TOTAL_ESPERADO = 20;
 let executados = 0;
 beforeEach(async () => {
   estado.chamadas = [];
@@ -873,7 +873,7 @@ describe(
   "Ficha do colaborador F4 — PDF desta ficha na rota real /ficha-colaboradores",
   { timeout: 240_000 },
   () => {
-    // ---------------------------------------------------------------- comportamento (12)
+    // ---------------------------------------------------------------- comportamento (13)
     it("C1 o PDF traz as mesmas seções, rótulos e valores do cartão, na mesma ordem, só como texto", async () => {
       executados++;
       const { ROLE_LABEL } = await import("@/lib/auth");
@@ -1126,6 +1126,50 @@ describe(
       );
       expect(fichaIndividualPdfFileName("  ", new Date("2026-12-11T03:00:00Z"))).toBe(
         "ficha-colaborador-2026-12-11.pdf",
+      );
+    });
+
+    it("C13 PDF e Excel em lote usam o dia de São Paulo no nome (01:00Z ainda é o dia anterior; 15:00Z é o mesmo dia)", async () => {
+      executados++;
+      // t_e6dc096e: 01:00 UTC de 12/12 = 22:00 de 11/12 em SP. Com o relógio local (UTC no CI/servidor) o nome saía
+      // 2026-12-12; a regra da casa é o dia de SP. O caso 15:00Z (12:00 em SP) é o controle do mesmo dia.
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const casos: [string, string][] = [
+        ["2026-12-12T01:00:00Z", "2026-12-11"],
+        ["2026-12-12T15:00:00Z", "2026-12-12"],
+      ];
+      for (const [agora, dia] of casos) {
+        vi.setSystemTime(new Date(agora));
+        cleanup();
+        baixados.length = 0;
+        expect(await abrir(P.staff)).toBeNull();
+        const botoes = () => screen.getAllByRole("button");
+        const pdf = await exportarPor(botoes().find((b) => b.textContent === "PDF")!);
+        expect(pdf!.nome).toBe(`ficha-colaboradores-${dia}.pdf`);
+        const xlsx = await exportarPor(botoes().find((b) => b.textContent === "Excel")!);
+        expect(xlsx!.nome).toBe(`ficha-colaboradores-${dia}.xlsx`);
+      }
+      const { fichasPdfFileName } = await import("@/lib/ficha-colaborador-pdf");
+      const { fichasXlsxFileName } = await import("@/lib/ficha-colaborador");
+      // Fronteira: 02:59:59Z ainda é 11/12 em SP; 03:00Z já é 12/12.
+      expect(fichasPdfFileName(new Date("2026-12-12T02:59:59Z"))).toBe(
+        "ficha-colaboradores-2026-12-11.pdf",
+      );
+      expect(fichasPdfFileName(new Date("2026-12-12T03:00:00Z"))).toBe(
+        "ficha-colaboradores-2026-12-12.pdf",
+      );
+      expect(fichasXlsxFileName(new Date("2026-12-12T02:59:59Z"))).toBe(
+        "ficha-colaboradores-2026-12-11.xlsx",
+      );
+      expect(fichasXlsxFileName(new Date("2026-12-12T03:00:00Z"))).toBe(
+        "ficha-colaboradores-2026-12-12.xlsx",
+      );
+      // Virada de mês/ano: 01:00Z de 01/01 ainda é 31/12 em SP.
+      expect(fichasPdfFileName(new Date("2027-01-01T01:00:00Z"))).toBe(
+        "ficha-colaboradores-2026-12-31.pdf",
+      );
+      expect(fichasXlsxFileName(new Date("2027-01-01T01:00:00Z"))).toBe(
+        "ficha-colaboradores-2026-12-31.xlsx",
       );
     });
 

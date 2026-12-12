@@ -41,9 +41,9 @@ const COLS: { titulo: string; idx: number; peso: number }[] = [
   { titulo: "Atualizada em", idx: 16, peso: 9 },
 ];
 
+/** Nome do PDF em lote com o dia de São Paulo (não o do relógio local, que no servidor é UTC). */
 export function fichasPdfFileName(d = new Date()): string {
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `ficha-colaboradores-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}.pdf`;
+  return `ficha-colaboradores-${diaSp(d.toISOString())}.pdf`;
 }
 
 export async function buildFichasPdf(input: FichasPdfInput): Promise<Uint8Array> {

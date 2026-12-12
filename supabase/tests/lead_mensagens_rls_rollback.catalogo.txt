@@ -1,0 +1,3 @@
+# Catálogo da suíte B (t_508dca89). TOTAL = 2.
+rollback: md5 da politica = original
+rollback: visiveis do TL = baseline

@@ -19,6 +19,13 @@ function dropExactDuplicates(items) {
   return out;
 }
 
+// Leitura explicitamente vazia: o coletor terminou normalmente e não achou nenhum anúncio (lista [] e total 0).
+// Não é página malformada (sem lista, lista que não é array, ou total > 0 com lista vazia). Serve só para a trava de
+// leitura cortada comparar zero com o histórico; nunca é gravada (metricPayload continua recusando lista vazia).
+export function isExplicitEmpty(collected) {
+  return Array.isArray(collected?.items) && collected.items.length === 0 && collected.online === 0;
+}
+
 export function metricPayload(collected) {
   const raw = collected?.items;
   if (!Array.isArray(raw) || raw.length < 1 || raw.length > 5000) throw new Error('Dados incompletos');
