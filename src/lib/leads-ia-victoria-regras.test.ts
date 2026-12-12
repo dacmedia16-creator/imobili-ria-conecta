@@ -386,9 +386,17 @@ describe("(c)(d)(e)(f) pedidos de link, foto e endereço nos casos 2 a 6", () =>
     expect(r.resposta).not.toMatch(PROIBIDO);
     expect(r.fim).toBeNull();
   });
-  it("(e) caso 4: 'Tem foto? Não me recordo' -> link", async () => {
+  // Decisão 3685 (MAX Principal, 12/12): plano B na mensagem inteira, sem exceção. "Tem foto? Não me recordo" tem
+  // negação na fala e cita foto -> uma pessoa atende. "Tem foto?" sozinho continua recebendo o link.
+  it("(e) caso 4: 'Tem foto? Não me recordo' -> pessoa, sem URL (decisão 3685)", async () => {
     const c = FIX.casos["4"];
     const r = await turno(ctxDe(c.anuncio, { aquecer: true, interesse: true }), c.pedidos[1]);
+    expect(r.resposta).not.toMatch(/https?:\/\//);
+    expect(r.fim).toBe("pediu_pessoa");
+  });
+  it("(e) caso 4: 'Tem foto?' sozinho -> link", async () => {
+    const c = FIX.casos["4"];
+    const r = await turno(ctxDe(c.anuncio, { aquecer: true, interesse: true }), "Tem foto?");
     expect(r.resposta).toContain(LINK(c.anuncio));
     expect(r.fim).toBeNull();
   });
@@ -444,7 +452,8 @@ describe("(g) imóvel sem link: diz com clareza e passa ao corretor", () => {
   it("'Tem foto?' sem link -> 'Não tenho o link desse anúncio aqui.' + pediu_pessoa, sem mudar de assunto", async () => {
     const c = FIX.casos["4"];
     const ficha = { ...fichaDe(c.anuncio), link: undefined };
-    for (const t of [c.pedidos[1], "Manda o link...", "Aonde fica msm?"]) {
+    // Decisão 3685: "Tem foto? Não me recordo" tem negação -> vai para uma pessoa antes (teste abaixo).
+    for (const t of ["Tem foto?", "Manda o link...", "Aonde fica msm?"]) {
       const r = await turno(ctxDe(c.anuncio, { aquecer: true, interesse: true }, ficha), t);
       expect(r.resposta).toContain("Não tenho o link desse anúncio aqui.");
       expect(r.resposta).not.toMatch(PROIBIDO);
@@ -452,6 +461,17 @@ describe("(g) imóvel sem link: diz com clareza e passa ao corretor", () => {
       expect(r.fim).toBe("pediu_pessoa");
       expect(r.resumo).toContain(`Cliente pediu o link/foto/endereço do imóvel ${c.anuncio}`);
     }
+  });
+  it("'Tem foto? Não me recordo' sem link -> pessoa, sem URL (decisão 3685)", async () => {
+    const c = FIX.casos["4"];
+    const ficha = { ...fichaDe(c.anuncio), link: undefined };
+    const r = await turno(
+      ctxDe(c.anuncio, { aquecer: true, interesse: true }, ficha),
+      c.pedidos[1],
+    );
+    expect(r.resposta).not.toMatch(/https?:/);
+    expect(r.fim).toBe("pediu_pessoa");
+    expect(r.resumo).toContain("com negação");
   });
 });
 
@@ -576,6 +596,10 @@ describe("plano B do #603: negação vai para uma pessoa; pedido afirmativo rece
     "Não me manda o link.",
     "Não quero as fotos, mas me manda o link.",
     "O link não abre.",
+    // Decisão 3685: a guarda olha a MENSAGEM INTEIRA (negação e objeto podem estar em frases diferentes).
+    "Manda o link. Não precisa enviar.",
+    "Tem foto? Não manda, por favor.",
+    "Tem foto? Não me recordo",
   ])
     it(`pessoa, sem URL: '${t}'`, async () => {
       const r = await turno(ctxDe(c2.anuncio, d()), t);
@@ -591,6 +615,7 @@ describe("plano B do #603: negação vai para uma pessoa; pedido afirmativo rece
     "Já vi as fotos, pode me mandar o link?",
     "Qual imóvel foi? E me manda o link?",
     "Manda o link e qual o valor do condomínio?",
+    "Tem foto?",
   ])
     it(`com URL: '${t}'`, async () => {
       const r = await turno(ctxDe(c2.anuncio, d()), t);
@@ -609,7 +634,9 @@ describe("plano B do #603: negação vai para uma pessoa; pedido afirmativo rece
     expect(intencaoLink("Não quero o link errado.")).toBe("pessoa");
     expect(intencaoLink("O link não abre.")).toBe("pessoa");
     expect(intencaoLink("Já vi as fotos, pode me mandar o link?")).toBe("pedido");
-    expect(intencaoLink("Tem foto? Não me recordo")).toBe("pedido"); // caso real 4: o "não" é de outra frase
+    expect(intencaoLink("Tem foto? Não me recordo")).toBe("pessoa"); // decisão 3685: mensagem inteira, sem exceção
+    expect(intencaoLink("Manda o link. Não precisa enviar.")).toBe("pessoa");
+    expect(intencaoLink("Tem foto?")).toBe("pedido");
     expect(intencaoLink("Já vi as fotos")).toBeNull();
     expect(intencaoLink("Obrigado pelo link!")).toBeNull();
     expect(intencaoLink("Não quero visitar agora")).toBeNull(); // negação sem link/foto: fora desta regra

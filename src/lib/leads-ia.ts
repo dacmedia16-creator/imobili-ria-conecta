@@ -1201,8 +1201,8 @@ export function pedeOutrasOpcoes(texto: string): boolean {
  *   2. sem negação, com pedido afirmativo (manda, envia, pode mandar, me passa, qual o link, onde fica...) =
  *      "pedido": a URL exata do anúncio. "Já vi" não bloqueia se houver pedido;
  *   3. sem negação e sem pedido ("Já vi as fotos", "Obrigado pelo link!") = null: fluxo normal.
- * A negação conta por FRASE (fim em . ! ? ; ou quebra de linha): em "Tem foto? Não me recordo" (caso real 4) o
- * "não" está em outra frase, sem objeto, e o pedido vale. Uma frase "pessoa" decide a fala inteira.
+ * Decisão 3685 (12/12): a negação conta na MENSAGEM INTEIRA, sem exceção: "Tem foto? Não me recordo" e "Manda o
+ * link. Não precisa enviar." vão para uma pessoa. "Tem foto?" sozinho continua recebendo o link.
  */
 export type IntencaoLink = "pedido" | "pessoa" | null;
 /** Objetos que, citados junto de uma negação, levam a fala para uma pessoa. */
@@ -1229,15 +1229,14 @@ function pedidoNaFrase(n: string, pergunta: boolean): boolean {
   );
 }
 export function intencaoLink(texto: string): IntencaoLink {
+  // Decisão 3685: a guarda olha a MENSAGEM INTEIRA, sem verificação frase a frase e sem exceção.
+  const tudo = norm(texto).replace(/[\s,]+/g, " ");
+  if (NEGACAO.test(tudo) && OBJETO_LINK.test(tudo)) return "pessoa";
+  if (NEGACAO.test(tudo)) return null; // negação sem link/foto/endereço: fora desta regra, nunca é pedido
   let pedido = false;
   for (const m of norm(texto).matchAll(/([^.;!?\n]+)([.;!?\n]*)/g)) {
     const n = m[1].replace(/[\s,]+/g, " ").trim();
-    if (!n) continue;
-    if (NEGACAO.test(n)) {
-      if (OBJETO_LINK.test(n)) return "pessoa";
-      continue; // frase negada sem objeto ("Não me recordo"): nunca é pedido
-    }
-    if (pedidoNaFrase(n, m[2].includes("?"))) pedido = true;
+    if (n && pedidoNaFrase(n, m[2].includes("?"))) pedido = true;
   }
   return pedido ? "pedido" : null;
 }
