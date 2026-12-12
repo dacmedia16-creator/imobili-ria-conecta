@@ -24,12 +24,19 @@ export const NOTA_CABECALHO = "Só para você e a gestão — não vai para o pr
 export const NOTA_SEM_RESPOSTA_GESTOR = "O corretor ainda não respondeu";
 export const NOTA_ERRO_SALVAR = "Não salvou. Tentar de novo";
 export const NOTA_ERRO_LEITURA = "Não consegui calcular a nota agora.";
+export const NOTA_ERRO_CONFIRMAR = "Não consegui confirmar se você pode responder.";
 
 type Campo = "t3" | "t5";
 type Estado =
   | { fase: "carregando" }
   | { fase: "erro" }
-  | { fase: "ok"; dados: NotaImovelDados | null; podeResponder: boolean };
+  | {
+      fase: "ok";
+      dados: NotaImovelDados | null;
+      podeResponder: boolean;
+      /** A leitura de quem é o captor falhou: nada grava até confirmar (não é falta de permissão). */
+      confirmar: boolean;
+    };
 
 /** DD/MM no fuso de São Paulo (a resposta gravada às 23h30 de SP continua no mesmo dia). */
 function diaMes(iso: string | null): string | null {
@@ -77,6 +84,23 @@ export function NotaImovelCard({ captureId }: { captureId: string }) {
   const [erroSalvar, setErroSalvar] = useState<Partial<Record<Campo, boolean>>>({});
   const [salvando, setSalvando] = useState<Campo | null>(null);
   const [editando, setEditando] = useState<Partial<Record<Campo, boolean>>>({});
+  const [confirmando, setConfirmando] = useState(false);
+
+  // Quem é o captor (RLS de exclusive_captures = exclusive_can_view). Erro ≠ "não é o captor".
+  const lerCaptor = useCallback(async (): Promise<{ ehCaptor: boolean; erro: boolean }> => {
+    try {
+      const cap = await db
+        .from("exclusive_captures")
+        .select("captor_id")
+        .eq("id", captureId)
+        .maybeSingle();
+      if (cap.error) return { ehCaptor: false, erro: true };
+      const captor = (cap.data as { captor_id?: string } | null)?.captor_id ?? null;
+      return { ehCaptor: !!user?.id && captor === user.id, erro: false };
+    } catch {
+      return { ehCaptor: false, erro: true };
+    }
+  }, [captureId, user?.id]);
 
   useEffect(() => {
     let vivo = true;
@@ -84,21 +108,36 @@ export function NotaImovelCard({ captureId }: { captureId: string }) {
     (async () => {
       const [nota, cap] = await Promise.all([
         db.rpc("nota_imovel_dados", { _capture: captureId }),
-        // Quem é o captor (RLS de exclusive_captures = exclusive_can_view). Falha = só leitura.
-        db.from("exclusive_captures").select("captor_id").eq("id", captureId).maybeSingle(),
+        admin ? Promise.resolve({ ehCaptor: false, erro: false }) : lerCaptor(),
       ]);
       if (!vivo) return;
       if (nota.error) return setEstado({ fase: "erro" });
       const linhas = (nota.data ?? []) as NotaImovelDados[];
       const dados = linhas.find((l) => l.capture_id === captureId) ?? null;
-      const captor = (cap.data as { captor_id?: string } | null)?.captor_id ?? null;
-      const ehCaptor = !cap.error && !!user?.id && captor === user.id;
-      setEstado({ fase: "ok", dados, podeResponder: admin || ehCaptor });
+      setEstado({
+        fase: "ok",
+        dados,
+        podeResponder: admin || cap.ehCaptor,
+        confirmar: !admin && cap.erro,
+      });
     })().catch(() => vivo && setEstado({ fase: "erro" }));
     return () => {
       vivo = false;
     };
-  }, [captureId, tick, user?.id, admin]);
+  }, [captureId, tick, admin, lerCaptor]);
+
+  // "Tentar de novo" da confirmação: relê só o captor, sem recarregar nem remontar o card.
+  const reconfirmar = useCallback(async () => {
+    if (confirmando) return;
+    setConfirmando(true);
+    const cap = await lerCaptor();
+    setConfirmando(false);
+    setEstado((s) =>
+      s.fase === "ok"
+        ? { ...s, podeResponder: admin || cap.ehCaptor, confirmar: !admin && cap.erro }
+        : s,
+    );
+  }, [confirmando, lerCaptor, admin]);
 
   const dados = estado.fase === "ok" ? estado.dados : null;
   const r = useMemo(() => (dados ? calcularNota(dados) : null), [dados]);
@@ -163,6 +202,9 @@ export function NotaImovelCard({ captureId }: { captureId: string }) {
             r={r}
             d={dados}
             podeResponder={estado.podeResponder}
+            confirmar={estado.confirmar}
+            confirmando={confirmando}
+            onConfirmar={reconfirmar}
             escolha={escolha}
             erroSalvar={erroSalvar}
             salvando={salvando}
@@ -180,6 +222,9 @@ function Detalhe({
   r,
   d,
   podeResponder,
+  confirmar,
+  confirmando,
+  onConfirmar,
   escolha,
   erroSalvar,
   salvando,
@@ -190,6 +235,9 @@ function Detalhe({
   r: ResultadoNota;
   d: NotaImovelDados;
   podeResponder: boolean;
+  confirmar: boolean;
+  confirmando: boolean;
+  onConfirmar: () => void;
   escolha: Partial<Record<Campo, number>>;
   erroSalvar: Partial<Record<Campo, boolean>>;
   salvando: Campo | null;
@@ -219,7 +267,7 @@ function Detalhe({
             )}
           </div>
         )}
-        {!podeResponder && t.n === null && (
+        {!podeResponder && !confirmar && t.n === null && (
           <p className="text-xs italic text-muted-foreground">{NOTA_SEM_RESPOSTA_GESTOR}</p>
         )}
         {aberto && (
@@ -292,7 +340,7 @@ function Detalhe({
       titulo: "3. Posição do preço",
       max: 5,
       frase: r.t3.n === null ? "Onde está o preço do imóvel?" : r.t3.texto,
-      origem: r.t3.origem ?? "Falta a sua resposta (1 toque)",
+      origem: r.t3.origem ?? (confirmar ? "Sem resposta ainda" : "Falta a sua resposta (1 toque)"),
       extra: resposta("t3", r.t3),
     },
     {
@@ -307,12 +355,29 @@ function Detalhe({
       titulo: "5. Posicionamento (sua área)",
       max: 4,
       frase: r.t5.n === null ? "Onde fica o imóvel em relação à sua área?" : r.t5.texto,
-      origem: r.t5.origem ?? "Falta a sua resposta (1 toque)",
+      origem: r.t5.origem ?? (confirmar ? "Sem resposta ainda" : "Falta a sua resposta (1 toque)"),
       extra: resposta("t5", r.t5),
     },
   ];
   return (
     <>
+      {confirmar && (
+        <div
+          role="alert"
+          data-testid="nota-confirmar-erro"
+          className="flex flex-wrap items-center gap-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100"
+        >
+          <span>{NOTA_ERRO_CONFIRMAR}</span>
+          <Button
+            variant="outline"
+            className="min-h-11"
+            disabled={confirmando}
+            onClick={onConfirmar}
+          >
+            Tentar de novo
+          </Button>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-3">
         <div
           data-testid="nota-imovel-selo"

@@ -81,7 +81,7 @@ const st = vi.hoisted(() => ({
   client: null as unknown,
 }));
 let dados: Dados = { ...DADOS_BASE };
-let modo = { falhaLeitura: false, falhaResponder: false };
+let modo = { falhaLeitura: false, falhaResponder: false, falhaCaptor: false };
 type Chamada = {
   caminho: string;
   metodo: string;
@@ -160,6 +160,9 @@ function banco(
     return json(204, undefined);
   }
   if (caminho === "/rest/v1/exclusive_captures") {
+    // Falha simulada SÓ na leitura de quem é o captor (a nota e o resto da tela seguem normais).
+    if (modo.falhaCaptor && u.searchParams.get("select") === "captor_id")
+      return json(500, { code: "XX000", message: "falha simulada" });
     const linhas =
       podeVer(uid) && u.searchParams.get("id") === `eq.${CAP}`
         ? [{ captor_id: U.dono, p1: "Proprietário Fictício", p2: null, tem_p2: null, extras: null }]
@@ -317,7 +320,7 @@ const leiturasNota = () => chamadas.filter((c) => c.caminho === "/rest/v1/rpc/no
 beforeEach(() => {
   chamadas = [];
   dados = { ...DADOS_BASE };
-  modo = { falhaLeitura: false, falhaResponder: false };
+  modo = { falhaLeitura: false, falhaResponder: false, falhaCaptor: false };
   // Só o relógio (Date) é fixado: 12/12/2026 12:00 em São Paulo.
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-12T15:00:00Z"));
@@ -599,7 +602,7 @@ describe("Nota do imóvel F5 — comportamento", () => {
     expect(card.textContent).toContain("falta 1 resposta sua");
     expect(dados.t5_posicionamento).toBe(4);
   });
-  it("B4 erro ao salvar: volta o total, mantém a escolha marcada, 'Não salvou. Tentar de novo'; tentar de novo grava", async () => {
+  it("B4 erro ao salvar: volta o total, mantém a escolha marcada, 'Não salvou. Tentar de novo'; tentar de novo grava; erro ao confirmar o captor não trava o dono", async () => {
     executados++;
     loginComo(U.dono);
     modo.falhaResponder = true;
@@ -628,6 +631,46 @@ describe("Nota do imóvel F5 — comportamento", () => {
     await waitFor(() =>
       expect(within(c2).getByTestId("nota-imovel-selo").textContent).toContain("11 a 14"),
     );
+    // Erro SÓ ao confirmar quem é o captor (nota válida, dono logado): não vira "modo gestor" sem saída.
+    cleanup();
+    dados = { ...DADOS_BASE };
+    const gravadasAntes = respostas().length;
+    modo.falhaCaptor = true;
+    loginComo(U.dono);
+    const c3 = (await abrirImovel())!;
+    const aviso = await within(c3).findByTestId("nota-confirmar-erro");
+    expect(aviso.textContent).toContain("Não consegui confirmar se você pode responder.");
+    expect(c3.textContent).not.toContain("O corretor ainda não respondeu");
+    for (const o of [...NI.OPCOES_T3, ...NI.OPCOES_T5])
+      expect(within(c3).queryByRole("button", { name: o.texto })).toBeNull(); // sem gravar até confirmar
+    expect(respostas()).toHaveLength(gravadasAntes);
+    modo.falhaCaptor = false;
+    fireEvent.click(within(aviso).getByRole("button", { name: "Tentar de novo" }));
+    // Mesmo card (sem remontar): as opções do dono voltam e 1 toque grava.
+    await waitFor(() => expect(opcao(c3, "t3", "No mercado")).toBeTruthy());
+    expect(c3.isConnected).toBe(true);
+    expect(within(c3).queryByTestId("nota-confirmar-erro")).toBeNull();
+    fireEvent.click(opcao(c3, "t3", "No mercado"));
+    await waitFor(() => expect(respostas()).toHaveLength(gravadasAntes + 1));
+    expect(respostas().at(-1)).toMatchObject({ uid: U.dono, corpo: { _capture: CAP, _t3: 3 } });
+    // Gestor com a mesma falha: também sem botões; depois de confirmar, segue só leitura (P6).
+    cleanup();
+    dados = { ...DADOS_BASE };
+    modo.falhaCaptor = true;
+    loginComo(U.gestorLider);
+    const c4 = (await abrirImovel())!;
+    const aviso4 = await within(c4).findByTestId("nota-confirmar-erro");
+    for (const o of [...NI.OPCOES_T3, ...NI.OPCOES_T5])
+      expect(within(c4).queryByRole("button", { name: o.texto })).toBeNull();
+    modo.falhaCaptor = false;
+    fireEvent.click(within(aviso4).getByRole("button", { name: "Tentar de novo" }));
+    await waitFor(() => expect(within(c4).queryByTestId("nota-confirmar-erro")).toBeNull());
+    await waitFor(() =>
+      expect(within(topico(c4, "t3")).getByText("O corretor ainda não respondeu")).toBeTruthy(),
+    );
+    for (const o of [...NI.OPCOES_T3, ...NI.OPCOES_T5])
+      expect(within(c4).queryByRole("button", { name: o.texto })).toBeNull();
+    expect(respostas()).toHaveLength(gravadasAntes + 1);
   });
   it("B5 plano anômalo (valores enormes) abre sem travar e avisa que o % é arredondado", async () => {
     executados++;
