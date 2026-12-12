@@ -32,6 +32,7 @@ import {
   nomeCitado,
   type FiltroNome,
   DISSE_QUE_GOSTOU,
+  ehRua,
   imovelEmFoco,
   norm,
   pediuFotos,
@@ -96,11 +97,13 @@ export function valorCurto(s: string | undefined): string | undefined {
 }
 
 /** Ficha enxuta para o modelo (sem código, sem disponibilidade, sem nada que o XML não trouxe). */
+/** t_d5d81a01 regra 4: rua no campo bairro do XML vai ao modelo como \"rua\", nunca como \"bairro\". */
+const bairroOuRua = (b: string | undefined) => (b && ehRua(b) ? { rua: b } : { bairro: b });
 function fichaModelo(f: FichaIa | null | undefined) {
   if (!f) return null;
   return limpa({
     tipo: f.tipo,
-    bairro: f.bairro,
+    ...bairroOuRua(f.bairro),
     cidade: f.cidade,
     quartos: f.quartos,
     suites: f.suites,
@@ -127,7 +130,7 @@ function parecidoModelo(p: ImovelParecido) {
   return limpa({
     codigo: p.codigo,
     tipo: p.tipo,
-    bairro: p.bairro,
+    ...bairroOuRua(p.bairro),
     quartos: p.quartos,
     suites: p.suites,
     vagas: p.vagas,
@@ -222,7 +225,7 @@ export function perfisBusca(ctx: Pick<ContextoIa, "ficha">, d: DadosQualificacao
     cliente: limpa({
       quem: "o próprio cliente",
       tipo: f?.tipo,
-      bairro: f?.bairro,
+      ...bairroOuRua(f?.bairro),
       quartos: f?.quartos,
       faixa: d.faixa ?? (f?.preco ? `perto de ${valorCurto(f.preco)}` : undefined),
     }) as Record<string, string | number>,

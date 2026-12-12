@@ -162,6 +162,8 @@ export type DadosQualificacao = {
   ofertados_carac?: string[];
   /** O cliente já disse \"não\" a uma pergunta de fecho e a Nicole ofereceu seguir (não pergunta de novo). */
   nao_seguiu?: boolean;
+  /** t_d5d81a01: último link de anúncio mandado a pedido do cliente (a 2ª vez sai com outro texto). */
+  link_enviado?: string;
   /** Filtro um passo abaixo, sugerido quando não havia nada (\"prefere que eu procure com 2 suítes?\"). */
   carac_relaxar?: FiltroCaracteristica;
   /** Cliente disse só o dia da visita (\"pode ser sábado?\"): a Nicole perguntou manhã ou tarde (t_82c89141 item 4). */
@@ -717,8 +719,35 @@ export function oImovel(tipo?: string | null, demonstrativo = false): string {
 /** Valor num padrão só: "R$ 420,00" -> "R$ 420" (centavos só quando existem), como o preço "R$ 1.199.000". */
 export const reaisTxt = (s: string) => s.replace(/(R\$\s?\d[\d.]*),00(?!\d)/g, "$1");
 const ehCondominio = (b: string) => /^(condominio|residencial|cond\b)/.test(norm(b));
-/** "no Condominio Ibiti Reserva" / "no bairro Campolim". */
-const noBairro = (b: string) => (ehCondominio(b) ? `no ${b}` : `no bairro ${b}`);
+/**
+ * t_d5d81a01 (regra 4 de Denis, 11/12): o <Neighborhood> do XML às vezes traz a RUA ("Avenida Ipanema"). Helper
+ * único: valor com cara de rua (Av./Avenida/Rua/R./Alameda/Al./Estrada/Rodovia/Rod./Travessa/Praça, com ou sem
+ * ponto) nunca sai como bairro. O dado do XML não muda; só o texto e os dados ao modelo.
+ */
+export function ehRua(valor: string | null | undefined): boolean {
+  return /^(av|avenida|rua|r|alameda|al|estrada|rodovia|rod|travessa|praca)\.?\s+\S/.test(
+    norm(valor ?? ""),
+  );
+}
+/** "no Condominio Ibiti Reserva" / "no bairro Campolim" / "na Avenida Ipanema" (rua no campo bairro). */
+const noBairro = (b: string) =>
+  ehRua(b) ? `na ${b}` : ehCondominio(b) ? `no ${b}` : `no bairro ${b}`;
+/**
+ * Rede de segurança no texto final: "no bairro Avenida Ipanema" -> "na Avenida Ipanema", só para os valores de
+ * bairro que são rua (o modelo pode escrever "bairro" por conta própria). Os outros bairros ficam como estão.
+ */
+export function semBairroRua(msg: string, bairros: Array<string | null | undefined>): string {
+  let r = msg;
+  for (const b0 of new Set(bairros.filter((x): x is string => !!x && ehRua(x)))) {
+    const b = b0.trim();
+    const e = b.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    r = r
+      .replace(new RegExp(`\\b(no|na|em) bairro\\s+${e}`, "gi"), `na ${b}`)
+      .replace(new RegExp(`\\b(do|da) bairro\\s+${e}`, "gi"), `da ${b}`)
+      .replace(new RegExp(`\\bbairro\\s+${e}`, "gi"), b);
+  }
+  return r;
+}
 
 type Parte = { fisico: string } | { frase: string };
 
@@ -1124,6 +1153,8 @@ export function finalizarResposta<T extends RespostaIa>(
   ctx: Pick<ContextoIa, "anuncio_codigo" | "imovel_frase">,
 ): T | RespostaIa {
   const ok = { ...r, resposta: corrigirOrtografia(r.resposta) };
+  // t_d5d81a01: o cliente pediu o link de novo; mandar o link outra vez não é repetição (nunca corta o link).
+  if (r.fixo && pediuLink(texto) && /https:\/\//.test(ok.resposta)) return ok;
   if (r.fim || !ok.resposta.trim() || !respostaRepetida(ok.resposta, ultimasIa)) return ok;
   const dados = { ...r.dados, convite_aberto: undefined };
   return passar(
@@ -1162,11 +1193,68 @@ export function pedeOutrasOpcoes(texto: string): boolean {
   );
 }
 // --- Conversa de teste de Denis, d8907e38 (t_37cf21e3) ------------------------------------------------
-/** Fotos ou vídeo: a Nicole manda de novo o link do anúncio (nunca promete mandar fotos avulsas). */
-export function pediuFotos(texto: string): boolean {
-  const n = norm(texto);
-  return /\b(fotos?|videos?|imagens?|fotinhas?)\b/.test(n) && !/\b(nao (quero|precisa)|ja vi)\b/.test(n);
+/**
+ * Plano B do PR #603 (MAX Principal, 12/12): UMA função decide o pedido de link, foto, vídeo, endereço ou site,
+ * sem tentar interpretar negação:
+ *   1. a frase cita link/foto/vídeo/endereço/site E tem negação (não, nem, nunca, jamais, sem, nada) = "pessoa":
+ *      a Victoria não manda URL, responde texto fixo curto e passa a um corretor (vale para "O link não abre.");
+ *   2. sem negação, com pedido afirmativo (manda, envia, pode mandar, me passa, qual o link, onde fica...) =
+ *      "pedido": a URL exata do anúncio. "Já vi" não bloqueia se houver pedido;
+ *   3. sem negação e sem pedido ("Já vi as fotos", "Obrigado pelo link!") = null: fluxo normal.
+ * Decisão 3685 (12/12): a negação conta na MENSAGEM INTEIRA, sem exceção: "Tem foto? Não me recordo" e "Manda o
+ * link. Não precisa enviar." vão para uma pessoa. "Tem foto?" sozinho continua recebendo o link.
+ */
+export type IntencaoLink = "pedido" | "pessoa" | null;
+/** Objetos que, citados junto de uma negação, levam a fala para uma pessoa. */
+const OBJETO_LINK =
+  /\b(fotos?|videos?|imagens?|fotinhas?|link|site|endere[cs]o|localiza(cao|coes))\b|\b(a)?onde (fica|e|ficaria)\b|\bqual (a )?rua\b/;
+const NEGACAO = /\b(nao|nem|nunca|jamais|sem|nada)\b/;
+const LOCAL =
+  /\bendere[cs]o\b|\blocaliza(cao|coes)\b|\b(a)?onde (fica|e|ficaria)\b|\bqual (a )?rua\b/;
+/** Verbo/fórmula de pedido: "manda", "me passa", "pode", "quero", "cadê", "por favor"... ("Obrigado pelo link" não). */
+const VERBO_PEDIDO =
+  /\b(mand|made|envi|pass|mostr|compartilh|encaminh|quer|quero|gostaria|precis|pode|poderia|consegue|da pra|me da|cade|kd|qual|tem|teria|tens|por ?favor|pfv|pf)\w*/;
+function pedidoNaFrase(n: string, pergunta: boolean): boolean {
+  if (LOCAL.test(n)) return true;
+  if (/\b(mand|envi|pass|mostr)\w* (me |pra mim )?(o |esse |este |a )?anuncio\b/.test(n))
+    return true;
+  if (!/\b(fotos?|videos?|imagens?|fotinhas?|link|site)\b/.test(n)) return false;
+  return (
+    VERBO_PEDIDO.test(n) ||
+    pergunta ||
+    // A palavra sozinha: "Fotos", "o link do anúncio".
+    /^(e )?(as |os |o |a )?(fotos?|videos?|imagens?|fotinhas?|link|site)( do anuncio| do imovel| dele| dela)?$/.test(
+      n,
+    )
+  );
 }
+export function intencaoLink(texto: string): IntencaoLink {
+  // Decisão 3685: a guarda olha a MENSAGEM INTEIRA, sem verificação frase a frase e sem exceção.
+  const tudo = norm(texto).replace(/[\s,]+/g, " ");
+  if (NEGACAO.test(tudo) && OBJETO_LINK.test(tudo)) return "pessoa";
+  if (NEGACAO.test(tudo)) return null; // negação sem link/foto/endereço: fora desta regra, nunca é pedido
+  let pedido = false;
+  for (const m of norm(texto).matchAll(/([^.;!?\n]+)([.;!?\n]*)/g)) {
+    const n = m[1].replace(/[\s,]+/g, " ").trim();
+    if (n && pedidoNaFrase(n, m[2].includes("?"))) pedido = true;
+  }
+  return pedido ? "pedido" : null;
+}
+/**
+ * t_d5d81a01 (regras 1 e 3 de Denis, 11/12): pedido AFIRMATIVO de link, foto, vídeo, endereço, localização,
+ * "onde fica" ou site = a Victoria manda o link do anúncio do imóvel em foco (texto fixo). Erro comum de
+ * digitação conta ("Made foto", "Aonde fica msm?"). Ver intencaoLink.
+ */
+export function pediuLink(texto: string): boolean {
+  return intencaoLink(texto) === "pedido";
+}
+/** Fotos ou vídeo pedidos: a Victoria manda de novo o link do anúncio (nunca promete mandar fotos avulsas). */
+export function pediuFotos(texto: string): boolean {
+  return pediuLink(texto) && /\b(fotos?|videos?|imagens?|fotinhas?)\b/.test(norm(texto));
+}
+export const SEM_LINK = "Não tenho o link desse anúncio aqui.";
+/** Plano B: fala com negação sobre link/foto/endereço não é interpretada; vai para uma pessoa (pediu_pessoa). */
+export const LINK_PARA_PESSOA = "Vou pedir para um corretor te ajudar com isso.";
 /** t_79f3ebdc: "Qual imóvel foi?", "que imóvel é esse?", "qual é a casa?": o lead não lembra de qual anúncio se trata. */
 export function perguntouQualImovel(texto: string): boolean {
   const n = norm(texto);
@@ -2002,7 +2090,9 @@ export async function proximaResposta(
   // t_0c590c55 item 5: \"vc não é corretora?\" = resposta sincera e segue (antes do \"não é lead\": \"corretora\").
   if (perguntouSeCorretora(texto))
     return { passo: ctx.passo === "fim" ? "visita" : ctx.passo, dados, resposta: textoCorretora(ctx), resposta_falha: null, fim: null, resumo: null, fixo: true };
-  const cat = categoriaNaoLead(texto);
+  // t_d5d81a01: corretor pedindo o link "para uma cliente" recebe o link (regra 1), não vira "não é lead".
+  const cat0 = categoriaNaoLead(texto);
+  const cat = cat0 === "parceiro" && pediuLink(texto) ? null : cat0;
   if (cat) {
     dados.categoria = cat;
     const quem = { proprietario: "Proprietário oferecendo imóvel", parceiro: "Parceiro (corretor/imobiliária)", fornecedor: "Fornecedor", pessoal: "Assunto pessoal" }[cat];
@@ -2308,9 +2398,26 @@ export async function proximaResposta(
   }
   if (tipoPendente && NAO_GOSTOU.test(n) && !tipoDito) return continuar("Entendi! Que tipo de imóvel você prefere, então?");
 
+  // Plano B do PR #603 (12/12): link/foto/vídeo/endereço/site citado com negação ("Não quero o link nem as
+  // fotos", "O link não abre") não é interpretado: texto fixo curto, sem URL, e passa a um corretor.
+  if (intencaoLink(texto) === "pessoa")
+    return fim(
+      dados,
+      "pediu_pessoa",
+      LINK_PARA_PESSOA,
+      FALHA_PADRAO,
+      `Cliente falou do link/foto/endereço com negação: "${curto(texto, 120)}". Atender por uma pessoa. Dados até aqui: ${parcial()}`,
+    );
+
   // t_79f3ebdc: "Qual imóvel foi?" = diz o imóvel do cadastro (tipo, bairro, cidade e características), sem
   // preço e sem link; texto fixo (o modelo não reescreve nem acrescenta valor). Sem ficha: segue o fluxo de antes.
-  if (perguntouQualImovel(texto) && !dados.parecido_atual && !imovelEmFoco(dados)) {
+  // Devolução 1 do PR #603: "Qual imóvel foi? E me manda o link?" = o pedido de link vence (cai no bloco abaixo).
+  if (
+    perguntouQualImovel(texto) &&
+    !pediuLink(texto) &&
+    !dados.parecido_atual &&
+    !imovelEmFoco(dados)
+  ) {
     const desc = descreverImovel(ficha);
     if (desc) {
       dados.ficha_enviada = true;
@@ -2318,15 +2425,40 @@ export async function proximaResposta(
     }
   }
 
-  // t_37cf21e3 item 6: fotos ou vídeo = o link do anúncio do imóvel de que estão falando (nunca promete fotos).
-  if (pediuFotos(texto) && !detectarTemas(texto).length) {
+  // t_d5d81a01 (regras 1 e 2 de Denis, 11/12; antes t_37cf21e3 item 6 só para fotos): link, foto, vídeo, endereço,
+  // \"onde fica\" ou site = o link do anúncio do imóvel em foco, em texto fixo (o modelo não reescreve), ANTES de
+  // qualquer convite, elogio ou \"mais algum detalhe?\". Sem link: diz com clareza e passa ao corretor.
+  if (pediuLink(texto)) {
     const foco = imovelEmFoco(dados);
+    // O imóvel em foco sem link NÃO cai no link do anúncio antigo (seria o link de outro imóvel).
     const link = foco ? foco.url : ficha?.link;
-    const fecha = dados.visita_opcoes && !dados.visita ? `Sobre a visita: ${dados.visita_opcoes[0]} ou ${dados.visita_opcoes[1]} fica bom para você?` : CONVITE_VISITA;
-    // Com link, o modelo escreve (sabe de qual imóvel se fala) e a trava \"fotos\" exige o link; sem link, texto fixo.
-    if (link) return continuar(`As fotos estão todas no anúncio: ${link} ${fecha}`);
-    dados.pendentes = [...new Set([...(dados.pendentes ?? []), "enviar as fotos do imóvel"])].slice(0, 12);
-    return { ...continuar(`As fotos o corretor te envia por aqui. ${fecha}`), fixo: true };
+    const codigo =
+      foco?.codigo ?? dados.imovel_xml_codigo ?? ctx.anuncio_codigo ?? dados.anuncio_informado ?? "";
+    if (!link)
+      return passar(
+        dados,
+        "pediu_pessoa",
+        SEM_LINK,
+        `${CHAMAR}.`,
+        FALHA_PADRAO,
+        `Cliente pediu o link/foto/endereço do imóvel ${codigo || "do anúncio"}: "${curto(texto, 120)}". Dados até aqui: ${parcial()}`,
+      );
+    const outras = responderDuvidas(
+      detectarTemas(texto).filter((t) => t !== "localizacao"),
+      foco ? fichaDoParecido(foco) : ficha,
+      dados,
+      foco ? oImovel(foco.tipo, true) : sujeito,
+    );
+    const abre =
+      dados.link_enviado === link
+        ? `Claro! Segue de novo o link do anúncio: ${link}`
+        : `Claro! Aqui está o anúncio: ${link}`;
+    dados.link_enviado = link;
+    dados.interesse = true;
+    return {
+      ...continuar(junta(abre, outras || "Posso te ajudar com mais alguma coisa?")),
+      fixo: true,
+    };
   }
 
   // t_33fb109d: o próprio cliente pede de novo o tipo desta busca (\"veja se tem casas\", \"me manda casas\").
