@@ -1,8 +1,12 @@
 -- Rollback de 20270415150000_portal_ingest_preserva_180d_total.sql (cartão t_16345bf2).
 -- Volta portal_ingest ao corpo da F1 (20270415130000), byte a byte: mesma assinatura, SECURITY DEFINER,
 -- search_path = '' e REVOKE iguais. Efeito: o conector volta a apagar 180d/total do mesmo dia (defeito conhecido).
--- Nenhuma coluna ou dado é alterado. Depois de rodar, remover a linha 20270415150000 de
--- supabase_migrations.schema_migrations.
+-- Nenhuma coluna ou dado é alterado.
+-- HISTÓRICO PRESERVADO (t_3b7ba840): NÃO apague a linha 20270415150000 de supabase_migrations.schema_migrations nem
+-- tire do git a migration 20270415150000_*. A regra é reverter o CÓDIGO (revert do #606 mantendo os dois arquivos
+-- 20270415150000_*) e, se a função precisar voltar, aplicar este corpo como NOVA migration para frente (próxima
+-- versão da fila). Rodar este arquivo direto só em emergência, com "sim" de Denis e registro no Diário, e mesmo
+-- assim sem apagar o histórico.
 BEGIN;
 
 CREATE OR REPLACE FUNCTION public.portal_ingest(_org uuid, _portal text, _on date, _window text,
