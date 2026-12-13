@@ -39,7 +39,6 @@ function abrir(gestor: boolean) {
       open
       onOpenChange={onOpenChange}
       pessoas={[]}
-      capturas={[]}
       onCreated={onCreated}
       gestor={gestor}
       onLeadExistente={onLeadExistente}

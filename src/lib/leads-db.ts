@@ -232,6 +232,8 @@ export async function criarLead(
   if (comResponsavel) args._responsavel_id = f.responsavelId || null;
   // t_d0b4389b (D6): sempre envia o funil (padrão "venda"), também para corretor/TL. Exige a migration 20270422120000.
   args._funil = f.funil ?? "venda";
+  // t_4ee24958 (D4): sempre envia o imóvel de interesse (texto aparado ou null). Exige a migration 20270423120000.
+  args._imovel_interesse = (f.imovelInteresse ?? "").trim() || null;
   const { data, error } = await db.rpc("lead_criar", args);
   if (error) {
     // t_bfdac791 (resposta 3): contato de lead do próprio autor -> a tela abre o lead existente (id no hint).
