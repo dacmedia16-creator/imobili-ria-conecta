@@ -158,7 +158,8 @@ import {
   type PlanoSemanas,
 } from "@/lib/capture-dossie";
 import { canBuildCompletePdf, completePdfDocs, signaturePdfName } from "@/lib/capture-pdfs";
-import type { FeedbackAction } from "@/lib/owner-feedback-actions";
+import { ActionsCard } from "@/components/feedback/ActionsCard";
+import { summarizeActions, type FeedbackAction } from "@/lib/owner-feedback-actions";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import {
@@ -2651,6 +2652,10 @@ function ExclusiveDetail() {
       )}
       {step === "dossie" && form && (
         <>
+          <ChecklistCorretor
+            key={`${capture.id}:${user?.id}:${capture.status}:${archived}`}
+            capture={capture}
+          />
           {manual ? (
             <CaptureDossieStep
               actions={dossieActions}
@@ -3308,5 +3313,131 @@ function VendaDaCaptacaoAviso({ venda }: { venda: VendaDaCaptacao }) {
       <strong>Ativa</strong> até a venda ser enviada ao gestor. Se a venda for arquivada ou
       cancelada, o botão "Virou venda" volta a funcionar.
     </p>
+  );
+}
+
+// O checklist é independente do formulário, das pendências e das ações obrigatórias do Plano.
+const checklistDb = supabase as unknown as SupabaseClient;
+
+type ItemChecklist = {
+  action_id: string;
+  label: string;
+  sort_order: number;
+  done_at: string | null;
+  travado: boolean;
+};
+
+async function lerChecklist(captureId: string) {
+  // A RPC já consolida as ações da captação e as de códigos antigos, inclusive inativas.
+  const { data, error } = await checklistDb.rpc("captacao_checklist", { _capture: captureId });
+  if (error) throw error;
+  const rows = data as ItemChecklist[];
+  const doneAt: Record<string, string> = {};
+  const actions = rows.map((row): FeedbackAction => {
+    if (row.done_at) doneAt[row.action_id] = row.done_at;
+    return {
+      id: row.action_id,
+      list: "checklist",
+      category: "Antes da exclusividade",
+      label: row.label,
+      sort: row.sort_order,
+      weight: null,
+    };
+  });
+  return {
+    summary: summarizeActions(actions, doneAt, "checklist"),
+    locked: rows.some((row) => row.travado),
+  };
+}
+
+function ChecklistCorretor({ capture }: { capture: Capture }) {
+  const [data, setData] = useState<Awaited<ReturnType<typeof lerChecklist>> | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [saving, setSaving] = useState<string | null>(null);
+  const [locked, setLocked] = useState(false);
+  const readOnly =
+    locked || !!data?.locked || !!capture.archived_at || capture.status === "aprovada";
+  useEffect(() => {
+    if (!capture.id) return;
+    let alive = true;
+    // Não iniciar a consulta de uma montagem já descartada (inclusive no StrictMode).
+    queueMicrotask(async () => {
+      if (!alive) return;
+      try {
+        const current = await lerChecklist(capture.id);
+        if (alive) setData(current);
+      } catch {
+        if (alive) setFailed(true);
+      } finally {
+        if (alive) setSaving(null);
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [capture.id, retry]);
+
+  const toggle = async (id: string, on: boolean) => {
+    if (!capture.id || !data || saving || readOnly) return;
+    setSaving(id);
+    try {
+      const { error } = await checklistDb.rpc("captacao_checklist_marcar", {
+        _capture: capture.id,
+        _action: id,
+        _feito: on,
+      });
+      if (error?.code === "42501") {
+        if (error.message === "Checklist travado: captação ativa") {
+          setLocked(true);
+          toast.error("Esta captação já está ativa. O checklist não pode mais mudar.");
+        } else {
+          setData(null);
+          toast.error("Você não tem permissão para alterar o checklist.");
+        }
+      } else if (error) {
+        throw error;
+      }
+    } catch {
+      toast.error("Não foi possível salvar o checklist. Tente novamente.");
+    }
+    // Confirma o estado mesmo se a resposta se perdeu. Não sobrescreve o formulário.
+    setRetry((n) => n + 1);
+  };
+
+  if (failed)
+    return (
+      <div role="alert" className="rounded-lg border p-4 text-sm">
+        Não foi possível carregar o checklist do corretor.{" "}
+        <Button
+          type="button"
+          variant="outline"
+          className="min-h-11"
+          onClick={() => {
+            setFailed(false);
+            setData(null);
+            setRetry((n) => n + 1);
+          }}
+        >
+          Tentar de novo
+        </Button>
+      </div>
+    );
+  if (capture.id && !data)
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        Carregando checklist…
+      </p>
+    );
+  return (
+    <ActionsCard
+      title="Checklist do corretor"
+      list="checklist"
+      summary={data?.summary ?? summarizeActions([], {}, "checklist")}
+      saving={saving}
+      onToggle={toggle}
+      readOnly={readOnly}
+      emptyHint={!capture.id ? "Salve o rascunho para marcar o checklist" : undefined}
+    />
   );
 }
