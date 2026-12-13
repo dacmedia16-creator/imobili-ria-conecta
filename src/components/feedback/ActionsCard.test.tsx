@@ -5,7 +5,7 @@ import { summarizeActions } from "@/lib/owner-feedback-actions";
 import { ActionsCard } from "./ActionsCard";
 
 afterEach(cleanup);
-it("7 aprovada: abre para ver, sem escrita; sem as props da captação preserva o Feedback", () => {
+it("7 aprovada: abre sem escrita; só o Plano de Marketing menciona o PDF", () => {
   const props = {
     title: "Checklist do corretor",
     list: "checklist" as const,
@@ -36,8 +36,17 @@ it("7 aprovada: abre para ver, sem escrita; sem as props da captação preserva 
   expect(props.onToggle).not.toHaveBeenCalled();
   expect(screen.queryByText(/PDF do proprietário/)).toBeNull();
   rerender(<ActionsCard {...props} />);
+  expect(screen.queryByText(/PDF do proprietário/)).toBeNull();
+  const marketing = summarizeActions(
+    [{ id: "m", list: "marketing", label: "Fotos", category: "Divulgação", sort: 1, weight: null }],
+    {},
+    "marketing",
+  );
+  rerender(
+    <ActionsCard {...props} title="Plano de Marketing" list="marketing" summary={marketing} />,
+  );
   expect(screen.getByText(/PDF do proprietário/)).toBeTruthy();
   expect(screen.getByText(/0 de 1 feitas/)).toBeTruthy();
   fireEvent.click(screen.getByRole("checkbox"));
-  expect(props.onToggle).toHaveBeenCalledExactlyOnceWith("a", true);
+  expect(props.onToggle).toHaveBeenCalledExactlyOnceWith("m", true);
 });

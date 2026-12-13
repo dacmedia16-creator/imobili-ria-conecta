@@ -73,10 +73,9 @@ export function ActionsCard({
       </CardHeader>
       {open && (
         <CardContent className="space-y-4 text-sm">
-          {!captacao && (
+          {list === "marketing" && (
             <p className="text-xs text-muted-foreground">
-              Marque o que você já fez neste imóvel. O que estiver marcado aparece no PDF do
-              proprietário.
+              As ações marcadas no Plano de Marketing aparecem no PDF do proprietário.
             </p>
           )}
           {summary.groups.map((g) => (
