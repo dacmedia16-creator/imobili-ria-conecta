@@ -158,7 +158,10 @@ import {
   type PlanoSemanas,
 } from "@/lib/capture-dossie";
 import { canBuildCompletePdf, completePdfDocs, signaturePdfName } from "@/lib/capture-pdfs";
-import type { FeedbackAction } from "@/lib/owner-feedback-actions";
+import { ActionsCard } from "@/components/feedback/ActionsCard";
+import { mesclarHistorico } from "@/lib/feedback-captacao";
+import { listingContext } from "@/lib/feedback-captacao-db";
+import { summarizeActions, type FeedbackAction } from "@/lib/owner-feedback-actions";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import {
@@ -2651,6 +2654,10 @@ function ExclusiveDetail() {
       )}
       {step === "dossie" && form && (
         <>
+          <ChecklistCorretor
+            key={`${capture.id}:${user?.id}:${capture.status}:${archived}`}
+            capture={capture}
+          />
           {manual ? (
             <CaptureDossieStep
               actions={dossieActions}
@@ -3308,5 +3315,125 @@ function VendaDaCaptacaoAviso({ venda }: { venda: VendaDaCaptacao }) {
       <strong>Ativa</strong> até a venda ser enviada ao gestor. Se a venda for arquivada ou
       cancelada, o botão "Virou venda" volta a funcionar.
     </p>
+  );
+}
+
+// O checklist é independente do formulário, das pendências e das ações obrigatórias do Plano.
+const checklistDb = supabase as unknown as SupabaseClient;
+
+async function lerChecklist(captureId: string) {
+  const { link } = await listingContext(captureId);
+  const code =
+    link && (link.status === "ativo" || link.status === "aguardando_gestor")
+      ? link.listing_code?.trim()
+      : "";
+  if (!code) return { code: "", actions: [], history: mesclarHistorico([]) };
+  const [catalog, rows] = await Promise.all([
+    checklistDb
+      .from("owner_feedback_actions")
+      .select("id,list,category,label,weight,sort")
+      .eq("active", true)
+      .eq("list", "checklist")
+      .order("sort"),
+    checklistDb.rpc("owner_feedback_historico", { _code: code }),
+  ]);
+  if (catalog.error) throw catalog.error;
+  if (rows.error) throw rows.error;
+  return { code, actions: catalog.data as FeedbackAction[], history: mesclarHistorico(rows.data) };
+}
+
+function ChecklistCorretor({ capture }: { capture: Capture }) {
+  const [data, setData] = useState<Awaited<ReturnType<typeof lerChecklist>> | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [saving, setSaving] = useState<string | null>(null);
+  const [locked, setLocked] = useState(false);
+  const readOnly = locked || !!capture.archived_at || capture.status === "aprovada";
+  useEffect(() => {
+    let alive = true;
+    lerChecklist(capture.id).then(
+      (result) => {
+        if (alive) setData(result);
+      },
+      () => {
+        if (alive) setFailed(true);
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [capture.id, retry]);
+
+  const toggle = async (id: string, on: boolean) => {
+    if (!data?.code || saving || readOnly) return;
+    setSaving(id);
+    try {
+      const done = checklistDb.from("owner_feedback_action_done");
+      const { error } = on
+        ? await done.insert({ listing_code: data.code, action_id: id })
+        : await done.delete().in("listing_code", data.history.codigos[id]).eq("action_id", id);
+      const blocked =
+        error?.code === "42501" && error.message === "Checklist travado: captação ativa";
+      if (blocked) {
+        setLocked(true);
+        toast.error("Esta captação já está ativa. O checklist não pode mais mudar.");
+      } else if (error) {
+        throw error;
+      }
+      // Reler o histórico também evita mostrar uma desmarcação quando a permissão
+      // mudou e o banco não apagou nenhuma linha. Não recarregar o formulário em edição.
+      try {
+        const current = await lerChecklist(capture.id);
+        setData(current);
+        if (!blocked && !on && current.history.doneAt[id])
+          toast.error("Aguarde a próxima coleta ou peça ao gestor");
+      } catch {
+        setFailed(true);
+      }
+    } catch (error) {
+      toast.error(
+        (error as { code?: string })?.code === "42501"
+          ? "Aguarde a próxima coleta ou peça ao gestor"
+          : "Não foi possível salvar o checklist. Tente novamente.",
+      );
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  if (failed)
+    return (
+      <div role="alert" className="rounded-lg border p-4 text-sm">
+        Não foi possível carregar o checklist do corretor.{" "}
+        <Button
+          type="button"
+          variant="outline"
+          className="min-h-11"
+          onClick={() => {
+            setFailed(false);
+            setData(null);
+            setRetry((n) => n + 1);
+          }}
+        >
+          Tentar de novo
+        </Button>
+      </div>
+    );
+  if (!data)
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        Carregando checklist…
+      </p>
+    );
+  return (
+    <ActionsCard
+      title="Checklist do corretor"
+      list="checklist"
+      summary={summarizeActions(data.actions, data.history.doneAt, "checklist")}
+      saving={saving}
+      onToggle={toggle}
+      readOnly={readOnly}
+      emptyHint={!data.code ? "Informe o código do imóvel para marcar o checklist" : undefined}
+    />
   );
 }
