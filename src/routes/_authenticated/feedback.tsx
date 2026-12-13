@@ -59,6 +59,7 @@ import {
   PAID_SCREEN_LABEL,
   PAID_SELECT,
   paidActionLines,
+  readAllPaid,
   paidTrafficAccess,
   periodMismatch,
   summarizePaid,
@@ -106,21 +107,7 @@ const periodoPadrao = (l: ListingFeedback): ReportPeriod =>
 
 /** Ações de divulgação que o usuário enxerga (RLS: responsável, gestor/TL dele, admin). */
 async function loadPaid(code?: string): Promise<PaidTrafficEntry[]> {
-  let q = db
-    .from("listing_paid_traffic_entries")
-    .select(PAID_SELECT)
-    .order("inicio", { ascending: false });
-  if (code) q = q.eq("code_key", codeKey(code));
-  // shortcut: limite de 5000 lançamentos visíveis por usuário na lista (bem acima do uso esperado).
-  const { data, error } = await q.limit(5000);
-  if (error) {
-    // Banco ainda sem a tabela (antes da migration): a tela segue só com os portais, sem aviso.
-    const semTabela = error.code === "42P01" || error.code === "PGRST205";
-    if (!semTabela)
-      toast.error(errorMessage(error, "Não foi possível carregar as ações de divulgação."));
-    return [];
-  }
-  return (data ?? []) as PaidTrafficEntry[];
+  return readAllPaid(db, PAID_SELECT, code);
 }
 
 function FeedbackPage() {
@@ -137,6 +124,7 @@ function FeedbackPage() {
   const [xmlAviso, setXmlAviso] = useState<string | null>(null);
   // Ações de divulgação lançadas à mão (t_f3f64be0): somam no total da lista, no período padrão de cada imóvel.
   const [paidAll, setPaidAll] = useState<PaidTrafficEntry[]>([]);
+  const [paidError, setPaidError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [broker, setBroker] = useState<string>("");
   const [search, setSearch] = useState("");
@@ -211,9 +199,14 @@ function FeedbackPage() {
           setXmlBase(base);
           setXmlAviso(aviso);
           setPaidAll(pt);
+          setPaidError(false);
         }
       } catch (e) {
-        toast.error(errorMessage(e, "Não foi possível carregar os números dos portais."));
+        if (alive) {
+          setPaidAll([]);
+          setPaidError(true);
+        }
+        toast.error(errorMessage(e, "Não foi possível carregar os números dos portais ou as ações de divulgação."));
       } finally {
         if (alive) setLoading(false);
       }
@@ -269,8 +262,15 @@ function FeedbackPage() {
         brokerName={current.brokerId ? names[current.brokerId] : undefined}
         onBack={() => {
           setSelected(null);
+          setLoading(true);
           // Volta à lista com os totais já somando o que foi lançado/editado na revisão.
-          void loadPaid().then(setPaidAll);
+          void loadPaid().then((entries) => {
+            setPaidAll(entries);
+            setPaidError(false);
+          }).catch(() => {
+            setPaidAll([]);
+            setPaidError(true);
+          }).finally(() => setLoading(false));
         }}
       />
     );
@@ -316,6 +316,10 @@ function FeedbackPage() {
       )}
       {loading ? (
         <ListSkeleton rows={6} label="Carregando imóveis" />
+      ) : paidError ? (
+        <p role="alert" className="rounded-md border border-amber-300 p-3 text-sm">
+          Não foi possível carregar as ações de divulgação. Atualize a página para tentar de novo.
+        </p>
       ) : !visible.length ? (
         <EmptyState icon={SearchX}>
           {isManager
@@ -412,18 +416,29 @@ function Review({
   // Ações de divulgação (t_f3f64be0): período do relatório, lançamentos e permissão (mesma regra do banco).
   const [periodo, setPeriodo] = useState<ReportPeriod>(() => periodoPadrao(listing));
   const [paidEntries, setPaidEntries] = useState<PaidTrafficEntry[]>([]);
+  const [paidStatus, setPaidStatus] = useState<"loading" | "ready" | "error">("loading");
   const [podeLancar, setPodeLancar] = useState(false);
   const [paidTick, setPaidTick] = useState(0);
   useEffect(() => {
     let alive = true;
+    setPaidStatus("loading");
     (async () => {
-      const [pode, entries] = await Promise.all([
-        db.rpc("owner_feedback_can_edit", { _code: listing.code }),
-        loadPaid(listing.code),
-      ]);
-      if (!alive) return;
-      setPodeLancar(!pode.error && pode.data === true);
-      setPaidEntries(entries);
+      try {
+        const [pode, entries] = await Promise.all([
+          db.rpc("owner_feedback_can_edit", { _code: listing.code }),
+          loadPaid(listing.code),
+        ]);
+        if (!alive) return;
+        if (pode.error) throw pode.error;
+        setPodeLancar(pode.data === true);
+        setPaidEntries(entries);
+        setPaidStatus("ready");
+      } catch {
+        if (!alive) return;
+        setPodeLancar(false);
+        setPaidEntries([]);
+        setPaidStatus("error");
+      }
     })();
     return () => {
       alive = false;
@@ -674,6 +689,21 @@ function Review({
   const totalV = okLines.reduce((s, l) => s + (l.views ?? 0), 0) + (paid?.views ?? 0);
   const totalC = okLines.reduce((s, l) => s + (l.contacts ?? 0), 0) + (paid?.contacts ?? 0);
 
+  if (paidStatus !== "ready") return (
+    <div className="space-y-4 p-4 md:p-6">
+      <Button variant="ghost" size="sm" onClick={onBack}>Voltar</Button>
+      <h1 className="break-words text-xl font-semibold">Imóvel {listing.code}</h1>
+      {paidStatus === "error" ? (
+        <div role="alert" className="rounded-md border border-amber-300 p-3 text-sm">
+          Não foi possível carregar as ações de divulgação. Nenhum relatório parcial será enviado.
+          <Button variant="outline" className="ml-2" onClick={() => setPaidTick((t) => t + 1)}>
+            Tentar de novo
+          </Button>
+        </div>
+      ) : <p>Carregando ações de divulgação…</p>}
+    </div>
+  );
+
   return (
     <div className="space-y-4 p-4 md:p-6">
       <Button variant="ghost" size="sm" onClick={onBack}>
@@ -804,7 +834,10 @@ function Review({
           entries={entriesForListing(paidEntries, listing.code)}
           period={periodo}
           onPeriodChange={setPeriodo}
-          onChanged={() => setPaidTick((t) => t + 1)}
+          onChanged={() => {
+            setPaidStatus("loading");
+            setPaidTick((t) => t + 1);
+          }}
           aviso={periodMismatch(
             periodo,
             listing.lines

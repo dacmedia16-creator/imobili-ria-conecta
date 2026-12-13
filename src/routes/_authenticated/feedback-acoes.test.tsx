@@ -6,11 +6,12 @@
  * Dados sintéticos (sem nome/telefone real). Sentinela de investimento 98765,43.
  */
 import { createClient } from "@supabase/supabase-js";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ComponentType, ReactNode } from "react";
 import { afterAll, afterEach, expect, it, vi } from "vitest";
 
 const codigo = "630000001-42";
+let codigoBusca: string | undefined = codigo;
 let usuario: { id: string } | null = null;
 let papel = "corretor";
 const chamadas: string[] = [];
@@ -41,6 +42,9 @@ const acoes = [
   updated_at: "2026-10-01T12:00:00Z",
   ...a,
 }));
+
+let acoesAtuais: Array<Omit<(typeof acoes)[number], "canal_descricao"> & { canal_descricao: string | null }> = acoes;
+let falharPagina = false;
 
 const banco = createClient("https://exemplo-teste.supabase.co", "sb_publishable_teste_ficticio", {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -74,8 +78,16 @@ const banco = createClient("https://exemplo-teste.supabase.co", "sb_publishable_
               ]
             : [],
         // RLS: só quem pode editar recebe as linhas (e com investimento/observação, pela leitura interna).
-        listing_paid_traffic_entries: ve ? acoes : [],
+        listing_paid_traffic_entries: (() => {
+          const vis = ve ? acoesAtuais : [];
+          const offset = Number(url.searchParams.get("offset") ?? 0);
+          const limit = Number(url.searchParams.get("limit") ?? vis.length);
+          if (falharPagina && offset > 0) return null;
+          return vis.slice(offset, offset + limit);
+        })(),
       };
+      if (recurso === "listing_paid_traffic_entries" && falharPagina && url.searchParams.has("offset") && Number(url.searchParams.get("offset")) > 0)
+        return Response.json({ code: "PGRST503", message: "falha sintética" }, { status: 503 });
       return Response.json(recurso in respostas ? respostas[recurso] : []);
     },
   },
@@ -93,7 +105,7 @@ vi.mock("@/lib/auth", () => ({
 }));
 vi.mock("@/lib/owner-feedback.functions", () => ({ suggestOwnerRecommendation: vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({
-  createFileRoute: () => (options: unknown) => ({ options, useSearch: () => ({ codigo }) }),
+  createFileRoute: () => (options: unknown) => ({ options, useSearch: () => ({ codigo: codigoBusca }) }),
   Link: ({ children }: { children: ReactNode }) => <a>{children}</a>,
   redirect: () => new Error("redirecionado"),
 }));
@@ -108,6 +120,9 @@ afterAll(() => expect(executados).toBe(2));
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  acoesAtuais = acoes;
+  falharPagina = false;
+  codigoBusca = codigo;
 });
 async function abrir(id: string, role = "corretor") {
   cleanup();
@@ -131,6 +146,7 @@ it("§8.21 quem não pode lançar (podeLancar=false: outro corretor O, vistoria/
     ["outro-a", "corretor"],
     ["vistoria-a", "vistoria"],
     ["contratos-a", "contratos"],
+    ["locacao-a", "locacao"],
   ]) {
     await abrir(id, role);
     // Espera a resposta de permissão chegar antes de afirmar a ausência.
@@ -177,4 +193,35 @@ it('§8.22 resumo na tela: uma linha por ação, título "Ações de divulgaçã
   const texto = new URL(link.href).searchParams.get("text") ?? "";
   for (const l of LINHAS) expect(texto).toContain(`• ${l}`);
   expect(texto).not.toMatch(/98\.765|98765|NOTA-INTERNA|Placa/);
+  // Mais que uma página: totais, última ação e recorte coerentes no resumo e WhatsApp.
+  acoesAtuais = [
+    { ...acoes[0], id: "fora", inicio: "2026-09-01", fim: "2026-11-01", contatos: 999 },
+    ...Array.from({ length: 500 }, (_, i) => ({ ...acoes[0], id: `p-${i}`, visualizacoes: 1, contatos: 1 })),
+    { ...acoes[0], id: "ultima", canal: "outro", canal_descricao: "MarcoFinalXYZ", visualizacoes: 2, contatos: 7 },
+  ];
+  await abrir("corretor-a");
+  await vi.waitFor(() => expect(screen.getByTestId("feedback-total").textContent).toContain("620 visualizações · 510 contatos"));
+  expect(screen.getByTestId("feedback-acoes-linhas").textContent).toContain("MarcoFinalXYZ");
+  expect(screen.getByTestId("feedback-acoes-linhas").textContent).not.toContain("999 contatos");
+  const zapPaginado = new URL(screen.getByRole<HTMLAnchorElement>("link", { name: /Enviar pelo meu WhatsApp/ }).href).searchParams.get("text") ?? "";
+  expect(zapPaginado).toContain("MarcoFinalXYZ");
+  // Lista geral também precisa da segunda página para mostrar o total correto.
+  codigoBusca = undefined;
+  fireEvent.click(screen.getByRole("button", { name: "Voltar" }));
+  await screen.findByText("620 visualizações");
+  expect(screen.getByText("510 contatos")).toBeTruthy();
+  falharPagina = true;
+  fireEvent.click(screen.getByRole("button", { name: /630000001-42/ }));
+  await screen.findByText(/Não foi possível carregar as ações de divulgação/, {}, { timeout: 10000 });
+  expect(screen.queryByRole("link", { name: /Enviar pelo meu WhatsApp/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Baixar PDF/ })).toBeNull();
+  expect(screen.queryByTestId("feedback-total")).toBeNull();
+  falharPagina = false;
+  fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
+  await vi.waitFor(() => expect(screen.getByTestId("feedback-total").textContent).toContain("620 visualizações · 510 contatos"), { timeout: 10000 });
+  falharPagina = true;
+  fireEvent.click(screen.getByRole("button", { name: "Voltar" }));
+  await screen.findByText(/Atualize a página para tentar de novo/, {}, { timeout: 10000 });
+  expect(screen.queryByText("620 visualizações")).toBeNull();
+  expect(screen.queryByText("510 contatos")).toBeNull();
 });

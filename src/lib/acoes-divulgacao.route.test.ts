@@ -26,6 +26,7 @@ const U = {
   A: "a0000000-0000-4000-8000-000000000003", // admin da imobiliária
   O: "a0000000-0000-4000-8000-000000000004", // outro corretor
   X: "b0000000-0000-4000-8000-000000000001", // outra imobiliária
+  V: "a0000000-0000-4000-8000-000000000005", // só Locação, sem R/G/A
 };
 const PODE = new Set([U.R, U.G, U.A]); // owner_feedback_can_edit(listing_code) = true
 const COD = "630601001-12";
@@ -62,6 +63,8 @@ const LINHAS_BANCO = [
   },
 ];
 
+let linhasAtuais: Array<Omit<(typeof LINHAS_BANCO)[number], "canal_descricao"> & { canal_descricao: string | null }> = LINHAS_BANCO;
+let falharPagina = false;
 const subDoJwt = (jwt: string | null) => jwt?.split(".")[1] ?? null;
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -95,10 +98,13 @@ const fetchFalso = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
     const sp = new URL(url).searchParams;
     const cols = (sp.get("select") ?? "").split(",");
     const key = (sp.get("code_key") ?? "").replace(/^eq\./, "");
-    const vis = uid && PODE.has(uid) ? LINHAS_BANCO.filter((r) => r.code_key === key) : [];
+    const vis = uid && PODE.has(uid) ? linhasAtuais.filter((r) => r.code_key === key) : [];
+    const inicio = Number(sp.get("offset") ?? 0);
+    const limite = Number(sp.get("limit") ?? vis.length);
+    if (falharPagina && inicio > 0) return json(503, { code: "PGRST503", message: "falha sintética" });
     return json(
       200,
-      vis.map((r) =>
+      vis.slice(inicio, inicio + limite).map((r) =>
         Object.fromEntries(cols.map((c) => [c, (r as Record<string, unknown>)[c] ?? null])),
       ),
     );
@@ -163,6 +169,7 @@ const MATRIZ: Array<{ papel: string; uid: string; ve: boolean }> = [
   { papel: "A admin da imobiliária", uid: U.A, ve: true },
   { papel: "O outro corretor", uid: U.O, ve: false },
   { papel: "X outra imobiliária", uid: U.X, ve: false },
+  { papel: "V só Locação", uid: U.V, ve: false },
 ];
 let celulas = 0;
 let executados = 0;
@@ -173,6 +180,8 @@ afterAll(() => {
 beforeEach(() => {
   chamadas = [];
   geminiCorpos = [];
+  linhasAtuais = LINHAS_BANCO;
+  falharPagina = false;
 });
 
 describe("Ações de divulgação — rota real da IA (kit modelo-rota-real)", () => {
@@ -215,6 +224,35 @@ describe("Ações de divulgação — rota real da IA (kit modelo-rota-real)", (
       }
       celulas++;
     }
+    // A resposta HTTP aplica offset/limit: a última ação, além da primeira página,
+    // precisa chegar ao prompt; uma ação que cruza o fim do relatório não entra.
+    linhasAtuais = [
+      { ...LINHAS_BANCO[0], id: "fora", inicio: "2026-12-30", fim: "2027-01-01", contatos: 999 },
+      ...Array.from({ length: 500 }, (_, i) => ({
+        ...LINHAS_BANCO[0], id: `acao-${String(i).padStart(3, "0")}`, contatos: 1,
+      })),
+      { ...LINHAS_BANCO[0], id: "ultima", canal: "outro", canal_descricao: "MarcoFinalXYZ", contatos: 7 },
+    ];
+    loginComo(U.R);
+    chamadas = [];
+    geminiCorpos = [];
+    expect((await chamar({ data: DADOS })).ok).toBe(true);
+    const paginas = chamadas.filter((c) => c.url.startsWith("/rest/v1/listing_paid_traffic_entries"));
+    expect(paginas.length).toBeGreaterThan(1);
+    expect(geminiCorpos).toHaveLength(1);
+    const prompt = JSON.parse(geminiCorpos[0]).contents[0].parts[0].text as string;
+    expect(prompt).toContain("MarcoFinalXYZ (01/12 a 07/12): 500 pessoas alcançadas, 7 contatos");
+    expect((prompt.match(/500 panfletos entregues, 1 contato/g) ?? []).length).toBe(500);
+    expect((prompt.match(/pessoas alcançadas, 7 contatos/g) ?? []).length).toBe(1);
+    expect(prompt).not.toContain("999 contatos");
+    // Uma página indisponível não pode enviar à IA um resumo parcial como se estivesse completo.
+    falharPagina = true;
+    chamadas = [];
+    geminiCorpos = [];
+    const erro = await chamar({ data: DADOS });
+    expect(erro.ok).toBe(false);
+    expect(erro.error).toMatch(/ações de divulgação|números/i);
+    expect(geminiCorpos).toHaveLength(0);
   });
 
   it("§8.20 mesma rota sem login: recusa e nada é chamado (banco nem IA)", async () => {

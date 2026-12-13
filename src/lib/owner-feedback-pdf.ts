@@ -120,12 +120,27 @@ export async function buildOwnerFeedbackPdf(input: OwnerPdfInput): Promise<Uint8
     const out: string[] = [];
     for (const para of s(t).split("\n")) {
       let line = "";
-      for (const w of para.split(/\s+/).filter(Boolean)) {
-        const next = line ? `${line} ${w}` : w;
-        if (f.widthOfTextAtSize(next, size) > width && line) {
+      for (const word of para.split(/\s+/).filter(Boolean)) {
+        const next = line ? `${line} ${word}` : word;
+        if (f.widthOfTextAtSize(next, size) <= width) {
+          line = next;
+          continue;
+        }
+        if (line) {
           out.push(line);
-          line = w;
-        } else line = next;
+          line = "";
+        }
+        // Um "Qual ação?" válido pode ter 60 letras largas sem espaço; quebrar
+        // também dentro da palavra para não cortar caracteres no PDF renderizado.
+        let rest = word;
+        while (rest && f.widthOfTextAtSize(rest, size) > width) {
+          let fit = 1;
+          while (fit < rest.length && f.widthOfTextAtSize(rest.slice(0, fit + 1), size) <= width)
+            fit++;
+          out.push(rest.slice(0, fit));
+          rest = rest.slice(fit);
+        }
+        line = rest;
       }
       if (line) out.push(line);
     }

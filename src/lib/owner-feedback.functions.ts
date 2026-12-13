@@ -17,8 +17,8 @@ import {
 import {
   defaultReportPeriod,
   PAID_SELECT_OWNER,
+  readAllPaid,
   summarizePaid,
-  type PaidTrafficEntry,
   type PaidTrafficSummary,
 } from "@/lib/paid-traffic";
 import { AI_TIMEOUT_MESSAGE, AI_TIMEOUT_MS, isAiTimeoutError } from "@/lib/ai-timeout";
@@ -193,14 +193,11 @@ export const suggestOwnerRecommendation = createServerFn({ method: "POST" })
           [],
           new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }),
         );
-      const { data: pt } = await db
-        .from("listing_paid_traffic_entries")
-        .select(PAID_SELECT_OWNER)
-        .eq("code_key", codeKey(data.code))
-        .limit(200);
-      paid = summarizePaid((pt ?? []) as PaidTrafficEntry[], periodo);
+      const pt = await readAllPaid(db, PAID_SELECT_OWNER, data.code);
+      paid = summarizePaid(pt, periodo);
     } catch {
       console.error("[feedback-ia] ações de divulgação indisponíveis");
+      return { ok: false as const, error: "Não foi possível ler as ações de divulgação. Tente de novo." };
     }
     if (!listing.lines.some((l) => l.confirmed) && !paid)
       return { ok: false as const, error: "Sem números confirmados para a IA analisar." };
