@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
  * Captação MANUAL — sequência Contrato → Documentos → Conferência → Plano → Envio (t_f5d57861 / t_913ffdea).
- * Total exato: 10 casos (T1–T10). Só tela: as listas de pendência continuam vindo de manualPendencies.
- * T9 e T10 montam a ROTA REAL /exclusividades/$id com banco e leitores simulados (dados fictícios).
+ * Total exato: 11 casos (T1–T11). Só tela: as listas de pendência continuam vindo de manualPendencies.
+ * T9, T10 e T11 montam a ROTA REAL /exclusividades/$id com banco e leitores simulados (dados fictícios).
  */
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -381,7 +381,7 @@ describe("captação manual — sequência e atalhos das pendências", () => {
     expect(docsManual).toContain("{outrosCard()}");
     const dossie = trecho(
       '{step === "dossie" && form && (',
-      '{step === "assinado" && signedStep && (',
+      '{step === "assinado" && resumoAssinado}',
     );
     expect(dossie).not.toContain("Documentos (opcionais)");
     expect(dossie).not.toContain("outrosCard()");
@@ -408,6 +408,9 @@ describe("captação manual — sequência e atalhos das pendências", () => {
       },
     });
     monta();
+    // A aprovada abre a gestão; somente a correção volta a exibir os passos.
+    expect(await screen.findByLabelText("Visão de gestão")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Corrigir dados" }));
     await etapas();
     await waitFor(() => expect(comCheck("revisao")).toBe(true)); // Envio = status (aprovada)
     expect(comCheck("contrato")).toBe(true);
@@ -419,6 +422,9 @@ describe("captação manual — sequência e atalhos das pendências", () => {
     // Controle em leitura: aprovada com todos os documentos e dados → ✔ em todos os passos.
     prepara({ status: "aprovada", docs: DOCS_TODOS });
     monta();
+    // A aprovada abre a gestão; somente a correção volta a exibir os passos.
+    expect(await screen.findByLabelText("Visão de gestão")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Corrigir dados" }));
     await etapas();
     await waitFor(() => expect(comCheck("revisao")).toBe(true));
     for (const k of ["contrato", "documentos", "dados", "dossie"])
@@ -434,6 +440,9 @@ describe("captação manual — sequência e atalhos das pendências", () => {
     // Captação normal aprovada: regra de hoje (✔ pelo status, mesmo faltando documento).
     prepara({ manual: false, status: "aprovada", docs: [] });
     monta();
+    // A aprovada abre a gestão; somente a correção volta a exibir os passos.
+    expect(await screen.findByLabelText("Visão de gestão")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Corrigir dados" }));
     await etapas();
     await waitFor(() => expect(comCheck("revisao")).toBe(true));
     for (const k of ["documentos", "dados", "dossie"]) expect(comCheck(k), k).toBe(true);
@@ -488,5 +497,30 @@ describe("captação manual — sequência e atalhos das pendências", () => {
         timeout: 4000,
       },
     );
+  });
+
+  it("T11 rota: manual NÃO aprovada mantém o envio da main (documentos opcionais, envio liberado)", async () => {
+    // Baseline main f20acfe6: na manual só o contrato e o Plano travam o envio; RG/CPF, residência,
+    // IPTU e matrícula seguem como pendência opcional. A Visão de gestão (#631 isolado) não muda isso.
+    for (const status of ["rascunho", "devolvida"]) {
+      prepara({ status, docs: [doc("assinado")] });
+      monta();
+      const nav = await etapas();
+      expect(screen.queryByLabelText("Visão de gestão")).toBeNull();
+      fireEvent.click(
+        within(nav).getByRole("button", { name: new RegExp(ROTULO_PASSO_MANUAL_ENVIO) }),
+      );
+      const bloco = await screen.findByTestId("bloco-pendencias");
+      expect(within(bloco).getByRole("heading", { name: "Pendências" })).toBeTruthy();
+      expect(within(bloco).queryByText(/para enviar/i)).toBeNull();
+      const lista = within(screen.getByTestId("pendencias-lista"));
+      for (const t of DOCS) expect(lista.getByText(`${t} (opcional)`), t).toBeTruthy();
+      const enviar = await screen.findByRole("button", {
+        name: /^(Salvar, )?[Ee]nviar e aprovar$/,
+      });
+      expect(enviar.hasAttribute("disabled"), status).toBe(false);
+      expect(screen.queryByText(/^Pendências: /)).toBeNull();
+      cleanup();
+    }
   });
 });
