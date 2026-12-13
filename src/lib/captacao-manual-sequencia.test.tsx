@@ -508,13 +508,17 @@ describe("captação manual — sequência e atalhos das pendências", () => {
       monta();
       const nav = await etapas();
       expect(screen.queryByLabelText("Visão de gestão")).toBeNull();
-      fireEvent.click(within(nav).getByRole("button", { name: new RegExp(ROTULO_PASSO_MANUAL_ENVIO) }));
+      fireEvent.click(
+        within(nav).getByRole("button", { name: new RegExp(ROTULO_PASSO_MANUAL_ENVIO) }),
+      );
       const bloco = await screen.findByTestId("bloco-pendencias");
       expect(within(bloco).getByRole("heading", { name: "Pendências" })).toBeTruthy();
       expect(within(bloco).queryByText(/para enviar/i)).toBeNull();
       const lista = within(screen.getByTestId("pendencias-lista"));
       for (const t of DOCS) expect(lista.getByText(`${t} (opcional)`), t).toBeTruthy();
-      const enviar = await screen.findByRole("button", { name: /^(Salvar, )?[Ee]nviar e aprovar$/ });
+      const enviar = await screen.findByRole("button", {
+        name: /^(Salvar, )?[Ee]nviar e aprovar$/,
+      });
       expect(enviar.hasAttribute("disabled"), status).toBe(false);
       expect(screen.queryByText(/^Pendências: /)).toBeNull();
       cleanup();

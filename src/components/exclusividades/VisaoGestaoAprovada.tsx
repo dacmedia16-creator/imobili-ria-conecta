@@ -1,10 +1,8 @@
 import type { ReactNode } from "react";
 import { Card } from "@/components/ui/card";
+import { documentosNaoAnexados } from "@/lib/captacao-gestao-documentos";
 import {
-  captureOwners,
   formatDateBR,
-  ownerDocumentsComplete,
-  propertyDocumentsMissing,
   VALIDITY_STYLE,
   validityElapsedPct,
   validityText,
@@ -12,17 +10,6 @@ import {
   type CaptureDocument,
   type Validity,
 } from "@/lib/exclusive-captures";
-
-/**
- * Aviso informativo da gestão (aprovada): mesmos rótulos de missingRequirements da main.
- * Não altera nenhuma regra de envio nem status; só lista o que não está anexado.
- */
-export function documentosNaoAnexados(capture: Capture, docs: CaptureDocument[]): string[] {
-  const dono = captureOwners(capture.form_data).flatMap((_, i) =>
-    ownerDocumentsComplete(docs, i + 1) ? [] : [`Proprietário ${i + 1}: RG e CPF ou CNH`],
-  );
-  return [...dono, ...propertyDocumentsMissing(docs)];
-}
 
 export function VigenciaAprovada({
   validity,
