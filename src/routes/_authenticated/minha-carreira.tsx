@@ -44,7 +44,9 @@ import {
   NotaErroLinha,
   NotaSelo,
   NotaSeloReserva,
+  DICA_SEM_ANUNCIO,
   podeTerNota,
+  temSelo,
   useNotasDaLista,
 } from "@/components/minha-carreira/NotaSelo";
 import { ABAS_CARREIRA, ROTULO_ABA, abaCarreira, type AbaCarreira } from "@/lib/gestao-diaria";
@@ -457,6 +459,18 @@ function MinhaCarreiraConteudo() {
                                 ? ` · exclusividade vencida há ${-c.dias_restantes} dias`
                                 : ` · exclusividade: faltam ${c.dias_restantes} dias`
                               : ""}
+                            {/* t_4e14c8ed item 1: sem anúncio ligado, a orientação aparece na tela (não só no leitor). */}
+                            {/* Já aparece junto da reserva do selo (sem salto quando a nota chega). */}
+                            {!c.listing_code &&
+                            (notas.estado === "carregando"
+                              ? podeTerNota(c.status)
+                              : notas.estado === "ok" &&
+                                temSelo(notas.porCaptacao.get(c.capture_id))) ? (
+                              <span data-testid={`nota-dica-${c.capture_id}`}>
+                                {" · "}
+                                {DICA_SEM_ANUNCIO}
+                              </span>
+                            ) : null}
                           </p>
                         </div>
                         {c.status === "finalizada" ? (

@@ -93,9 +93,19 @@ export function NotaSeloReserva({ id }: { id: string }) {
   );
 }
 
+/** O selo aparece (há nota calculada). Mesma condição usada pela dica de "sem anúncio" na lista. */
+export const temSelo = (nota: ResultadoNota | undefined): nota is ResultadoNota =>
+  !!nota && !nota.semNota && !!nota.faixa && nota.total != null;
+
+/** Orientação visível na linha da captação sem anúncio ligado (t_4e14c8ed, item 1). */
+// O toque abre a captação, onde ficam o detalhe da nota e a área "Anúncio nos portais" (ligar o anúncio).
+export const DICA_SEM_ANUNCIO = "toque na nota para ver o detalhe";
+
 /**
  * Selo da nota: número grande + faixa ("16 · Boa"); provisória = listrado com "9 a 16".
- * Sem nota (não assinada) não desenha nada. Com anúncio ligado, 1 toque abre o Feedback do imóvel.
+ * Sem nota (não assinada) não desenha nada. Com anúncio ligado, 1 toque abre o Feedback do imóvel;
+ * sem anúncio, 1 toque abre a própria captação, que também mostra a nota e onde ligar o anúncio
+ * (t_4e14c8ed, item 5).
  */
 export function NotaSelo({
   id,
@@ -106,7 +116,7 @@ export function NotaSelo({
   nota: ResultadoNota | undefined;
   codigo: string | null;
 }) {
-  if (!nota || nota.semNota || !nota.faixa || nota.total == null) return null;
+  if (!temSelo(nota) || !nota.faixa) return null;
   const cor = COR[nota.faixa.id];
   const estilo: CSSProperties = {
     backgroundColor: cor.fundo,
@@ -136,9 +146,15 @@ export function NotaSelo({
   };
   if (!codigo)
     return (
-      <div {...comuns} role="img" aria-label={`${descricao}. Ligue o anúncio para ver o detalhe.`}>
+      <Link
+        to="/exclusividades/$id"
+        params={{ id }}
+        {...comuns}
+        data-destino="captacao"
+        aria-label={`${descricao}. Sem anúncio ligado: ver o detalhe na captação`}
+      >
         {conteudo}
-      </div>
+      </Link>
     );
   return (
     <Link

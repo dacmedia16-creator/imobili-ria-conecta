@@ -7,8 +7,8 @@
  * admin da org) e de minhas_captacoes (só as captações em que a pessoa é captor, na org da sessão).
  * O cálculo é o calcularNota REAL da F1 (sem mock). Dados 100% fictícios: só ids, códigos e "tipo — bairro".
  *
- * N = 17 exatos (lista da SPEC §13-F4): 5 faixas + provisória + sem nota + RPC falha + carregando sem salto +
- * 1 toque + nota fora da lista + Chrome 390 px + uma única chamada + 4 negativos da matriz.
+ * N = 18 exatos = 17 da SPEC §13-F4 (5 faixas + provisória + sem nota + RPC falha + carregando sem salto +
+ * 1 toque + nota fora da lista + Chrome 390 px + uma única chamada + 4 negativos da matriz) + 1 sem anúncio (t_4e14c8ed).
  * O total é conferido no afterAll (falha o arquivo se algum teste for pulado ou acrescentado).
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -30,7 +30,7 @@ const st = vi.hoisted(() => ({
   segurar: null as null | Promise<void>,
   /** Simula vazamento do servidor: linhas a mais devolvidas pela RPC (a tela tem de ignorar). */
   extrasNota: [] as unknown[],
-  navegou: [] as { to: string; search?: unknown }[],
+  navegou: [] as { to: string; search?: unknown; params?: unknown }[],
   /** Módulo Feedback ao proprietário ligado (owner_feedback_enabled). */
   feedbackLigado: true,
   /** Anúncios com números dos portais (portal_listing_snapshots), por responsável. */
@@ -97,7 +97,7 @@ vi.mock("@tanstack/react-router", async (original) => {
       to,
       search,
       children,
-      params: _p,
+      params,
       ...resto
     }: {
       to: string;
@@ -112,7 +112,7 @@ vi.mock("@tanstack/react-router", async (original) => {
           href: `${to}${search ? `?${new URLSearchParams(search)}` : ""}`,
           onClick: (e: { preventDefault: () => void }) => {
             e.preventDefault();
-            st.navegou.push({ to, search });
+            st.navegou.push({ to, search, params });
           },
         },
         children,
@@ -325,7 +325,7 @@ beforeEach(() => {
 afterEach(() => cleanup());
 afterAll(() => {
   // Fail-closed: nenhum teste pulado nem acrescentado (N da SPEC §13-F4).
-  expect(executados).toBe(17);
+  expect(executados).toBe(18);
 });
 
 // ---------------------------------------------------------------- 5 faixas
@@ -577,6 +577,40 @@ describe("F4 — selo na lista Minhas captações (rota real /minha-carreira)", 
     );
   });
 
+  it("sem anúncio ligado (t_4e14c8ed): orientação visível na linha e 1 toque no selo abre a própria captação", async () => {
+    executados++;
+    captacoes = [
+      cap(1, CORRETOR, { listing_code: null }), // sem anúncio, com nota
+      cap(2, CORRETOR, { listing_code: "900002-1" }), // controle: com anúncio → Feedback, sem a dica
+      cap(3, CORRETOR, { listing_code: null, status: "enviada" }), // sem nota: sem selo e sem dica
+    ];
+    notas = [com(1, CORRETOR, resp(3, 3)), com(2, CORRETOR, resp(2, 2))];
+    await abrir(SESSOES.corretor);
+    await notasProntas();
+    // O texto está NA TELA (não só no aria-label), na linha de texto do imóvel, junto de "Sem anúncio ligado".
+    const dica = screen.getByTestId(`nota-dica-${id(1)}`);
+    expect(dica.textContent).toBe(" · toque na nota para ver o detalhe");
+    expect(dica.closest("p")!.textContent).toMatch(
+      /^Sem anúncio ligado.* · toque na nota para ver o detalhe$/,
+    );
+    expect(dica.closest("[aria-hidden], .sr-only")).toBeNull();
+    expect(screen.queryByTestId(`nota-dica-${id(2)}`)).toBeNull();
+    expect(screen.queryByTestId(`nota-dica-${id(3)}`)).toBeNull();
+    expect(screen.queryByTestId(`nota-selo-${id(3)}`)).toBeNull();
+    // O selo sem anúncio é um link (mesma caixa 76×52) para /exclusividades/$id; o com anúncio segue no Feedback.
+    const selo = screen.getByTestId(`nota-selo-${id(1)}`);
+    expect(selo.tagName).toBe("A");
+    expect(selo.className).toContain("h-[52px]");
+    expect(selo.className).toContain("w-[76px]");
+    expect(selo.getAttribute("aria-label")).toContain("ver o detalhe na captação");
+    fireEvent.click(selo);
+    fireEvent.click(screen.getByTestId(`nota-selo-${id(2)}`));
+    expect(st.navegou).toEqual([
+      { to: "/exclusividades/$id", search: undefined, params: { id: id(1) } },
+      { to: "/feedback", search: { codigo: "900002-1" }, params: undefined },
+    ]);
+  });
+
   it("nota de captação fora da lista do corretor é ignorada", async () => {
     executados++;
     captacoes = [cap(1, CORRETOR)];
@@ -604,8 +638,9 @@ describe("F4 — selo na lista Minhas captações (rota real /minha-carreira)", 
     for (const [nome, m] of Object.entries(r.estados))
       expect({ nome, rolagem: m.rolagemHorizontal }).toEqual({ nome, rolagem: false });
     expect(r.selos).toEqual(["24 · Alta", "9 a 16 · provisória", "12 · Média", "19 · Boa"]);
-    // 3 selos com anúncio ligado são links (o da linha 3, sem anúncio, não tem Feedback para abrir).
-    expect(r.alvos.filter((a) => a.texto.startsWith("Nota"))).toHaveLength(3);
+    // Os 4 selos são links (t_4e14c8ed item 5): 3 com anúncio abrem o Feedback; o da linha 3, sem anúncio,
+    // abre a própria captação. Todos com alvo ≥ 44 px (r.menores vazio).
+    expect(r.alvos.filter((a) => a.texto.startsWith("Nota"))).toHaveLength(4);
     expect(r.alvos.some((a) => a.texto === "Tentar de novo")).toBe(true);
     expect(r.menores).toEqual([]);
     // Sem salto: a reserva e o selo ocupam o mesmo lugar; o texto do imóvel não se mexe.

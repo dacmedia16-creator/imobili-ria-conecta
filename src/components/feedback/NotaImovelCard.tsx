@@ -25,6 +25,18 @@ export const NOTA_SEM_RESPOSTA_GESTOR = "O corretor ainda não respondeu";
 export const NOTA_ERRO_SALVAR = "Não salvou. Tentar de novo";
 export const NOTA_ERRO_LEITURA = "Não consegui calcular a nota agora.";
 export const NOTA_ERRO_CONFIRMAR = "Não consegui confirmar se você pode responder.";
+/** Origem de T3/T5 sem resposta: quem responde lê "sua"; a gestão só leitura lê "do corretor" (t_4e14c8ed). */
+export const NOTA_FALTA_SUA = "Falta a sua resposta (1 toque)";
+export const NOTA_FALTA_CORRETOR = "Falta a resposta do corretor";
+/** T4: o % aparece com 1 casa; a nota usa o valor exato (20,01% aparece como 20,0% e recebe 2). */
+export const NOTA_PCT_ARREDONDADO = "(arredondado; a nota usa o valor exato)";
+
+/** Texto da nota provisória conforme quem lê (dono/admin que responde × gestão só leitura). */
+export function textoFaltam(faltam: number, podeResponder: boolean): string {
+  if (podeResponder)
+    return faltam === 1 ? "falta 1 resposta sua" : `faltam ${faltam} respostas suas`;
+  return faltam === 1 ? "falta 1 resposta do corretor" : `faltam ${faltam} respostas do corretor`;
+}
 
 type Campo = "t3" | "t5";
 type Estado =
@@ -310,6 +322,11 @@ function Detalhe({
     );
   };
   const pctArredondado = Math.round(r.t4.pct * 10) / 10 !== r.t4.pct;
+  const semResposta = confirmar
+    ? "Sem resposta ainda"
+    : podeResponder
+      ? NOTA_FALTA_SUA
+      : NOTA_FALTA_CORRETOR;
   const linhas: {
     k: "t1" | "t2" | "t3" | "t4" | "t5";
     titulo: string;
@@ -340,14 +357,14 @@ function Detalhe({
       titulo: "3. Posição do preço",
       max: 5,
       frase: r.t3.n === null ? "Onde está o preço do imóvel?" : r.t3.texto,
-      origem: r.t3.origem ?? (confirmar ? "Sem resposta ainda" : "Falta a sua resposta (1 toque)"),
+      origem: r.t3.origem ?? semResposta,
       extra: resposta("t3", r.t3),
     },
     {
       k: "t4",
       titulo: "4. Plano de marketing",
       max: 5,
-      frase: `${r.t4.pctTexto}${pctArredondado ? " (arredondado)" : ""} — ${r.t4.texto}`,
+      frase: `${r.t4.pctTexto}${pctArredondado ? ` ${NOTA_PCT_ARREDONDADO}` : ""} — ${r.t4.texto}`,
       origem: `${r.t4.origem}: ${num(Math.min(d.plano_pontos_feitos_vencidos, d.plano_pontos_vencidos))} de ${num(d.plano_pontos_vencidos)} pontos · ${plural(d.plano_essenciais_atrasadas, "essencial atrasada", "essenciais atrasadas")}`,
     },
     {
@@ -355,7 +372,7 @@ function Detalhe({
       titulo: "5. Posicionamento (sua área)",
       max: 4,
       frase: r.t5.n === null ? "Onde fica o imóvel em relação à sua área?" : r.t5.texto,
-      origem: r.t5.origem ?? (confirmar ? "Sem resposta ainda" : "Falta a sua resposta (1 toque)"),
+      origem: r.t5.origem ?? semResposta,
       extra: resposta("t5", r.t5),
     },
   ];
@@ -391,7 +408,7 @@ function Detalhe({
         </div>
         <div className="min-w-0 flex-1 text-xs text-muted-foreground">
           {r.provisoria
-            ? `Nota provisória: ${r.faltam === 1 ? "falta 1 resposta sua" : `faltam ${r.faltam} respostas suas`}.`
+            ? `Nota provisória: ${textoFaltam(r.faltam, podeResponder || confirmar)}.`
             : `Total ${r.total} de 24.`}
           <br />
           21–24 alta · 16–20 boa · 11–15 média · 6–10 baixa · 5 baixíssima
