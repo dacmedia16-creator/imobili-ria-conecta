@@ -696,7 +696,6 @@ export function CrmPagina() {
           open={novo}
           onOpenChange={setNovo}
           pessoas={pessoas}
-          capturas={capturas}
           gestor={gestor}
           // t_d0b4389b: pré-marca o funil da aba aberta (fila ou outra = Venda); ao salvar, vai para a aba criada.
           funilInicial={aba === "captacao" || aba === "locacao" ? aba : "venda"}

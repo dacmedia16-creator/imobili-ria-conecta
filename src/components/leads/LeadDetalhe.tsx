@@ -54,6 +54,23 @@ const dataHora = (iso: string) =>
     timeStyle: "short",
   });
 
+/** t_4ee24958 (D5): imóvel de interesse digitado; só vira link se o texto INTEIRO começar com http:// ou https://. */
+function ImovelInteresse({ texto }: { texto: string }) {
+  if (/^https?:\/\//i.test(texto)) {
+    return (
+      <a
+        href={texto}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="block break-all text-primary underline underline-offset-2"
+      >
+        {texto}
+      </a>
+    );
+  }
+  return <span className="block break-words">{texto}</span>;
+}
+
 /** Gaveta com dados do lead, etapa, responsável (gestor) e linha do tempo. */
 export function LeadDetalhe({
   lead,
@@ -122,6 +139,7 @@ export function LeadDetalhe({
   const nomeDe = (id: string | null) =>
     pessoas.find((p) => p.id === id)?.nome ?? (id ? "Pessoa" : "—");
   const captura = capturas.find((c) => c.id === lead.capture_id);
+  const imovelTexto = lead.imovel_interesse?.trim() || "";
   // Antes do aceite, o responsável só vê o botão Aceitar (o banco também recusa atendimento sem aceite).
   const precisaAceitar = aguardandoMeuAceite(lead, userId);
   const opcoes = precisaAceitar || crm ? [] : proximasEtapas(lead.etapa, gestor);
@@ -238,10 +256,15 @@ export function LeadDetalhe({
             </dt>
             <dd>{lead.responsavel_id ? nomeDe(lead.responsavel_id) : "Sem responsável"}</dd>
             <dt className="text-muted-foreground">Imóvel</dt>
-            <dd>
-              {lead.capture_id
-                ? `${captura ? [captura.tipo, captura.bairro].filter(Boolean).join(" · ") || "Captação" : "Captação"} — captador: ${nomeDe(lead.captador_id)}`
-                : "—"}
+            <dd className="min-w-0 break-words">
+              {/* t_4ee24958 (D5): texto livre primeiro (link se começar com http(s)://), depois a captação vinculada. */}
+              {imovelTexto && <ImovelInteresse texto={imovelTexto} />}
+              {lead.capture_id && (
+                <span className="block">
+                  {`${captura ? [captura.tipo, captura.bairro].filter(Boolean).join(" · ") || "Captação" : "Captação"} — captador: ${nomeDe(lead.captador_id)}`}
+                </span>
+              )}
+              {!imovelTexto && !lead.capture_id && "—"}
             </dd>
             {lead.etapa === "perdido" && (
               <>

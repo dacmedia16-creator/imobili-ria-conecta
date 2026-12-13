@@ -416,6 +416,8 @@ export type NovoLeadForm = {
   mensagem: string;
   captureId: string;
   responsavelId: string;
+  /** t_4ee24958 (D4): imóvel de interesse em texto livre (até 300). Vazio = null no banco. */
+  imovelInteresse?: string;
   /** t_d0b4389b: funil em que o lead nasce. Ausente = "venda" (criarLead sempre envia `_funil`). */
   funil?: Funil;
 };

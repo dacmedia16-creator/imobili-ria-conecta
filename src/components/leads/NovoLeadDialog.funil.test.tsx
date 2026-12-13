@@ -12,11 +12,10 @@ const toast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn(), info: vi.fn(
 vi.mock("sonner", () => ({ toast }));
 
 import { NovoLeadDialog } from "@/components/leads/NovoLeadDialog";
-import type { CapturaOpcao, Pessoa } from "@/lib/leads";
+import type { Pessoa } from "@/lib/leads";
 import type { Funil } from "@/lib/crm";
 
 const pessoas = [{ id: "p-outro", nome: "Pessoa Ficticia" }] as unknown as Pessoa[];
-const capturas = [] as unknown as CapturaOpcao[];
 
 afterEach(() => {
   cleanup();
@@ -36,7 +35,6 @@ function el(p: Props) {
     open: p.open ?? true,
     onOpenChange: () => {},
     pessoas,
-    capturas,
     onCreated: p.onCreated ?? (() => {}),
     ...(p.gestor === undefined ? {} : { gestor: p.gestor }),
   };

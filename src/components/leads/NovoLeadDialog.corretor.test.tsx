@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// t_b9bc4578 (SPEC t_92b7bda0, D-e): para corretor/TL o diálogo "Novo lead" não tem Responsável nem Imóvel de interesse,
+// t_b9bc4578 (SPEC t_92b7bda0, D-e): para corretor/TL o diálogo "Novo lead" não tem Responsável,
 // mostra "O lead fica com você." e não envia responsável nem captação. Para o gestor (e sem a prop, como na LeadsPagina)
 // tudo continua como antes.
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,12 +11,9 @@ vi.mock("@/lib/leads-db", () => ({ criarLead }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 import { NovoLeadDialog } from "@/components/leads/NovoLeadDialog";
-import type { CapturaOpcao, Pessoa } from "@/lib/leads";
+import type { Pessoa } from "@/lib/leads";
 
 const pessoas = [{ id: "p-outro", nome: "Pessoa Ficticia" }] as unknown as Pessoa[];
-const capturas = [
-  { id: "cap-1", tipo: "Casa", bairro: "Centro", captador: "Captador Ficticio" },
-] as unknown as CapturaOpcao[];
 
 afterEach(() => {
   cleanup();
@@ -24,7 +21,7 @@ afterEach(() => {
 });
 
 function abrir(gestor?: boolean) {
-  const props = { open: true, onOpenChange: () => {}, pessoas, capturas, onCreated: () => {} };
+  const props = { open: true, onOpenChange: () => {}, pessoas, onCreated: () => {} };
   return render(
     gestor === undefined ? (
       <NovoLeadDialog {...props} />
@@ -35,11 +32,12 @@ function abrir(gestor?: boolean) {
 }
 
 describe("NovoLeadDialog para corretor e team leader (gestor=false)", () => {
-  it("não mostra Responsável, nem 'Distribuição automática', nem Imóvel de interesse; mostra 'O lead fica com você.'", () => {
+  // t_4ee24958 (D4, Denis 13/12): o Imóvel de interesse virou texto livre e passou a aparecer também para corretor/TL.
+  it("não mostra Responsável nem 'Distribuição automática'; Imóvel de interesse em texto; mostra 'O lead fica com você.'", () => {
     abrir(false);
     expect(document.getElementById("lead-resp")).toBeNull();
     expect(screen.queryByText(/Distribuição automática/)).toBeNull();
-    expect(document.getElementById("lead-imovel")).toBeNull();
+    expect(document.getElementById("lead-imovel")?.tagName).toBe("INPUT");
     expect(screen.getByText("O lead fica com você.")).toBeTruthy();
   });
 

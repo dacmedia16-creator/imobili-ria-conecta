@@ -573,7 +573,6 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
           open={novo}
           onOpenChange={setNovo}
           pessoas={pessoas}
-          capturas={capturas}
           onCreated={() => void carregar()}
         />
       )}

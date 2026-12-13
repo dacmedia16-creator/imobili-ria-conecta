@@ -19,7 +19,6 @@ import {
   ORIGEM_LABEL,
   ORIGENS,
   validarNovoLead,
-  type CapturaOpcao,
   type NovoLeadForm,
   type Origem,
   type Pessoa,
@@ -46,12 +45,15 @@ const VAZIO: NovoLeadForm = {
   mensagem: "",
   captureId: "",
   responsavelId: "",
+  imovelInteresse: "",
 };
 
 /**
  * Cadastro manual de lead. Nenhuma mensagem é enviada ao cliente.
- * `gestor` (padrão true, como na LeadsPagina): escolhe responsável e imóvel. `gestor=false` (corretor/team leader,
- * t_b9bc4578): sem Responsável e sem Imóvel de interesse; o lead fica com quem cadastrou (o banco força isso).
+ * `gestor` (padrão true, como na LeadsPagina): escolhe o responsável. `gestor=false` (corretor/team leader,
+ * t_b9bc4578): sem Responsável; o lead fica com quem cadastrou (o banco força isso).
+ * t_4ee24958 (pedido de Denis 13/12): "Imóvel de interesse" é texto livre (código, endereço ou link), para todos; a
+ * lista de captações saiu e o diálogo nunca manda captação.
  * t_d0b4389b: "Tipo de lead" (Venda / Captação / Locação) no topo, pré-marcado com `funilInicial` (padrão Venda) e
  * reiniciado a cada abertura; `onCreated` devolve o funil escolhido. Adendo de Denis 12/12: sem responsável escolhido o
  * lead fica com quem cadastrou ("Fica comigo"), sem rodízio e sem IA (o banco decide).
@@ -60,7 +62,6 @@ export function NovoLeadDialog({
   open,
   onOpenChange,
   pessoas,
-  capturas,
   onCreated,
   gestor = true,
   onLeadExistente,
@@ -69,7 +70,6 @@ export function NovoLeadDialog({
   open: boolean;
   onOpenChange: (o: boolean) => void;
   pessoas: Pessoa[];
-  capturas: CapturaOpcao[];
   onCreated: (funil: Funil) => void;
   gestor?: boolean;
   /** t_d0b4389b: funil pré-marcado ao abrir (o CRM passa o da aba aberta). */
@@ -97,9 +97,10 @@ export function NovoLeadDialog({
     }
     setBusy(true);
     try {
-      // Não gestor: nunca envia responsável nem captação (o banco também recusa responsável alheio).
+      // t_4ee24958: o diálogo nunca manda captação (o imóvel vai em texto). Não gestor: também nunca envia responsável
+      // (o banco recusa responsável alheio).
       await (gestor
-        ? criarLead(f)
+        ? criarLead({ ...f, captureId: "" })
         : criarLead({ ...f, captureId: "", responsavelId: "" }, { comResponsavel: false }));
       toast.success("Lead cadastrado.");
       setF(VAZIO);
@@ -119,9 +120,6 @@ export function NovoLeadDialog({
       setBusy(false);
     }
   };
-
-  // Adendo de Denis 12/12: o imóvel só fica vinculado ao lead; com "Fica comigo" o lead NÃO vai ao captador.
-  const escolherCaptura = (id: string) => setF((x) => ({ ...x, captureId: id }));
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -228,25 +226,20 @@ export function NovoLeadDialog({
               ))}
             </select>
           </div>
+          {/* t_4ee24958 (D4): texto livre, para gestor e corretor/TL; Input tem text-base (16 px) no celular. */}
+          <div className="grid gap-1">
+            <Label htmlFor="lead-imovel">Imóvel de interesse (opcional)</Label>
+            <Input
+              id="lead-imovel"
+              type="text"
+              value={f.imovelInteresse ?? ""}
+              maxLength={300}
+              placeholder="Ex.: código, endereço ou link do anúncio"
+              onChange={(e) => set("imovelInteresse", e.target.value)}
+            />
+          </div>
           {gestor ? (
             <>
-              <div className="grid gap-1">
-                <Label htmlFor="lead-imovel">Imóvel de interesse (captação)</Label>
-                <select
-                  id="lead-imovel"
-                  className={SELECT}
-                  value={f.captureId}
-                  onChange={(e) => escolherCaptura(e.target.value)}
-                >
-                  <option value="">Sem imóvel</option>
-                  {capturas.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {[c.tipo, c.bairro].filter(Boolean).join(" · ") || "Captação"} —{" "}
-                      {c.captador ?? "captador"}
-                    </option>
-                  ))}
-                </select>
-              </div>
               <div className="grid gap-1">
                 <Label htmlFor="lead-resp">Responsável</Label>
                 <select
