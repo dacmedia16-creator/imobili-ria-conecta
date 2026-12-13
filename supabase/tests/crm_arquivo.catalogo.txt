@@ -1,0 +1,123 @@
+ativo dono
+ativo colega
+ativo admin
+ativo principal
+ativo gestor
+ativo tl
+ativo outra equipe
+ativo outro gestor
+ativo outra org
+ativo admin b
+ativo contratos
+ativo vistoria
+arquivar dono
+arquivar colega
+arquivar admin
+arquivar principal
+arquivar gestor
+arquivar tl
+arquivar outra equipe
+arquivar outro gestor
+arquivar outra org
+arquivar admin b
+arquivar contratos
+arquivar vistoria
+lista dono
+lista colega
+lista admin
+lista principal
+lista gestor
+lista tl
+lista outra equipe
+lista outro gestor
+lista outra org
+lista admin b
+lista contratos
+lista vistoria
+dados dono
+dados colega
+dados admin
+dados principal
+dados gestor
+dados tl
+dados outra equipe
+dados outro gestor
+dados outra org
+dados admin b
+dados contratos
+dados vistoria
+evento dono
+evento colega
+evento admin
+evento principal
+evento gestor
+evento tl
+evento outra equipe
+evento outro gestor
+evento outra org
+evento admin b
+evento contratos
+evento vistoria
+contato dono
+contato colega
+contato admin
+contato principal
+contato gestor
+contato tl
+contato outra equipe
+contato outro gestor
+contato outra org
+contato admin b
+contato contratos
+contato vistoria
+fila dono
+fila colega
+fila admin
+fila principal
+fila gestor
+fila tl
+fila outra equipe
+fila outro gestor
+fila outra org
+fila admin b
+fila contratos
+fila vistoria
+reabrir dono
+reabrir colega
+reabrir admin
+reabrir principal
+reabrir gestor
+reabrir tl
+reabrir outra equipe
+reabrir outro gestor
+reabrir outra org
+reabrir admin b
+reabrir contratos
+reabrir vistoria
+lead_mudar_etapa dono
+lead_mudar_etapa admin
+lead_mudar_etapa gestor
+crm_mover dono
+crm_mover admin
+crm_mover gestor
+anon
+motivo nulo
+motivo externo
+motivo inativo
+antes
+contagem
+busca e quadro
+aba antiga
+T2.5 dono e evento
+sem envio
+reativa
+resposta reabre
+perda locacao
+perda captacao
+gravou locacao
+gravou captacao
+descartar
+arquivo locacao
+arquivo captacao
+ganho
+sem aceite

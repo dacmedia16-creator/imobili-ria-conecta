@@ -42,7 +42,7 @@ export const FUNIL: Record<Funil, FunilDef> = {
       visita_agendada: "Visita",
       proposta: "Proposta",
       ganho: "Fechado",
-      perdido: "Perdido",
+      perdido: "Arquivado",
     },
     conv: "Converter em venda",
   },
@@ -131,7 +131,10 @@ export function estadoProximo(
 export const emAlerta = (e: EstadoProximo) => e === "sem" || e === "atrasado";
 
 /** Dias desde a última movimentação (interação do responsável ou atualização do lead). */
-export function diasParado(l: Pick<Lead, "ultima_interacao_em" | "updated_at" | "created_at">, agora = new Date()) {
+export function diasParado(
+  l: Pick<Lead, "ultima_interacao_em" | "updated_at" | "created_at">,
+  agora = new Date(),
+) {
   const base = l.ultima_interacao_em ?? l.updated_at ?? l.created_at;
   return Math.max(0, Math.floor((agora.getTime() - new Date(base).getTime()) / 86_400_000));
 }
@@ -329,7 +332,8 @@ export function mensagemErroCrm(msg: string): string | null {
   if (m.includes("modulo crm desligado")) return "O CRM está desligado nesta imobiliária.";
   if (m.includes("antes de converter")) return "O lead precisa ser aceito antes de converter.";
   if (m.includes("proximo contato invalida")) return "Data do próximo contato inválida.";
-  if (m.includes("motivo do proximo contato longo")) return "Motivo longo demais (até 200 caracteres).";
+  if (m.includes("motivo do proximo contato longo"))
+    return "Motivo longo demais (até 200 caracteres).";
   // "✅ Feito" (t_32c9eb41). A da aba antiga vem antes da genérica "proximo contato".
   if (m.includes("proximo contato ja foi alterado"))
     return "Este contato já foi alterado. Atualizei a tela.";
@@ -340,12 +344,15 @@ export function mensagemErroCrm(msg: string): string | null {
   if (m.includes("so troca o funil")) return "O funil só pode ser trocado em Novo ou Em contato.";
   if (m.includes("funil de venda")) return "Só lead do funil de venda vira venda.";
   if (m.includes("funil de captacao")) return "Só lead do funil de captação vira captação.";
-  if (m.includes("captacao exclusiva desligada")) return "A Captação exclusiva está desligada nesta imobiliária.";
+  if (m.includes("captacao exclusiva desligada"))
+    return "A Captação exclusiva está desligada nesta imobiliária.";
   if (m.includes("so o corretor responsavel converte"))
     return "Só o corretor responsável converte em captação (ele vira o captador).";
   if (m.includes("ja tem venda em andamento")) return "Este imóvel já tem uma venda em andamento.";
   if (m.includes("nao cria venda")) return "Seu papel não cria venda.";
-  if (m.includes("unidade inválida") || m.includes("unidade invalida")) return "Escolha a unidade da captação.";
-  if (m.includes("preencha seu nome")) return "Preencha seu nome no perfil antes de criar a captação.";
+  if (m.includes("unidade inválida") || m.includes("unidade invalida"))
+    return "Escolha a unidade da captação.";
+  if (m.includes("preencha seu nome"))
+    return "Preencha seu nome no perfil antes de criar a captação.";
   return null;
 }

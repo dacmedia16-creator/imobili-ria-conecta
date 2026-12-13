@@ -32,7 +32,7 @@ import { semColunaDistribuicao } from "@/lib/leads-distribuicao";
 const db = supabase as unknown as SupabaseClient;
 
 const LEAD_COLS =
-  "id,nome,origem,mensagem,etapa,etapa_em,responsavel_id,atribuido_em,capture_id,captador_id,motivo_perda_id,motivo_perda_obs,created_at,updated_at,aceito_em,ultima_interacao_em,no_banco_desde,simulado,anuncio_codigo,anuncio_portal_id,portal_tipo,portal_temperatura,portal_transacao,sem_prazo,imovel_interesse,arquivado_em,arquivado_por,arquivado_motivo_id,arquivado_obs,prazo_aceite_ate,distribuir_apos";
+  "id,nome,funil,origem,mensagem,etapa,etapa_em,responsavel_id,atribuido_em,capture_id,captador_id,motivo_perda_id,motivo_perda_obs,created_at,updated_at,aceito_em,ultima_interacao_em,no_banco_desde,simulado,anuncio_codigo,anuncio_portal_id,portal_tipo,portal_temperatura,portal_transacao,sem_prazo,imovel_interesse,arquivado_em,arquivado_por,arquivado_motivo_id,arquivado_obs,prazo_aceite_ate,distribuir_apos";
 // t_8be64394: as mesmas sem as colunas do "Arquivar" (banco ainda sem a migration 20270121120000).
 const LEAD_COLS_BASE = LEAD_COLS.replace(/,arquivado_\w+/g, "");
 // t_737ad55e: as mesmas sem as colunas da distribuição (banco ainda sem a migration 20270224120000).
@@ -267,8 +267,12 @@ export async function arquivarLead(leadId: string, motivoId: string, obs: string
   const { error } = await db.rpc("lead_arquivar", {
     _lead: leadId,
     _motivo_id: motivoId,
-    _obs: obs.trim() || null,
+    ...(obs.trim() && { _obs: obs.trim() }),
   });
+  if (error?.code === "P0002")
+    throw new Error(
+      "Este lead já foi arquivado ou não está mais disponível. Volte e atualize a lista.",
+    );
   if (error) falha(error);
 }
 
