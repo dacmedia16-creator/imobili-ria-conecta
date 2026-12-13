@@ -10,7 +10,8 @@
  *     mede os alvos com getBoundingClientRect e grava o print do PR (NOTA_PRINT=1).
  * Dados 100% fictícios; nada pessoal é impresso.
  *
- * TOTAL = 25 = 24 da SPEC §13-F5 (9 de papel + 5 de tópico + 7 de comportamento + 3 de PDF/proprietário)
+ * TOTAL = 28 = 24 da SPEC §13-F5 (9 de papel + 5 de tópico + 7 de comportamento + 3 de PDF/proprietário)
+ *            + 3 de ajustes de texto (t_4e14c8ed: A1 gestor, A2 dono, A3 T4 arredondado)
  *            + 1 sentinela que confere o total.
  */
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
@@ -332,7 +333,8 @@ afterEach(() => {
 
 let executados = 0;
 const N_SPEC = 24; // 9 de papel + 5 de tópico + 7 de comportamento + 3 de PDF/proprietário
-const TOTAL_ESPERADO = N_SPEC + 1; // + sentinela
+const N_AJUSTES = 3; // t_4e14c8ed: A1 gestor "do corretor", A2 dono "sua", A3 T4 arredondado
+const TOTAL_ESPERADO = N_SPEC + N_AJUSTES + 1; // + sentinela
 
 // ================================================================ 9 de papel (§9 / §13-F5)
 async function veNota(uid: string) {
@@ -687,7 +689,7 @@ describe("Nota do imóvel F5 — comportamento", () => {
     const card = (await abrirImovel())!;
     const t = topico(card, "t4");
     expect(t.querySelector("[data-nota]")!.textContent).toBe("5 / 5");
-    expect(t.textContent).toContain("100,0% (arredondado)");
+    expect(t.textContent).toContain("100,0% (arredondado; a nota usa o valor exato)");
     expect(t.textContent).toContain("99.999.999 de 100.000.000 pontos");
     expect(performance.now() - inicio).toBeLessThan(10_000);
   });
@@ -734,6 +736,78 @@ describe("Nota do imóvel F5 — comportamento", () => {
     expect(m.depoisDoToque.rolagemHorizontal).toBe(false);
     expect(m.errosPagina).toEqual([]);
   }, 420_000);
+});
+
+// ================================================================ 3 de ajustes de texto (t_4e14c8ed)
+describe("Nota do imóvel — ajustes de texto (t_4e14c8ed)", () => {
+  /** Textos "sua/suas" de resposta pendente: o gestor que só lê não pode ver nenhum deles. */
+  const RESPOSTA_SUA = /sua resposta|respostas? suas?\b/;
+  it("A1 gestor líder (não pode responder) lê 'do corretor' na origem de T3/T5 e na provisória, nunca 'sua/suas'; falha ao confirmar mantém 'Sem resposta ainda'", async () => {
+    executados++;
+    const card = await veNota(U.gestorLider);
+    for (const k of ["t3", "t5"])
+      expect(topico(card, k).querySelector("[data-origem]")!.textContent).toBe(
+        "De onde veio: Falta a resposta do corretor",
+      );
+    expect(card.textContent).toContain("Nota provisória: faltam 2 respostas do corretor.");
+    expect(card.textContent).not.toMatch(RESPOSTA_SUA);
+    // Com uma resposta gravada: singular "falta 1 resposta do corretor".
+    cleanup();
+    dados = { ...DADOS_BASE, t3_posicao_preco: 2, t3_em: "2026-12-01T13:00:00Z" };
+    loginComo(U.gestorLider);
+    const c2 = (await abrirImovel())!;
+    expect(c2.textContent).toContain("Nota provisória: falta 1 resposta do corretor.");
+    expect(topico(c2, "t5").querySelector("[data-origem]")!.textContent).toContain(
+      "Falta a resposta do corretor",
+    );
+    expect(c2.textContent).not.toMatch(RESPOSTA_SUA);
+    // Caso `confirmar` (não deu para saber quem é o captor): continua "Sem resposta ainda", como antes.
+    cleanup();
+    dados = { ...DADOS_BASE };
+    modo.falhaCaptor = true;
+    loginComo(U.gestorLider);
+    const c3 = (await abrirImovel())!;
+    await within(c3).findByTestId("nota-confirmar-erro");
+    expect(topico(c3, "t3").querySelector("[data-origem]")!.textContent).toBe(
+      "De onde veio: Sem resposta ainda",
+    );
+    expect(c3.textContent).not.toContain("do corretor");
+  });
+  it("A2 dono e admin que respondem continuam lendo 'sua/suas' (e nunca 'do corretor')", async () => {
+    executados++;
+    for (const uid of [U.dono, U.admin]) {
+      cleanup();
+      dados = { ...DADOS_BASE };
+      const card = await veNota(uid);
+      for (const k of ["t3", "t5"])
+        expect(topico(card, k).querySelector("[data-origem]")!.textContent).toBe(
+          "De onde veio: Falta a sua resposta (1 toque)",
+        );
+      expect(card.textContent).toContain("Nota provisória: faltam 2 respostas suas.");
+      expect(card.textContent).not.toContain("do corretor");
+    }
+    // Singular para o dono.
+    cleanup();
+    dados = { ...DADOS_BASE, t5_posicionamento: 4, t5_em: "2026-12-01T13:00:00Z" };
+    loginComo(U.dono);
+    expect((await abrirImovel())!.textContent).toContain("Nota provisória: falta 1 resposta sua.");
+  });
+  it("A3 T4 perto do corte: 20,01% aparece '20,0% (arredondado; a nota usa o valor exato)' com nota 2; 20,00% exato fica sem aviso e nota 1", async () => {
+    executados++;
+    dados = { ...DADOS_BASE, plano_pontos_feitos_vencidos: 2001, plano_pontos_vencidos: 10000 };
+    loginComo(U.dono);
+    let t = topico((await abrirImovel())!, "t4");
+    expect(t.querySelector("[data-nota]")!.textContent).toBe("2 / 5");
+    expect(t.querySelector("p")!.textContent).toBe(
+      "20,0% (arredondado; a nota usa o valor exato) — Acima de 20% até 40% — aumentar as ações",
+    );
+    // Controle: o mesmo "20,0%" sem arredondar recebe nota 1 e não traz o aviso.
+    cleanup();
+    dados = { ...DADOS_BASE, plano_pontos_feitos_vencidos: 2000, plano_pontos_vencidos: 10000 };
+    t = topico((await abrirImovel())!, "t4");
+    expect(t.querySelector("[data-nota]")!.textContent).toBe("1 / 5");
+    expect(t.querySelector("p")!.textContent).toBe("20,0% — Até 20% — aumentar muito as ações");
+  });
 });
 
 // ================================================================ 3 de PDF/proprietário
@@ -919,7 +993,7 @@ describe("Nota do imóvel F5 — nada vai ao proprietário (PDF, imports, mensag
     expect(depois).toBe(antes); // responder a nota não muda nada do que vai ao proprietário
   });
 
-  it("rodou exatamente o total esperado (24 da spec + esta sentinela = 25)", () => {
+  it("rodou exatamente o total esperado (24 da spec + 3 ajustes + esta sentinela = 28)", () => {
     executados++;
     expect(executados).toBe(TOTAL_ESPERADO);
   });

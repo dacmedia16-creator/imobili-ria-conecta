@@ -133,6 +133,7 @@ import { PaginasPdf } from "@/components/exclusividades/PaginasPdf";
 import { marcarPrevia, PREVIA_MARCA } from "@/lib/pdf-paginas";
 import { CaptureDossieStep } from "@/components/CaptureDossieStep";
 import { AnuncioPortais } from "@/components/exclusividades/AnuncioPortais";
+import { NotaImovelCard } from "@/components/feedback/NotaImovelCard";
 import { PlanoChecklist } from "@/components/exclusividades/PlanoChecklist";
 import { encerradaPelaVenda } from "@/lib/captacao-vendida";
 import { podeFinalizar, podeReabrir, rotuloMotivo, seloFinalizada } from "@/lib/captacao-finalizar";
@@ -2033,6 +2034,10 @@ function ExclusiveDetail() {
           </Button>
         ))}
       </nav>
+      {/* Nota do imóvel também na captação (t_4e14c8ed item 5, aprovado por Denis 13/12): mesmo card do
+          Feedback, mesma regra (dono/admin responde T3/T5, gestão da equipe só lê; sem assinatura =
+          "Nota disponível depois da assinatura"). Captação encerrada não tem nota. */}
+      {!archived && !finalizada && <NotaImovelCard key={capture.id} captureId={capture.id} />}
       {capture.status === "aprovada" && (
         <>
           <AnuncioPortais captureId={capture.id} />
