@@ -1,0 +1,24 @@
+01 dono marca sem codigo
+02 recarga sem Feedback
+03 repetir nao duplica
+04 desmarca e registra historico
+05 gestor e TL
+06 administrador e principal
+07 devolvida
+08 enviada
+09 em assinatura
+10 checklist opcional
+11 aprovada nao marca
+12 aprovada nao desmarca
+13 gestao tambem trava
+14 acesso direto e manutencao
+15 arquivada
+16 leitura travada intacta
+17 codigo depois e historico
+18 outro corretor
+19 outra imobiliaria
+20 anon e privilegios
+21 acao invalida
+22 descartada
+23 catalogo e cascatas
+24 legado intacto
