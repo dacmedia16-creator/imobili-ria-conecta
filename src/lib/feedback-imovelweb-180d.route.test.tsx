@@ -287,7 +287,12 @@ async function abrirCartao(codigo = COD): Promise<HTMLElement | null> {
 
 let executados = 0;
 const N_SPEC = 22; // 10 células da §7 + 12 regras da §12 F3
-const TOTAL_ESPERADO = N_SPEC + 1 /* flag de contatos */ + 1 /* ajuste 12/12 */ + 1; /* sentinela */
+const TOTAL_ESPERADO =
+  N_SPEC +
+  1 /* contatos 180d/total */ +
+  1 /* nota outros portais */ +
+  1 /* ajuste 12/12 */ +
+  1; /* sentinela */
 /** Qualquer texto de falha de coleta, conexão/sessão ou dado desatualizado (ajuste de Denis 12/12). */
 const PROIBIDO =
   /sem atualiza|desatualiz|atualizad|falh|erro|conex|sess[aã]o|chrome|vnc|9224|ocultad|resolvendo|vencid|antig|HTTP \d|mais de \d+ dias/i;
@@ -388,7 +393,7 @@ describe("Feedback MAX — regras do cartão Imovelweb (§12 F3)", () => {
     const card = (await abrirCartao())!;
     const col = within(card).getByText("Últimos 180 dias").parentElement!;
     expect(within(col).getByText("416")).toBeTruthy();
-    expect(within(col).getByText("visualizações")).toBeTruthy();
+    expect(within(col).getByText("visualizações · 7 contatos")).toBeTruthy();
     expect(within(card).queryByText("55")).toBeNull();
   });
 
@@ -667,8 +672,8 @@ describe("Feedback MAX — regras do cartão Imovelweb (§12 F3)", () => {
     }
   });
 
-  // Regra R11 mudou por decisão de Denis (13/12, t_056d5a01): o texto ao proprietário (e o PDF) passam a usar
-  // os 180 dias do Imovelweb quando a leitura os traz; contatos seguem os de 30 dias com a flag desligada.
+  // Regra R11 mudou por decisão de Denis (13/12, t_056d5a01 e t_c67a68bf): o texto ao proprietário (e o PDF)
+  // usam os 180 dias do Imovelweb com os contatos de 180 dias, mais uma linha própria do total no Imovelweb.
   it("R11 texto ao proprietário usa os 180 dias do Imovelweb; sem 180 dias, cai para os 30", async () => {
     executados++;
     loginComo(U.dono, ["corretor"]);
@@ -676,10 +681,13 @@ describe("Feedback MAX — regras do cartão Imovelweb (§12 F3)", () => {
     const previa = screen.getByText("Prévia do que o proprietário recebe").parentElement!;
     const texto = previa.querySelector("pre")!.textContent!;
     expect(texto).toContain(
-      "Imovelweb (últimos 180 dias (11/06 a 08/12)): 416 visualizações e 2 contatos (contatos: últimos 30 dias)",
+      "Imovelweb (últimos 180 dias (11/06 a 08/12)): 416 visualizações e 7 contatos",
     );
-    // Total do Imovelweb e contatos de 180 dias (flag desligada) nunca vão ao proprietário.
-    expect(texto).not.toMatch(/1\.231|Total no Imovelweb|\b7 contatos/);
+    expect(texto).toContain(
+      "Imovelweb — total (tudo o que o portal guarda deste anúncio): 1.231 visualizações e 21 contatos",
+    );
+    // Nada dos 30 dias (55 vis. / 2 contatos) na linha do Imovelweb.
+    expect(texto).not.toMatch(/contatos: últimos 30 dias|55 visualizações/);
     const [semNovas] = og.groupByListing([
       Object.fromEntries(Object.entries(iw()).filter(([k]) => !(k in novas))) as never,
     ]);
@@ -710,19 +718,39 @@ describe("Feedback MAX — regras do cartão Imovelweb (§12 F3)", () => {
   });
 });
 
-describe("Feedback MAX — flag de contatos 180d/total (decisão de Denis 11/12, nº 3)", () => {
-  it("desligada na tela; quando ligada, mostra contatos ao lado das visualizações", async () => {
+describe("Feedback MAX — contatos 180d/total (Denis 13/12, t_c67a68bf, revoga a decisão de 11/12)", () => {
+  it("ligada na tela: contatos ao lado de 'Últimos 180 dias' e de 'Total no Imovelweb'; nulo é —", async () => {
     executados++;
-    expect(og.IMOVELWEB_CONTATOS_JANELAS).toBe(false);
+    expect(og.IMOVELWEB_CONTATOS_JANELAS).toBe(true);
     loginComo(U.dono, ["corretor"]);
     const card = (await abrirCartao())!;
-    expect(card.textContent).not.toMatch(/contatos/);
-    const j = og.groupByListing([iw() as never])[0].lines[0].janelas!;
-    const ligado = og.cartaoImovelweb(j, { contatos: true, coletadoEm: "2026-12-08" });
-    expect(ligado.colunas.map((c) => c.detalhe)).toEqual([
+    const col180 = within(card).getByText("Últimos 180 dias").parentElement!;
+    const colTot = within(card).getByText("Total no Imovelweb").parentElement!;
+    expect(col180.textContent).toContain("visualizações · 7 contatos");
+    expect(colTot.textContent).toContain("visualizações · 21 contatos");
+    const j = og.groupByListing([iw({ contacts_total: null }) as never])[0].lines[0].janelas!;
+    const c = og.cartaoImovelweb(j, { coletadoEm: "2026-12-08" });
+    expect(c.colunas.map((x) => x.detalhe)).toEqual([
       "visualizações · 7 contatos",
-      "visualizações · 21 contatos",
+      "visualizações · — contatos",
     ]);
+    // Desligada (compatibilidade): sem contatos.
+    const desl = og.cartaoImovelweb(j, { contatos: false, coletadoEm: "2026-12-08" });
+    expect(desl.colunas.map((x) => x.detalhe)).toEqual(["visualizações", "visualizações"]);
+  });
+
+  it("nota na tela: os outros portais só informam número acumulado, sem separar período", async () => {
+    executados++;
+    loginComo(U.dono, ["corretor"]);
+    await abrirCartao();
+    const nota = screen.getByTestId("nota-portais-sem-periodo");
+    expect(nota.textContent).toBe(
+      "ZAP, OLX e VivaReal só informa um número acumulado, sem separar por período (180 dias / 30 dias).",
+    );
+    expect(og.notaPortaisSemPeriodo(["imovelweb"])).toBeNull();
+    expect(og.notaPortaisSemPeriodo(["zap", "imovelweb", "cliqueimudei", "chavesnamao"])).toBe(
+      "ZAP, OLX e VivaReal, Cliquei Mudei e Chaves na Mão só informam um número acumulado, sem separar por período (180 dias / 30 dias).",
+    );
   });
 
   it("ajuste 12/12: nenhum texto de falha/desatualização para admin, gestor e corretor; variantes 4+23 sem número parcial", async () => {
