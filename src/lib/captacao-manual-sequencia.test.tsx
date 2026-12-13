@@ -381,7 +381,7 @@ describe("captação manual — sequência e atalhos das pendências", () => {
     expect(docsManual).toContain("{outrosCard()}");
     const dossie = trecho(
       '{step === "dossie" && form && (',
-      '{step === "assinado" && signedStep && (',
+      '{step === "assinado" && resumoAssinado}',
     );
     expect(dossie).not.toContain("Documentos dos proprietários e do imóvel");
     expect(dossie).not.toContain("outrosCard()");
@@ -410,6 +410,9 @@ describe("captação manual — sequência e atalhos das pendências", () => {
       },
     });
     monta();
+    // A aprovada abre a gestão; somente a correção volta a exibir os passos.
+    expect(await screen.findByLabelText("Visão de gestão")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Corrigir dados" }));
     await etapas();
     await waitFor(() => expect(comCheck("revisao")).toBe(true)); // Envio = status (aprovada)
     expect(comCheck("contrato")).toBe(true);
@@ -421,6 +424,9 @@ describe("captação manual — sequência e atalhos das pendências", () => {
     // Controle em leitura: aprovada com todos os documentos e dados → ✔ em todos os passos.
     prepara({ status: "aprovada", docs: DOCS_TODOS });
     monta();
+    // A aprovada abre a gestão; somente a correção volta a exibir os passos.
+    expect(await screen.findByLabelText("Visão de gestão")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Corrigir dados" }));
     await etapas();
     await waitFor(() => expect(comCheck("revisao")).toBe(true));
     for (const k of ["contrato", "documentos", "dados", "dossie"])
@@ -436,6 +442,9 @@ describe("captação manual — sequência e atalhos das pendências", () => {
     // Captação normal aprovada: regra de hoje (✔ pelo status, mesmo faltando documento).
     prepara({ manual: false, status: "aprovada", docs: [] });
     monta();
+    // A aprovada abre a gestão; somente a correção volta a exibir os passos.
+    expect(await screen.findByLabelText("Visão de gestão")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Corrigir dados" }));
     await etapas();
     await waitFor(() => expect(comCheck("revisao")).toBe(true));
     for (const k of ["documentos", "dados", "dossie"]) expect(comCheck(k), k).toBe(true);
