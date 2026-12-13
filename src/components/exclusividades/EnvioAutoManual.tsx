@@ -41,6 +41,7 @@ export function EnvioAutoManual({
   busy,
   rotuloEnviar,
   pendencias,
+  faltamDocumentos = false,
   hoje,
   onEnviar,
   onInformarData,
@@ -51,6 +52,8 @@ export function EnvioAutoManual({
   rotuloEnviar: string;
   /** Pendências do formulário (ex.: Plano de Marketing): também desligam o Enviar principal. */
   pendencias: number;
+  /** Documentos também são necessários para encaminhar ao gestor. */
+  faltamDocumentos?: boolean;
   hoje: string;
   onEnviar: () => void;
   onInformarData: (data: string) => void;
@@ -120,7 +123,7 @@ export function EnvioAutoManual({
           <span>{a.texto}</span>
         </p>
       ))}
-      {m.tudoCerto && (
+      {m.tudoCerto && !faltamDocumentos && (
         <p
           data-testid="auto-tudo-certo"
           className="flex gap-2 rounded-md border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900"
@@ -151,7 +154,7 @@ export function EnvioAutoManual({
           <p>{CONFIRMA_DATA_ERRADA}</p>
           <Button
             className={grande}
-            disabled={busy}
+            disabled={busy || faltamDocumentos}
             onClick={() => {
               const fixada = confirmando;
               setConfirmando(null);
@@ -184,7 +187,7 @@ export function EnvioAutoManual({
       <Button
         className={grande}
         variant="outline"
-        disabled={busy}
+        disabled={busy || faltamDocumentos}
         data-testid="auto-enviar-gestor"
         onClick={() => onEnviarGestor(null)}
       >

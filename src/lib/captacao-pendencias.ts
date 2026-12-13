@@ -21,7 +21,8 @@ export const PASSOS_MANUAL = [
   { key: "revisao", label: ROTULO_PASSO_MANUAL_ENVIO },
 ] as const;
 
-const DOCUMENTO = /RG e CPF ou CNH|RG \+ CPF ou CNH|^Matrícula|^IPTU|Comprovante de residência/i;
+// Rótulos comuns aos dois fluxos e formato antigo da manual (RG + CPF).
+const DOCUMENTO = /RG (?:e|\+) CPF ou CNH|^Matrícula|^IPTU|Comprovante de residência/i;
 // Dados que o leitor tira do próprio contrato (mesmos textos de manualPendencies).
 const DO_CONTRATO =
   /^Data de assinatura do contrato$|^Nome do proprietário$|^Endereço do imóvel|^Prazo da exclusividade em dias$/;
