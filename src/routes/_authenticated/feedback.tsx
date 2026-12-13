@@ -537,6 +537,7 @@ function Review({
             .from("owner_feedback_actions")
             .select("id,list,category,label,weight,sort")
             .eq("active", true)
+            .eq("list", "marketing")
             .order("sort"),
           // Histórico da captação (código aberto + códigos antigos trocados), migration 20261028160000.
           db.rpc("owner_feedback_historico", { _code: listing.code }),
@@ -573,10 +574,7 @@ function Review({
     () => summarizeActions(actions, doneAt, "marketing"),
     [actions, doneAt],
   );
-  const checklist = useMemo(
-    () => summarizeActions(actions, doneAt, "checklist"),
-    [actions, doneAt],
-  );
+
   const toggle = async (id: string, on: boolean) => {
     setSaving(id);
     try {
@@ -625,7 +623,6 @@ function Review({
         ownerName,
         recommendation: rec,
         marketing: ownerPlanData ? null : marketing,
-        checklist,
         ownerPlan: ownerPlanData,
         imovel,
         logoPng: logo,
@@ -872,13 +869,7 @@ function Review({
           onToggle={toggle}
         />
       )}
-      <ActionsCard
-        title="Checklist do corretor"
-        list="checklist"
-        summary={checklist}
-        saving={saving}
-        onToggle={toggle}
-      />
+
       {cap && <NotaImovelCard key={cap.capture_id} captureId={cap.capture_id} />}
 
       <Card>
