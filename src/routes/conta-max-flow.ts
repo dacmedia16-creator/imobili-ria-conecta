@@ -1,4 +1,4 @@
-import { contaMaxLoginUrl } from "@/lib/dominios";
+import { contaMaxLoginUrl, contaMaxLogoutUrl } from "@/lib/dominios";
 export type ContaMaxErrorCode =
   | "SEM_TICKET"
   | "TIMEOUT_PONTE"
@@ -6,9 +6,20 @@ export type ContaMaxErrorCode =
   | "PONTE_401"
   | "PONTE_ERRO"
   | "SEM_TOKEN"
-  | "SESSAO_ERRO";
+  | "SESSAO_ERRO"
+  | "CONTA_NAO_CADASTRADA"
+  | "ACESSO_INATIVO"
+  | "PASSE_USADO";
 
-export type ContaMaxFailure = { code: ContaMaxErrorCode; message: string; at: Date };
+export type ContaMaxFailure = {
+  code: ContaMaxErrorCode;
+  message: string;
+  at: Date;
+  /** Motivo técnico da ponte (só códigos fixos da lista abaixo, nunca e-mail), para o suporte. */
+  motivo?: string;
+  /** Mostra "Sair e trocar de conta" (entrou com um Google que não está no ADM MAX). */
+  trocarConta?: boolean;
+};
 
 const messages: Record<ContaMaxErrorCode, string> = {
   SEM_TICKET: "O passe de acesso não foi encontrado.",
@@ -19,14 +30,40 @@ const messages: Record<ContaMaxErrorCode, string> = {
     "Não foi possível concluir o acesso. Se você não tem conta ativa no ADM MAX, fale com o gestor da sua imobiliária. Nenhum pedido foi enviado.",
   SEM_TOKEN: "Não foi possível concluir o acesso pela Conta MAX.",
   SESSAO_ERRO: "Não foi possível concluir a sessão pela Conta MAX.",
+  CONTA_NAO_CADASTRADA:
+    "Esse Google não está cadastrado no ADM MAX. Clique em Sair e entre com o e-mail da sua imobiliária.",
+  ACESSO_INATIVO: "Seu acesso ao ADM MAX não está ativo. Fale com o gestor da sua imobiliária.",
+  PASSE_USADO: "Esse acesso já foi usado. Volte ao UniHub e clique em ADM MAX de novo.",
 };
+
+/** Motivos devolvidos pela Edge Function conta-max-bridge que têm mensagem própria (t_5190dccc). */
+const motivos: Record<string, ContaMaxErrorCode> = {
+  account_email_not_found: "CONTA_NAO_CADASTRADA",
+  organization_inactive: "ACESSO_INATIVO",
+  organization_mismatch: "ACESSO_INATIVO",
+  identity_revoked: "ACESSO_INATIVO",
+  linked_user_unavailable: "ACESSO_INATIVO",
+  ticket_reused: "PASSE_USADO",
+};
+
+type BridgeError = { context?: { status?: number; json?: () => Promise<unknown> } };
+
+/** Lê o campo `error` do corpo da resposta; qualquer falha de leitura vira "sem motivo". */
+async function lerMotivo(error: BridgeError): Promise<string | undefined> {
+  try {
+    const body = (await error.context?.json?.()) as { error?: unknown } | undefined;
+    return typeof body?.error === "string" && body.error in motivos ? body.error : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export function startContaMaxBridge(options: {
   ticket: string | null;
   returnTo: string | null;
   invoke: (ticket: string) => Promise<{
     data: { access_token?: string; refresh_token?: string } | null;
-    error: { context?: { status?: number } } | null;
+    error: BridgeError | null;
   }>;
   setSession: (tokens: {
     access_token: string;
@@ -52,11 +89,17 @@ export function startContaMaxBridge(options: {
         options.timeoutMs ?? 15_000,
       )
     : undefined;
-  const fail = (code: ContaMaxErrorCode) => {
+  const fail = (code: ContaMaxErrorCode, motivo?: string) => {
     if (!active) return;
     active = false;
     clearTimeout(timer);
-    options.onError({ code, message: messages[code], at: new Date() });
+    options.onError({
+      code,
+      message: messages[code],
+      at: new Date(),
+      ...(motivo ? { motivo } : {}),
+      ...(code === "CONTA_NAO_CADASTRADA" ? { trocarConta: true } : {}),
+    });
   };
 
   if (!options.ticket) {
@@ -72,7 +115,10 @@ export function startContaMaxBridge(options: {
       const { data, error } = await options.invoke(ticket);
       if (!active) return;
       if (error) {
-        fail(error.context?.status === 401 ? "PONTE_401" : "PONTE_ERRO");
+        const motivo = error.context?.json ? await lerMotivo(error) : undefined;
+        if (!active) return;
+        if (motivo) fail(motivos[motivo], motivo);
+        else fail(error.context?.status === 401 ? "PONTE_401" : "PONTE_ERRO");
         return;
       }
       if (!data?.access_token || !data?.refresh_token) {
@@ -147,13 +193,10 @@ export async function runContaMaxInvite(options: {
   }
 }
 
-export function retryContaMaxLogin(options: {
+function limparSessaoLocal(options: {
   supabaseUrl: string | undefined;
-  homolog: boolean;
-  returnTo: string | null;
   storage: Pick<Storage, "removeItem">;
   signOut: () => Promise<unknown>;
-  replace: (url: string) => void;
 }) {
   // A renovação presa pode manter o lock do SDK: não espere signOut para sair da página.
   try {
@@ -169,6 +212,32 @@ export function retryContaMaxLogin(options: {
   } catch {
     /* armazenamento indisponível: o redirecionamento continua */
   }
+}
+
+/**
+ * "Sair e trocar de conta" (t_5190dccc): mesmo caminho do "Sair da Conta MAX" do menu — limpa a
+ * sessão local e manda ao /logout da Conta MAX (homologação volta ao /auth).
+ */
+export function sairTrocarContaMax(options: {
+  supabaseUrl: string | undefined;
+  homolog: boolean;
+  storage: Pick<Storage, "removeItem">;
+  signOut: () => Promise<unknown>;
+  replace: (url: string) => void;
+}) {
+  limparSessaoLocal(options);
+  options.replace(options.homolog ? "/auth" : contaMaxLogoutUrl());
+}
+
+export function retryContaMaxLogin(options: {
+  supabaseUrl: string | undefined;
+  homolog: boolean;
+  returnTo: string | null;
+  storage: Pick<Storage, "removeItem">;
+  signOut: () => Promise<unknown>;
+  replace: (url: string) => void;
+}) {
+  limparSessaoLocal(options);
   const retorno = options.returnTo;
   const permitido =
     retorno === "/reservas-salas" ||
