@@ -2222,6 +2222,122 @@ function ExclusiveDetail() {
       )}
     </section>
   );
+  // Proprietários, imóvel, ficha e condições: o mesmo JSX no passo "Dados" e na consulta da gestão.
+  // Fora do rascunho/devolvida e sem Corrigir dados ativo, editaDados=false: todos os campos ficam travados.
+  const dadosCadastro = (
+    <>
+      <OwnerBlocks
+        {...ownerBlocksCommon}
+        badges="fields"
+        title="Proprietários (CONTRATANTES)"
+        renderBody={ownerFields}
+      />
+      <Card>
+        <CardHeader>
+          <CardTitle>Imóvel</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            {PROPERTY_FIELDS.map(({ key, label, required }) =>
+              key === "valor_imovel" ? (
+                <div key={label} className="space-y-1">
+                  <Label>
+                    {label}
+                    {required ? " *" : ""}
+                  </Label>
+                  <Input
+                    aria-label={label}
+                    inputMode="numeric"
+                    placeholder="R$ 0,00"
+                    value={normalizeReais(form.imovel.valor_imovel)}
+                    disabled={!editaDados || busy}
+                    onChange={(e) => edit("imovel", "valor_imovel", typeReais(e.target.value))}
+                  />
+                </div>
+              ) : key === "tipo_imovel" ? (
+                <div key={label} className="space-y-1">
+                  <Label>
+                    {label}
+                    {required && !manual ? " *" : ""}
+                  </Label>
+                  <Select
+                    value={
+                      (isTipoImovel(form.imovel.tipo_imovel)
+                        ? form.imovel.tipo_imovel
+                        : tipoImovelDoTexto(form.imovel.tipo_imovel)) ?? ""
+                    }
+                    disabled={!editaDados || busy}
+                    onValueChange={(v) => edit("imovel", "tipo_imovel", v)}
+                  >
+                    <SelectTrigger aria-label={label}>
+                      <SelectValue placeholder="Selecione" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {TIPOS_IMOVEL.map((t) => (
+                        <SelectItem key={t} value={t}>
+                          {t}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              ) : (
+                field(
+                  label,
+                  form.imovel[key],
+                  (v) => edit("imovel", key as PropertyField, v),
+                  required,
+                  true,
+                )
+              ),
+            )}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Documentos opcionais não dispensam o preenchimento manual dos dados necessários ao
+            contrato.
+          </p>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>Ficha do imóvel</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            {FICHA_CAPTACAO_CAMPOS.filter(({ key }) =>
+              campoVisivel(key, tipoImovelDoTexto(form.imovel.tipo_imovel)),
+            ).map(({ key, label, area }) => (
+              <div key={key} className="space-y-1">
+                <Label>{label}</Label>
+                <Input
+                  aria-label={label}
+                  inputMode={area ? "decimal" : "numeric"}
+                  maxLength={20}
+                  value={form.ficha?.[key] ?? ""}
+                  disabled={!editaDados || busy}
+                  onChange={(e) => editFicha(key, e.target.value)}
+                />
+              </div>
+            ))}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Mesmos campos do Estudo de Mercado. Quando a captação virar venda, estes dados vão para
+            a venda como sugestão; o corretor confirma a área útil lá.
+          </p>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>Condições do contrato</CardTitle>
+        </CardHeader>
+        <CardContent className="grid gap-3 sm:grid-cols-2">
+          {TERMS_FIELDS.map(({ key, label }) =>
+            field(label, form.condicoes[key], (v) => edit("condicoes", key as TermsField, v), true),
+          )}
+        </CardContent>
+      </Card>
+    </>
+  );
   const etapas = !gestao && (
     <>
       <nav
@@ -2576,121 +2692,7 @@ function ExclusiveDetail() {
               avisado para corrigir lá.
             </p>
           )}
-          <OwnerBlocks
-            {...ownerBlocksCommon}
-            badges="fields"
-            title="Proprietários (CONTRATANTES)"
-            renderBody={ownerFields}
-          />
-          <Card>
-            <CardHeader>
-              <CardTitle>Imóvel</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid gap-3 sm:grid-cols-2">
-                {PROPERTY_FIELDS.map(({ key, label, required }) =>
-                  key === "valor_imovel" ? (
-                    <div key={label} className="space-y-1">
-                      <Label>
-                        {label}
-                        {required ? " *" : ""}
-                      </Label>
-                      <Input
-                        aria-label={label}
-                        inputMode="numeric"
-                        placeholder="R$ 0,00"
-                        value={normalizeReais(form.imovel.valor_imovel)}
-                        disabled={!editaDados || busy}
-                        onChange={(e) => edit("imovel", "valor_imovel", typeReais(e.target.value))}
-                      />
-                    </div>
-                  ) : key === "tipo_imovel" ? (
-                    <div key={label} className="space-y-1">
-                      <Label>
-                        {label}
-                        {required && !manual ? " *" : ""}
-                      </Label>
-                      <Select
-                        value={
-                          (isTipoImovel(form.imovel.tipo_imovel)
-                            ? form.imovel.tipo_imovel
-                            : tipoImovelDoTexto(form.imovel.tipo_imovel)) ?? ""
-                        }
-                        disabled={!editaDados || busy}
-                        onValueChange={(v) => edit("imovel", "tipo_imovel", v)}
-                      >
-                        <SelectTrigger aria-label={label}>
-                          <SelectValue placeholder="Selecione" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {TIPOS_IMOVEL.map((t) => (
-                            <SelectItem key={t} value={t}>
-                              {t}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  ) : (
-                    field(
-                      label,
-                      form.imovel[key],
-                      (v) => edit("imovel", key as PropertyField, v),
-                      required,
-                      true,
-                    )
-                  ),
-                )}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Documentos opcionais não dispensam o preenchimento manual dos dados necessários ao
-                contrato.
-              </p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader>
-              <CardTitle>Ficha do imóvel</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <div className="grid gap-3 sm:grid-cols-2">
-                {FICHA_CAPTACAO_CAMPOS.filter(({ key }) =>
-                  campoVisivel(key, tipoImovelDoTexto(form.imovel.tipo_imovel)),
-                ).map(({ key, label, area }) => (
-                  <div key={key} className="space-y-1">
-                    <Label>{label}</Label>
-                    <Input
-                      aria-label={label}
-                      inputMode={area ? "decimal" : "numeric"}
-                      maxLength={20}
-                      value={form.ficha?.[key] ?? ""}
-                      disabled={!editaDados || busy}
-                      onChange={(e) => editFicha(key, e.target.value)}
-                    />
-                  </div>
-                ))}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Mesmos campos do Estudo de Mercado. Quando a captação virar venda, estes dados vão
-                para a venda como sugestão; o corretor confirma a área útil lá.
-              </p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader>
-              <CardTitle>Condições do contrato</CardTitle>
-            </CardHeader>
-            <CardContent className="grid gap-3 sm:grid-cols-2">
-              {TERMS_FIELDS.map(({ key, label }) =>
-                field(
-                  label,
-                  form.condicoes[key],
-                  (v) => edit("condicoes", key as TermsField, v),
-                  true,
-                ),
-              )}
-            </CardContent>
-          </Card>
+          {dadosCadastro}
           {testemunhas &&
           !manual &&
           ((testemunhas.modo === "sem_creci" && !creciReal(creci)) ||
@@ -3228,6 +3230,7 @@ function ExclusiveDetail() {
                 {!manual && acoesDocumentos}
               </>
             }
+            dados={dadosCadastro}
             desempenho={desempenho}
             reuniao={reuniao}
             checklist={checklist}

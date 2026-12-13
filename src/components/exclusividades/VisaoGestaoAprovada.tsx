@@ -68,6 +68,8 @@ type Props = {
   capture: Capture;
   docs: CaptureDocument[];
   documentos: ReactNode;
+  /** Ficha, imóvel, proprietários e condições com campos travados (consulta, sem gravar). */
+  dados: ReactNode;
   desempenho: ReactNode;
   reuniao: ReactNode;
   checklist: ReactNode;
@@ -80,6 +82,7 @@ export function VisaoGestaoAprovada({
   capture,
   docs,
   documentos,
+  dados,
   desempenho,
   reuniao,
   checklist,
@@ -108,6 +111,18 @@ export function VisaoGestaoAprovada({
           </div>
         )}
       </Card>
+      <details
+        aria-label="Dados do imóvel e proprietários"
+        className="group min-w-0 rounded-xl border bg-card lg:col-start-1"
+      >
+        <summary className="flex min-h-11 cursor-pointer items-center px-4 font-semibold sm:px-5">
+          Ver dados do imóvel e proprietários
+        </summary>
+        <div className="space-y-4 p-4 pt-0 sm:p-5 sm:pt-0" data-testid="consulta-dados">
+          <p className="text-sm text-muted-foreground">Somente consulta. Nada é alterado aqui.</p>
+          {dados}
+        </div>
+      </details>
       <div className="min-w-0 space-y-3 lg:col-start-1">
         <h2 className="font-semibold">Desempenho</h2>
         {desempenho}

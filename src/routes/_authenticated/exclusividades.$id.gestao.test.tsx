@@ -62,8 +62,9 @@ async function transport(input: RequestInfo | URL, init?: RequestInit) {
         finalizada_at: state.final ? DATE : null,
         finalizada_motivo: state.final ? "cancelada" : null,
         form_data: {
-          proprietario_1: {},
-          imovel: {},
+          proprietario_1: { nome_completo: "Proprietária Fictícia" },
+          imovel: { tipo_imovel: "Casa", endereco: "Rua Ficticia 10" },
+          ficha: { area_util_m2: "120", quartos: "3", vagas: "2" },
           condicoes: { prazo_dias_numero: "180" },
           data_assinatura: "2026-02-10",
           dossie: ["fotos"],
@@ -249,6 +250,26 @@ function wizard() {
   button(/^Próximo/);
   expect(screen.queryByLabelText("Visão de gestão")).toBeNull();
 }
+// Consulta da ficha/imóvel/proprietários na gestão: valores da fixture, todos os campos travados.
+const FICHA = { "Área útil (m²)": "120", Quartos: "3", Vagas: "2" } as Record<string, string>;
+function consultaDados(travado = true) {
+  const bloco = screen.getByLabelText("Dados do imóvel e proprietários");
+  fireEvent.click(within(bloco).getByText("Ver dados do imóvel e proprietários"));
+  const c = within(screen.getByTestId("consulta-dados"));
+  const valores = {
+    ...FICHA,
+    "Endereço do imóvel": "Rua Ficticia 10",
+    "Nome completo": "Proprietária Fictícia",
+  };
+  for (const [label, valor] of Object.entries(valores)) {
+    const input = c.getByLabelText(label) as HTMLInputElement;
+    expect(input.value, label).toBe(valor);
+    expect(input.disabled, label).toBe(travado);
+  }
+  expect(c.queryByRole("button", { name: /Salvar|Adicionar proprietário|Remover/ })).toBeNull();
+  fireEvent.change(c.getByLabelText("Quartos"), { target: { value: "9" } });
+  expect(screen.queryByText("Alterações não salvas")).toBeNull();
+}
 function noWrites() {
   expect(
     calls.filter((c) =>
@@ -319,11 +340,23 @@ it("E5 arquivada abre com selo; sem correção, nota, registro ou anexo", async 
   absent(/Registrar reunião|Finalizar captação|Virou venda|Nova proposta|Desfazer e devolver/);
   expect(screen.queryByText("Nota do imóvel")).toBeNull();
   expect(document.querySelector("input[type=file]")).toBeNull();
+  // Consulta já existente na main (passo Dados com campos travados) segue na gestão, sem desarquivar.
+  for (const role of ["corretor", "gestor", "admin"]) {
+    await mount(role);
+    consultaDados();
+    noWizard();
+    absent("Corrigir dados");
+    absent("Salvar correção");
+  }
   noWrites();
 });
 it("A1 dono corrige no formulário, sem corrigir data; cancelar volta à gestão", async () => {
   await mount();
+  // Controle ativa: consulta travada, sem gravar; Corrigir dados segue oferecido ao dono.
+  consultaDados();
+  noWrites();
   fireEvent.click(button("Corrigir dados"));
+  expect((screen.getByLabelText("Quartos") as HTMLInputElement).disabled).toBe(false);
   wizard();
   expect(screen.getByText(/Corrigindo dados/)).toBeTruthy();
   expect(screen.queryByTestId("corrigir-data-assinatura")).toBeNull();

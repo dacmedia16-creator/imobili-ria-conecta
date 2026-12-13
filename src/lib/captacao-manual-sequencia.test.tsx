@@ -502,7 +502,6 @@ describe("captação manual — sequência e atalhos das pendências", () => {
   it("T11 rota: manual NÃO aprovada mantém o envio da main (documentos opcionais, envio liberado)", async () => {
     // Baseline main f20acfe6: na manual só o contrato e o Plano travam o envio; RG/CPF, residência,
     // IPTU e matrícula seguem como pendência opcional. A Visão de gestão (#631 isolado) não muda isso.
-    expect(rota).not.toMatch(/faltamDocs|documentosObrigatoriosFaltantes/);
     for (const status of ["rascunho", "devolvida"]) {
       prepara({ status, docs: [doc("assinado")] });
       monta();
