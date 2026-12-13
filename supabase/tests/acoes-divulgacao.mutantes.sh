@@ -68,6 +68,13 @@ printf '%s\n' "DROP POLICY usuario_ativo ON public.listing_paid_traffic_entries;
   "CREATE POLICY zz_mutante_org ON public.listing_paid_traffic_entries FOR ALL TO authenticated USING (true) WITH CHECK (true);" >"$T/m/org.sql"
 rodar m11_so_org "$MIG" "$RB" "$T/m/org.sql"
 
+# Sem login (anon real): GRANT indevido a anon; e GRANT + política aberta a anon (leitura e escrita de fato).
+printf '%s\n' "GRANT SELECT, INSERT, UPDATE ON public.listing_paid_traffic_entries TO anon;" >"$T/m/anon_grant.sql"
+rodar m12_anon_grant "$MIG" "$RB" "$T/m/anon_grant.sql"
+printf '%s\n' "GRANT SELECT, INSERT, UPDATE ON public.listing_paid_traffic_entries TO anon;" \
+  "CREATE POLICY zz_mutante_anon ON public.listing_paid_traffic_entries FOR ALL TO anon USING (true) WITH CHECK (true);" >"$T/m/anon_aberto.sql"
+rodar m13_anon_aberto "$MIG" "$RB" "$T/m/anon_aberto.sql"
+
 vivos=0
 [ "$(cat "$T/rc.controle")" = 0 ] || { echo "CONTROLE FALHOU"; exit 1; }
 for f in "$T"/rc.m*; do [ "$(cat "$f")" != 0 ] || { echo "MUTANTE VIVO: $(basename "$f" | cut -c4-)"; vivos=$((vivos + 1)); }; done

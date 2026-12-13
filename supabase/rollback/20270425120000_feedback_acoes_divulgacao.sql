@@ -5,7 +5,12 @@
 --    OR canal_descricao IS NOT NULL OR observacao IS NOT NULL) e tratar essas linhas.
 -- Sem esse dado: remove as 4 constraints novas, recria o CHECK antigo do canal (meta, google, outro), remove as 2
 -- colunas e o comentário de visualizacoes. RLS, GRANT, gatilho, índices e as demais linhas não são tocados.
+-- TRAVA a tabela (ACCESS EXCLUSIVE) ANTES da conferência e a mantém até o COMMIT: um INSERT/UPDATE concorrente com
+-- tipo novo ou observação espera, ou é esperado, e a contagem já enxerga o que ele gravou (READ COMMITTED: o SELECT
+-- seguinte ao LOCK usa foto nova). Sem isso, a conferência podia passar antes do commit do escritor e o DROP COLUMN
+-- apagaria a nota dele.
 BEGIN;
+LOCK TABLE public.listing_paid_traffic_entries IN ACCESS EXCLUSIVE MODE;
 DO $$
 DECLARE _tipo_novo bigint; _texto bigint;
 BEGIN

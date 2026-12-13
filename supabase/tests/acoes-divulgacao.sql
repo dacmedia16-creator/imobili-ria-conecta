@@ -16,6 +16,21 @@ CREATE FUNCTION pg_temp.as_user(_uid uuid) RETURNS void LANGUAGE sql AS $$
   SELECT set_config('request.jwt.claims', json_build_object('sub', _uid, 'role', 'authenticated')::text, true),
          set_config('request.jwt.claim.sub', coalesce(_uid::text, ''), true),
          set_config('role', 'authenticated', true) $$;
+-- Sem login REAL: papel anon (como o PostgREST faz com a chave pública sem JWT de usuário), sem sub.
+CREATE FUNCTION pg_temp.as_anon() RETURNS void LANGUAGE sql AS $$
+  SELECT set_config('request.jwt.claims', json_build_object('role', 'anon')::text, true),
+         set_config('request.jwt.claim.sub', '', true),
+         set_config('role', 'anon', true) $$;
+-- ACL representativa de anon/PUBLIC: nenhum privilégio de tabela (conferido como dono, antes de logar).
+CREATE FUNCTION pg_temp.anon_sem_acl() RETURNS boolean LANGUAGE sql AS $$
+  SELECT NOT has_table_privilege('anon', 'public.listing_paid_traffic_entries', 'SELECT')
+     AND NOT has_table_privilege('anon', 'public.listing_paid_traffic_entries', 'INSERT')
+     AND NOT has_table_privilege('anon', 'public.listing_paid_traffic_entries', 'UPDATE')
+     AND NOT has_table_privilege('anon', 'public.listing_paid_traffic_entries', 'DELETE')
+     AND has_table_privilege('authenticated', 'public.listing_paid_traffic_entries', 'SELECT')
+     AND has_table_privilege('authenticated', 'public.listing_paid_traffic_entries', 'INSERT')
+     AND NOT EXISTS (SELECT 1 FROM pg_class c, aclexplode(c.relacl) a
+                      WHERE c.oid = 'public.listing_paid_traffic_entries'::regclass AND a.grantee = 0) $$;
 -- INSERT como o usuário corrente (organization_id explícito = imobiliária A); devolve só o SQLSTATE ou NULL.
 CREATE FUNCTION pg_temp.ins(_org uuid, _canal text, _qual text, _obs text, _qtd int) RETURNS text LANGUAGE sql AS $$
   SELECT pg_temp.err(format(
@@ -39,8 +54,9 @@ BEGIN
   END IF;
   RETURN regexp_replace(t, '^\s*(BEGIN|COMMIT)\s*;\s*$', '', 'gn');
 END $$;
+GRANT ALL ON r TO anon;
 GRANT EXECUTE ON FUNCTION pg_temp.ok(bool, text), pg_temp.err(text), pg_temp.n(text),
-  pg_temp.ins(uuid, text, text, text, int) TO authenticated;
+  pg_temp.ins(uuid, text, text, text, int) TO authenticated, anon;
 
 \set org_a 'a2000000-0000-4000-8000-0000000000a0'
 \set org_b 'b2000000-0000-4000-8000-0000000000b0'
@@ -94,8 +110,13 @@ SELECT pg_temp.ok(:'p_x'::boolean
 RESET ROLE;
 UPDATE r SET ok = ok AND pg_temp.total_a() = :a0 + 3 WHERE msg = 'inserir tipo novo: X outra imobiliária (nega)';
 
-SELECT pg_temp.as_user(NULL);
-SELECT pg_temp.ok(pg_temp.ins(:'org_a', 'placa', NULL, NULL, 0) = '42501', 'inserir tipo novo: S sem login (nega)');
+SELECT pg_temp.anon_sem_acl() AS p_s \gset
+SELECT pg_temp.as_anon();
+SELECT pg_temp.ok(:'p_s'::boolean AND current_user = 'anon' AND auth.uid() IS NULL
+  AND pg_temp.ins(:'org_a', 'placa', NULL, NULL, 0) = '42501'
+  AND pg_temp.ins(:'org_a', 'meta', NULL, 'nota anon', 1) = '42501'
+  AND pg_temp.err('UPDATE public.listing_paid_traffic_entries SET observacao = ''anon''') = '42501',
+  'inserir tipo novo: S sem login (nega)');
 RESET ROLE;
 UPDATE r SET ok = ok AND pg_temp.total_a() = :a0 + 3 WHERE msg = 'inserir tipo novo: S sem login (nega)';
 SELECT pg_temp.total_a() AS a1 \gset
@@ -124,9 +145,17 @@ SELECT pg_temp.as_user(:'xb');
 SELECT pg_temp.ok(pg_temp.n('SELECT 1 FROM public.listing_paid_traffic_entries WHERE organization_id = ''' || :'org_a' || '''') = 0
   AND pg_temp.n('SELECT 1 FROM public.listing_paid_traffic_entries') = 1, 'ler: X outra imobiliária (não vê)');
 RESET ROLE;
-SELECT pg_temp.as_user(NULL);
-SELECT pg_temp.ok(pg_temp.n('SELECT 1 FROM public.listing_paid_traffic_entries') = 0, 'ler: S sem login (não vê)');
+SELECT pg_temp.as_anon();
+SELECT pg_temp.ok(:'p_s'::boolean AND current_user = 'anon'
+  AND pg_temp.err('SELECT count(*) FROM public.listing_paid_traffic_entries') = '42501'
+  AND pg_temp.err('SELECT observacao, canal_descricao FROM public.listing_paid_traffic_entries') = '42501',
+  'ler: S sem login (não vê)');
 RESET ROLE;
+-- Nenhuma escrita do anon: observação/qual continuam só nas 2 linhas gravadas por R/A (como dono, sem RLS).
+UPDATE r SET ok = ok AND (SELECT count(*) FROM public.listing_paid_traffic_entries
+                           WHERE observacao IS NOT NULL OR canal_descricao IS NOT NULL) = 2
+                     AND NOT EXISTS (SELECT 1 FROM public.listing_paid_traffic_entries WHERE observacao IN ('anon', 'nota anon'))
+ WHERE msg IN ('inserir tipo novo: S sem login (nega)', 'ler: S sem login (não vê)');
 
 -- ===== Regras (10), pela rota real (RLS) como R. Negativa: SQLSTATE 23514 E contagem igual.
 SELECT pg_temp.total_a() AS a2 \gset

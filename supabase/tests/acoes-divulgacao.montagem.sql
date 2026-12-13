@@ -2,7 +2,7 @@
 -- na mesma transação desfeita). Dados 100% fictícios; nenhuma pessoa real. Não imprime nada.
 -- Imobiliária A: adm (A, admin), ges (G, gestor e líder da equipe do R), cor (R, corretor responsável pelo anúncio L,
 -- broker_id da coleta, sem captação), out (O, outro corretor da mesma imobiliária e equipe).
--- Imobiliária B: xb (X, admin + gestor da B). Sem login (S) = sub nulo.
+-- Imobiliária B: xb (X, admin + gestor da B). Sem login (S) = papel anon real, sem sub.
 -- Linhas ANTIGAS (formato de hoje, antes da migration): A/L meta, google e outro SEM qual; B/L meta.
 -- Guarda também a impressão digital do catálogo da tabela ANTES da migration (fp0) e a contagem por canal.
 \set org_a 'a2000000-0000-4000-8000-0000000000a0'
@@ -37,6 +37,12 @@ CREATE FUNCTION pg_temp.fp() RETURNS text LANGUAGE sql AS $$
     UNION ALL
     SELECT 'idx:' || pg_get_indexdef(indexrelid) FROM pg_index WHERE indrelid = 'public.listing_paid_traffic_entries'::regclass
   ) x $$;
+-- ACL REPRESENTATIVA (o preparador restaura a estrutura com --no-acl e a imagem dá tudo a anon por padrão).
+-- Exatamente a da migration 20261224120000 e a do backup (entrada "ACL public TABLE listing_paid_traffic_entries":
+-- service_role ALL; authenticated SELECT,INSERT,UPDATE,DELETE; anon e PUBLIC nada). A suíte confere o resultado.
+REVOKE ALL ON public.listing_paid_traffic_entries FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.listing_paid_traffic_entries TO authenticated;
+GRANT ALL ON public.listing_paid_traffic_entries TO service_role;
 CREATE TEMP TABLE fp_ref(etapa text PRIMARY KEY, fp text);
 INSERT INTO fp_ref VALUES ('antes_migration', pg_temp.fp());
 
