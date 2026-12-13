@@ -1,13 +1,13 @@
 # Catálogo da suíte lead_criar_imovel_texto (t_4ee24958, SPEC t_b1ce3e9a): 29 rótulos.
 # I01–I07 gravação nos 3 funis por papel; I08–I13 vazio/antigo/fronteira; I14–I19 negativos (erro E 0 leads);
 # I20–I23 efeitos iguais a hoje; I24 outra imobiliária; I25–I28 estrutura/ACL/rollback/diff; I29 texto literal.
-I01 gestor grava imovel de interesse aparado em venda: funil venda, etapa novo, fica com o gestor
-I02 gestor grava imovel de interesse aparado em captacao: funil captacao, etapa novo, fica com o gestor
-I03 gestor grava imovel de interesse aparado em locacao: funil locacao, etapa novo, fica com o gestor
-I04 corretor grava imovel de interesse aparado em venda: funil venda, etapa novo, responsavel = ele
-I05 corretor grava imovel de interesse aparado em captacao: funil captacao, etapa novo, responsavel = ele
-I06 corretor grava imovel de interesse aparado em locacao: funil locacao, etapa novo, responsavel = ele
-I07 team leader grava imovel de interesse aparado em venda, captacao e locacao (3/3)
+I01 gestor grava imovel de interesse aparado em venda: funil venda, etapa novo, fica com o gestor, sem prazo, 0 avisos, rodizio igual
+I02 gestor grava imovel de interesse aparado em captacao: funil captacao, etapa novo, fica com o gestor, sem prazo, 0 avisos, rodizio igual
+I03 gestor grava imovel de interesse aparado em locacao: funil locacao, etapa novo, fica com o gestor, sem prazo, 0 avisos, rodizio igual
+I04 corretor grava imovel de interesse aparado em venda: funil venda, etapa novo, responsavel = ele, sem prazo, 0 avisos, rodizio igual
+I05 corretor grava imovel de interesse aparado em captacao: funil captacao, etapa novo, responsavel = ele, sem prazo, 0 avisos, rodizio igual
+I06 corretor grava imovel de interesse aparado em locacao: funil locacao, etapa novo, responsavel = ele, sem prazo, 0 avisos, rodizio igual
+I07 team leader grava imovel de interesse aparado em venda, captacao e locacao, sem prazo, 0 avisos, rodizio igual (3/3)
 I08 texto vazio -> NULL (gestor e corretor)
 I09 so espacos -> NULL (gestor e corretor)
 I10 _imovel_interesse NULL explicito -> NULL (gestor e corretor)

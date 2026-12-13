@@ -81,31 +81,48 @@ END $c$;
 UPDATE public.lead_config SET ia_ativa = true WHERE organization_id = pg_temp.v('A');
 
 -- ===== I01–I07: gravação por papel e funil (texto com espaços nas pontas -> gravado aparado) =====
+-- Devolução 1: CADA chamada também prova sem_prazo = true, aceito, 0 avisos novos (tabela inteira) e rodízio igual
+-- (foto antes/depois da própria chamada), nos 3 funis e nos 3 papéis. Cadastro próprio não avisa ninguém nem roda fila.
+CREATE FUNCTION pg_temp.proprio(_uid uuid, _tel text, _funil text, _imovel text, _esperado text) RETURNS boolean
+LANGUAGE plpgsql AS $c$
+DECLARE x record; l public.leads; nt0 bigint; rod0 uuid; nt1 bigint; rod1 uuid;
+BEGIN
+  nt0 := (SELECT count(*) FROM public.notifications);
+  rod0 := (SELECT rodizio_ultimo_id FROM public.lead_config WHERE organization_id = pg_temp.v('A'));
+  x := pg_temp.cria(_uid, _tel, _funil, _imovel);
+  nt1 := (SELECT count(*) FROM public.notifications);
+  rod1 := (SELECT rodizio_ultimo_id FROM public.lead_config WHERE organization_id = pg_temp.v('A'));
+  SELECT * INTO l FROM public.leads WHERE id = x.id;
+  RETURN x.st = 'ok' AND l.imovel_interesse = _esperado AND l.funil = _funil AND l.etapa = 'novo'
+     AND l.responsavel_id = _uid AND l.sem_prazo AND l.aceito_em IS NOT NULL AND l.tentativas_aceite = 1
+     AND l.no_banco_desde IS NULL
+     AND nt1 = nt0 AND rod1 IS NOT DISTINCT FROM rod0;
+END $c$;
+
 DO $$
-DECLARE x record; l public.leads; c record; n int;
+DECLARE c record; n int;
 BEGIN
   FOR c IN SELECT * FROM (VALUES (1, 'venda', '01'), (2, 'captacao', '02'), (3, 'locacao', '03')) v(n, f, s) LOOP
-    x := pg_temp.cria(pg_temp.v('GA'), '159000681' || c.s, c.f, '  Imovel Ficticio ' || c.f || ' cod 1' || c.s || '  ');
-    SELECT * INTO l FROM public.leads WHERE id = x.id;
-    PERFORM pg_temp.ok(x.st = 'ok' AND l.imovel_interesse = 'Imovel Ficticio ' || c.f || ' cod 1' || c.s
-      AND l.funil = c.f AND l.etapa = 'novo' AND l.responsavel_id = pg_temp.v('GA') AND l.sem_prazo,
-      'I0' || c.n || ' gestor grava imovel de interesse aparado em ' || c.f || ': funil ' || c.f || ', etapa novo, fica com o gestor');
+    PERFORM pg_temp.ok(pg_temp.proprio(pg_temp.v('GA'), '159000681' || c.s, c.f,
+                                       '  Imovel Ficticio ' || c.f || ' cod 1' || c.s || '  ',
+                                       'Imovel Ficticio ' || c.f || ' cod 1' || c.s),
+      'I0' || c.n || ' gestor grava imovel de interesse aparado em ' || c.f
+        || ': funil ' || c.f || ', etapa novo, fica com o gestor, sem prazo, 0 avisos, rodizio igual');
   END LOOP;
   FOR c IN SELECT * FROM (VALUES (4, 'venda', '04'), (5, 'captacao', '05'), (6, 'locacao', '06')) v(n, f, s) LOOP
-    x := pg_temp.cria(pg_temp.v('C1'), '159000681' || c.s, c.f, E'\tRua Ficticia ' || c.s || ', 100 ');
-    SELECT * INTO l FROM public.leads WHERE id = x.id;
-    PERFORM pg_temp.ok(x.st = 'ok' AND l.imovel_interesse = E'\tRua Ficticia ' || c.s || ', 100'
-      AND l.funil = c.f AND l.etapa = 'novo' AND l.responsavel_id = pg_temp.v('C1'),
-      'I0' || c.n || ' corretor grava imovel de interesse aparado em ' || c.f || ': funil ' || c.f || ', etapa novo, responsavel = ele');
+    PERFORM pg_temp.ok(pg_temp.proprio(pg_temp.v('C1'), '159000681' || c.s, c.f,
+                                       E'\tRua Ficticia ' || c.s || ', 100 ', E'\tRua Ficticia ' || c.s || ', 100'),
+      'I0' || c.n || ' corretor grava imovel de interesse aparado em ' || c.f
+        || ': funil ' || c.f || ', etapa novo, responsavel = ele, sem prazo, 0 avisos, rodizio igual');
   END LOOP;
   n := 0;
   FOR c IN SELECT * FROM (VALUES ('venda', '071'), ('captacao', '072'), ('locacao', '073')) v(f, s) LOOP
-    x := pg_temp.cria(pg_temp.v('TL'), '15900068' || c.s, c.f, ' Cod TL ' || c.s || ' ');
-    SELECT * INTO l FROM public.leads WHERE id = x.id;
-    IF x.st = 'ok' AND l.imovel_interesse = 'Cod TL ' || c.s AND l.funil = c.f AND l.etapa = 'novo'
-       AND l.responsavel_id = pg_temp.v('TL') THEN n := n + 1; END IF;
+    IF pg_temp.proprio(pg_temp.v('TL'), '15900068' || c.s, c.f, ' Cod TL ' || c.s || ' ', 'Cod TL ' || c.s) THEN
+      n := n + 1;
+    END IF;
   END LOOP;
-  PERFORM pg_temp.ok(n = 3, 'I07 team leader grava imovel de interesse aparado em venda, captacao e locacao (3/3)');
+  PERFORM pg_temp.ok(n = 3,
+    'I07 team leader grava imovel de interesse aparado em venda, captacao e locacao, sem prazo, 0 avisos, rodizio igual (3/3)');
 END $$;
 
 -- ===== I08–I13: vazio, chamadas antigas e fronteira de 300 =====
