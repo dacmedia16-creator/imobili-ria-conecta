@@ -698,7 +698,12 @@ export function CrmPagina() {
           pessoas={pessoas}
           capturas={capturas}
           gestor={gestor}
-          onCreated={() => void carregar()}
+          // t_d0b4389b: pré-marca o funil da aba aberta (fila ou outra = Venda); ao salvar, vai para a aba criada.
+          funilInicial={aba === "captacao" || aba === "locacao" ? aba : "venda"}
+          onCreated={(f) => {
+            setAba(f);
+            void carregar();
+          }}
           // t_bfdac791 (resposta 3): "Você já tem esse lead" abre o lead existente pelo mesmo caminho dos cartões.
           onLeadExistente={(id) => {
             setAbertoId(id);
