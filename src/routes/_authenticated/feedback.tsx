@@ -58,8 +58,7 @@ import {
   entriesForListing,
   PAID_SCREEN_LABEL,
   PAID_SELECT,
-  paidOwnerLabel,
-  paidPeriodText,
+  paidActionLines,
   paidTrafficAccess,
   periodMismatch,
   summarizePaid,
@@ -105,7 +104,7 @@ const periodoPadrao = (l: ListingFeedback): ReportPeriod =>
     hojeSaoPaulo(),
   );
 
-/** Lançamentos de tráfego pago que o usuário enxerga (RLS: responsável, gestor/TL dele, admin). */
+/** Ações de divulgação que o usuário enxerga (RLS: responsável, gestor/TL dele, admin). */
 async function loadPaid(code?: string): Promise<PaidTrafficEntry[]> {
   let q = db
     .from("listing_paid_traffic_entries")
@@ -117,7 +116,8 @@ async function loadPaid(code?: string): Promise<PaidTrafficEntry[]> {
   if (error) {
     // Banco ainda sem a tabela (antes da migration): a tela segue só com os portais, sem aviso.
     const semTabela = error.code === "42P01" || error.code === "PGRST205";
-    if (!semTabela) toast.error(errorMessage(error, "Não foi possível carregar o tráfego pago."));
+    if (!semTabela)
+      toast.error(errorMessage(error, "Não foi possível carregar as ações de divulgação."));
     return [];
   }
   return (data ?? []) as PaidTrafficEntry[];
@@ -135,7 +135,7 @@ function FeedbackPage() {
   // Base oficial: venda do XML RE/MAX -> OLX (t_698be0d2). Vazio = sem coleta boa: usa só os portais.
   const [xmlBase, setXmlBase] = useState<XmlBaseRow[]>([]);
   const [xmlAviso, setXmlAviso] = useState<string | null>(null);
-  // Tráfego pago lançado à mão (t_f3f64be0): soma no total da lista, no período padrão de cada imóvel.
+  // Ações de divulgação lançadas à mão (t_f3f64be0): somam no total da lista, no período padrão de cada imóvel.
   const [paidAll, setPaidAll] = useState<PaidTrafficEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [broker, setBroker] = useState<string>("");
@@ -348,7 +348,7 @@ function FeedbackPage() {
                     {l.lines.length
                       ? `${l.lines.length} portal(is)`
                       : "Sem números dos portais ainda"}
-                    {pago ? " + tráfego pago" : ""}
+                    {pago ? " + ações de divulgação" : ""}
                   </div>
                 </div>
                 <div className="flex shrink-0 gap-3 text-xs tabular-nums sm:block sm:text-right">
@@ -409,7 +409,7 @@ function Review({
   const [rec, setRec] = useState(() => diagnosis(listing));
   // Recomendação editada pelo corretor (ou vinda da IA): não é mais trocada pelo diagnóstico automático.
   const [recTocada, setRecTocada] = useState(false);
-  // Tráfego pago (t_f3f64be0): período do relatório, lançamentos e permissão (mesma regra do banco).
+  // Ações de divulgação (t_f3f64be0): período do relatório, lançamentos e permissão (mesma regra do banco).
   const [periodo, setPeriodo] = useState<ReportPeriod>(() => periodoPadrao(listing));
   const [paidEntries, setPaidEntries] = useState<PaidTrafficEntry[]>([]);
   const [podeLancar, setPodeLancar] = useState(false);
@@ -668,7 +668,7 @@ function Review({
     visitas,
   });
   const portaisConfirmados = listing.lines.some((l) => l.confirmed);
-  // Número que pode ir para o proprietário: portal confirmado ou tráfego pago lançado no período.
+  // Número que pode ir para o proprietário: portal confirmado ou ação de divulgação lançada no período.
   const anyConfirmed = portaisConfirmados || !!paid;
   const okLines = listing.lines.filter((l) => l.confirmed && !l.error);
   const totalV = okLines.reduce((s, l) => s + (l.views ?? 0), 0) + (paid?.views ?? 0);
@@ -717,7 +717,7 @@ function Review({
       <Card>
         <CardHeader>
           <CardTitle className="text-base">
-            {paid ? "Números dos portais e tráfego pago" : "Números dos portais"}
+            {paid ? "Números dos portais e ações de divulgação" : "Números dos portais"}
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-2 text-sm">
@@ -728,7 +728,9 @@ function Review({
             >
               <span className="font-medium">Total no relatório:</span> {n(totalV)} visualizações ·{" "}
               {n(totalC)} contatos{" "}
-              <span className="text-xs opacity-80">(portais confirmados + tráfego pago)</span>
+              <span className="text-xs opacity-80">
+                (portais confirmados + ações de divulgação; visualizações só de anúncios)
+              </span>
             </div>
           )}
           {listing.lines.map((l) => (
@@ -762,12 +764,14 @@ function Review({
               data-testid="feedback-linha-pago"
             >
               <div className="font-medium">{PAID_SCREEN_LABEL}</div>
-              <div>
-                {n(paid.views)} visualizações · {n(paid.contacts)} contatos
-              </div>
-              <div className="text-xs text-muted-foreground">
-                {paidOwnerLabel(paid)} · {paidPeriodText(paid)} · lançado pelo corretor
-              </div>
+              <ul className="space-y-0.5" data-testid="feedback-acoes-linhas">
+                {paidActionLines(paid).map((l, i) => (
+                  <li key={i} className="break-words">
+                    • {l}
+                  </li>
+                ))}
+              </ul>
+              <div className="text-xs text-muted-foreground">lançado pelo corretor</div>
             </div>
           )}
           {listing.imovelwebVencido && (

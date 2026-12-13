@@ -21,9 +21,16 @@ import {
   fmtReais,
   insidePeriod,
   investedInPeriod,
+  OBS_MAX,
   PAID_CHANNEL_LABEL,
+  PAID_CHANNELS,
+  PAID_QTD_LABEL,
   PAID_SCREEN_LABEL,
+  paidEntryLabel,
+  paidEntryQtdLabel,
+  QUAL_MAX,
   validatePaid,
+  type PaidChannel,
   type PaidDraft,
   type PaidTrafficEntry,
   type ReportPeriod,
@@ -35,9 +42,9 @@ const campo =
   "h-11 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm md:h-9";
 
 /**
- * Lançamentos de tráfego pago do imóvel (t_f3f64be0). Só aparece para quem pode lançar (corretor responsável,
- * gestor/TL dele e admin): o banco (RLS) não entrega os lançamentos a mais ninguém, então o valor investido
- * fica restrito a quem lança e aos gestores.
+ * Ações de divulgação do imóvel (t_f3f64be0; 7 tipos na SPEC t_68259b16). Só aparece para quem pode lançar
+ * (corretor responsável, gestor/TL dele e admin): o banco (RLS) não entrega os lançamentos a mais ninguém, então
+ * o valor investido e a observação ficam restritos a quem lança e aos gestores.
  */
 export function TrafegoPagoCard({
   listingCode,
@@ -87,12 +94,12 @@ export function TrafegoPagoCard({
               .select("id");
       if (error) throw error;
       if (!data?.length) throw new Error("sem_permissao");
-      toast.success(editing === "novo" ? "Tráfego pago lançado." : "Lançamento atualizado.");
+      toast.success(editing === "novo" ? "Ação lançada." : "Ação atualizada.");
       setEditing(null);
       onChanged();
     } catch (e) {
       const msg =
-        "Não foi possível salvar. Só o corretor responsável pelo imóvel, o gestor dele ou a administração podem lançar.";
+        "Não foi possível salvar. Só o corretor responsável pelo imóvel, o gestor dele ou a administração podem lançar ações.";
       toast.error(e instanceof Error && e.message === "sem_permissao" ? msg : errorMessage(e, msg));
     } finally {
       setSaving(false);
@@ -104,16 +111,32 @@ export function TrafegoPagoCard({
       .delete()
       .eq("id", e.id)
       .select("id");
-    if (error) toast.error(errorMessage(error, "Não foi possível excluir o lançamento."));
+    if (error) toast.error(errorMessage(error, "Não foi possível excluir a ação."));
     else if (!data?.length)
-      toast.error("Não foi possível excluir: você não tem mais acesso a este lançamento.");
+      toast.error("Não foi possível excluir: você não tem mais acesso a esta ação.");
     else {
-      toast.success("Lançamento excluído.");
+      toast.success("Ação excluída.");
       onChanged();
     }
   };
   const set = (k: keyof PaidDraft) => (ev: { target: { value: string } }) =>
     setDraft((d) => ({ ...d, [k]: ev.target.value }));
+  /** Troca de tipo: limpa "qual" fora do Outro; tipo sem quantidade zera o número (confirma se havia valor). */
+  const [trocaPendente, setTrocaPendente] = useState<PaidChannel | null>(null);
+  const aplicarTipo = (c: PaidChannel) =>
+    setDraft((d) => ({
+      ...d,
+      canal: c,
+      canal_descricao: c === "outro" ? d.canal_descricao : "",
+      visualizacoes: PAID_QTD_LABEL[c] == null ? "" : d.visualizacoes,
+    }));
+  const escolherTipo = (c: PaidChannel) => {
+    if (c === draft.canal) return;
+    const q = draft.visualizacoes.trim();
+    if (PAID_QTD_LABEL[c] == null && q !== "" && q !== "0") setTrocaPendente(c);
+    else aplicarTipo(c);
+  };
+  const qtdLabel = PAID_QTD_LABEL[draft.canal as PaidChannel] ?? null;
 
   return (
     <Card data-testid="trafego-pago-card">
@@ -122,8 +145,13 @@ export function TrafegoPagoCard({
           <span className="flex items-center gap-2">
             <Megaphone className="h-4 w-4" /> {PAID_SCREEN_LABEL}
           </span>
-          <Button size="sm" onClick={() => abrir("novo")} data-testid="lancar-trafego-pago">
-            <Plus className="mr-1 h-4 w-4" /> Lançar tráfego pago
+          <Button
+            size="sm"
+            className="h-11 md:h-9"
+            onClick={() => abrir("novo")}
+            data-testid="lancar-trafego-pago"
+          >
+            <Plus className="mr-1 h-4 w-4" /> Lançar ação
           </Button>
         </CardTitle>
       </CardHeader>
@@ -151,7 +179,7 @@ export function TrafegoPagoCard({
           </label>
           {period.ate < period.de && (
             <p className="basis-full text-xs font-medium text-red-700 dark:text-red-400">
-              O fim do período está antes do início: o tráfego pago não entra no relatório.
+              O fim do período está antes do início: as ações não entram no relatório.
             </p>
           )}
           {aviso && (
@@ -160,54 +188,74 @@ export function TrafegoPagoCard({
             </p>
           )}
           <p className="basis-full text-xs text-muted-foreground">
-            Entram no relatório (tela, mensagem e PDF) só os lançamentos com início e fim dentro
-            deste período. O valor investido aparece só aqui, para quem lança e para os gestores;
-            não vai para o proprietário.
+            Entram no relatório (tela, mensagem e PDF) só as ações com início e fim dentro deste
+            período, uma linha por ação. O valor investido e a observação aparecem só aqui, para
+            quem lança e para os gestores; não vão para o proprietário.
           </p>
         </div>
+        {entries.length > 0 && (
+          <p className="text-xs font-medium text-muted-foreground">
+            Ações lançadas ({entries.length})
+          </p>
+        )}
         {!entries.length ? (
           <p className="text-muted-foreground">
-            Nenhum lançamento ainda. Use o botão acima para informar visualizações e contatos de
-            campanhas no Meta Ads, Google Ads ou outro canal.
+            Nenhuma ação ainda. Use “+ Lançar ação” para registrar anúncio, panfletagem, placa,
+            plantão, divulgação na rede ou outra ação.
           </p>
         ) : (
           <ul className="space-y-2" data-testid="trafego-pago-lista">
             {entries.map((e) => {
               const dentro = insidePeriod(e, period);
+              const qtd = paidEntryQtdLabel(e);
               return (
                 <li
                   key={e.id}
                   className={`flex flex-col gap-2 rounded-md border p-2 sm:flex-row sm:items-center sm:justify-between ${dentro ? "" : "opacity-60"}`}
                 >
                   <div className="min-w-0">
-                    <div className="font-medium">
-                      {PAID_CHANNEL_LABEL[e.canal]}{" "}
+                    <div className="break-words font-medium">
+                      {paidEntryLabel(e)}{" "}
                       <span className="font-normal text-muted-foreground">
-                        · {fmtDataBr(e.inicio)} a {fmtDataBr(e.fim)}
+                        ·{" "}
+                        {e.inicio === e.fim
+                          ? `em ${fmtDataBr(e.inicio)}`
+                          : `${fmtDataBr(e.inicio)} a ${fmtDataBr(e.fim)}`}
                       </span>
+                      {!dentro && (
+                        <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                          fora do período
+                        </span>
+                      )}
                     </div>
                     <div className="text-xs tabular-nums">
-                      {n(e.visualizacoes)} visualizações · {n(e.contatos)} contatos
-                      {" · "}
+                      {qtd ? `${n(e.visualizacoes)} ${qtd.toLowerCase()} · ` : ""}
+                      {n(e.contatos)} {e.contatos === 1 ? "contato" : "contatos"}
+                    </div>
+                    <div className="text-xs text-muted-foreground">
                       <span data-testid="trafego-pago-investido">
-                        investido{" "}
-                        {e.investimento != null
-                          ? fmtReais(Number(e.investimento))
-                          : "não informado"}
+                        Valor (interno):{" "}
+                        {e.investimento != null ? fmtReais(Number(e.investimento)) : "—"}
                       </span>
+                      {e.observacao ? (
+                        <span className="break-words" data-testid="trafego-pago-observacao">
+                          {" "}
+                          · obs.: {e.observacao}
+                        </span>
+                      ) : null}
                     </div>
                     {!dentro && (
                       <div className="text-xs text-amber-700 dark:text-amber-400">
-                        Fora do período do relatório: não entra no total.
+                        Fora do período do relatório: não vai ao proprietário.
                       </div>
                     )}
                   </div>
-                  <div className="flex shrink-0 gap-2">
+                  <div className="flex shrink-0 gap-2 [&>button]:h-11 md:[&>button]:h-9">
                     <Button
                       size="sm"
                       variant="outline"
                       onClick={() => abrir(e)}
-                      aria-label="Editar lançamento"
+                      aria-label={`Editar ${paidEntryLabel(e)}`}
                     >
                       <Pencil className="mr-1 h-4 w-4" /> Editar
                     </Button>
@@ -215,7 +263,7 @@ export function TrafegoPagoCard({
                       size="sm"
                       variant="outline"
                       onClick={() => setApagar(e)}
-                      aria-label="Excluir lançamento"
+                      aria-label={`Excluir ${paidEntryLabel(e)}`}
                     >
                       <Trash2 className="mr-1 h-4 w-4" /> Excluir
                     </Button>
@@ -234,30 +282,48 @@ export function TrafegoPagoCard({
       </CardContent>
 
       <Dialog open={editing != null} onOpenChange={(o) => !o && setEditing(null)}>
-        <DialogContent>
+        <DialogContent className="max-h-[92dvh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>
-              {editing === "novo" ? "Lançar tráfego pago" : "Editar lançamento"}
-            </DialogTitle>
+            <DialogTitle>{editing === "novo" ? "Lançar ação" : "Editar ação"}</DialogTitle>
             <DialogDescription>
-              Imóvel {listingCode}. Visualizações e contatos entram no relatório do proprietário
-              marcados como “Tráfego pago”. O valor investido fica só no sistema.
+              Imóvel {listingCode}. A ação vai ao proprietário em uma linha com período, quantidade
+              e contatos. Valor investido e observação ficam só no sistema.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="grid gap-1 text-sm sm:col-span-2">
-              Canal
-              <select
-                aria-label="Canal"
-                className={campo}
-                value={draft.canal}
-                onChange={set("canal")}
-              >
-                <option value="meta">Meta Ads</option>
-                <option value="google">Google Ads</option>
-                <option value="outro">Outro</option>
-              </select>
-            </label>
+            <fieldset className="grid gap-1 text-sm sm:col-span-2">
+              <legend className="mb-1">Qual ação?</legend>
+              <div className="grid grid-cols-2 gap-2" role="group" aria-label="Tipo da ação">
+                {PAID_CHANNELS.map((c) => {
+                  const on = draft.canal === c;
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      aria-pressed={on}
+                      data-testid={`tipo-${c}`}
+                      onClick={() => escolherTipo(c)}
+                      className={`min-h-11 rounded-lg border px-2 py-2 text-sm font-medium leading-tight ${c === "outro" ? "col-span-2" : ""} ${on ? "border-primary bg-primary text-primary-foreground" : "border-input bg-background"}`}
+                    >
+                      {PAID_CHANNEL_LABEL[c]}
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+            {draft.canal === "outro" && (
+              <label className="grid gap-1 text-sm sm:col-span-2">
+                Qual ação?
+                <input
+                  aria-label="Qual ação?"
+                  className={campo}
+                  maxLength={QUAL_MAX}
+                  value={draft.canal_descricao}
+                  onChange={set("canal_descricao")}
+                  placeholder="Ex.: Anúncio no jornal do bairro"
+                />
+              </label>
+            )}
             <label className="grid gap-1 text-sm">
               Início
               <input
@@ -278,17 +344,21 @@ export function TrafegoPagoCard({
                 onChange={set("fim")}
               />
             </label>
-            <label className="grid gap-1 text-sm">
-              Visualizações
-              <input
-                aria-label="Visualizações"
-                inputMode="numeric"
-                className={campo}
-                value={draft.visualizacoes}
-                onChange={set("visualizacoes")}
-                placeholder="0"
-              />
-            </label>
+            {qtdLabel && (
+              <label className="grid gap-1 text-sm">
+                {qtdLabel}
+                {draft.canal === "outro" ? " (opcional)" : ""}
+                <input
+                  aria-label={qtdLabel}
+                  data-testid="campo-quantidade"
+                  inputMode="numeric"
+                  className={campo}
+                  value={draft.visualizacoes}
+                  onChange={set("visualizacoes")}
+                  placeholder="0"
+                />
+              </label>
+            )}
             <label className="grid gap-1 text-sm">
               Contatos
               <input
@@ -301,7 +371,7 @@ export function TrafegoPagoCard({
               />
             </label>
             <label className="grid gap-1 text-sm sm:col-span-2">
-              Valor investido (R$) — opcional, só interno
+              Valor investido (R$) — opcional, interno, não vai ao proprietário
               <input
                 aria-label="Valor investido"
                 inputMode="decimal"
@@ -311,22 +381,58 @@ export function TrafegoPagoCard({
                 placeholder="Ex.: 350,00"
               />
             </label>
+            <label className="grid gap-1 text-sm sm:col-span-2">
+              Observação — opcional, interna
+              <textarea
+                aria-label="Observação"
+                rows={2}
+                maxLength={OBS_MAX}
+                className="w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm"
+                value={draft.observacao}
+                onChange={set("observacao")}
+              />
+              <span className="text-right text-xs text-muted-foreground">
+                {draft.observacao.length}/{OBS_MAX}
+              </span>
+            </label>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setEditing(null)} disabled={saving}>
+            <Button
+              variant="outline"
+              className="h-11 md:h-9"
+              onClick={() => setEditing(null)}
+              disabled={saving}
+            >
               Cancelar
             </Button>
-            <Button onClick={salvar} disabled={saving} data-testid="salvar-trafego-pago">
-              {saving ? "Salvando..." : "Salvar"}
+            <Button
+              className="h-11 md:h-9"
+              onClick={salvar}
+              disabled={saving}
+              data-testid="salvar-trafego-pago"
+            >
+              {saving ? "Salvando..." : "Salvar ação"}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
       <ConfirmDialog
+        open={trocaPendente != null}
+        onOpenChange={(o) => !o && setTrocaPendente(null)}
+        title="Trocar o tipo da ação?"
+        description={`${trocaPendente ? PAID_CHANNEL_LABEL[trocaPendente] : ""} não tem quantidade. Trocar o tipo apaga o número informado.`}
+        confirmLabel="Trocar"
+        testId="confirmar-troca-tipo"
+        onConfirm={() => {
+          if (trocaPendente) aplicarTipo(trocaPendente);
+          setTrocaPendente(null);
+        }}
+      />
+      <ConfirmDialog
         open={apagar != null}
         onOpenChange={(o) => !o && setApagar(null)}
-        title="Excluir lançamento?"
-        description="O lançamento sai da tela e do relatório do proprietário. Não dá para desfazer."
+        title="Excluir ação?"
+        description="A ação sai da tela e do relatório do proprietário. Não dá para desfazer."
         confirmLabel="Excluir"
         destructive
         onConfirm={() => {
