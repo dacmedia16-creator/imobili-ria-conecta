@@ -437,8 +437,7 @@ function Review({
           loadPaid(listing.code),
         ]);
         if (!alive) return;
-        if (pode.error) throw pode.error;
-        setPodeLancar(pode.data === true);
+        setPodeLancar(!pode.error && pode.data === true);
         setPaidEntries(entries);
         setPaidStatus("ready");
       } catch {
