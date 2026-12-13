@@ -230,12 +230,13 @@ describe("tráfego pago no relatório do proprietário", () => {
     P,
   );
 
-  it("mensagem: linha marcada 'Tráfego pago', total somado e sem valor investido", () => {
+  it("mensagem: linha marcada 'Tráfego pago', sem total somado e sem valor investido", () => {
     const msg = ownerMessage({ listing, recommendation: "Rec.", brokerName: "Ana", paid });
     expect(msg).toContain(
       "• Tráfego pago (Meta Ads) (01/10/2026 a 31/10/2026): 500 visualizações e 10 contatos",
     );
-    expect(msg).toContain("Total: 620 visualizações e 13 contatos");
+    // t_056d5a01: períodos diferentes não se somam; a linha "Total" saiu.
+    expect(msg).not.toContain("Total:");
     expect(msg).not.toMatch(/987|investid|R\$/);
     // Sem tráfego pago: mensagem igual à de antes (sem linha Total), mesmo com 2 portais.
     expect(ownerMessage({ listing, recommendation: "Rec.", brokerName: "Ana" })).not.toContain(

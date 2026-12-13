@@ -2,9 +2,10 @@
  * PDF do Feedback ao Proprietário (A4, quantas páginas precisar).
  * Visual: faixa azul no topo com nome e logo da imobiliária (t_475d2778), cartão do imóvel, cartões de resumo, tabela de portais,
  * ações concluídas com selo de peso, próximas ações numeradas e recomendação em destaque.
- * Regra de dados: número só com período confirmado; erro de coleta = "sem atualização".
+ * Regra de dados (t_056d5a01): cada portal com o próprio número e período (sem período = "número informado pelo
+ * portal"); nada de somar períodos diferentes; erro de coleta = "sem atualização".
  */
-import type { ListingFeedback } from "@/lib/owner-feedback";
+import { reportLines, type ListingFeedback } from "@/lib/owner-feedback";
 import { nextActions, type ActionSummary } from "@/lib/owner-feedback-actions";
 import { proximoTexto, type OwnerPlan } from "@/lib/feedback-captacao";
 import { paidOwnerLabel, paidPeriodText, type PaidTrafficSummary } from "@/lib/paid-traffic";
@@ -31,6 +32,8 @@ export interface OwnerPdfInput {
   agencyName?: string | null;
   /** Data de emissão (padrão: hoje). */
   issuedAt?: Date;
+  /** Hoje (ISO) para a trava de variantes do Imovelweb 180 dias (padrão: hoje em São Paulo). */
+  hoje?: string;
   /**
    * Tráfego pago lançado no período do relatório (t_f3f64be0). Só visualizações e contatos: o tipo nem tem o
    * valor investido, que não vai ao proprietário.
@@ -202,12 +205,15 @@ export async function buildOwnerFeedbackPdf(input: OwnerPdfInput): Promise<Uint8
 
   // ---------- cartão do imóvel ----------
   {
-    const h = 92;
-    box(M, y, W, h, 10, SOFT, LINE);
     const half = (W - 56) / 2;
-    const col = (label: string, value: string, x: number, top: number) => {
+    // "Anunciado em" quebra em quantas linhas precisar (antes cortava depois do 2º portal, t_056d5a01).
+    const portais = wrap(input.listing.lines.map((l) => l.label).join(", ") || "-", 12, half, bold);
+    const h = 92 + Math.max(0, portais.length - 1) * 15;
+    box(M, y, W, h, 10, SOFT, LINE);
+    const col = (label: string, value: string | string[], x: number, top: number) => {
       txt(label.toUpperCase(), x, top - 18, 7.5, bold, MUTED);
-      txt(wrap(value || "-", 12, half, bold)[0] ?? "-", x, top - 34, 12, bold, INK);
+      const linhas = Array.isArray(value) ? value : [wrap(value || "-", 12, half, bold)[0] ?? "-"];
+      linhas.forEach((ln, i) => txt(ln, x, top - 34 - i * 15, 12, bold, INK));
     };
     const x1 = M + 18;
     const x2 = M + 18 + half + 20;
@@ -225,7 +231,7 @@ export async function buildOwnerFeedbackPdf(input: OwnerPdfInput): Promise<Uint8
       color: LINE,
     });
     col("Corretor(a) responsável", input.brokerName.trim(), x1, y - 44);
-    col("Anunciado em", input.listing.lines.map((l) => l.label).join(", "), x2, y - 44);
+    col("Anunciado em", portais, x2, y - 44);
     y -= h + 20;
   }
 
@@ -233,21 +239,15 @@ export async function buildOwnerFeedbackPdf(input: OwnerPdfInput): Promise<Uint8
   const op = input.ownerPlan && input.ownerPlan.resumo.total ? input.ownerPlan : null;
   const mk = !op && input.marketing && input.marketing.total ? input.marketing : null;
   const ck = input.checklist && input.checklist.total ? input.checklist : null;
-  const confirmed = input.listing.lines.filter((l) => l.confirmed && !l.error);
+  const linhas = reportLines(input.listing, { hoje: input.hoje });
   const paid =
     input.paid && (input.paid.views > 0 || input.paid.contacts > 0 || input.paid.lancamentos)
       ? input.paid
       : null;
-  // Total = portais confirmados + tráfego pago do período (mostrado em linha própria na tabela).
-  const sum = (k: "views" | "contacts") =>
-    confirmed.reduce((a, l) => a + (l[k] ?? 0), 0) +
-    (paid ? (k === "views" ? paid.views : paid.contacts) : 0);
+  // Sem cartões de "Visualizações/Contatos" somados nem linha TOTAL (t_056d5a01): cada portal tem o próprio
+  // período, e somar períodos diferentes enganaria o proprietário.
   {
     const kpis: Array<{ v: string; k: string; accent: Color; pct?: number }> = [];
-    if (confirmed.length || paid) {
-      kpis.push({ v: fmt(sum("views")), k: "Visualizações", accent: BLUE });
-      kpis.push({ v: fmt(sum("contacts")), k: "Contatos recebidos", accent: BLUE });
-    }
     if (op) {
       kpis.push({
         v: `${op.resumo.percent}%`,
@@ -294,23 +294,25 @@ export async function buildOwnerFeedbackPdf(input: OwnerPdfInput): Promise<Uint8
     txt("CONTATOS", c2, y - 15.5, 8, bold, WHITE);
     txtRight("APARIÇÕES EM BUSCAS", cR, y - 15.5, 8, bold, WHITE);
     y -= headH;
-    if (!confirmed.length && !paid) {
-      txt("Ainda sem números com período confirmado nesta semana.", c0, y - 20, 10, font, MUTED);
+    if (!linhas.length && !paid) {
+      txt("Ainda sem números dos portais nesta semana.", c0, y - 20, 10, font, MUTED);
       y -= 30;
     }
-    confirmed.forEach((l, i) => {
+    linhas.forEach((l, i) => {
       const rh = 40;
       ensure(rh);
       if (i % 2 === 1) page.drawRectangle({ x: M, y: y - rh, width: W, height: rh, color: SOFT });
       txt(l.label, c0, y - 17, 11, bold, INK);
-      txt(`Período: ${l.periodText}`, c0, y - 30, 7.5, font, MUTED);
-      const num = (v: number | null, d: number | null, x: number) => {
+      const per = l.periodText.startsWith("últimos") ? `Período: ${l.periodText}` : l.periodText;
+      txt(per, c0, y - 30, 7.5, font, MUTED);
+      const num = (v: number | null, d: number | null, x: number, nota?: string | null) => {
         txt(fmt(v), x, y - 22, 13, bold, BLUE_DARK);
         const dt = delta(d);
-        if (dt) txt(`${dt} na semana`, x, y - 33, 7, bold, (d ?? 0) >= 0 ? GREEN : RED);
+        if (nota) txt(nota, x, y - 33, 7, font, MUTED);
+        else if (dt) txt(`${dt} na semana`, x, y - 33, 7, bold, (d ?? 0) >= 0 ? GREEN : RED);
       };
       num(l.views, l.viewsDelta, c1);
-      num(l.contacts, l.contactsDelta, c2);
+      num(l.contacts, l.contactsDelta, c2, l.contactsNote);
       txtRight(fmt(l.impressions), cR, y - 22, 13, bold, BLUE_DARK);
       y -= rh;
       page.drawLine({ start: { x: M, y }, end: { x: M + W, y }, thickness: 0.5, color: LINE });
@@ -330,17 +332,8 @@ export async function buildOwnerFeedbackPdf(input: OwnerPdfInput): Promise<Uint8
       y -= rh;
       page.drawLine({ start: { x: M, y }, end: { x: M + W, y }, thickness: 0.5, color: LINE });
     }
-    if (paid && confirmed.length) {
-      const rh = 30;
-      ensure(rh);
-      txt("TOTAL", c0, y - 19, 9, bold, BLUE_DARK);
-      txt(fmt(sum("views")), c1, y - 19, 11, bold, BLUE_DARK);
-      txt(fmt(sum("contacts")), c2, y - 19, 11, bold, BLUE_DARK);
-      y -= rh;
-      page.drawLine({ start: { x: M, y }, end: { x: M + W, y }, thickness: 0.8, color: BLUE });
-    }
-    const others = input.listing.lines.filter((l) => !l.confirmed && !l.error);
-    const failed = input.listing.lines.filter((l) => l.error);
+    const mostrados = new Set(linhas.map((l) => l.portal));
+    const failed = input.listing.lines.filter((l) => !mostrados.has(l.portal));
     y -= 16;
     const note = (t: string) => {
       for (const ln of wrap(t, 8.5, W - 4)) {
@@ -349,10 +342,6 @@ export async function buildOwnerFeedbackPdf(input: OwnerPdfInput): Promise<Uint8
         y -= 12;
       }
     };
-    if (others.length)
-      note(
-        `Também anunciado em ${others.map((l) => l.label).join(", ")}. Os números desses portais entram no relatório assim que o período for confirmado.`,
-      );
     if (failed.length)
       note(`Sem atualização nesta semana: ${failed.map((l) => l.label).join(", ")}.`);
     y -= 16;
