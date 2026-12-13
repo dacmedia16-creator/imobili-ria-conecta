@@ -51,6 +51,25 @@ $c$;
 CREATE FUNCTION pg_temp.ev(_l uuid, _tipo text) RETURNS bigint LANGUAGE sql AS
   $c$ SELECT count(*) FROM public.lead_eventos WHERE lead_id = _l AND tipo = _tipo $c$;
 CREATE FUNCTION pg_temp.v(_k text) RETURNS uuid LANGUAGE sql AS $c$ SELECT v FROM _ids WHERE k = _k $c$;
+-- Negativa por chamada: SQLSTATE esperado (e mensagem, se dada) E nenhum lead novo no banco inteiro.
+CREATE FUNCTION pg_temp.neg(_uid uuid, _tel text, _funil text, _st text, _papel text DEFAULT 'authenticated',
+                            _msg text DEFAULT NULL) RETURNS boolean
+LANGUAGE plpgsql AS $c$
+DECLARE n0 bigint := (SELECT count(*) FROM public.leads); r record;
+BEGIN
+  r := pg_temp.cria(_uid, _tel, _funil, NULL, NULL, false, _papel);
+  RETURN r.st = _st AND (_msg IS NULL OR r.msg = _msg) AND (SELECT count(*) FROM public.leads) = n0;
+END $c$;
+-- Quantos dos ids a pessoa enxerga pela RLS (papel authenticated, sessão dela).
+CREATE FUNCTION pg_temp.vis(_uid uuid, _ids uuid[]) RETURNS bigint LANGUAGE plpgsql AS $c$
+DECLARE n bigint;
+BEGIN
+  PERFORM pg_temp.como(_uid);
+  SET LOCAL ROLE authenticated;
+  n := (SELECT count(*) FROM public.leads WHERE id = ANY(_ids));
+  RESET ROLE;
+  RETURN n;
+END $c$;
 
 UPDATE public.lead_config SET ia_ativa = true WHERE organization_id = pg_temp.v('A');
 
@@ -70,10 +89,17 @@ BEGIN
     PERFORM pg_temp.ok(r.st = 'ok' AND l.funil = c.f AND l.etapa = 'novo' AND l.responsavel_id = pg_temp.v('C1'),
       'T0' || c.n || ' corretor cria ' || c.f || ': funil ' || c.f || ', etapa novo, responsavel = ele');
   END LOOP;
-  r := pg_temp.cria(pg_temp.v('TL'), '15900067107', 'locacao');
-  SELECT * INTO l FROM public.leads WHERE id = r.id;
-  PERFORM pg_temp.ok(r.st = 'ok' AND l.funil = 'locacao' AND l.etapa = 'novo' AND l.responsavel_id = pg_temp.v('TL'),
-    'T07 team leader cria locacao: funil locacao, etapa novo');
+  -- T07: team leader nos TRÊS funis (subcasos); cada um confere funil, etapa e responsável.
+  n0 := 0;
+  FOR c IN SELECT * FROM (VALUES ('venda', '071'), ('captacao', '072'), ('locacao', '073')) v(f, s) LOOP
+    r := pg_temp.cria(pg_temp.v('TL'), '15900067' || c.s, c.f);
+    SELECT * INTO l FROM public.leads WHERE id = r.id;
+    IF r.st = 'ok' AND l.funil = c.f AND l.etapa = 'novo' AND l.responsavel_id = pg_temp.v('TL') THEN
+      n0 := n0 + 1;
+    END IF;
+  END LOOP;
+  PERFORM pg_temp.ok(n0 = 3,
+    'T07 team leader cria venda, captacao e locacao: funil certo, etapa novo, responsavel = ele (3/3)');
   r := pg_temp.cria(pg_temp.v('GA'), '15900067108', NULL, NULL, NULL, true);
   SELECT * INTO l FROM public.leads WHERE id = r.id;
   PERFORM pg_temp.ok(r.st = 'ok' AND l.funil = 'venda' AND l.etapa = 'novo',
@@ -95,24 +121,32 @@ BEGIN
   r := pg_temp.cria(pg_temp.v('GA'), '15900067111', 'aluguel');
   PERFORM pg_temp.ok(r.st = '22023' AND r.msg = 'Funil invalido' AND (SELECT count(*) FROM public.leads) = n0,
     'T11 gestor com _funil invalido -> 22023 e 0 leads novos');
-  r := pg_temp.cria(pg_temp.v('C1'), '15900067112', 'Venda');
-  PERFORM pg_temp.ok(r.st = '22023' AND r.msg = 'Funil invalido' AND (SELECT count(*) FROM public.leads) = n0,
-    'T12 corretor com _funil invalido -> 22023 e 0 leads novos');
+  PERFORM pg_temp.ok(pg_temp.neg(pg_temp.v('C1'), '15900067112', 'Venda', '22023', 'authenticated', 'Funil invalido')
+    AND pg_temp.neg(pg_temp.v('TL'), '15900067132', 'aluguel', '22023', 'authenticated', 'Funil invalido')
+    AND pg_temp.neg(pg_temp.v('TL'), '15900067133', NULL, '22023', 'authenticated', 'Funil invalido'),
+    'T12 corretor e team leader com _funil invalido/NULL -> 22023 e 0 leads novos (cada chamada)');
   r := pg_temp.cria(pg_temp.v('C1'), '15900067113', 'locacao', pg_temp.v('C2'));
   PERFORM pg_temp.ok(r.st = '42501' AND (SELECT count(*) FROM public.leads) = n0,
     'T13 corretor com _responsavel_id de outro e funil valido -> 42501 e 0 leads');
-  r := pg_temp.cria(pg_temp.v('FI'), '15900067114', 'locacao');
-  PERFORM pg_temp.ok(r.st = '42501' AND (SELECT count(*) FROM public.leads) = n0,
-    'T14 papel sem permissao (financeiro) com locacao -> 42501 e 0 leads');
-  r := pg_temp.cria(pg_temp.v('FI'), '15900067114', 'invalido');
+  PERFORM pg_temp.ok(pg_temp.neg(pg_temp.v('FI'), '15900067141', 'venda', '42501')
+    AND pg_temp.neg(pg_temp.v('FI'), '15900067142', 'captacao', '42501')
+    AND pg_temp.neg(pg_temp.v('FI'), '15900067143', 'locacao', '42501'),
+    'T14 papel sem permissao (financeiro) em venda, captacao e locacao -> 42501 e 0 leads (cada chamada)');
   PERFORM pg_temp.ok(
     NOT has_function_privilege('anon', 'public.lead_criar(text,text,text,text,text,uuid,uuid,text)', 'EXECUTE')
-    AND r.st = '42501' AND (SELECT count(*) FROM public.leads) = n0,
-    'T15 anon sem EXECUTE na assinatura de 8 argumentos (e portao de papel antes do funil)');
-  r := pg_temp.cria(NULL, '15900067116', 'venda', NULL, NULL, false, 'anon');
-  PERFORM pg_temp.ok(r.st = '42501' AND (SELECT count(*) FROM public.leads) = n0
-    AND (pg_temp.cria(NULL, '15900067116', 'venda')).st = '42501' AND (SELECT count(*) FROM public.leads) = n0,
-    'T16 sem login (anon e authenticated sem sub) -> 42501 e 0 leads');
+    AND pg_temp.neg(pg_temp.v('FI'), '15900067151', 'invalido', '42501')
+    AND pg_temp.neg(pg_temp.v('FI'), '15900067152', NULL, '42501'),
+    'T15 anon sem EXECUTE na assinatura de 8; financeiro com funil invalido/NULL -> 42501 (portao de papel antes do funil)');
+  PERFORM pg_temp.ok(
+        pg_temp.neg(NULL, '15900067161', 'venda', '42501', 'anon')
+    AND pg_temp.neg(NULL, '15900067162', 'captacao', '42501', 'anon')
+    AND pg_temp.neg(NULL, '15900067163', 'locacao', '42501', 'anon')
+    AND pg_temp.neg(NULL, '15900067164', 'invalido', '42501', 'anon')
+    AND pg_temp.neg(NULL, '15900067165', 'venda', '42501')
+    AND pg_temp.neg(NULL, '15900067166', 'captacao', '42501')
+    AND pg_temp.neg(NULL, '15900067167', 'locacao', '42501')
+    AND pg_temp.neg(NULL, '15900067168', 'invalido', '42501'),
+    'T16 sem login (anon e authenticated sem sub) em venda, captacao, locacao e invalido -> 42501 e 0 leads (cada chamada)');
 END $$;
 
 SELECT pg_temp.ok(
@@ -122,29 +156,48 @@ SELECT pg_temp.ok(
                    WHERE p.oid = 'public.lead_criar(text,text,text,text,text,uuid,uuid,text)'::regprocedure AND a.grantee = 0),
   'T17 authenticated e service_role tem EXECUTE; PUBLIC nao');
 
--- ===== T18–T19: outra imobiliária =====
+-- ===== T18–T19: outra imobiliária — GESTOR efetivo da B (GB, papel 'gestor') e corretor da B (CB), nos TRÊS funis.
+-- Cada criação: ok, org B, funil certo, responsável = quem cadastrou, contagem da A intacta. Visibilidade pela RLS
+-- (authenticated) nos dois sentidos, com controle positivo da própria org (senão "0 visíveis" passaria à toa).
 DO $$
-DECLARE r record; na bigint; vis_ga bigint; vis_c1 bigint;
+DECLARE r record; l public.leads; f text; na bigint; idsa uuid[]; idsb uuid[] := '{}'; n int; quem text; tel int := 0;
 BEGIN
-  na := (SELECT count(*) FROM public.leads WHERE organization_id = pg_temp.v('A'));
-  r := pg_temp.cria(pg_temp.v('BA'), '15900067118', 'locacao');
-  PERFORM pg_temp.como(pg_temp.v('GA')); SET LOCAL ROLE authenticated;
-  vis_ga := (SELECT count(*) FROM public.leads WHERE id = r.id);
-  RESET ROLE;
-  PERFORM pg_temp.como(pg_temp.v('C1')); SET LOCAL ROLE authenticated;
-  vis_c1 := (SELECT count(*) FROM public.leads WHERE id = r.id);
-  RESET ROLE;
-  PERFORM pg_temp.ok(r.st = 'ok' AND (SELECT organization_id = pg_temp.v('B') AND funil = 'locacao' FROM public.leads WHERE id = r.id)
-    AND vis_ga = 0 AND vis_c1 = 0 AND (SELECT count(*) FROM public.leads WHERE organization_id = pg_temp.v('A')) = na,
-    'T18 gestor da org B cria locacao: lead so na B; gestor e corretor da A nao o veem; nada novo na A');
-  r := pg_temp.cria(pg_temp.v('CB'), '15900067119', 'captacao');
-  PERFORM pg_temp.como(pg_temp.v('GA')); SET LOCAL ROLE authenticated;
-  vis_ga := (SELECT count(*) FROM public.leads WHERE id = r.id);
-  RESET ROLE;
-  PERFORM pg_temp.ok(r.st = 'ok' AND (SELECT organization_id = pg_temp.v('B') AND funil = 'captacao'
-                                             AND responsavel_id = pg_temp.v('CB') FROM public.leads WHERE id = r.id)
-    AND vis_ga = 0 AND (SELECT count(*) FROM public.leads WHERE organization_id = pg_temp.v('A')) = na,
-    'T19 corretor da org B cria captacao: so na B; contagem da A inalterada');
+  idsa := ARRAY(SELECT id FROM public.leads WHERE organization_id = pg_temp.v('A') AND nome = 'Cliente Ficticio Funil');
+  FOREACH quem IN ARRAY ARRAY['GB', 'CB'] LOOP
+    n := 0;
+    FOREACH f IN ARRAY ARRAY['venda', 'captacao', 'locacao'] LOOP
+      tel := tel + 1;
+      na := (SELECT count(*) FROM public.leads WHERE organization_id = pg_temp.v('A'));
+      r := pg_temp.cria(pg_temp.v(quem), '1590006718' || tel, f);
+      SELECT * INTO l FROM public.leads WHERE id = r.id;
+      IF r.st = 'ok' AND l.organization_id = pg_temp.v('B') AND l.funil = f AND l.etapa = 'novo'
+         AND l.responsavel_id = pg_temp.v(quem)
+         AND (SELECT count(*) FROM public.leads WHERE organization_id = pg_temp.v('A')) = na THEN
+        n := n + 1; idsb := idsb || r.id;
+      END IF;
+    END LOOP;
+    IF quem = 'GB' THEN
+      -- GB vê os 3 dele (controle positivo) e NENHUM lead da A; AA/GA/C1 (A) não veem os da B. Controle positivo da A:
+      -- o admin AA vê TODOS os leads manuais da A (leads_admin) e GA vê os da carteira dele (RLS de hoje, sem mudança).
+      PERFORM pg_temp.ok(n = 3 AND (SELECT count(*) FROM public.user_roles WHERE user_id = pg_temp.v('GB')
+                                     AND organization_id = pg_temp.v('B') AND role::text = 'gestor') = 1
+        AND pg_temp.vis(pg_temp.v('GB'), idsb) = 3 AND pg_temp.vis(pg_temp.v('GB'), idsa) = 0
+        AND pg_temp.vis(pg_temp.v('AA'), idsb) = 0 AND pg_temp.vis(pg_temp.v('GA'), idsb) = 0
+        AND pg_temp.vis(pg_temp.v('C1'), idsb) = 0
+        AND cardinality(idsa) > 0 AND pg_temp.vis(pg_temp.v('AA'), idsa) = cardinality(idsa)
+        AND pg_temp.vis(pg_temp.v('GA'), ARRAY(SELECT id FROM public.leads WHERE responsavel_id = pg_temp.v('GA'))) > 0,
+        'T18 gestor da org B cria venda, captacao e locacao: so na B, A intacta; B nao ve A e A nao ve B (controle positivo)');
+    ELSE
+      PERFORM pg_temp.ok(n = 3
+        AND pg_temp.vis(pg_temp.v('CB'), idsb[4:6]) = 3 AND pg_temp.vis(pg_temp.v('CB'), idsa) = 0
+        AND pg_temp.vis(pg_temp.v('CB'), idsb[1:3]) = 0   -- corretor B não vê os do gestor B (RLS de hoje)
+        AND pg_temp.vis(pg_temp.v('BA'), idsb) = 6        -- controle positivo B: admin B vê os 6
+        AND pg_temp.vis(pg_temp.v('AA'), idsb[4:6]) = 0
+        AND pg_temp.vis(pg_temp.v('GA'), idsb[4:6]) = 0 AND pg_temp.vis(pg_temp.v('C1'), idsb[4:6]) = 0
+        AND pg_temp.vis(pg_temp.v('C1'), ARRAY(SELECT id FROM public.leads WHERE responsavel_id = pg_temp.v('C1'))) > 0,
+        'T19 corretor da org B cria venda, captacao e locacao: so na B, A intacta; B nao ve A e A nao ve B (controle positivo)');
+    END IF;
+  END LOOP;
 END $$;
 
 -- ===== T20–T21: estrutura =====

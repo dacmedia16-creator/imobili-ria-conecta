@@ -5,19 +5,19 @@ T03 gestor cria locacao: funil locacao e etapa novo
 T04 corretor cria venda: funil venda, etapa novo, responsavel = ele
 T05 corretor cria captacao: funil captacao, etapa novo, responsavel = ele
 T06 corretor cria locacao: funil locacao, etapa novo, responsavel = ele
-T07 team leader cria locacao: funil locacao, etapa novo
+T07 team leader cria venda, captacao e locacao: funil certo, etapa novo, responsavel = ele (3/3)
 T08 gestor sem _funil (chamada antiga de 7 argumentos) -> venda
 T09 corretor sem _funil (chamada antiga) -> venda
 T10 _funil NULL -> 22023 Funil invalido e 0 leads novos
 T11 gestor com _funil invalido -> 22023 e 0 leads novos
-T12 corretor com _funil invalido -> 22023 e 0 leads novos
+T12 corretor e team leader com _funil invalido/NULL -> 22023 e 0 leads novos (cada chamada)
 T13 corretor com _responsavel_id de outro e funil valido -> 42501 e 0 leads
-T14 papel sem permissao (financeiro) com locacao -> 42501 e 0 leads
-T15 anon sem EXECUTE na assinatura de 8 argumentos (e portao de papel antes do funil)
-T16 sem login (anon e authenticated sem sub) -> 42501 e 0 leads
+T14 papel sem permissao (financeiro) em venda, captacao e locacao -> 42501 e 0 leads (cada chamada)
+T15 anon sem EXECUTE na assinatura de 8; financeiro com funil invalido/NULL -> 42501 (portao de papel antes do funil)
+T16 sem login (anon e authenticated sem sub) em venda, captacao, locacao e invalido -> 42501 e 0 leads (cada chamada)
 T17 authenticated e service_role tem EXECUTE; PUBLIC nao
-T18 gestor da org B cria locacao: lead so na B; gestor e corretor da A nao o veem; nada novo na A
-T19 corretor da org B cria captacao: so na B; contagem da A inalterada
+T18 gestor da org B cria venda, captacao e locacao: so na B, A intacta; B nao ve A e A nao ve B (controle positivo)
+T19 corretor da org B cria venda, captacao e locacao: so na B, A intacta; B nao ve A e A nao ve B (controle positivo)
 T20 exatamente 1 lead_criar em pg_proc (sem sobrecarga)
 T21 SECURITY DEFINER e search_path vazio iguais aos de antes
 T22 gestor, locacao, com responsavel: funil locacao, prazo de aceite, 1 aviso ao escolhido, 0 eventos funil

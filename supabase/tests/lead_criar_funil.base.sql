@@ -4,7 +4,7 @@
 -- Tudo numa transação DESFEITA pelo runner. Dados 100% fictícios (ids inventados, telefones 159000xxxxx).
 --   A: AA admin; GA gestor; C1 corretor; TL team_leader; C2 corretor (captador do imóvel CP); FI só-financeiro;
 --      GD gestor com id de demonstração (de30de30-…: passa em leads_gestor, NÃO pode ser responsável de lead).
---   B: BA admin; CB corretor.
+--   B: BA admin; GB gestor (gestor efetivo da B, usado na matriz "outra imobiliária"); CB corretor.
 --   Leads já existentes em A (X1..X3) para provar que a migration não toca em lead existente.
 -- Também fotografa o catálogo ANTES (funções vizinhas, RLS, atributos/ACL de lead_criar, linhas existentes).
 
@@ -57,8 +57,9 @@ DECLARE
   C2 uuid := 'f1a00000-0000-4000-8000-000000000005'; FI uuid := 'f1a00000-0000-4000-8000-000000000006';
   GD uuid := 'de30de30-0000-4000-8000-0000000000f1';
   BA uuid := 'f1b00000-0000-4000-8000-000000000001'; CB uuid := 'f1b00000-0000-4000-8000-000000000002';
+  GB uuid := 'f1b00000-0000-4000-8000-000000000003';
   CP uuid := 'f1a00000-0000-4000-8000-0000000000c1';
-  TODOS uuid[] := ARRAY[AA, GA, C1, TL, C2, FI, GD, BA, CB];
+  TODOS uuid[] := ARRAY[AA, GA, C1, TL, C2, FI, GD, BA, CB, GB];
   _k text; _id uuid;
 BEGIN
   INSERT INTO public.organizations (id, slug, nome, status) VALUES
@@ -67,13 +68,13 @@ BEGIN
   INSERT INTO auth.users (id) SELECT unnest(TODOS);
   INSERT INTO public.profiles (id, nome, email, ativo, organization_id)
   SELECT u, 'Pessoa Ficticia ' || right(u::text, 2), 'leadfunil-' || right(u::text, 4) || '@exemplo.test', true,
-         CASE WHEN u IN (BA, CB) THEN B ELSE A END
+         CASE WHEN u IN (BA, CB, GB) THEN B ELSE A END
     FROM unnest(TODOS) u;
   INSERT INTO public.organization_members (organization_id, user_id, ativo)
-  SELECT CASE WHEN u IN (BA, CB) THEN B ELSE A END, u, true FROM unnest(TODOS) u;
+  SELECT CASE WHEN u IN (BA, CB, GB) THEN B ELSE A END, u, true FROM unnest(TODOS) u;
   INSERT INTO public.user_roles (user_id, role, organization_id) VALUES
     (AA, 'admin', A), (GA, 'gestor', A), (C1, 'corretor', A), (TL, 'team_leader', A), (C2, 'corretor', A),
-    (FI, 'financeiro', A), (GD, 'gestor', A), (BA, 'admin', B), (CB, 'corretor', B);
+    (FI, 'financeiro', A), (GD, 'gestor', A), (BA, 'admin', B), (CB, 'corretor', B), (GB, 'gestor', B);
   INSERT INTO public.organization_modules (organization_id, module, enabled) VALUES (A, 'leads', true), (B, 'leads', true)
   ON CONFLICT (organization_id, module) DO UPDATE SET enabled = true;
   PERFORM public.leads_preparar_org(A);
@@ -92,7 +93,7 @@ BEGIN
     INSERT INTO _ids VALUES (_k, _id);
   END LOOP;
   INSERT INTO _ids VALUES ('A', A), ('B', B), ('AA', AA), ('GA', GA), ('C1', C1), ('TL', TL), ('C2', C2), ('FI', FI),
-    ('GD', GD), ('BA', BA), ('CB', CB), ('CP', CP);
+    ('GD', GD), ('BA', BA), ('CB', CB), ('GB', GB), ('CP', CP);
 END $$;
 SET LOCAL session_replication_role = origin;
 
