@@ -700,7 +700,7 @@ describe("Feedback MAX — regras do cartão Imovelweb (§12 F3)", () => {
     expect(await pdf(comNovas)).toBe(await pdf(semNovas));
   });
 
-  it("R12 histórico de leituras e outros portais inalterados; 390 px: colunas empilham, sem botão novo", async () => {
+  it("R12 sem card de histórico de leituras, outros portais inalterados; 390 px: colunas empilham, sem botão novo", async () => {
     executados++;
     loginComo(U.dono, ["corretor"]);
     const card = (await abrirCartao())!;
@@ -709,12 +709,11 @@ describe("Feedback MAX — regras do cartão Imovelweb (§12 F3)", () => {
     expect(zapCard.textContent).toContain("777 visualizações · 9 contatos");
     expect(zapCard.textContent).toContain("desde a publicação");
     expect(within(zapCard).queryByText("Últimos 180 dias")).toBeNull();
-    // Histórico de leituras: a leitura dele continua só com as colunas de 30 dias.
+    // Histórico de leituras: card retirado da tela (pedido de Denis 13/12) — nem aparece nem consulta.
     const ehHist = (c: Chamada) =>
       c.url.startsWith("/rest/v1/portal_listing_snapshots") && c.url.includes("listing_code=like");
-    await waitFor(() => expect(chamadas.some(ehHist)).toBe(true));
-    const hist = chamadas.filter(ehHist);
-    for (const h of hist) expect(h.url).not.toMatch(/180d|_total/);
+    expect(screen.queryByText(/Histórico das leituras/)).toBeNull();
+    expect(chamadas.some(ehHist)).toBe(false);
     // Celular: 1 coluna por padrão; 2 colunas só acima de 420 px (maquete). Nada clicável novo no cartão.
     const grade = within(card).getByTestId("imovelweb-janelas").firstElementChild!;
     expect(grade.className).toContain("grid-cols-1");
