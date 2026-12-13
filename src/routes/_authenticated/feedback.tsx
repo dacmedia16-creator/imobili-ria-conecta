@@ -23,6 +23,7 @@ import { useAuth } from "@/lib/auth";
 import {
   aplicarImovelwebAntigo,
   cartaoImovelweb,
+  notaPortaisSemPeriodo,
   IMOVELWEB_DIAS_BUSCA_ANTIGA,
   PORTAL_LABEL,
   SNAPSHOT_SELECT_IMOVELWEB_ANTIGO,
@@ -783,6 +784,16 @@ function Review({
               {cartaoIw(listing.imovelwebVencido)}
             </div>
           )}
+          {(() => {
+            const nota = notaPortaisSemPeriodo(
+              listing.lines.filter((l) => !l.error).map((l) => l.portal),
+            );
+            return nota ? (
+              <p className="text-xs text-muted-foreground" data-testid="nota-portais-sem-periodo">
+                {nota}
+              </p>
+            ) : null;
+          })()}
           {!listing.lines.length && !listing.imovelwebVencido && !paid && (
             <p className="text-muted-foreground">Sem números dos portais ainda.</p>
           )}

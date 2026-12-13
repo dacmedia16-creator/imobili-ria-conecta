@@ -5,7 +5,7 @@
  * Regra de dados (t_056d5a01): cada portal com o próprio número e período (sem período = "número informado pelo
  * portal"); nada de somar períodos diferentes; erro de coleta = "sem atualização".
  */
-import { reportLines, type ListingFeedback } from "@/lib/owner-feedback";
+import { notaPortaisSemPeriodo, reportLines, type ListingFeedback } from "@/lib/owner-feedback";
 import { nextActions, type ActionSummary } from "@/lib/owner-feedback-actions";
 import { proximoTexto, type OwnerPlan } from "@/lib/feedback-captacao";
 import { paidOwnerLabel, paidPeriodText, type PaidTrafficSummary } from "@/lib/paid-traffic";
@@ -342,6 +342,8 @@ export async function buildOwnerFeedbackPdf(input: OwnerPdfInput): Promise<Uint8
         y -= 12;
       }
     };
+    const semPeriodo = notaPortaisSemPeriodo([...mostrados]);
+    if (semPeriodo) note(semPeriodo);
     if (failed.length)
       note(`Sem atualização nesta semana: ${failed.map((l) => l.label).join(", ")}.`);
     y -= 16;

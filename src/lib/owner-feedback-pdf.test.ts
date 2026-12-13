@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   groupByListing,
   IMOVELWEB_CONTATOS_JANELAS,
+  ownerMessage,
   reportLines,
   type Snapshot,
 } from "./owner-feedback";
@@ -145,49 +146,98 @@ describe("PDF do feedback", () => {
       expect(t.match(/número informado pelo portal/g)?.length).toBe(3);
       expect(t).not.toMatch(/assim que o período for confirmado|Também anunciado em/);
     });
-    it("Imovelweb com 180 dias: rótulo dd/mm e contatos de 30 dias com a flag desligada; sem total", async () => {
+    // t_c67a68bf (Denis 13/12): Imovelweb com contatos de 180 dias e linha própria do total; outros portais com aviso.
+    it("Imovelweb: 180 dias (716 vis. / 17 contatos, 16/06 a 13/12) e total (1.529 / 33), cada um com o seu rótulo", async () => {
       const t = await textoPdf(real());
+      const ls = linhas(t);
       expect(t).toContain("Período: últimos 180 dias (16/06 a 13/12)");
-      expect(t).toMatch(/716/);
-      expect(t).toContain("contatos: últimos 30 dias");
-      // Contatos de 180 dias (17), total do Imovelweb (1.529/33) e o número de 30 dias (154) não aparecem.
-      expect(t).not.toMatch(/\b17\b|1\.529|\b33\b|\b154\b/);
-      // Sem linha TOTAL e sem cartões somados (períodos diferentes).
-      expect(linhas(t)).not.toContain("TOTAL");
+      expect(t).toContain("Imovelweb - total"); // pdfSafe troca o travessão por hífen
+      expect(t).toContain("tudo o que o portal guarda deste anúncio");
+      // Linha dos 180 dias: 716 e 17; linha do total: 1.529 e 33 (pdftotext -raw junta a linha da tabela).
+      expect(ls.some((l) => /716 17\b/.test(l))).toBe(true);
+      expect(ls.some((l) => /1\.529 33\b/.test(l))).toBe(true);
+      // Nada dos 30 dias (154 vis. / 5 contatos) nem nota de contatos de 30 dias.
+      expect(t).not.toMatch(/contatos: últimos 30 dias|\b154\b/);
+      // Sem linha TOTAL somada entre portais e sem cartões somados.
+      expect(ls).not.toContain("TOTAL");
       expect(t).not.toMatch(/CONTATOS RECEBIDOS|3\.338|3\.492/);
     });
-    it("Imovelweb sem 180 dias cai para os 30 dias com o rótulo atual", async () => {
+    it("nota: os outros portais só informam número acumulado, sem promessa", async () => {
+      const t = (await textoPdf(real())).replace(/\s+/g, " ");
+      expect(t).toContain(
+        "ZAP, OLX e VivaReal, Cliquei Mudei e Chaves na Mão só informam um número acumulado, sem separar por período (180 dias / 30 dias).",
+      );
+      expect(t).not.toMatch(/em breve|assim que|futuramente|vai entrar/i);
+      // Só o Imovelweb: sem nota.
+      const [so] = groupByListing([snap({ collected_on: "2026-12-13", views_180d: 716 })]);
+      const t2 = (await textoPdf(so)).replace(/\s+/g, " ");
+      expect(t2).not.toMatch(/número acumulado/);
+    });
+    it("Imovelweb sem 180 dias cai para os 30 dias com o rótulo deles; total segue em linha própria", async () => {
       const t = await textoPdf(
         real({ views_180d: null, impressions_180d: null, contacts_180d: null }),
       );
       expect(t).toContain("Período: últimos 30 dias (13/11/2026 a 12/12/2026)");
       expect(t).toMatch(/154/);
-      expect(t).not.toMatch(/180 dias|716|contatos: últimos 30 dias/);
+      expect(t).not.toMatch(/últimos 180 dias|716|contatos: últimos 30 dias/);
+      expect(t).toContain("Imovelweb - total"); // pdfSafe troca o travessão por hífen
       // Erro só na janela de 180 dias também cai para os 30.
       const e = await textoPdf(real({ error_180d: "HTTP 500" }));
       expect(e).toContain("últimos 30 dias (13/11/2026 a 12/12/2026)");
       expect(e).not.toMatch(/716/);
+      // Sem 180 dias e sem total: só a linha de 30 dias.
+      const s30 = await textoPdf(
+        real({ views_180d: null, contacts_180d: null, views_total: null, contacts_total: null }),
+      );
+      expect(s30).not.toMatch(/Imovelweb - total|1\.529/);
     });
-    it("reportLines respeita IMOVELWEB_CONTATOS_JANELAS: ligada usa os contatos de 180 dias", () => {
-      expect(IMOVELWEB_CONTATOS_JANELAS).toBe(false);
-      const iwDe = (contatos?: boolean) =>
-        reportLines(real(), { hoje: "2026-12-13", contatos }).find(
-          (l) => l.portal === "imovelweb",
-        )!;
-      const iwDesl = iwDe();
-      expect([iwDesl.views, iwDesl.contacts, iwDesl.contactsNote]).toEqual([
+    it('reportLines: 180d e total com os contatos de cada janela; contato nulo é null ("—"), nunca o de 30 dias', () => {
+      expect(IMOVELWEB_CONTATOS_JANELAS).toBe(true);
+      const ls = reportLines(real(), { hoje: "2026-12-13" });
+      expect(ls.map((l) => l.label)).toEqual([
+        "ZAP, OLX e VivaReal",
+        "Imovelweb",
+        "Imovelweb — total",
+        "Cliquei Mudei",
+        "Chaves na Mão",
+      ]);
+      const iw = ls.filter((l) => l.portal === "imovelweb");
+      expect(iw.map((l) => [l.views, l.contacts, l.contactsNote])).toEqual([
+        [716, 17, null],
+        [1529, 33, null],
+      ]);
+      const nulos = reportLines(real({ contacts_180d: null, contacts_total: null }), {
+        hoje: "2026-12-13",
+      }).filter((l) => l.portal === "imovelweb");
+      expect(nulos.map((l) => l.contacts)).toEqual([null, null]);
+      const msg = ownerMessage({
+        listing: real({ contacts_180d: null }),
+        recommendation: "x",
+        hoje: "2026-12-13",
+      });
+      expect(msg).toContain(
+        "• Imovelweb (últimos 180 dias (16/06 a 13/12)): 716 visualizações e — contatos",
+      );
+      expect(msg).not.toMatch(/716 visualizações e 0 contatos|716 visualizações e 5 contatos/);
+      // Flag desligada (compatibilidade): volta aos contatos de 30 dias com a nota.
+      const desl = reportLines(real(), { hoje: "2026-12-13", contatos: false }).find(
+        (l) => l.portal === "imovelweb",
+      )!;
+      expect([desl.views, desl.contacts, desl.contactsNote]).toEqual([
         716,
         5,
         "contatos: últimos 30 dias",
       ]);
-      const iwLig = iwDe(true);
-      expect([iwLig.views, iwLig.contacts, iwLig.contactsNote]).toEqual([716, 17, null]);
-      expect(reportLines(real(), { hoje: "2026-12-13" }).map((l) => l.portal)).toEqual([
-        "zap",
-        "imovelweb",
-        "cliqueimudei",
-        "chavesnamao",
-      ]);
+    });
+    it("mensagem ao proprietário: 180 dias e total do Imovelweb em linhas separadas", () => {
+      const msg = ownerMessage({ listing: real(), recommendation: "x", hoje: "2026-12-13" });
+      expect(msg).toContain(
+        "• Imovelweb (últimos 180 dias (16/06 a 13/12)): 716 visualizações e 17 contatos",
+      );
+      expect(msg).toContain(
+        "• Imovelweb — total (tudo o que o portal guarda deste anúncio): 1.529 visualizações e 33 contatos",
+      );
+      expect(msg).not.toMatch(/contatos: últimos 30 dias/);
     });
     it("'Anunciado em' lista os 4 portais completos (sem corte)", async () => {
       const t = await textoPdf(real());

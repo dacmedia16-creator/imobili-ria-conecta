@@ -46,10 +46,10 @@ export const SNAPSHOT_SELECT =
   "portal,collected_on,listing_code,broker_id,window_kind,window_from,window_to,impressions,views,contacts,error,views_180d,impressions_180d,contacts_180d,window_180_from,window_180_to,error_180d,views_total,impressions_total,contacts_total,error_total";
 
 /**
- * Contatos dos 180 dias e do total no cartão do Imovelweb. DESLIGADO até a conferência C7 da coleta (F2)
- * confirmar que "contato" do endpoint novo é o mesmo do atual (decisão de Denis, 11/12/2026).
+ * Contatos dos 180 dias e do total do Imovelweb (cartão, PDF e mensagem). LIGADO por decisão de Denis em
+ * 13/12/2026 (t_c67a68bf), revogando a de 11/12 que os deixava desligados.
  */
-export const IMOVELWEB_CONTATOS_JANELAS = false;
+export const IMOVELWEB_CONTATOS_JANELAS = true;
 /** Soma de códigos variantes coletados em dias diferentes só vale se a coleta mais antiga tiver até 8 dias
  * (coleta semanal + 1 dia de folga, SPEC D6). Acima disso a soma seria parcial → "—", sem texto de aviso. */
 export const IMOVELWEB_DIAS_DESATUALIZADO = 8;
@@ -67,6 +67,8 @@ export interface ImovelwebJanelas {
   d180Impressions?: number | null;
   d180From?: string | null;
   d180To?: string | null;
+  /** Aparições em buscas do total no Imovelweb (relatório ao proprietário, t_c67a68bf). */
+  totalImpressions?: number | null;
   /** Data do "Coletado em" (com variantes, a mais antiga das coletas somadas). */
   coletadoEm: string;
   /** Com variantes somadas: a coleta MAIS NOVA entre elas (≠ coletadoEm = soma de dias diferentes). */
@@ -171,6 +173,7 @@ function juntaJanelas(
     d180: j(a.d180, b.d180),
     total: j(a.total, b.total),
     d180Impressions: soma2(a.d180Impressions ?? null, b.d180Impressions ?? null),
+    totalImpressions: soma2(a.totalImpressions ?? null, b.totalImpressions ?? null),
     // Janelas diferentes entre variantes: sem datas no rótulo (nunca uma data que não vale para a soma).
     d180From: mesma ? (a.d180From ?? null) : null,
     d180To: mesma ? (a.d180To ?? null) : null,
@@ -346,6 +349,7 @@ function janelasImovelweb(cur: Snapshot, hist: Snapshot[]): ImovelwebJanelas {
     d180Impressions: ok180 ? (cur.impressions_180d ?? null) : null,
     d180From: ok180 ? (cur.window_180_from ?? null) : null,
     d180To: ok180 ? (cur.window_180_to ?? null) : null,
+    totalImpressions: total.views != null ? (cur.impressions_total ?? null) : null,
     coletadoEm: cur.collected_on,
     falhou: Boolean(cur.error) && d180.views == null && total.views == null,
   };
@@ -447,7 +451,7 @@ export function cartaoImovelweb(
   if (j.d180.views == null && j.total.views == null) return semNumero;
   const col = (rotulo: string, x: JanelaImovelweb) => {
     if (x.views == null) return { rotulo, valor: "sem dado", detalhe: null, semDado: true };
-    const c = contatos && x.contacts != null ? ` · ${nBR(x.contacts)} contatos` : "";
+    const c = contatos ? ` · ${x.contacts != null ? nBR(x.contacts) : "—"} contatos` : "";
     return { rotulo, valor: nBR(x.views), detalhe: `visualizações${c}`, semDado: false };
   };
   const colunas = [col("Últimos 180 dias", j.d180), col("Total no Imovelweb", j.total)];
@@ -462,6 +466,22 @@ const nBR = (x: number) => x.toLocaleString("pt-BR");
 /** Observação das linhas sem período confirmado pelo portal (sem prometer período, t_056d5a01). */
 export const NOTA_NUMERO_PORTAL = "número informado pelo portal";
 export const NOTA_CONTATOS_30D = "contatos: últimos 30 dias";
+export const ROTULO_TOTAL_IMOVELWEB = "Imovelweb — total";
+export const PERIODO_TOTAL_IMOVELWEB = "tudo o que o portal guarda deste anúncio";
+
+/**
+ * Aviso curto dos portais que só informam um número acumulado (PDF e tela, decisão de Denis 13/12/2026,
+ * t_c67a68bf). Recebe os portais mostrados; sem nenhum além do Imovelweb, devolve null.
+ */
+export function notaPortaisSemPeriodo(portais: PortalKey[]): string | null {
+  const nomes = [...new Set(portais)]
+    .filter((p) => p !== "imovelweb")
+    .sort((a, b) => Object.keys(PORTAL_LABEL).indexOf(a) - Object.keys(PORTAL_LABEL).indexOf(b))
+    .map((p) => PORTAL_LABEL[p]);
+  if (!nomes.length) return null;
+  const lista = nomes.length > 1 ? `${nomes.slice(0, -1).join(", ")} e ${nomes.at(-1)}` : nomes[0];
+  return `${lista} só ${nomes.length > 1 ? "informam" : "informa"} um número acumulado, sem separar por período (180 dias / 30 dias).`;
+}
 
 /** Uma linha do quadro "Desempenho nos portais" (PDF e mensagem ao proprietário). */
 export interface ReportLine {
@@ -486,8 +506,8 @@ const hojeSP = () =>
   new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" }).slice(0, 10);
 
 /** Janela de 180 dias do Imovelweb utilizável no relatório (mesmas travas do cartão: nunca número parcial). */
-function imovelweb180(j: ImovelwebJanelas | undefined, hoje: string): boolean {
-  if (!j || j.incompleto || j.falhou || j.d180.views == null) return false;
+function imovelwebConfiavel(j: ImovelwebJanelas | undefined, hoje: string): j is ImovelwebJanelas {
+  if (!j || j.incompleto || j.falhou) return false;
   if (j.coletadoAte && j.coletadoAte !== j.coletadoEm) {
     const dias = diasDesde(j.coletadoEm, hoje);
     if (dias == null || dias > IMOVELWEB_DIAS_DESATUALIZADO) return false;
@@ -497,9 +517,10 @@ function imovelweb180(j: ImovelwebJanelas | undefined, hoje: string): boolean {
 
 /**
  * Linhas do relatório ao proprietário (t_056d5a01, decisão de Denis 13/12): todos os portais com leitura válida,
- * cada um com o próprio número. Sem período confirmado = "número informado pelo portal". Imovelweb usa os 180
- * dias quando a leitura mais recente traz essa janela; os contatos de 180 dias só com IMOVELWEB_CONTATOS_JANELAS
- * (senão, os de 30 dias com "contatos: últimos 30 dias"). Sem total: os períodos são diferentes.
+ * cada um com o próprio número. Sem período confirmado = "número informado pelo portal". Imovelweb (t_c67a68bf):
+ * uma linha dos últimos 180 dias (com as datas) e outra do total no Imovelweb, cada uma com as próprias
+ * visualizações e contatos (contato nulo = "—", nunca o de 30 dias). Sem a janela de 180 dias, a linha volta a ser
+ * a de 30 dias com o rótulo dela. Sem soma entre portais nem entre janelas: os períodos são diferentes.
  */
 export function reportLines(
   l: ListingFeedback,
@@ -509,9 +530,9 @@ export function reportLines(
   const hoje = opts.hoje ?? hojeSP();
   const out: ReportLine[] = [];
   for (const x of l.lines) {
-    if (x.portal === "imovelweb" && imovelweb180(x.janelas, hoje)) {
-      const j = x.janelas!;
-      const usa180c = contatos180 && j.d180.contacts != null;
+    const j = x.portal === "imovelweb" && imovelwebConfiavel(x.janelas, hoje) ? x.janelas : null;
+    if (j && j.d180.views != null) {
+      const usa180c = contatos180;
       out.push({
         portal: x.portal,
         label: x.label,
@@ -526,23 +547,39 @@ export function reportLines(
             : "últimos 180 dias",
         contactsNote: usa180c ? null : NOTA_CONTATOS_30D,
       });
-      continue;
+    } else if (!(x.error || (x.views == null && x.contacts == null))) {
+      out.push(linhaPadrao(x));
     }
-    if (x.error || (x.views == null && x.contacts == null)) continue;
-    out.push({
-      portal: x.portal,
-      label: x.label,
-      views: x.views,
-      contacts: x.contacts,
-      impressions: x.impressions,
-      // Sem período conhecido, a variação "na semana" não tem base: não vai ao proprietário.
-      viewsDelta: x.confirmed ? x.viewsDelta : null,
-      contactsDelta: x.confirmed ? x.contactsDelta : null,
-      periodText: x.confirmed ? x.periodText : NOTA_NUMERO_PORTAL,
-      contactsNote: null,
-    });
+    if (j && j.total.views != null) {
+      out.push({
+        portal: x.portal,
+        label: ROTULO_TOTAL_IMOVELWEB,
+        views: j.total.views,
+        contacts: contatos180 ? j.total.contacts : null,
+        impressions: j.totalImpressions ?? null,
+        viewsDelta: null,
+        contactsDelta: null,
+        periodText: PERIODO_TOTAL_IMOVELWEB,
+        contactsNote: null,
+      });
+    }
   }
   return out;
+}
+
+function linhaPadrao(x: PortalLine): ReportLine {
+  return {
+    portal: x.portal,
+    label: x.label,
+    views: x.views,
+    contacts: x.contacts,
+    impressions: x.impressions,
+    // Sem período conhecido, a variação "na semana" não tem base: não vai ao proprietário.
+    viewsDelta: x.confirmed ? x.viewsDelta : null,
+    contactsDelta: x.confirmed ? x.contactsDelta : null,
+    periodText: x.confirmed ? x.periodText : NOTA_NUMERO_PORTAL,
+    contactsNote: null,
+  };
 }
 
 export function totalViews(l: ListingFeedback): number {
@@ -575,6 +612,8 @@ export function diagnosis(l: ListingFeedback, paid?: PaidTrafficSummary | null):
 }
 
 const n = (x: number) => x.toLocaleString("pt-BR");
+/** Valor nulo vai ao proprietário como "—", nunca como 0 (t_c67a68bf). */
+const nOuTraco = (x: number | null) => (x == null ? "—" : n(x));
 
 /** Texto curto para o WhatsApp. Só inclui portais com período confirmado. */
 export function ownerMessage(opts: {
@@ -598,7 +637,7 @@ export function ownerMessage(opts: {
   // Sem linha "Total": os períodos são diferentes e não se somam.
   const linhas = reportLines(listing, { hoje: opts.hoje }).map(
     (x) =>
-      `• ${x.label} (${x.periodText}): ${n(x.views ?? 0)} visualizações e ${n(x.contacts ?? 0)} contatos${x.contactsNote ? ` (${x.contactsNote})` : ""}`,
+      `• ${x.label} (${x.periodText}): ${nOuTraco(x.views)} visualizações e ${nOuTraco(x.contacts)} contatos${x.contactsNote ? ` (${x.contactsNote})` : ""}`,
   );
   if (paid)
     linhas.push(
