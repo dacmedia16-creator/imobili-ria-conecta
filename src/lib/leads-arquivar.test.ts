@@ -89,7 +89,7 @@ describe("Arquivar lead — telas", () => {
   it("Painel/Meus leads: aba Arquivados e a lista principal sem os arquivados", () => {
     expect(PAGINA).toMatch(/separarArquivados/);
     expect(PAGINA).toMatch(/value="arquivados"/);
-    expect(PAGINA).toMatch(/Arquivados \(/);
+    expect(PAGINA).toMatch(/"Arquivados da empresa" : "Arquivados"} \(\s*\{arquivados.length\}\)/);
   });
   it("CRM (quadro e fila do dia) não mostra arquivado", () => {
     expect(CRM).toMatch(/separarArquivados\(foraDoReativo\(todos, noReativo\)\)\.ativos/);

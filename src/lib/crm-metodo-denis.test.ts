@@ -59,7 +59,7 @@ describe("Funil de Captação no Método Denis (item 1)", () => {
     expect(FUNIL.captacao.label.proposta).toBe("2ª visita (dossiê)");
   });
 
-  it("venda e locação ficam intactos", () => {
+  it("mantém as etapas internas de venda e locação; só venda usa o destino Arquivado", () => {
     expect(FUNIL.venda.etapas).toEqual([
       "novo",
       "em_atendimento",
@@ -74,7 +74,7 @@ describe("Funil de Captação no Método Denis (item 1)", () => {
       "Visita",
       "Proposta",
       "Fechado",
-      "Perdido",
+      "Arquivado",
     ]);
     expect(FUNIL.locacao.etapas).toEqual([
       "novo",

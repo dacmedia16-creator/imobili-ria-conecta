@@ -10,6 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Pill } from "@/components/visual/base";
+import { ArquivarVendaDialog } from "./ArquivarVendaDialog";
 import { LeadConversaIa } from "@/components/leads/LeadConversaIa";
 import { LeadTarefas } from "@/components/leads/LeadTarefas";
 import { AjudaInfo } from "@/components/visual/AjudaInfo";
@@ -75,6 +76,8 @@ function ImovelInteresse({ texto }: { texto: string }) {
 export function LeadDetalhe({
   lead,
   gestor,
+  lider = false,
+  onArchived,
   userId,
   config,
   pessoas,
@@ -91,6 +94,8 @@ export function LeadDetalhe({
   crm?: ReactNode;
   lead: Lead | null;
   gestor: boolean;
+  lider?: boolean;
+  onArchived?: (id: string) => void;
   userId: string | undefined;
   config: LeadConfig;
   pessoas: Pessoa[];
@@ -142,7 +147,12 @@ export function LeadDetalhe({
   const imovelTexto = lead.imovel_interesse?.trim() || "";
   // Antes do aceite, o responsável só vê o botão Aceitar (o banco também recusa atendimento sem aceite).
   const precisaAceitar = aguardandoMeuAceite(lead, userId);
-  const opcoes = precisaAceitar || crm ? [] : proximasEtapas(lead.etapa, gestor);
+  const venda = (lead.funil ?? "venda") === "venda";
+  const gestaoArquivo = gestor || (venda && lider);
+  const opcoes =
+    precisaAceitar || crm || (venda && lead.arquivado_em)
+      ? []
+      : proximasEtapas(lead.etapa, gestor).filter((e) => !venda || e !== "perdido");
   const prazo = textoPrazo(prazoDoLead(lead, config));
   const podeAtender = !precisaAceitar && (gestor || lead.responsavel_id === userId);
 
@@ -193,7 +203,7 @@ export function LeadDetalhe({
               <p className="text-xs text-muted-foreground">
                 Fora da lista, do CRM e da fila do dia. Disponível para a reativação.
               </p>
-              {podeDesarquivar(lead, gestor) && (
+              {podeDesarquivar(lead, gestaoArquivo) && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -423,7 +433,7 @@ export function LeadDetalhe({
             </section>
           )}
 
-          {podeArquivar(lead, userId, gestor) && (
+          {podeArquivar(lead, userId, gestaoArquivo) && (
             <section className="space-y-2 rounded-lg border p-3" data-testid="lead-arquivar">
               <h3 className="flex items-center gap-1 font-medium">
                 Arquivar
@@ -438,6 +448,18 @@ export function LeadDetalhe({
                 >
                   Arquivar lead
                 </Button>
+              ) : venda ? (
+                <ArquivarVendaDialog
+                  key={lead.id}
+                  lead={lead}
+                  motivos={motivos}
+                  onClose={() => setArqAberto(false)}
+                  onArchived={(id) => {
+                    onClose();
+                    if (onArchived) onArchived(id);
+                    else onChanged();
+                  }}
+                />
               ) : (
                 <>
                   <select
