@@ -63,7 +63,9 @@ const LINHAS_BANCO = [
   },
 ];
 
-let linhasAtuais: Array<Omit<(typeof LINHAS_BANCO)[number], "canal_descricao"> & { canal_descricao: string | null }> = LINHAS_BANCO;
+let linhasAtuais: Array<
+  Omit<(typeof LINHAS_BANCO)[number], "canal_descricao"> & { canal_descricao: string | null }
+> = LINHAS_BANCO;
 let falharPagina = false;
 const subDoJwt = (jwt: string | null) => jwt?.split(".")[1] ?? null;
 const json = (status: number, body: unknown) =>
@@ -101,12 +103,15 @@ const fetchFalso = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
     const vis = uid && PODE.has(uid) ? linhasAtuais.filter((r) => r.code_key === key) : [];
     const inicio = Number(sp.get("offset") ?? 0);
     const limite = Number(sp.get("limit") ?? vis.length);
-    if (falharPagina && inicio > 0) return json(503, { code: "PGRST503", message: "falha sintética" });
+    if (falharPagina && inicio > 0)
+      return json(503, { code: "PGRST503", message: "falha sintética" });
     return json(
       200,
-      vis.slice(inicio, inicio + limite).map((r) =>
-        Object.fromEntries(cols.map((c) => [c, (r as Record<string, unknown>)[c] ?? null])),
-      ),
+      vis
+        .slice(inicio, inicio + limite)
+        .map((r) =>
+          Object.fromEntries(cols.map((c) => [c, (r as Record<string, unknown>)[c] ?? null])),
+        ),
     );
   }
   return json(404, { code: "PGRST202", message: "não simulado" });
@@ -229,15 +234,25 @@ describe("Ações de divulgação — rota real da IA (kit modelo-rota-real)", (
     linhasAtuais = [
       { ...LINHAS_BANCO[0], id: "fora", inicio: "2026-12-30", fim: "2027-01-01", contatos: 999 },
       ...Array.from({ length: 500 }, (_, i) => ({
-        ...LINHAS_BANCO[0], id: `acao-${String(i).padStart(3, "0")}`, contatos: 1,
+        ...LINHAS_BANCO[0],
+        id: `acao-${String(i).padStart(3, "0")}`,
+        contatos: 1,
       })),
-      { ...LINHAS_BANCO[0], id: "ultima", canal: "outro", canal_descricao: "MarcoFinalXYZ", contatos: 7 },
+      {
+        ...LINHAS_BANCO[0],
+        id: "ultima",
+        canal: "outro",
+        canal_descricao: "MarcoFinalXYZ",
+        contatos: 7,
+      },
     ];
     loginComo(U.R);
     chamadas = [];
     geminiCorpos = [];
     expect((await chamar({ data: DADOS })).ok).toBe(true);
-    const paginas = chamadas.filter((c) => c.url.startsWith("/rest/v1/listing_paid_traffic_entries"));
+    const paginas = chamadas.filter((c) =>
+      c.url.startsWith("/rest/v1/listing_paid_traffic_entries"),
+    );
     expect(paginas.length).toBeGreaterThan(1);
     expect(geminiCorpos).toHaveLength(1);
     const prompt = JSON.parse(geminiCorpos[0]).contents[0].parts[0].text as string;

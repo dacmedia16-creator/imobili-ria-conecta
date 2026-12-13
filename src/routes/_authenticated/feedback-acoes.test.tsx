@@ -43,7 +43,9 @@ const acoes = [
   ...a,
 }));
 
-let acoesAtuais: Array<Omit<(typeof acoes)[number], "canal_descricao"> & { canal_descricao: string | null }> = acoes;
+let acoesAtuais: Array<
+  Omit<(typeof acoes)[number], "canal_descricao"> & { canal_descricao: string | null }
+> = acoes;
 let falharPagina = false;
 
 const banco = createClient("https://exemplo-teste.supabase.co", "sb_publishable_teste_ficticio", {
@@ -86,7 +88,12 @@ const banco = createClient("https://exemplo-teste.supabase.co", "sb_publishable_
           return vis.slice(offset, offset + limit);
         })(),
       };
-      if (recurso === "listing_paid_traffic_entries" && falharPagina && url.searchParams.has("offset") && Number(url.searchParams.get("offset")) > 0)
+      if (
+        recurso === "listing_paid_traffic_entries" &&
+        falharPagina &&
+        url.searchParams.has("offset") &&
+        Number(url.searchParams.get("offset")) > 0
+      )
         return Response.json({ code: "PGRST503", message: "falha sintética" }, { status: 503 });
       return Response.json(recurso in respostas ? respostas[recurso] : []);
     },
@@ -105,7 +112,10 @@ vi.mock("@/lib/auth", () => ({
 }));
 vi.mock("@/lib/owner-feedback.functions", () => ({ suggestOwnerRecommendation: vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({
-  createFileRoute: () => (options: unknown) => ({ options, useSearch: () => ({ codigo: codigoBusca }) }),
+  createFileRoute: () => (options: unknown) => ({
+    options,
+    useSearch: () => ({ codigo: codigoBusca }),
+  }),
   Link: ({ children }: { children: ReactNode }) => <a>{children}</a>,
   redirect: () => new Error("redirecionado"),
 }));
@@ -196,14 +206,33 @@ it('§8.22 resumo na tela: uma linha por ação, título "Ações de divulgaçã
   // Mais que uma página: totais, última ação e recorte coerentes no resumo e WhatsApp.
   acoesAtuais = [
     { ...acoes[0], id: "fora", inicio: "2026-09-01", fim: "2026-11-01", contatos: 999 },
-    ...Array.from({ length: 500 }, (_, i) => ({ ...acoes[0], id: `p-${i}`, visualizacoes: 1, contatos: 1 })),
-    { ...acoes[0], id: "ultima", canal: "outro", canal_descricao: "MarcoFinalXYZ", visualizacoes: 2, contatos: 7 },
+    ...Array.from({ length: 500 }, (_, i) => ({
+      ...acoes[0],
+      id: `p-${i}`,
+      visualizacoes: 1,
+      contatos: 1,
+    })),
+    {
+      ...acoes[0],
+      id: "ultima",
+      canal: "outro",
+      canal_descricao: "MarcoFinalXYZ",
+      visualizacoes: 2,
+      contatos: 7,
+    },
   ];
   await abrir("corretor-a");
-  await vi.waitFor(() => expect(screen.getByTestId("feedback-total").textContent).toContain("620 visualizações · 510 contatos"));
+  await vi.waitFor(() =>
+    expect(screen.getByTestId("feedback-total").textContent).toContain(
+      "620 visualizações · 510 contatos",
+    ),
+  );
   expect(screen.getByTestId("feedback-acoes-linhas").textContent).toContain("MarcoFinalXYZ");
   expect(screen.getByTestId("feedback-acoes-linhas").textContent).not.toContain("999 contatos");
-  const zapPaginado = new URL(screen.getByRole<HTMLAnchorElement>("link", { name: /Enviar pelo meu WhatsApp/ }).href).searchParams.get("text") ?? "";
+  const zapPaginado =
+    new URL(
+      screen.getByRole<HTMLAnchorElement>("link", { name: /Enviar pelo meu WhatsApp/ }).href,
+    ).searchParams.get("text") ?? "";
   expect(zapPaginado).toContain("MarcoFinalXYZ");
   // Lista geral também precisa da segunda página para mostrar o total correto.
   codigoBusca = undefined;
@@ -212,13 +241,23 @@ it('§8.22 resumo na tela: uma linha por ação, título "Ações de divulgaçã
   expect(screen.getByText("510 contatos")).toBeTruthy();
   falharPagina = true;
   fireEvent.click(screen.getByRole("button", { name: /630000001-42/ }));
-  await screen.findByText(/Não foi possível carregar as ações de divulgação/, {}, { timeout: 10000 });
+  await screen.findByText(
+    /Não foi possível carregar as ações de divulgação/,
+    {},
+    { timeout: 10000 },
+  );
   expect(screen.queryByRole("link", { name: /Enviar pelo meu WhatsApp/ })).toBeNull();
   expect(screen.queryByRole("button", { name: /Baixar PDF/ })).toBeNull();
   expect(screen.queryByTestId("feedback-total")).toBeNull();
   falharPagina = false;
   fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
-  await vi.waitFor(() => expect(screen.getByTestId("feedback-total").textContent).toContain("620 visualizações · 510 contatos"), { timeout: 10000 });
+  await vi.waitFor(
+    () =>
+      expect(screen.getByTestId("feedback-total").textContent).toContain(
+        "620 visualizações · 510 contatos",
+      ),
+    { timeout: 10000 },
+  );
   falharPagina = true;
   fireEvent.click(screen.getByRole("button", { name: "Voltar" }));
   await screen.findByText(/Atualize a página para tentar de novo/, {}, { timeout: 10000 });

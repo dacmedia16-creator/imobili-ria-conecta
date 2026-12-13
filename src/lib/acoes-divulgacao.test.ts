@@ -172,22 +172,32 @@ describe("Ações de divulgação — regra e saídas ao proprietário (SPEC §8
     expect(t).toContain("ações de divulgação informadas pelo corretor");
     // Rótulo aceito de 60 caracteres largos, sem espaços: nenhuma letra pode sair da coluna.
     const comprido = "W".repeat(60);
-    const muitas = Array.from({ length: 50 }, (_, i) => e({
-      id: `acao-${i}`,
-      canal: i === 0 ? "outro" : "meta",
-      canal_descricao: i === 0 ? comprido : null,
-      contatos: 1,
-    }));
+    const muitas = Array.from({ length: 50 }, (_, i) =>
+      e({
+        id: `acao-${i}`,
+        canal: i === 0 ? "outro" : "meta",
+        canal_descricao: i === 0 ? comprido : null,
+        contatos: 1,
+      }),
+    );
     const pdf = await buildOwnerFeedbackPdf({
-      listing, brokerName: "Corretor Teste", ownerName: "Proprietário Teste",
-      recommendation: "Seguimos acompanhando.", hoje: "2026-12-31",
+      listing,
+      brokerName: "Corretor Teste",
+      ownerName: "Proprietário Teste",
+      recommendation: "Seguimos acompanhando.",
+      hoje: "2026-12-31",
       paid: summarizePaid(muitas, P),
     });
-    const extraido = execFileSync("pdftotext", ["-raw", "-", "-"], { input: pdf, encoding: "utf8" });
+    const extraido = execFileSync("pdftotext", ["-raw", "-", "-"], {
+      input: pdf,
+      encoding: "utf8",
+    });
     expect((extraido.match(/W/g) ?? []).length).toBe(60);
     expect(extraido).toContain("AÇÕES DE DIVULGAÇÃO");
     expect((extraido.match(/Meta Ads \(01\/12 a 07\/12\)/g) ?? []).length).toBe(49);
-    expect((await import("pdf-lib")).PDFDocument.load(pdf).then((d) => d.getPageCount())).resolves.toBeGreaterThan(1);
+    expect(
+      (await import("pdf-lib")).PDFDocument.load(pdf).then((d) => d.getPageCount()),
+    ).resolves.toBeGreaterThan(1);
     // Sem ação: título antigo, sem bloco.
     expect(await pdfTexto(null)).not.toMatch(/AÇÕES DE DIVULGAÇÃO/);
   });

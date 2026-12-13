@@ -106,8 +106,11 @@ export async function readAllPaid(
   const pageSize = 500; // menor que o teto padrão de 1.000 linhas do PostgREST
   const all: PaidTrafficEntry[] = [];
   for (let from = 0; ; from += pageSize) {
-    let query = db.from("listing_paid_traffic_entries").select(select)
-      .order("inicio", { ascending: false }).order("id", { ascending: true });
+    let query = db
+      .from("listing_paid_traffic_entries")
+      .select(select)
+      .order("inicio", { ascending: false })
+      .order("id", { ascending: true });
     if (code) query = query.eq("code_key", codeKey(code));
     const { data, error } = await query.range(from, from + pageSize - 1);
     if (error) throw error;

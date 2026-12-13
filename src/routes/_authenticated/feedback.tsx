@@ -206,7 +206,12 @@ function FeedbackPage() {
           setPaidAll([]);
           setPaidError(true);
         }
-        toast.error(errorMessage(e, "Não foi possível carregar os números dos portais ou as ações de divulgação."));
+        toast.error(
+          errorMessage(
+            e,
+            "Não foi possível carregar os números dos portais ou as ações de divulgação.",
+          ),
+        );
       } finally {
         if (alive) setLoading(false);
       }
@@ -264,13 +269,16 @@ function FeedbackPage() {
           setSelected(null);
           setLoading(true);
           // Volta à lista com os totais já somando o que foi lançado/editado na revisão.
-          void loadPaid().then((entries) => {
-            setPaidAll(entries);
-            setPaidError(false);
-          }).catch(() => {
-            setPaidAll([]);
-            setPaidError(true);
-          }).finally(() => setLoading(false));
+          void loadPaid()
+            .then((entries) => {
+              setPaidAll(entries);
+              setPaidError(false);
+            })
+            .catch(() => {
+              setPaidAll([]);
+              setPaidError(true);
+            })
+            .finally(() => setLoading(false));
         }}
       />
     );
@@ -689,20 +697,25 @@ function Review({
   const totalV = okLines.reduce((s, l) => s + (l.views ?? 0), 0) + (paid?.views ?? 0);
   const totalC = okLines.reduce((s, l) => s + (l.contacts ?? 0), 0) + (paid?.contacts ?? 0);
 
-  if (paidStatus !== "ready") return (
-    <div className="space-y-4 p-4 md:p-6">
-      <Button variant="ghost" size="sm" onClick={onBack}>Voltar</Button>
-      <h1 className="break-words text-xl font-semibold">Imóvel {listing.code}</h1>
-      {paidStatus === "error" ? (
-        <div role="alert" className="rounded-md border border-amber-300 p-3 text-sm">
-          Não foi possível carregar as ações de divulgação. Nenhum relatório parcial será enviado.
-          <Button variant="outline" className="ml-2" onClick={() => setPaidTick((t) => t + 1)}>
-            Tentar de novo
-          </Button>
-        </div>
-      ) : <p>Carregando ações de divulgação…</p>}
-    </div>
-  );
+  if (paidStatus !== "ready")
+    return (
+      <div className="space-y-4 p-4 md:p-6">
+        <Button variant="ghost" size="sm" onClick={onBack}>
+          Voltar
+        </Button>
+        <h1 className="break-words text-xl font-semibold">Imóvel {listing.code}</h1>
+        {paidStatus === "error" ? (
+          <div role="alert" className="rounded-md border border-amber-300 p-3 text-sm">
+            Não foi possível carregar as ações de divulgação. Nenhum relatório parcial será enviado.
+            <Button variant="outline" className="ml-2" onClick={() => setPaidTick((t) => t + 1)}>
+              Tentar de novo
+            </Button>
+          </div>
+        ) : (
+          <p>Carregando ações de divulgação…</p>
+        )}
+      </div>
+    );
 
   return (
     <div className="space-y-4 p-4 md:p-6">

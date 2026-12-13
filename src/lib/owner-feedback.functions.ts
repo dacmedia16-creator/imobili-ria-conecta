@@ -197,7 +197,10 @@ export const suggestOwnerRecommendation = createServerFn({ method: "POST" })
       paid = summarizePaid(pt, periodo);
     } catch {
       console.error("[feedback-ia] ações de divulgação indisponíveis");
-      return { ok: false as const, error: "Não foi possível ler as ações de divulgação. Tente de novo." };
+      return {
+        ok: false as const,
+        error: "Não foi possível ler as ações de divulgação. Tente de novo.",
+      };
     }
     if (!listing.lines.some((l) => l.confirmed) && !paid)
       return { ok: false as const, error: "Sem números confirmados para a IA analisar." };
