@@ -218,7 +218,10 @@ async function mount(role = "corretor") {
       </AuthContextParaTeste.Provider>
     </StrictMode>,
   );
-  if (!["outro_corretor", "outra_imobiliaria", "anon"].includes(role))
+  if (
+    state.status !== "aprovada" &&
+    !["outro_corretor", "outra_imobiliaria", "anon"].includes(role)
+  )
     await step(/Plano de Marketing/);
 }
 async function open(role?: string) {
