@@ -72,6 +72,10 @@ export interface ImovelwebJanelas {
   /** Soma incompleta: uma variante do mesmo imóvel só tem leitura fora do recorte da tela. O número da outra
    * seria parcial, então o cartão mostra "—" (ajuste de Denis 12/12, t_19d86a81: sem texto de aviso). */
   incompleto?: boolean;
+  /** Número de 30 dias da MESMA leitura (t_bb5100d2): só aparece, em coluna própria "Últimos 30 dias", quando
+   * 180d e total não existem. Nulo = sem 30 dias confiável (erro, período desconhecido ou variante sem número).
+   * Nunca entra nas colunas "Últimos 180 dias"/"Total no Imovelweb". */
+  d30?: JanelaImovelweb | null;
 }
 
 export const PORTAL_LABEL: Record<PortalKey, string> = {
@@ -172,6 +176,8 @@ function juntaJanelas(
     // confere com a data de hoje). 4+7 soma (data mais antiga); 4+9 e 4+23 viram "—", sem aviso.
     coletadoAte: [a.coletadoAte ?? a.coletadoEm, b.coletadoAte ?? b.coletadoEm].sort().at(-1),
     incompleto: Boolean(a.incompleto || b.incompleto),
+    // 30 dias: só soma se as duas variantes têm número válido (uma sem número = sem 30 dias, nunca meio número).
+    d30: a.d30 && b.d30 ? j(a.d30, b.d30) : null,
   };
 }
 
@@ -335,6 +341,11 @@ function janelasImovelweb(cur: Snapshot, hist: Snapshot[]): ImovelwebJanelas {
     total,
     coletadoEm: cur.collected_on,
     falhou: Boolean(cur.error) && d180.views == null && total.views == null,
+    // 30 dias da mesma leitura: só sem erro, com número e com o período confirmado de 30 dias.
+    d30:
+      !cur.error && cur.window_kind === "last30" && cur.views != null
+        ? { views: cur.views, contacts: cur.contacts ?? null }
+        : null,
   };
 }
 
@@ -430,8 +441,23 @@ export function cartaoImovelweb(
     const dias = opts.hoje ? diasDesde(j.coletadoEm, opts.hoje) : null;
     if (dias == null || dias > IMOVELWEB_DIAS_DESATUALIZADO) return semNumero;
   }
-  // Nenhum dos dois números (ex.: linha antiga, sem as colunas novas): "—", sem rodapé.
-  if (j.d180.views == null && j.total.views == null) return semNumero;
+  // Nenhum dos dois números (ex.: leitura pela janela "Conecte seus portais", que só traz 30 dias): mostra o
+  // número de 30 dias em coluna própria (t_bb5100d2); sem ele, "—" sem rodapé.
+  if (j.d180.views == null && j.total.views == null) {
+    if (j.d30?.views == null) return semNumero;
+    const c = j.d30.contacts != null ? ` · ${nBR(j.d30.contacts)} contatos` : "";
+    return {
+      colunas: [
+        {
+          rotulo: "Últimos 30 dias",
+          valor: nBR(j.d30.views),
+          detalhe: `visualizações${c}`,
+          semDado: false,
+        },
+      ],
+      rodape: `Coletado em ${fmtDate(opts.coletadoEm ?? j.coletadoEm)}`,
+    };
+  }
   const col = (rotulo: string, x: JanelaImovelweb) => {
     if (x.views == null) return { rotulo, valor: "sem dado", detalhe: null, semDado: true };
     const c = contatos && x.contacts != null ? ` · ${nBR(x.contacts)} contatos` : "";

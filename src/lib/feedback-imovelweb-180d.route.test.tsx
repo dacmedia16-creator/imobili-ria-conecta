@@ -135,14 +135,18 @@ function filtrar<T extends Record<string, unknown>>(rows: T[], url: string): T[]
 const SERVICO = "sb_secret_teste_ficticio"; // chave de servidor fictícia (supabaseAdmin da server function)
 let xmlAtivo: string[] = []; // códigos de venda ativos no XML (feedback_xml_base)
 
-const fetchFalso = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+/** Geração do caso atual: um cliente de um caso anterior (tela já desmontada, efeito em voo) não entra no
+ * registro de chamadas deste caso. Sem isso a matriz §7 lia o JWT do papel anterior de forma intermitente
+ * (falhava também na main). Chamadas do cliente do caso atual — com qualquer JWT — continuam registradas. */
+let geracao = 0;
+const fetchFalso = vi.fn(async (input: RequestInfo | URL, init?: RequestInit, g?: number) => {
   const url = String(input instanceof Request ? input.url : input);
   const headers = new Headers(
     init?.headers ?? (input instanceof Request ? input.headers : undefined),
   );
   const jwt = headers.get("authorization");
   const caminho = url.slice(URL_SB.length);
-  chamadas.push({ url: caminho, auth: jwt });
+  if (g === undefined || g === geracao) chamadas.push({ url: caminho, auth: jwt });
   const servico = Boolean(jwt?.includes(SERVICO));
   const uid = servico ? null : (jwt?.split(".")[1] ?? null);
   const json = (status: number, body: unknown) =>
@@ -256,11 +260,13 @@ vi.mock("@/lib/auth", () => ({
 function loginComo(uid: string | null, roles: string[]) {
   st.uid = uid;
   st.roles = roles;
+  const g = geracao;
   st.client = createClient(URL_SB, "sb_publishable_teste_ficticio", {
     auth: { persistSession: false, autoRefreshToken: false },
     global: {
       headers: uid ? { Authorization: `Bearer cabecalho.${uid}.assinatura` } : {},
-      fetch: fetchFalso as unknown as typeof fetch,
+      fetch: ((i: RequestInfo | URL, init?: RequestInit) =>
+        fetchFalso(i, init, g)) as unknown as typeof fetch,
     },
   }) as SupabaseClient;
 }
@@ -287,7 +293,9 @@ async function abrirCartao(codigo = COD): Promise<HTMLElement | null> {
 
 let executados = 0;
 const N_SPEC = 22; // 10 células da §7 + 12 regras da §12 F3
-const TOTAL_ESPERADO = N_SPEC + 1 /* flag de contatos */ + 1 /* ajuste 12/12 */ + 1; /* sentinela */
+const N_30D = 7; // t_bb5100d2: C1–C7 (30 dias quando não há 180d/total)
+const TOTAL_ESPERADO =
+  N_SPEC + 1 /* flag de contatos */ + 1 /* ajuste 12/12 */ + N_30D + 1; /* sentinela */
 /** Qualquer texto de falha de coleta, conexão/sessão ou dado desatualizado (ajuste de Denis 12/12). */
 const PROIBIDO =
   /sem atualiza|desatualiz|atualizad|falh|erro|conex|sess[aã]o|chrome|vnc|9224|ocultad|resolvendo|vencid|antig|HTTP \d|mais de \d+ dias/i;
@@ -295,6 +303,7 @@ const MSG_TECNICA = "Imovelweb: sessão caiu no Chrome 9224; Denis precisa entra
 /** Nenhuma leitura de portal_collection_runs (nem com JWT, nem pelo servidor) em nenhum papel. */
 const leuRuns = () => chamadas.some((x) => x.url.startsWith("/rest/v1/portal_collection_runs"));
 beforeEach(() => {
+  geracao++;
   chamadas = [];
   snapshots = [
     iw(),
@@ -433,17 +442,29 @@ describe("Feedback MAX — regras do cartão Imovelweb (§12 F3)", () => {
     ).toBeTruthy();
   });
 
-  it("R6 linha antiga (colunas novas nulas) → '—' nos dois, sem rodapé e sem o 30 dias no lugar; uma só ausente segue com a outra", async () => {
+  // Ajuste t_bb5100d2 (decisão MAX Tecnologia, pedido t_ef437712): a linha antiga com 30 dias válido deixou de
+  // ser "—" nos dois; agora mostra UMA coluna com rótulo próprio "Últimos 30 dias" — nunca o 30 dias DENTRO das
+  // colunas 180d/total (regra 3 da SPEC continua). Sem nenhum número (nem 30 dias) segue "—" sem rodapé.
+  it("R6 linha antiga (colunas novas nulas) → só a coluna 'Últimos 30 dias', nunca o 30 dias no lugar do 180d; sem número nenhum → '—'; uma só ausente segue com a outra", async () => {
     executados++;
     const antiga = Object.fromEntries(Object.keys(novas).map((k) => [k, null]));
     snapshots = [iw(antiga), zap()];
     loginComo(U.dono, ["corretor"]);
     const card = (await abrirCartao())!;
     const janelas = within(card).getByTestId("imovelweb-janelas");
-    expect(within(janelas).getAllByText("—")).toHaveLength(2);
-    expect(within(janelas).queryByText("sem dado")).toBeNull();
-    expect(janelas.textContent).not.toMatch(/Coletado em|55|não mostramos/);
+    expect(janelas.textContent).not.toMatch(/180 dias|Total no Imovelweb|—|sem dado/);
+    expect(
+      within(within(janelas).getByText("Últimos 30 dias").parentElement!).getByText("55"),
+    ).toBeTruthy();
+    expect(janelas.textContent).toContain("Coletado em 08/12/2026");
     expect(janelas.textContent).not.toMatch(PROIBIDO);
+    // Linha antiga sem nenhum número (nem 30 dias): "—" nos dois, sem rodapé.
+    await limpar();
+    snapshots = [iw({ ...antiga, views: null, contacts: null, impressions: null }), zap()];
+    const card0 = (await abrirCartao())!;
+    const j0 = within(card0).getByTestId("imovelweb-janelas");
+    expect(within(j0).getAllByText("—")).toHaveLength(2);
+    expect(j0.textContent).not.toMatch(/Coletado em|30 dias/);
     // Controle: só o 180d ausente → o total da janela válida continua (e nunca o 30 dias no lugar).
     await limpar();
     snapshots = [iw({ views_180d: null, impressions_180d: null, contacts_180d: null }), zap()];
@@ -782,8 +803,238 @@ describe("Feedback MAX — flag de contatos 180d/total (decisão de Denis 11/12,
       expect(leuRuns()).toBe(false);
     }
   });
+});
 
-  it("rodou exatamente o total esperado (22 da spec + 1 flag + 1 ajuste 12/12 + esta sentinela = 25)", () => {
+// ---------------------------------------------------------------- t_bb5100d2: 30 dias quando não há 180d/total
+// Decisão MAX Tecnologia (pedido t_ef437712): leitura mais recente sem 180d e sem total, mas com 30 dias válido
+// → UMA coluna "Últimos 30 dias" (visualizações · contatos) + "Coletado em". Nunca nas colunas 180d/total.
+const SEM_NOVAS = Object.fromEntries(Object.keys(novas).map((k) => [k, null]));
+/** Leitura feita pela janela "Conecte seus portais": só 30 dias (fictício: 153 visualizações, 5 contatos). */
+const so30 = (p: Record<string, unknown> = {}) =>
+  iw({ ...SEM_NOVAS, collected_on: "2026-12-12", views: 153, contacts: 5, ...p });
+const rotulosDe = (card: HTMLElement) =>
+  [
+    ...within(card)
+      .getByTestId("imovelweb-janelas")
+      .querySelectorAll(".text-xs.text-muted-foreground"),
+  ]
+    .map((e) => e.textContent)
+    .filter((t) => !t?.startsWith("Coletado em") && !t?.startsWith("visualiza"));
+
+describe("Feedback MAX — cartão Imovelweb com os 30 dias quando não há 180d/total (t_bb5100d2)", () => {
+  it("C1 só 30 dias → 'Últimos 30 dias' 153 · 5 contatos e 'Coletado em'; quem não vê o anúncio não vê o número", async () => {
+    executados++;
+    snapshots = [so30(), zap()];
+    loginComo(U.dono, ["corretor"]);
+    const card = (await abrirCartao())!;
+    const janelas = within(card).getByTestId("imovelweb-janelas");
+    expect(rotulosDe(card)).toEqual(["Últimos 30 dias"]);
+    const col = within(janelas).getByText("Últimos 30 dias").parentElement!;
+    expect(within(col).getByText("153")).toBeTruthy();
+    expect(within(col).getByText("visualizações · 5 contatos")).toBeTruthy();
+    expect(janelas.textContent).toContain("Coletado em 12/12/2026");
+    expect(janelas.textContent).not.toMatch(/180 dias|Total no Imovelweb|—|sem dado/);
+    expect(janelas.textContent).not.toMatch(PROIBIDO);
+    // Rodapé só com a data (a frase do total não se aplica ao número de 30 dias).
+    expect(janelas.textContent).not.toMatch(/tudo o que o Imovelweb guarda/);
+    // Negativos da matriz (mesma RLS da §7): outro corretor, outra imobiliária e sem login não veem o 153.
+    for (const [uid, roles] of [
+      [U.outroCorretor, ["corretor"]],
+      [U.adminOrgB, ["admin"]],
+    ] as const) {
+      await limpar();
+      snapshots = [so30(), zap()];
+      loginComo(uid, [...roles]);
+      expect(await abrirCartao()).toBeNull();
+      expect(screen.queryByText("Últimos 30 dias")).toBeNull();
+      expect(screen.queryByText("153")).toBeNull();
+    }
+    await limpar();
+    geracao++; // registro limpo: só as chamadas do subcaso sem login
+    chamadas = [];
+    loginComo(null, []);
+    await expect(beforeLoad()).rejects.toThrow("redirect");
+    render(<Pagina />);
+    expect(screen.queryByText("Últimos 30 dias")).toBeNull();
+    expect(chamadas.some((x) => x.url.startsWith("/rest/v1/portal_listing_snapshots"))).toBe(false);
+    // Na dúvida, "—": número de período desconhecido nunca recebe o rótulo de 30 dias.
+    await limpar();
+    snapshots = [so30({ window_kind: "unknown", window_from: null, window_to: null }), zap()];
+    loginComo(U.dono, ["corretor"]);
+    const card2 = (await abrirCartao())!;
+    expect(within(card2).getAllByText("—")).toHaveLength(2);
+    expect(within(card2).getByTestId("imovelweb-janelas").textContent).not.toMatch(/153|30 dias/);
+  });
+
+  it("C2 com 180d e total → igual a hoje (2 colunas), sem coluna de 30 dias", async () => {
+    executados++;
+    snapshots = [iw({ collected_on: "2026-12-12", views: 153, contacts: 5 }), zap()];
+    loginComo(U.dono, ["corretor"]);
+    const card = (await abrirCartao())!;
+    expect(rotulosDe(card)).toEqual(["Últimos 180 dias", "Total no Imovelweb"]);
+    expect(within(card).getByText("416")).toBeTruthy();
+    expect(within(card).getByText("1.231")).toBeTruthy();
+    const janelas = within(card).getByTestId("imovelweb-janelas");
+    expect(janelas.textContent).not.toMatch(/30 dias|153/);
+    expect(janelas.textContent).toContain("Coletado em 12/12/2026");
+  });
+
+  it("C3 só 180d (total nulo) → igual a hoje ('sem dado' no total), sem os 30 dias", async () => {
+    executados++;
+    snapshots = [
+      so30({
+        views_180d: 416,
+        contacts_180d: 7,
+        window_180_from: "2026-06-15",
+        window_180_to: "2026-12-12",
+      }),
+      zap(),
+    ];
+    loginComo(U.dono, ["corretor"]);
+    const card = (await abrirCartao())!;
+    expect(rotulosDe(card)).toEqual(["Últimos 180 dias", "Total no Imovelweb"]);
+    expect(
+      within(within(card).getByText("Últimos 180 dias").parentElement!).getByText("416"),
+    ).toBeTruthy();
+    expect(
+      within(within(card).getByText("Total no Imovelweb").parentElement!).getByText("sem dado"),
+    ).toBeTruthy();
+    expect(within(card).getByTestId("imovelweb-janelas").textContent).not.toMatch(/30 dias|153/);
+    // E só o total (180d nulo): também sem os 30 dias.
+    await limpar();
+    snapshots = [so30({ views_total: 1231, contacts_total: 21 }), zap()];
+    const card2 = (await abrirCartao())!;
+    expect(rotulosDe(card2)).toEqual(["Últimos 180 dias", "Total no Imovelweb"]);
+    expect(within(card2).getByText("1.231")).toBeTruthy();
+    expect(within(card2).getByTestId("imovelweb-janelas").textContent).not.toMatch(/30 dias|153/);
+  });
+
+  it("C4 leitura mais recente com erro → '—' (nem o 30 dias dela, nem o de leitura anterior)", async () => {
+    executados++;
+    snapshots = [
+      so30({ collected_on: "2026-12-10" }),
+      so30({
+        collected_on: "2026-12-12",
+        error: "HTTP 401",
+        views: null,
+        contacts: null,
+        impressions: null,
+      }),
+      zap(),
+    ];
+    loginComo(U.admin, ["admin"]);
+    const card = (await abrirCartao())!;
+    const janelas = within(card).getByTestId("imovelweb-janelas");
+    expect(within(janelas).getAllByText("—")).toHaveLength(2);
+    expect(janelas.textContent).not.toMatch(/153|30 dias|Coletado em/);
+    expect(janelas.textContent).not.toMatch(PROIBIDO);
+    // Defesa: número que viesse junto com `error` também não aparece.
+    const [l] = og.groupByListing([so30({ error: "HTTP 500" }) as never]);
+    const c = og.cartaoImovelweb(l.lines[0].janelas!, { hoje: "2026-12-12" });
+    expect(c.colunas.map((x) => x.valor)).toEqual(["—", "—"]);
+    expect(c.rodape).toBeNull();
+  });
+
+  it("C5 incompleto (variante só lida há 23 dias) e imovelwebVencido → '—', sem o 30 dias", async () => {
+    executados++;
+    snapshots = [
+      so30(),
+      so30({ collected_on: "2026-11-19", listing_code: "630601001x12", views: 40 }),
+      zap(),
+    ];
+    loginComo(U.dono, ["corretor"]);
+    const card = (await abrirCartao())!;
+    const janelas = within(card).getByTestId("imovelweb-janelas");
+    expect(within(janelas).getAllByText("—")).toHaveLength(2);
+    expect(janelas.textContent).not.toMatch(/153|193|40|30 dias|Coletado em/);
+    // Anúncio ativo no XML só com leitura de 30 dias de 23 dias atrás (fora do recorte) → "—".
+    await limpar();
+    xmlAtivo = [COD];
+    snapshots = [so30({ collected_on: "2026-11-19" }), zap()];
+    const card2 = (await abrirCartao())!;
+    const vencido = within(card2.parentElement!).getByTestId("imovelweb-vencido");
+    expect(within(vencido).getAllByText("—")).toHaveLength(2);
+    expect(vencido.textContent).not.toMatch(/153|30 dias|Coletado em/);
+  });
+
+  it("C6 variantes do mesmo dia (ou até 8 dias) somam os 30 dias; mais de 8 dias ou uma com erro → '—'", async () => {
+    executados++;
+    const varX = (p: Record<string, unknown> = {}) =>
+      so30({ listing_code: "630601001x12", views: 47, contacts: 1, ...p });
+    snapshots = [so30({ views: 106, contacts: 4 }), varX(), zap()];
+    loginComo(U.dono, ["corretor"]);
+    let card = (await abrirCartao())!;
+    let janelas = within(card).getByTestId("imovelweb-janelas");
+    expect(within(janelas).getByText("153")).toBeTruthy();
+    expect(within(janelas).getByText("visualizações · 5 contatos")).toBeTruthy();
+    expect(janelas.textContent).toContain("Coletado em 12/12/2026");
+    // 4 e 7 dias (mais antiga dentro dos 8): soma com a data MAIS ANTIGA.
+    await limpar();
+    snapshots = [
+      so30({ collected_on: "2026-12-05", views: 106, contacts: 4 }),
+      varX({ collected_on: "2026-12-08" }),
+    ];
+    card = (await abrirCartao())!;
+    janelas = within(card).getByTestId("imovelweb-janelas");
+    expect(within(janelas).getByText("153")).toBeTruthy();
+    expect(janelas.textContent).toContain("Coletado em 05/12/2026");
+    // 9 e 4 dias: soma não confiável → "—".
+    await limpar();
+    snapshots = [
+      so30({ collected_on: "2026-12-03", views: 106, contacts: 4 }),
+      varX({ collected_on: "2026-12-08" }),
+    ];
+    card = (await abrirCartao())!;
+    janelas = within(card).getByTestId("imovelweb-janelas");
+    expect(within(janelas).getAllByText("—")).toHaveLength(2);
+    expect(janelas.textContent).not.toMatch(/153|106|47|30 dias|Coletado em/);
+    // Uma variante com erro no mesmo dia: nunca meio número (nem 106 sozinho).
+    await limpar();
+    snapshots = [
+      so30({ views: 106, contacts: 4 }),
+      varX({ error: "HTTP 500", views: null, contacts: null, impressions: null }),
+    ];
+    card = (await abrirCartao())!;
+    janelas = within(card).getByTestId("imovelweb-janelas");
+    expect(within(janelas).getAllByText("—")).toHaveLength(2);
+    expect(janelas.textContent).not.toMatch(/153|106|47|30 dias/);
+  });
+
+  it("C7 texto e PDF ao proprietário inalterados (regressão)", async () => {
+    executados++;
+    snapshots = [so30(), zap()];
+    loginComo(U.dono, ["corretor"]);
+    await abrirCartao();
+    const texto = screen
+      .getByText("Prévia do que o proprietário recebe")
+      .parentElement!.querySelector("pre")!.textContent!;
+    expect(texto).toContain(
+      "Imovelweb (últimos 30 dias (08/11/2026 a 07/12/2026)): 153 visualizações e 5 contatos",
+    );
+    const [l] = og.groupByListing([so30() as never]);
+    const semD30 = {
+      ...l,
+      lines: l.lines.map((x) => ({ ...x, janelas: x.janelas && { ...x.janelas, d30: undefined } })),
+    };
+    const msg = (x: typeof l) => og.ownerMessage({ listing: x, recommendation: "x" });
+    expect(msg(l)).toBe(msg(semD30));
+    const { buildOwnerFeedbackPdf } = await import("@/lib/owner-feedback-pdf");
+    const pdf = (x: typeof l) =>
+      buildOwnerFeedbackPdf({
+        listing: x,
+        brokerName: "Corretor Fictício",
+        ownerName: "",
+        recommendation: "x",
+        issuedAt: new Date("2026-12-12T12:00:00Z"),
+      }).then((b) =>
+        Buffer.from(b)
+          .toString("latin1")
+          .replace(/\/(CreationDate|ModDate) \([^)]*\)/g, ""),
+      );
+    expect(await pdf(l)).toBe(await pdf(semD30));
+  });
+
+  it("rodou exatamente o total esperado (22 da spec + 1 flag + 1 ajuste 12/12 + 7 de t_bb5100d2 + esta sentinela = 32)", () => {
     executados++;
     expect(executados).toBe(TOTAL_ESPERADO);
   });
