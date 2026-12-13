@@ -101,7 +101,11 @@ export function ActionsCard({
                       {it.label}
                       {it.doneAt && (
                         <span className="ml-2 text-[10px] text-muted-foreground">
-                          feito em {new Date(it.doneAt).toLocaleDateString("pt-BR")}
+                          feito em{" "}
+                          {new Date(it.doneAt).toLocaleDateString(
+                            "pt-BR",
+                            captacao ? { timeZone: "America/Sao_Paulo" } : undefined,
+                          )}
                         </span>
                       )}
                     </span>

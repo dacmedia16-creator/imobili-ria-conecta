@@ -3,25 +3,21 @@
 // cliente Supabase real, sessão sintética e apenas transporte simulado para leituras e escritas.
 import { createClient } from "@supabase/supabase-js";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { StrictMode, type ReactNode } from "react";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const CAP = "c0000000-0000-4000-8000-000000000001";
 const ORG = "a0000000-0000-4000-8000-000000000001";
-const CODE = "TESTE-21";
-const OLD = "TESTE-10";
+const VISIT = "b0000000-0000-4000-8000-000000000001";
+const PRICE = "b0000000-0000-4000-8000-000000000002";
 const DATE = "2026-02-10T12:00:00Z";
-const catalog = [
-  { id: "visita", list: "checklist", label: "Visitei o imóvel" },
-  { id: "preco", list: "checklist", label: "Apresentei a avaliação" },
-  { id: "fotos", list: "marketing", label: "Fotos profissionais" },
-].map((a, sort) => ({ ...a, category: "Imóvel", sort, active: true, weight: "vital" }));
 const initial = () => ({
+  id: CAP,
+  locked: false,
+  origin: null as "codigo" | "captacao" | null,
   status: "rascunho",
   manual: false,
   archived_at: null as string | null,
-  link: { listing_code: CODE, status: "ativo" } as { listing_code: string; status: string } | null,
-  history: [] as { listing_code: string; action_id: string; done_at: string }[],
   denied: "",
   failRead: false,
   hold: Promise.resolve(),
@@ -34,16 +30,10 @@ const calls: {
   body: Record<string, unknown>;
   auth: string | null;
 }[] = [];
-const writes = () =>
-  calls.filter((c) => c.path === "owner_feedback_action_done" && c.method !== "GET");
-const history = () => calls.filter((c) => c.path === "rpc/owner_feedback_historico");
+const writes = () => calls.filter((c) => c.path === "rpc/captacao_checklist_marcar");
+const reads = () => calls.filter((c) => c.path === "rpc/captacao_checklist");
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-const mark = (listing_code: string, done_at = DATE) => ({
-  listing_code,
-  action_id: "visita",
-  done_at,
-});
 const env = vi.hoisted(() => ({ role: "corretor", error: vi.fn() }));
 async function transport(input: RequestInfo | URL, init?: RequestInit) {
   const url = new URL(input instanceof Request ? input.url : String(input));
@@ -59,8 +49,10 @@ async function transport(input: RequestInfo | URL, init?: RequestInit) {
     case "rpc/exclusive_capture_enabled":
       return json(true);
     case "exclusive_captures": {
+      if (["outro_corretor", "outra_imobiliaria", "anon"].includes(env.role))
+        return json({ code: "PGRST116", message: "Sem acesso" }, 406);
       const row = {
-        id: CAP,
+        id: state.id,
         organization_id: ORG,
         captor_id: "corretor",
         status: state.status,
@@ -106,35 +98,55 @@ async function transport(input: RequestInfo | URL, init?: RequestInit) {
       return json(null);
     case "rpc/exclusive_listing_context":
       return json({
-        link: state.link && { ...state.link, linked_at: DATE },
+        link: null,
         next_monday: "2026-02-16",
         suggestions: [],
         can_link: false,
         is_manager: false,
       });
     case "owner_feedback_actions":
-      return json(catalog.filter((a) => !query.has("list") || query.get("list")!.includes(a.list)));
-    case "rpc/owner_feedback_historico":
-      return state.failRead
-        ? json({ code: "XX000", message: "interno" }, 400)
-        : json(state.history);
-    case "owner_feedback_action_done": {
+      return json([
+        {
+          id: "fotos",
+          list: "marketing",
+          label: "Fotos profissionais",
+          category: "Imóvel",
+          sort: 1,
+          active: true,
+          weight: "vital",
+        },
+      ]);
+    case "rpc/captacao_checklist": {
+      if (state.failRead) return json({ code: "XX000", message: "interno" }, 400);
+      if (body._capture !== CAP || state.denied === "Ação não permitida") return json([]);
+      const travado = state.locked;
+      return json([
+        {
+          action_id: VISIT,
+          label: "Visitei o imóvel",
+          sort_order: 1,
+          done_at: state.origin === "codigo" ? "2026-03-01T02:59:59Z" : state.origin ? DATE : null,
+          origem: state.origin,
+          listing_code: state.origin === "codigo" ? "ANTIGO" : null,
+          travado,
+        },
+        {
+          action_id: PRICE,
+          label: "Apresentei a avaliação",
+          sort_order: 2,
+          done_at: null,
+          origem: null,
+          listing_code: null,
+          travado,
+        },
+      ]);
+    }
+    case "rpc/captacao_checklist_marcar": {
       await state.hold;
       if (state.denied) return json({ code: "42501", message: state.denied }, 403);
-      if (method === "POST") {
-        state.history.push({ ...mark(body.listing_code), action_id: body.action_id });
-        return json({ done_at: DATE }, 201);
-      }
-      if (method === "DELETE") {
-        const removed = state.history.filter(
-          (r) =>
-            query.get("action_id") === `eq.${r.action_id}` &&
-            query.get("listing_code")?.includes(r.listing_code),
-        );
-        state.history = state.history.filter((r) => !removed.includes(r));
-        return json(removed);
-      }
-      return json(state.history);
+      if (body._capture !== CAP || body._action !== VISIT) return json({ code: "22023" }, 400);
+      state.origin = body._feito ? "captacao" : null;
+      return new Response(null, { status: 204 });
     }
     default:
       return json([]);
@@ -149,7 +161,7 @@ vi.mock("@tanstack/react-router", () => ({
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: createClient("https://teste.supabase.co", "ficticio", {
     auth: { persistSession: false, autoRefreshToken: false },
-    accessToken: async () => `teste.${env.role}.ficticio`,
+    accessToken: async () => (env.role === "anon" ? null : `teste.${env.role}.ficticio`),
     global: { fetch: transport },
   }),
 }));
@@ -193,18 +205,21 @@ async function step(name: RegExp) {
 async function mount(role = "corretor") {
   env.role = role;
   const auth = {
-    user: { id: role },
+    user: role === "anon" ? null : { id: role },
     roles: [role],
     loading: false,
     hasRole: (r: string) => role === r,
     hasAny: (rs: string[]) => rs.includes(role),
   } as never;
   render(
-    <AuthContextParaTeste.Provider value={auth}>
-      <Detail />
-    </AuthContextParaTeste.Provider>,
+    <StrictMode>
+      <AuthContextParaTeste.Provider value={auth}>
+        <Detail />
+      </AuthContextParaTeste.Provider>
+    </StrictMode>,
   );
-  await step(/Plano de Marketing/);
+  if (!["outro_corretor", "outra_imobiliaria", "anon"].includes(role))
+    await step(/Plano de Marketing/);
 }
 async function open(role?: string) {
   await mount(role);
@@ -212,7 +227,7 @@ async function open(role?: string) {
   return screen.getByRole("checkbox", { name: /Visitei o imóvel/ });
 }
 it("1 rascunho: começa recolhido, mostra progresso e não mistura marketing", async () => {
-  state.history = [mark(CODE)];
+  state.origin = "captacao";
   await mount();
   const header = await screen.findByRole("button", { name: /Checklist do corretor/ });
   expect(header.getAttribute("aria-expanded")).toBe("false");
@@ -226,48 +241,47 @@ it("1 rascunho: começa recolhido, mostra progresso e não mistura marketing", a
   expect(screen.getAllByText("Fotos profissionais")).toHaveLength(1);
   expect(screen.getAllByText("Visitei o imóvel")).toHaveLength(1);
 });
-it("2 um toque salva no vínculo vigente; enquanto salva não repete", async () => {
-  for (const status of ["ativo", "aguardando_gestor"]) {
-    state.link = { status, listing_code: CODE };
-    let release!: () => void;
-    state.hold = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const box = await open();
-    fireEvent.click(screen.getByText("Visitei o imóvel"));
-    expect(box.hasAttribute("disabled")).toBe(true);
-    fireEvent.click(box);
-    release();
-    await screen.findByText("1 de 2 feitos");
-    expect(writes()).toMatchObject([
-      {
-        method: "POST",
-        body: { listing_code: CODE, action_id: "visita" },
-        auth: "Bearer teste.corretor.ficticio",
-      },
-    ]);
-    expect(calls.find((c) => c.path === "rpc/exclusive_listing_context")?.body).toEqual({
-      _capture: CAP,
-    });
-    expect(history()[0].body).toEqual({ _code: CODE });
-    cleanup();
-    calls.length = 0;
-    state = initial();
-  }
+it("2 sem código: um toque marca por captação, não duplica e persiste ao reabrir", async () => {
+  let release!: () => void;
+  state.hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const box = await open();
+  fireEvent.click(screen.getByText("Visitei o imóvel"));
+  expect(box.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(box);
+  release();
+  await screen.findByText("1 de 2 feitos");
+  expect(writes()).toHaveLength(1);
+  expect(writes()[0]).toMatchObject({ method: "POST", auth: "Bearer teste.corretor.ficticio" });
+  expect(writes()[0].body).toEqual({ _capture: CAP, _action: VISIT, _feito: true });
+  cleanup();
+  expect((await open()).getAttribute("aria-checked")).toBe("true");
+  expect(reads().map((c) => c.body)).toEqual([
+    { _capture: CAP },
+    { _capture: CAP },
+    { _capture: CAP },
+  ]);
+  expect(
+    calls.some((c) =>
+      [
+        "rpc/exclusive_listing_context",
+        "rpc/owner_feedback_historico",
+        "owner_feedback_action_done",
+      ].includes(c.path),
+    ),
+  ).toBe(false);
 });
-it("3 desmarca pelo código gravado, inclusive quando há dois códigos", async () => {
-  for (const codes of [[OLD], [OLD, CODE]]) {
-    state.history = codes.map((c) => mark(c));
+it("3 desmarca tanto a marcação da captação quanto a de código antigo pela mesma RPC", async () => {
+  for (const origin of ["captacao", "codigo"] as const) {
+    state.origin = origin;
     const box = await open();
     expect(box.getAttribute("aria-checked")).toBe("true");
     fireEvent.click(box);
     await screen.findByText("0 de 2 feitos");
-    expect(writes()).toHaveLength(1);
-    const [del] = writes();
-    expect(del.method).toBe("DELETE");
-    expect(del.query.get("action_id")).toBe("eq.visita");
-    expect(del.query.get("listing_code")).toBe(`in.(${codes.join(",")})`);
-    expect(state.history).toEqual([]);
+    expect(writes().map((c) => c.body)).toEqual([{ _capture: CAP, _action: VISIT, _feito: false }]);
+    expect(box.getAttribute("aria-checked")).toBe("false");
+    expect(calls.some((c) => c.path === "owner_feedback_action_done")).toBe(false);
     cleanup();
     calls.length = 0;
   }
@@ -278,12 +292,12 @@ for (const [i, status] of ["devolvida", "enviada", "em_assinatura"].entries()) {
     fireEvent.click(await open());
     await screen.findByText("1 de 2 feitos");
     expect(writes()).toMatchObject([
-      { method: "POST", body: { listing_code: CODE, action_id: "visita" } },
+      { method: "POST", body: { _capture: CAP, _action: VISIT, _feito: true } },
     ]);
   });
 }
 async function locked(role: string) {
-  state.history = [mark(OLD)];
+  state.origin = "captacao";
   const box = await open(role);
   expect(box.getAttribute("aria-checked")).toBe("true");
   expect(screen.getByText("Captação ativa — somente leitura")).toBeTruthy();
@@ -300,13 +314,14 @@ it("8 aprovada: só leitura para todos, inclusive administração e liderança",
   state.status = "aprovada";
   for (const role of ["corretor", "admin", "super_admin", "gestor", "team_leader"]) {
     await locked(role);
-    expect(history().at(-1)?.auth).toBe(`Bearer teste.${role}.ficticio`);
+    expect(reads().at(-1)?.auth).toBe(`Bearer teste.${role}.ficticio`);
     calls.length = 0;
     state.status = "rascunho";
-    state.history = [];
+    state.origin = null;
     fireEvent.click(await open(role));
     await screen.findByText("1 de 2 feitos");
     expect(writes()).toHaveLength(1);
+    expect(writes()[0].auth).toBe(`Bearer teste.${role}.ficticio`);
     cleanup();
     calls.length = 0;
     state.status = "aprovada";
@@ -317,6 +332,10 @@ it("9 arquivada: travada inclusive fora de aprovada", async () => {
   await locked("admin");
   state.status = "aprovada";
   await locked("gestor");
+  // A leitura da RPC pode ser mais recente que o status carregado na ficha.
+  state = initial();
+  state.locked = true;
+  await locked("corretor");
 });
 it("10 cadastro manual também tem o bloco editável", async () => {
   state.manual = true;
@@ -325,22 +344,36 @@ it("10 cadastro manual também tem o bloco editável", async () => {
   fireEvent.click(box);
   await screen.findByText("1 de 2 feitos");
   expect(writes()).toHaveLength(1);
+  cleanup();
+  expect((await open()).getAttribute("aria-checked")).toBe("true");
+  cleanup();
+  state.status = "aprovada";
+  state.locked = true;
+  const approved = await open();
+  expect(approved.getAttribute("aria-checked")).toBe("true");
+  expect(approved.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(approved);
+  expect(writes()).toHaveLength(1);
 });
-it("11 sem vínculo vigente ou código: aviso, sem caixinhas nem consulta ao histórico", async () => {
-  for (const link of [
-    null,
-    { status: "encerrado", listing_code: OLD },
-    { status: "recusado", listing_code: CODE },
-    { status: "ativo", listing_code: "  " },
-  ]) {
-    state.link = link;
-    await mount();
-    await screen.findByText("Informe o código do imóvel para marcar o checklist");
-    expect(screen.getByText(title)).toBeTruthy();
+it("11 sem id orienta salvar; sem acesso não revela ações nem faz chamadas de checklist", async () => {
+  state.id = "";
+  await mount();
+  await screen.findByText("Salve o rascunho para marcar o checklist");
+  expect(screen.getByText(title)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Checklist do corretor/ })).toBeNull();
+  expect(screen.queryByText("Visitei o imóvel")).toBeNull();
+  expect(reads()).toHaveLength(0);
+  expect(writes()).toHaveLength(0);
+  cleanup();
+  state = initial();
+  for (const role of ["outro_corretor", "outra_imobiliaria", "anon"]) {
+    calls.length = 0;
+    await mount(role);
+    await screen.findByText("Voltar para exclusividades");
+    expect(screen.queryByText(title)).toBeNull();
     expect(screen.queryByText("Visitei o imóvel")).toBeNull();
-    expect(screen.queryByRole("button", { name: /Checklist do corretor/ })).toBeNull();
-    expect(history()).toEqual([]);
-    expect(writes()).toEqual([]);
+    expect(reads()).toHaveLength(0);
+    expect(writes()).toHaveLength(0);
     cleanup();
   }
 });
@@ -378,8 +411,8 @@ it("13 separa 42501 da trava (relê e bloqueia) de permissão (não impede o env
   fireEvent.click(retry);
   fireEvent.click(await screen.findByRole("button", { name: /Checklist do corretor/ }));
   state.denied = "Checklist travado: captação ativa";
-  state.history = [mark(OLD)];
-  const before = history().length;
+  state.origin = "captacao";
+  const before = reads().length;
   fireEvent.click(screen.getByRole("checkbox", { name: /Apresentei/ }));
   await waitFor(() =>
     expect(env.error).toHaveBeenCalledWith(
@@ -387,7 +420,7 @@ it("13 separa 42501 da trava (relê e bloqueia) de permissão (não impede o env
     ),
   );
   await screen.findByText("1 de 2 feitos");
-  expect(history()).toHaveLength(before + 1);
+  expect(reads()).toHaveLength(before + 1);
   expect(screen.getByRole("checkbox", { name: /Visitei/ }).getAttribute("aria-disabled")).toBe(
     "true",
   );
@@ -396,20 +429,20 @@ it("13 separa 42501 da trava (relê e bloqueia) de permissão (não impede o env
   env.error.mockClear();
   state = initial();
   state.manual = true;
-  state.denied = "new row violates row-level security policy";
   const box = await open();
+  state.denied = "Ação não permitida";
   fireEvent.click(box);
   await waitFor(() =>
-    expect(env.error).toHaveBeenCalledWith("Aguarde a próxima coleta ou peça ao gestor"),
+    expect(env.error).toHaveBeenCalledWith("Você não tem permissão para alterar o checklist."),
   );
-  expect(box.hasAttribute("disabled")).toBe(false);
-  expect(box.getAttribute("aria-checked")).toBe("false");
+  await waitFor(() => expect(screen.queryByText("Visitei o imóvel")).toBeNull());
+  expect(reads()).toHaveLength(2);
   await send();
 });
-it("14 histórico: preserva marca antiga e data mais antiga sem somar duas vezes", async () => {
-  state.history = [mark(CODE, "2026-03-21T12:00:00Z"), mark(OLD)];
+it("14 mostra a marca e a data antigas já consolidadas pela RPC", async () => {
+  state.origin = "codigo";
   const box = await open();
   expect(box.getAttribute("aria-checked")).toBe("true");
-  expect(screen.getByText("feito em 10/02/2026")).toBeTruthy();
+  expect(screen.getByText("feito em 28/02/2026")).toBeTruthy(); // Ainda fevereiro em São Paulo.
   expect(screen.getByText("1 de 2 feitos")).toBeTruthy();
 });

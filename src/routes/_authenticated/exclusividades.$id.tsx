@@ -159,8 +159,6 @@ import {
 } from "@/lib/capture-dossie";
 import { canBuildCompletePdf, completePdfDocs, signaturePdfName } from "@/lib/capture-pdfs";
 import { ActionsCard } from "@/components/feedback/ActionsCard";
-import { mesclarHistorico } from "@/lib/feedback-captacao";
-import { listingContext } from "@/lib/feedback-captacao-db";
 import { summarizeActions, type FeedbackAction } from "@/lib/owner-feedback-actions";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
@@ -3321,25 +3319,35 @@ function VendaDaCaptacaoAviso({ venda }: { venda: VendaDaCaptacao }) {
 // O checklist é independente do formulário, das pendências e das ações obrigatórias do Plano.
 const checklistDb = supabase as unknown as SupabaseClient;
 
+type ItemChecklist = {
+  action_id: string;
+  label: string;
+  sort_order: number;
+  done_at: string | null;
+  travado: boolean;
+};
+
 async function lerChecklist(captureId: string) {
-  const { link } = await listingContext(captureId);
-  const code =
-    link && (link.status === "ativo" || link.status === "aguardando_gestor")
-      ? link.listing_code?.trim()
-      : "";
-  if (!code) return { code: "", actions: [], history: mesclarHistorico([]) };
-  const [catalog, rows] = await Promise.all([
-    checklistDb
-      .from("owner_feedback_actions")
-      .select("id,list,category,label,weight,sort")
-      .eq("active", true)
-      .eq("list", "checklist")
-      .order("sort"),
-    checklistDb.rpc("owner_feedback_historico", { _code: code }),
-  ]);
-  if (catalog.error) throw catalog.error;
-  if (rows.error) throw rows.error;
-  return { code, actions: catalog.data as FeedbackAction[], history: mesclarHistorico(rows.data) };
+  // A RPC já consolida as ações da captação e as de códigos antigos, inclusive inativas.
+  const { data, error } = await checklistDb.rpc("captacao_checklist", { _capture: captureId });
+  if (error) throw error;
+  const rows = data as ItemChecklist[];
+  const doneAt: Record<string, string> = {};
+  const actions = rows.map((row): FeedbackAction => {
+    if (row.done_at) doneAt[row.action_id] = row.done_at;
+    return {
+      id: row.action_id,
+      list: "checklist",
+      category: "Antes da exclusividade",
+      label: row.label,
+      sort: row.sort_order,
+      weight: null,
+    };
+  });
+  return {
+    summary: summarizeActions(actions, doneAt, "checklist"),
+    locked: rows.some((row) => row.travado),
+  };
 }
 
 function ChecklistCorretor({ capture }: { capture: Capture }) {
@@ -3348,57 +3356,52 @@ function ChecklistCorretor({ capture }: { capture: Capture }) {
   const [retry, setRetry] = useState(0);
   const [saving, setSaving] = useState<string | null>(null);
   const [locked, setLocked] = useState(false);
-  const readOnly = locked || !!capture.archived_at || capture.status === "aprovada";
+  const readOnly = locked || !!data?.locked || !!capture.archived_at || capture.status === "aprovada";
   useEffect(() => {
+    if (!capture.id) return;
     let alive = true;
-    lerChecklist(capture.id).then(
-      (result) => {
-        if (alive) setData(result);
-      },
-      () => {
+    // Não iniciar a consulta de uma montagem já descartada (inclusive no StrictMode).
+    queueMicrotask(async () => {
+      if (!alive) return;
+      try {
+        const current = await lerChecklist(capture.id);
+        if (alive) setData(current);
+      } catch {
         if (alive) setFailed(true);
-      },
-    );
+      } finally {
+        if (alive) setSaving(null);
+      }
+    });
     return () => {
       alive = false;
     };
   }, [capture.id, retry]);
 
   const toggle = async (id: string, on: boolean) => {
-    if (!data?.code || saving || readOnly) return;
+    if (!capture.id || !data || saving || readOnly) return;
     setSaving(id);
     try {
-      const done = checklistDb.from("owner_feedback_action_done");
-      const { error } = on
-        ? await done.insert({ listing_code: data.code, action_id: id })
-        : await done.delete().in("listing_code", data.history.codigos[id]).eq("action_id", id);
-      const blocked =
-        error?.code === "42501" && error.message === "Checklist travado: captação ativa";
-      if (blocked) {
-        setLocked(true);
-        toast.error("Esta captação já está ativa. O checklist não pode mais mudar.");
+      const { error } = await checklistDb.rpc("captacao_checklist_marcar", {
+        _capture: capture.id,
+        _action: id,
+        _feito: on,
+      });
+      if (error?.code === "42501") {
+        if (error.message === "Checklist travado: captação ativa") {
+          setLocked(true);
+          toast.error("Esta captação já está ativa. O checklist não pode mais mudar.");
+        } else {
+          setData(null);
+          toast.error("Você não tem permissão para alterar o checklist.");
+        }
       } else if (error) {
         throw error;
       }
-      // Reler o histórico também evita mostrar uma desmarcação quando a permissão
-      // mudou e o banco não apagou nenhuma linha. Não recarregar o formulário em edição.
-      try {
-        const current = await lerChecklist(capture.id);
-        setData(current);
-        if (!blocked && !on && current.history.doneAt[id])
-          toast.error("Aguarde a próxima coleta ou peça ao gestor");
-      } catch {
-        setFailed(true);
-      }
-    } catch (error) {
-      toast.error(
-        (error as { code?: string })?.code === "42501"
-          ? "Aguarde a próxima coleta ou peça ao gestor"
-          : "Não foi possível salvar o checklist. Tente novamente.",
-      );
-    } finally {
-      setSaving(null);
+    } catch {
+      toast.error("Não foi possível salvar o checklist. Tente novamente.");
     }
+    // Confirma o estado mesmo se a resposta se perdeu. Não sobrescreve o formulário.
+    setRetry((n) => n + 1);
   };
 
   if (failed)
@@ -3419,7 +3422,7 @@ function ChecklistCorretor({ capture }: { capture: Capture }) {
         </Button>
       </div>
     );
-  if (!data)
+  if (capture.id && !data)
     return (
       <p role="status" className="text-sm text-muted-foreground">
         Carregando checklist…
@@ -3429,11 +3432,11 @@ function ChecklistCorretor({ capture }: { capture: Capture }) {
     <ActionsCard
       title="Checklist do corretor"
       list="checklist"
-      summary={summarizeActions(data.actions, data.history.doneAt, "checklist")}
+      summary={data?.summary ?? summarizeActions([], {}, "checklist")}
       saving={saving}
       onToggle={toggle}
       readOnly={readOnly}
-      emptyHint={!data.code ? "Informe o código do imóvel para marcar o checklist" : undefined}
+      emptyHint={!capture.id ? "Salve o rascunho para marcar o checklist" : undefined}
     />
   );
 }
