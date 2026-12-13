@@ -4,7 +4,7 @@
 -- só "dado_real <chave>=<número|sim|nao|n=..|e=..>".
 -- Cada tentativa roda num subbloco desfeito (pg_temp.tenta), como service_role numa sessão "authenticator" (a sessão
 -- do PostgREST; não é exceção de manutenção). Exige superusuário (SET SESSION AUTHORIZATION) — só na cópia.
--- Em produção (login postgres = exceção de manutenção) usar o roteiro do PR, que mede só pela função.
+-- Código livre aqui pode não ter vínculo. O roteiro separado exige rascunho vinculado e login não isento.
 CREATE FUNCTION pg_temp.tenta(_sql text) RETURNS text LANGUAGE plpgsql AS $$
 DECLARE _n bigint := -1;
 BEGIN

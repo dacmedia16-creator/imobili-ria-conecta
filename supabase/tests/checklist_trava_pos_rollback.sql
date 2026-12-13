@@ -11,8 +11,11 @@ DO $$ BEGIN
               E'\n' ORDER BY p.polname), ''))
            FROM pg_policy p WHERE p.polrelid = 'public.owner_feedback_action_done'::regclass)
        IS DISTINCT FROM (SELECT politicas FROM base_tab)
+     OR (SELECT md5(coalesce(string_agg(t.tgname || '|' || pg_get_triggerdef(t.oid), E'\n' ORDER BY t.tgname), ''))
+           FROM pg_trigger t WHERE t.tgrelid = 'public.owner_feedback_actions'::regclass AND NOT t.tgisinternal)
+       IS DISTINCT FROM (SELECT gatilhos_cat FROM base_tab)
      OR (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace
-           AND proname IN ('owner_feedback_checklist_travado', 'owner_feedback_done_trava')) <> 0 THEN
+           AND proname IN ('owner_feedback_checklist_travado', 'owner_feedback_done_trava', 'owner_feedback_actions_trava')) <> 0 THEN
     RAISE EXCEPTION 'rollback: estado diferente do baseline' USING ERRCODE = 'P0001';
   END IF;
 END $$;

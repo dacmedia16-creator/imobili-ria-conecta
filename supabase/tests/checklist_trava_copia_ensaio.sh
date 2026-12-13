@@ -7,7 +7,7 @@
 #   1. Cria o próprio contêiner (--network none, --memory 1g, rótulos max.cartao + token aleatório, sem volume/porta)
 #      e restaura o backup (checklist_trava_copia_restaurar.sh: guarda do alvo, bootstrap Auth, reconciliação).
 #   2. Fingerprint inicial (gatilhos + políticas de owner_feedback_action_done, funções da trava, md5 das marcações).
-#   3. Suíte do kit (29) e 2 controles com ORÁCULO EXATO: sem migration = rc 1, TOTAL=29 ok=18 falhas=11 e os 11
+#   3. Suíte do kit (29) e 3 controles com ORÁCULO EXATO: versão anterior = 27/29; sem migration = 17/29 e os 12
 #      rótulos esperados; sem rollback = rc 1 e só a linha do runner com SQLSTATE P0001. Fingerprint igual depois.
 #   4. Dado real numa ÚNICA transação desfeita: CORPO da migration (BEGIN;/COMMIT; removidos e contados) +
 #      checklist_trava_dado_real.sql + ROLLBACK. Confere: apagar/inserir em código travado = e=42501, em código livre
@@ -72,7 +72,9 @@ grep -qx 'restaurar=ok' "$W/rest" || falha restaurar_incompleto
 # 2. Fingerprint: gatilhos + políticas da tabela | funções da trava | md5 das marcações (nunca exibido, só o md5 curto).
 FP="select (select md5(coalesce(string_agg(t.tgname||'|'||pg_get_triggerdef(t.oid), E'\n' order by t.tgname),'')) from pg_trigger t where t.tgrelid='public.owner_feedback_action_done'::regclass and not t.tgisinternal)
   ||'/'||(select md5(coalesce(string_agg(p.polname||'|'||p.polcmd::text||'|'||p.polpermissive||'|'||p.polroles::text||'|'||coalesce(pg_get_expr(p.polqual,p.polrelid),'')||'|'||coalesce(pg_get_expr(p.polwithcheck,p.polrelid),''), E'\n' order by p.polname),'')) from pg_policy p where p.polrelid='public.owner_feedback_action_done'::regclass)
-  ||'/'||(select coalesce(md5(string_agg(p.oid::regprocedure::text||'|'||md5(pg_get_functiondef(p.oid))||'|'||coalesce(p.proacl::text,''), E'\n' order by p.oid::regprocedure::text)),'sem_funcoes') from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('owner_feedback_checklist_travado','owner_feedback_done_trava'))
+  ||'/'||(select coalesce(md5(string_agg(p.oid::regprocedure::text||'|'||md5(pg_get_functiondef(p.oid))||'|'||coalesce(p.proacl::text,''), E'\n' order by p.oid::regprocedure::text)),'sem_funcoes') from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('owner_feedback_checklist_travado','owner_feedback_done_trava','owner_feedback_actions_trava'))
+  ||'/'||(select md5(coalesce(string_agg(t.tgname||'|'||pg_get_triggerdef(t.oid), E'\n' order by t.tgname),'')) from pg_trigger t where t.tgrelid='public.owner_feedback_actions'::regclass and not t.tgisinternal)
+  ||'/'||(select count(*)||':'||md5(coalesce(string_agg(a.id::text||a.organization_id::text||a.list||a.active::text, ',' order by a.id),'')) from public.owner_feedback_actions a)
   ||'/'||(select count(*)||':'||md5(coalesce(string_agg(d.id::text||d.action_id::text||d.listing_code||d.done_at::text, ',' order by d.id),'')) from public.owner_feedback_action_done d)"
 fp() { q -c "$FP" 2> "$W/e"; }
 curto() { printf %s "$1" | md5sum | cut -c1-12; }
@@ -98,7 +100,11 @@ printf '%s\n' \
   'ativa: service_role apagar negado (42501, contagem igual)' \
   'ativa: service_role atualizar negado (42501, marcação igual)' \
   'codigo antigo trocado de captacao ativa bloqueia' \
-  'link aguardando_gestor de captacao ativa bloqueia' > "$W/falhas-esperadas"
+  'link aguardando_gestor de captacao ativa bloqueia' \
+  'outra imobiliaria: mesma chave nao e afetada' > "$W/falhas-esperadas"
+printf '%s\n' \
+  'ativa: admin apagar negado (42501, contagem igual)' \
+  'ativa: service_role apagar negado (42501, contagem igual)' > "$W/falhas-esperadas-v1"
 kit principal MODO=depois
 [ "$(cat "$W/rc-principal")" = 0 ] || falha suite_principal
 [ "$(grep -cE '^TOTAL=' "$W/kit-principal")" = 1 ] && grep -qx 'TOTAL=29 ok=29 falhas=0' "$W/kit-principal" \
@@ -107,13 +113,21 @@ kit principal MODO=depois
 kit controle_sem_migration MODO=antes
 [ "$(cat "$W/rc-controle_sem_migration")" = 1 ] || falha controle_sem_migration_rc
 [ "$(grep -cE '^TOTAL=' "$W/kit-controle_sem_migration")" = 1 ] \
-  && grep -qx 'TOTAL=29 ok=18 falhas=11' "$W/kit-controle_sem_migration" \
-  && grep -qx 'RESULTADO: FALHOU (esperado TOTAL=29 ok=29 falhas=0; veio TOTAL=29 ok=18 falhas=11)' "$W/kit-controle_sem_migration" \
+  && grep -qx 'TOTAL=29 ok=17 falhas=12' "$W/kit-controle_sem_migration" \
+  && grep -qx 'RESULTADO: FALHOU (esperado TOTAL=29 ok=29 falhas=0; veio TOTAL=29 ok=17 falhas=12)' "$W/kit-controle_sem_migration" \
   || falha controle_sem_migration_total
 sed -n 's/^FALHA //p' "$W/kit-controle_sem_migration" > "$W/falhas-vistas"
 cmp -s "$W/falhas-esperadas" "$W/falhas-vistas" || falha controle_sem_migration_rotulos
-[ "$(grep -c '^ok    ' "$W/kit-controle_sem_migration")" = 18 ] || falha controle_sem_migration_oks
-echo "controle_sem_migration_rotulos_esperados=11 conferidos=sim"
+[ "$(grep -c '^ok    ' "$W/kit-controle_sem_migration")" = 17 ] || falha controle_sem_migration_oks
+echo "controle_sem_migration_rotulos_esperados=12 conferidos=sim"
+# Regressão da devolução 1: migration do HEAD 4dc5a173 (sem o gatilho do catálogo) reprova só as 2 células da cascata.
+kit controle_migration_v1 MODO=migration_v1
+[ "$(cat "$W/rc-controle_migration_v1")" = 1 ] || falha controle_migration_v1_rc
+[ "$(grep -cE '^TOTAL=' "$W/kit-controle_migration_v1")" = 1 ] \
+  && grep -qx 'TOTAL=29 ok=27 falhas=2' "$W/kit-controle_migration_v1" || falha controle_migration_v1_total
+sed -n 's/^FALHA //p' "$W/kit-controle_migration_v1" > "$W/falhas-vistas-v1"
+cmp -s "$W/falhas-esperadas-v1" "$W/falhas-vistas-v1" || falha controle_migration_v1_rotulos
+echo "controle_migration_v1_rotulos_esperados=2 conferidos=sim"
 kit controle_sem_rollback MODO=sem_rollback
 [ "$(cat "$W/rc-controle_sem_rollback")" = 1 ] || falha controle_sem_rollback_rc
 printf 'RESULTADO: FALHOU (psql saiu com código 3; SQLSTATE P0001)\n' > "$W/sem-rollback-esperado"
@@ -145,6 +159,36 @@ echo "dado_real_oraculos=7 conferidos=sim"
 FP1=$(fp) || falha fingerprint_nova_conexao
 echo "fingerprint_nova_conexao_apos_dado_real=$(curto "$FP1") igual_inicial=$([ "$FP1" = "$FP0" ] && echo sim || echo nao)"
 [ "$FP1" = "$FP0" ] || falha fingerprint_apos_dado_real
+
+# 4b. Roteiro de produção (checklist_trava_roteiro_producao.sql) exatamente como o MAX Tecnologia vai rodar: o corpo
+#     embutido tem de ser o da migration byte a byte; com login de ensaio NÃO isento (membro de postgres) prova os dois
+#     estados; com sessão isenta (postgres) para na 1ª instrução com P0001 sem escrever. Fingerprint igual.
+RT=supabase/tests/checklist_trava_roteiro_producao.sql
+awk '/^-- >>> CORPO DA MIGRATION/{on=1; next} /^-- <<< FIM DO CORPO DA MIGRATION/{on=0} on' "$RT" > "$W/rot_corpo.sql"
+cmp -s "$W/rot_corpo.sql" "$W/mig_corpo.sql" || falha roteiro_corpo_diferente_da_migration
+[ "$(grep -ciE '^[[:space:]]*(BEGIN|START TRANSACTION)[[:space:]]*;' "$RT")" = 1 ] \
+  && [ "$(grep -ciE '^[[:space:]]*COMMIT[[:space:]]*;|^END( WORK| TRANSACTION)?[[:space:]]*;' "$RT")" = 0 ] \
+  && [ "$(grep -ciE '^[[:space:]]*ROLLBACK[[:space:]]*;' "$RT")" = 1 ] && [ "$(tail -n 1 "$RT")" = 'ROLLBACK;' ] \
+  || falha roteiro_delimitadores
+echo "roteiro corpo_igual_migration=sim begin=1 commit=0 rollback_final=1"
+q -c "CREATE ROLE ensaio_t9e3 LOGIN; GRANT postgres TO ensaio_t9e3;" > /dev/null 2> "$W/e" || falha roteiro_login
+docker exec -i "$C" psql -X -qAt -h localhost -U ensaio_t9e3 -d postgres -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate \
+  < "$RT" > "$W/rot" 2> "$W/rot.err" || falha roteiro_execucao
+[ ! -s "$W/rot.err" ] || falha roteiro_stderr
+padrao='^roteiro ativa_inserir=42501 ativa_apagar=42501 ativa_atualizar=42501 rascunho_inserir=1 rascunho_apagar=1 antes=([1-9][0-9]*) depois=([1-9][0-9]*) vinculo_temporario=[01]$'
+linha=$(<"$W/rot")
+[[ $linha =~ $padrao ]] && [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ] || falha roteiro_oraculo
+printf '%s\n' "$linha" > "$W/esperado"
+cmp -s "$W/esperado" "$W/rot" || falha roteiro_linhas
+printf '%s\n' "$linha"
+RC=0; docker exec -i "$C" psql -X -qAt -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate \
+  < "$RT" > "$W/rot2" 2> "$W/rot2.err" || RC=$?
+[ "$RC" = 3 ] && [ ! -s "$W/rot2" ] && [ "$(cat "$W/rot2.err")" = 'ERROR:  P0001' ] || falha roteiro_sessao_isenta_nao_recusada
+echo "roteiro sessao_isenta_recusada=sim sqlstate=P0001 linhas=0"
+q -c "DROP ROLE ensaio_t9e3;" > /dev/null 2> "$W/e" || falha roteiro_login_remover
+FP2=$(fp) || falha fingerprint_apos_roteiro
+echo "fingerprint_nova_conexao_apos_roteiro=$(curto "$FP2") igual_inicial=$([ "$FP2" = "$FP0" ] && echo sim || echo nao)"
+[ "$FP2" = "$FP0" ] || falha fingerprint_apos_roteiro
 
 # 5. Rollback operacional (arquivos inteiros, com COMMIT): aplica -> reverte -> aplica -> reverte
 passo() { local nome=$1 arq=$2

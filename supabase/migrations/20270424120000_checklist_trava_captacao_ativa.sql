@@ -7,10 +7,11 @@
 --   * Trava por gatilho (D-3): BEFORE INSERT OR UPDATE OR DELETE em owner_feedback_action_done. Só ações do catálogo
 --     com list = 'checklist'; Plano de Marketing nunca é afetado. Vale para todos os papéis, inclusive admin e
 --     service_role. Única exceção: session_user IN ('postgres','supabase_admin') (manutenção direta no banco; NÃO
---     usa GUC). Efeito colateral documentado: apagar do catálogo uma ação de checklist com marcação em captação ativa
---     falha (o ON DELETE CASCADE cai na trava) — usar active = false.
+--     usa GUC). Efeito colateral documentado (D-3): apagar do catálogo uma ação de checklist com marcação em captação
+--     ativa falha — usar active = false. Como na cascata o pai já sumiu, essa conferência fica num 2º gatilho, no
+--     catálogo (owner_feedback_actions_trava), que roda ANTES de a ação perder a classificação.
 --   * Erro: SQLSTATE 42501, mensagem fixa 'Checklist travado: captação ativa' (a tela troca por texto próprio).
---   * Nenhum dado é apagado ou migrado (P4) e nenhuma função existente é recriada. Só cria 2 funções e 1 gatilho.
+--   * Nenhum dado é apagado ou migrado (P4) e nenhuma função existente é recriada. Só cria 3 funções e 2 gatilhos.
 -- Rollback: supabase/rollback/20270424120000_checklist_trava_captacao_ativa.sql
 BEGIN;
 
@@ -57,5 +58,31 @@ REVOKE ALL ON FUNCTION public.owner_feedback_done_trava() FROM PUBLIC, anon, aut
 DROP TRIGGER IF EXISTS owner_feedback_done_trava ON public.owner_feedback_action_done;
 CREATE TRIGGER owner_feedback_done_trava BEFORE INSERT OR UPDATE OR DELETE
   ON public.owner_feedback_action_done FOR EACH ROW EXECUTE FUNCTION public.owner_feedback_done_trava();
+
+-- Catálogo (devolução 1 do revisor): no ON DELETE CASCADE o gatilho acima roda com a ação JÁ apagada, então não
+-- consegue saber que era de checklist e a marcação de captação ativa sumiria. Por isso a ação de checklist é
+-- conferida ANTES, no próprio catálogo: apagar a ação ou tirar dela a classificação (list deixa de ser 'checklist'
+-- ou troca de imobiliária) falha com o mesmo erro se houver marcação dela em código travado. Desativar
+-- (active = false), renomear e mexer em ação de marketing seguem livres. Mesma exceção de manutenção.
+CREATE OR REPLACE FUNCTION public.owner_feedback_actions_trava() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
+BEGIN
+  IF session_user IN ('postgres', 'supabase_admin') THEN
+    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+  END IF;
+  IF OLD.list = 'checklist'
+     AND (TG_OP = 'DELETE' OR NEW.list IS DISTINCT FROM OLD.list OR NEW.organization_id IS DISTINCT FROM OLD.organization_id)
+     AND EXISTS (SELECT 1 FROM public.owner_feedback_action_done d
+                  WHERE d.action_id = OLD.id
+                    AND public.owner_feedback_checklist_travado(d.organization_id, d.listing_code)) THEN
+    RAISE EXCEPTION 'Checklist travado: captação ativa' USING ERRCODE = '42501';
+  END IF;
+  RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+END $$;
+REVOKE ALL ON FUNCTION public.owner_feedback_actions_trava() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS owner_feedback_actions_trava ON public.owner_feedback_actions;
+CREATE TRIGGER owner_feedback_actions_trava BEFORE DELETE OR UPDATE OF list, organization_id
+  ON public.owner_feedback_actions FOR EACH ROW EXECUTE FUNCTION public.owner_feedback_actions_trava();
 
 COMMIT;

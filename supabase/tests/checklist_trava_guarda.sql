@@ -3,7 +3,7 @@
 -- o papel REAL de cada pessoa em user_roles (falha fechada) e grava o BASELINE do que existe hoje na tabela
 -- owner_feedback_action_done (gatilhos e políticas) para o pos_rollback comparar. Não imprime nada.
 --
--- Pessoas (org A): admin, gestor (líder da equipe), corretor (captador de todas as captações), outro (corretor).
+-- Pessoas (org A): admin, principal, gestor e TL da equipe, corretor captador e outro corretor.
 --                  (org B): admin_b.
 -- Códigos (org A) e captações (captor = corretor):
 --   ATV 999100001-1  link ativo           captação aprovada                  -> trava
@@ -29,6 +29,8 @@ INSERT INTO u VALUES
   ('gestor',   'a9e30000-0000-4000-8000-000000000002', 'A', 'gestor'),
   ('corretor', 'a9e30000-0000-4000-8000-000000000003', 'A', 'corretor'),
   ('outro',    'a9e30000-0000-4000-8000-000000000004', 'A', 'corretor'),
+  ('tl',       'a9e30000-0000-4000-8000-000000000005', 'A', 'team_leader'),
+  ('principal','a9e30000-0000-4000-8000-000000000006', 'A', 'super_admin'),
   ('admin_b',  'b9e30000-0000-4000-8000-000000000001', 'B', 'admin');
 CREATE TEMP TABLE ids(k text PRIMARY KEY, id uuid);
 INSERT INTO ids VALUES
@@ -42,6 +44,7 @@ INSERT INTO ids VALUES
   ('k3', 'a9e30000-0000-4000-8000-0000000000f3'), ('k4', 'a9e30000-0000-4000-8000-0000000000f4'),
   ('k5', 'a9e30000-0000-4000-8000-0000000000f5'), ('k6', 'a9e30000-0000-4000-8000-0000000000f6'),
   ('m1', 'a9e30000-0000-4000-8000-0000000000d1'), ('m2', 'a9e30000-0000-4000-8000-0000000000d2'),
+  ('kc', 'a9e30000-0000-4000-8000-0000000000f7'), ('mc', 'a9e30000-0000-4000-8000-0000000000d3'),
   ('kb1', 'b9e30000-0000-4000-8000-0000000000f1');
 CREATE TEMP TABLE cod(k text PRIMARY KEY, code text);
 INSERT INTO cod VALUES ('ATV', '999100001-1'), ('RAS', '999100002-1'), ('ENV', '999100003-1'), ('ASS', '999100004-1'),
@@ -65,6 +68,8 @@ INSERT INTO public.organization_members (organization_id, user_id, ativo) SELECT
 INSERT INTO public.user_roles (user_id, role, organization_id) SELECT uid, papel::public.app_role, pg_temp.id(org) FROM u;
 INSERT INTO public.teams (id, lider_id, nome, organization_id)
   VALUES (pg_temp.id('team'), pg_temp.id('gestor'), 'Equipe Ficticia T9E3', pg_temp.id('A'));
+INSERT INTO public.team_co_leaders (team_id, user_id, organization_id)
+  VALUES (pg_temp.id('team'), pg_temp.id('tl'), pg_temp.id('A'));
 INSERT INTO public.team_members (membro_id, team_id, organization_id) VALUES
   (pg_temp.id('corretor'), pg_temp.id('team'), pg_temp.id('A')), (pg_temp.id('outro'), pg_temp.id('team'), pg_temp.id('A'));
 INSERT INTO public.exclusive_captures (id, captor_id, created_by, template, status, organization_id, signed_on,
@@ -89,18 +94,22 @@ INSERT INTO public.portal_listing_snapshots (organization_id, portal, collected_
 INSERT INTO public.owner_feedback_actions (id, organization_id, list, category, label, weight, sort)
   SELECT pg_temp.id(k), pg_temp.id(CASE WHEN k = 'kb1' THEN 'B' ELSE 'A' END),
          CASE WHEN k LIKE 'm%' THEN 'marketing' ELSE 'checklist' END, 'Teste', 'Acao ficticia ' || k, 'vital', n
-    FROM (VALUES ('k1', 1), ('k2', 2), ('k3', 3), ('k4', 4), ('k5', 5), ('k6', 6), ('m1', 7), ('m2', 8), ('kb1', 1)) v(k, n);
--- Marcações existentes: ATV k1 + k3 (k3 só para a manutenção postgres apagar) + m1; RAS k1/k2/k3 (uma por papel).
+    FROM (VALUES ('k1', 1), ('k2', 2), ('k3', 3), ('k4', 4), ('k5', 5), ('k6', 6), ('kc', 9), ('m1', 7), ('m2', 8),
+                 ('mc', 10), ('kb1', 1)) v(k, n);
+-- Marcações existentes: ATV k1 + k3 (k3 só para a manutenção postgres apagar) + m1 + mc; RAS k1/k2/k3 (uma por
+-- papel) + kc; ENV k2 (leitura em captação NÃO ativa; nunca alterada pela suíte).
+-- Catálogo: kc = checklist com marcação só em RAS (apagar do catálogo é livre); mc = marketing com marcação em ATV.
 INSERT INTO public.owner_feedback_action_done (organization_id, listing_code, action_id, done_by)
   SELECT pg_temp.id('A'), pg_temp.c(c), pg_temp.id(a), pg_temp.id('corretor')
-    FROM (VALUES ('ATV', 'k1'), ('ATV', 'k3'), ('ATV', 'm1'), ('RAS', 'k1'), ('RAS', 'k2'), ('RAS', 'k3')) v(c, a);
+    FROM (VALUES ('ATV', 'k1'), ('ATV', 'k3'), ('ATV', 'm1'), ('ATV', 'mc'), ('RAS', 'k1'), ('RAS', 'k2'), ('RAS', 'k3'),
+                 ('RAS', 'kc'), ('ENV', 'k2')) v(c, a);
 SET LOCAL session_replication_role = origin;
 
 -- ---------- Papel real da fixture (falha fechada) ----------
 DO $$ BEGIN
   IF (SELECT count(*) FROM u JOIN public.user_roles ur ON ur.user_id = u.uid AND ur.role::text = u.papel
-                                                     AND ur.organization_id = pg_temp.id(u.org)) <> 5
-     OR (SELECT count(*) FROM public.user_roles ur WHERE ur.user_id IN (SELECT uid FROM u)) <> 5 THEN
+                                                     AND ur.organization_id = pg_temp.id(u.org)) <> 7
+     OR (SELECT count(*) FROM public.user_roles ur WHERE ur.user_id IN (SELECT uid FROM u)) <> 7 THEN
     RAISE EXCEPTION 'fixture: papel em user_roles diferente do esperado' USING ERRCODE = 'P0001';
   END IF;
 END $$;
@@ -113,8 +122,10 @@ CREATE TEMP TABLE base_tab AS SELECT
             coalesce(pg_get_expr(p.polqual, p.polrelid), '') || '|' || coalesce(pg_get_expr(p.polwithcheck, p.polrelid), ''),
             E'\n' ORDER BY p.polname), ''))
      FROM pg_policy p WHERE p.polrelid = 'public.owner_feedback_action_done'::regclass) AS politicas,
+  (SELECT md5(coalesce(string_agg(t.tgname || '|' || pg_get_triggerdef(t.oid), E'\n' ORDER BY t.tgname), ''))
+     FROM pg_trigger t WHERE t.tgrelid = 'public.owner_feedback_actions'::regclass AND NOT t.tgisinternal) AS gatilhos_cat,
   (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace
-      AND proname IN ('owner_feedback_checklist_travado', 'owner_feedback_done_trava')) AS funcoes_novas;
+      AND proname IN ('owner_feedback_checklist_travado', 'owner_feedback_done_trava', 'owner_feedback_actions_trava')) AS funcoes_novas;
 DO $$ BEGIN
   IF (SELECT funcoes_novas FROM base_tab) <> 0 THEN
     RAISE EXCEPTION 'baseline: funções da trava já existem antes da migration' USING ERRCODE = 'P0001';
