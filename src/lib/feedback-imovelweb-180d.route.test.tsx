@@ -667,37 +667,25 @@ describe("Feedback MAX — regras do cartão Imovelweb (§12 F3)", () => {
     }
   });
 
-  it("R11 texto ao proprietário (e PDF) seguem com os 30 dias — regressão", async () => {
+  // Regra R11 mudou por decisão de Denis (13/12, t_056d5a01): o texto ao proprietário (e o PDF) passam a usar
+  // os 180 dias do Imovelweb quando a leitura os traz; contatos seguem os de 30 dias com a flag desligada.
+  it("R11 texto ao proprietário usa os 180 dias do Imovelweb; sem 180 dias, cai para os 30", async () => {
     executados++;
     loginComo(U.dono, ["corretor"]);
     await abrirCartao();
     const previa = screen.getByText("Prévia do que o proprietário recebe").parentElement!;
     const texto = previa.querySelector("pre")!.textContent!;
     expect(texto).toContain(
-      "Imovelweb (últimos 30 dias (08/11/2026 a 07/12/2026)): 55 visualizações e 2 contatos",
+      "Imovelweb (últimos 180 dias (11/06 a 08/12)): 416 visualizações e 2 contatos (contatos: últimos 30 dias)",
     );
-    expect(texto).not.toMatch(/416|1\.231|180 dias|Total no Imovelweb/);
-    // Mesmo listing com as janelas novas: o PDF usa só os 30 dias (texto não muda com/sem as colunas).
-    const [comNovas] = og.groupByListing([iw() as never]);
+    // Total do Imovelweb e contatos de 180 dias (flag desligada) nunca vão ao proprietário.
+    expect(texto).not.toMatch(/1\.231|Total no Imovelweb|\b7 contatos/);
     const [semNovas] = og.groupByListing([
       Object.fromEntries(Object.entries(iw()).filter(([k]) => !(k in novas))) as never,
     ]);
-    const msg = (l: typeof comNovas) => og.ownerMessage({ listing: l, recommendation: "x" });
-    expect(msg(comNovas)).toBe(msg(semNovas));
-    const { buildOwnerFeedbackPdf } = await import("@/lib/owner-feedback-pdf");
-    const pdf = (l: typeof comNovas) =>
-      buildOwnerFeedbackPdf({
-        listing: l,
-        brokerName: "Corretor Fictício",
-        ownerName: "",
-        recommendation: "x",
-        issuedAt: new Date("2026-12-12T12:00:00Z"),
-      }).then((b) =>
-        Buffer.from(b)
-          .toString("latin1")
-          .replace(/\/(CreationDate|ModDate) \([^)]*\)/g, ""),
-      );
-    expect(await pdf(comNovas)).toBe(await pdf(semNovas));
+    expect(og.ownerMessage({ listing: semNovas, recommendation: "x" })).toContain(
+      "Imovelweb (últimos 30 dias (08/11/2026 a 07/12/2026)): 55 visualizações e 2 contatos",
+    );
   });
 
   it("R12 sem card de histórico de leituras, outros portais inalterados; 390 px: colunas empilham, sem botão novo", async () => {

@@ -755,8 +755,9 @@ function Review({
                     {l.impressions != null && ` · apareceu ${n(l.impressions)} vezes nas buscas`}
                   </div>
                   <div className="text-xs text-muted-foreground">
-                    {l.periodText}
-                    {!l.confirmed && " — não vai para o proprietário até confirmarmos o período"}
+                    {l.confirmed
+                      ? l.periodText
+                      : "vai ao proprietário como número informado pelo portal"}
                   </div>
                 </>
               )}

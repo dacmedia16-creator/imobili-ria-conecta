@@ -78,14 +78,17 @@ describe("owner feedback", () => {
     expect(cm.error).toBe("HTTP 403");
   });
 
-  it("mensagem só traz números de período confirmado", () => {
+  it("mensagem traz todos os portais com leitura válida, sem total e sem prometer período (t_056d5a01)", () => {
     const [l] = groupByListing(rows);
     const msg = ownerMessage({ listing: l, recommendation: "Rec.", brokerName: "Ana Souza" });
     expect(msg).toContain(
       "Imovelweb (últimos 30 dias (07/09/2026 a 06/10/2026)): 40 visualizações e 2 contatos",
     );
-    expect(msg).not.toContain("300");
-    expect(msg).toContain("Ele também está anunciado em: ZAP, OLX e VivaReal.");
+    expect(msg).toContain(
+      "ZAP, OLX e VivaReal (número informado pelo portal): 300 visualizações e 9 contatos",
+    );
+    expect(msg).not.toMatch(/também está anunciado|período a confirmar|Total:/);
+    // Erro de coleta segue sem número.
     expect(msg).not.toContain("Cliquei Mudei");
   });
 
