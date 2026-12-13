@@ -4,6 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import {
   retryContaMaxLogin,
   runContaMaxInvite,
+  sairTrocarContaMax,
   startContaMaxBridge,
   type ContaMaxFailure,
 } from "./conta-max-flow";
@@ -69,30 +70,55 @@ function ContaMaxBridge() {
               className="h-8 w-8 animate-spin motion-reduce:animate-none rounded-full border-4 border-muted border-t-primary"
             />
           ) : null}
-          <p className="text-muted-foreground">
+          <p className={failure ? "text-base text-foreground" : "text-muted-foreground"}>
             {failure ? failure.message : "Validando seu acesso pela Conta MAX…"}
           </p>
           {failure ? (
             <>
-              <p className="text-sm text-muted-foreground">
-                Código: {failure.code} · Horário: {failure.at.toLocaleTimeString("pt-BR")}
+              <p className="text-xs text-muted-foreground">
+                Código: {failure.code}
+                {failure.motivo ? ` (${failure.motivo})` : ""} · Horário:{" "}
+                {failure.at.toLocaleTimeString("pt-BR")}
               </p>
-              <button
-                type="button"
-                className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
-                onClick={() =>
-                  retryContaMaxLogin({
-                    supabaseUrl: import.meta.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL,
-                    homolog: import.meta.env.VITE_HOMOLOG_ONLY === "true",
-                    returnTo: new URLSearchParams(window.location.search).get("return_to"),
-                    storage: window.localStorage,
-                    signOut: () => supabase.auth.signOut({ scope: "local" }),
-                    replace: (url) => window.location.replace(url),
-                  })
-                }
-              >
-                Tentar de novo
-              </button>
+              <div className="flex w-full flex-col gap-2">
+                {failure.trocarConta ? (
+                  <button
+                    type="button"
+                    className="min-h-11 w-full rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
+                    onClick={() =>
+                      sairTrocarContaMax({
+                        supabaseUrl: import.meta.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL,
+                        homolog: import.meta.env.VITE_HOMOLOG_ONLY === "true",
+                        storage: window.localStorage,
+                        signOut: () => supabase.auth.signOut({ scope: "local" }),
+                        replace: (url) => window.location.replace(url),
+                      })
+                    }
+                  >
+                    Sair e trocar de conta
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className={
+                    failure.trocarConta
+                      ? "min-h-11 w-full rounded-md border px-4 py-2 text-sm font-medium"
+                      : "min-h-11 w-full rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
+                  }
+                  onClick={() =>
+                    retryContaMaxLogin({
+                      supabaseUrl: import.meta.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL,
+                      homolog: import.meta.env.VITE_HOMOLOG_ONLY === "true",
+                      returnTo: new URLSearchParams(window.location.search).get("return_to"),
+                      storage: window.localStorage,
+                      signOut: () => supabase.auth.signOut({ scope: "local" }),
+                      replace: (url) => window.location.replace(url),
+                    })
+                  }
+                >
+                  Tentar de novo
+                </button>
+              </div>
             </>
           ) : null}
         </div>
