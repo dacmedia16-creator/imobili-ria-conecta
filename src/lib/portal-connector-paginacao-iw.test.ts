@@ -15,6 +15,8 @@ import type { Duplex } from "node:stream";
 import { createConnector, COLLECT_DROP_LIMIT } from "../../services/portal-connector/connector.mjs";
 // @ts-expect-error módulo JS do serviço da VPS (sem tipos)
 import { createDb } from "../../services/portal-connector/db.mjs";
+// @ts-expect-error módulo JS do serviço da VPS (sem tipos)
+import { metricPayload } from "../../services/portal-connector/metrics.mjs";
 
 const DIR = fileURLToPath(new URL("../../services/portal-connector/", import.meta.url));
 
@@ -100,7 +102,20 @@ function postagens(
 // Chrome falso: responde ao /json/new, à navegação (com o cabeçalho de sessão do painel) e aos fetch da página.
 // Página = lista de anúncios, ou { corpo } para devolver um corpo HTTP 200 arbitrário (ex.: sem o campo postings).
 type Pagina = Posting[] | { corpo: unknown };
-async function fakeCdp(pages: Pagina[]) {
+// t_33a17369 (devolução 1): opções para provar o sigilo da sessão no processo real.
+// sessoes: sessionId mandado a cada navegação (renovação = próxima da lista; a última se repete).
+// responder(url, sessaoAtual, n): devolve { ok }, { err } ou { exc: texto } (exceptionDetails do Runtime.evaluate)
+// para substituir a resposta padrão; undefined = resposta padrão. n = quantas vezes essa URL já foi pedida.
+type Resposta = { ok: unknown } | { err: number } | { exc: string };
+type Opcoes = {
+  sessoes?: string[];
+  responder?: (url: string, sessao: string, n: number) => Resposta | undefined;
+};
+async function fakeCdp(pages: Pagina[], opcoes: Opcoes = {}) {
+  const sessoes = opcoes.sessoes ?? ["sessao-falsa"];
+  let navs = 0;
+  let sessao = sessoes[0];
+  const pedidos = new Map<string, number>();
   const server = http.createServer((req, res) => {
     const port = (server.address() as AddressInfo).port;
     if (req.url?.startsWith("/json/new")) {
@@ -123,6 +138,8 @@ async function fakeCdp(pages: Pagina[]) {
       const m = JSON.parse(raw);
       const reply = (result: unknown) => ws.send(JSON.stringify({ id: m.id, result }));
       if (m.method === "Page.navigate") {
+        sessao = sessoes[Math.min(navs++, sessoes.length - 1)];
+        const atual = sessao;
         reply({});
         setTimeout(
           () =>
@@ -132,7 +149,7 @@ async function fakeCdp(pages: Pagina[]) {
                 params: {
                   request: {
                     url: "https://www.imovelweb.com.br/avisos-api/panel/api/v2/me",
-                    headers: { sessionId: "sessao-falsa", "x-panel-portal": "IMOVELWEB" },
+                    headers: { sessionId: atual, "x-panel-portal": "IMOVELWEB" },
                   },
                 },
               }),
@@ -145,6 +162,15 @@ async function fakeCdp(pages: Pagina[]) {
       const f = String(m.params.expression).match(/fetch\(("(?:[^"\\]|\\.)*")/);
       if (!f) return reply({ result: { type: "number", value: 1 } });
       const url: string = JSON.parse(f[1]);
+      const n = pedidos.get(url) ?? 0;
+      pedidos.set(url, n + 1);
+      const especial = opcoes.responder?.(url, sessao, n);
+      if (especial && "exc" in especial)
+        return reply({
+          result: { type: "object", subtype: "error" },
+          exceptionDetails: { text: especial.exc, exception: { description: especial.exc } },
+        });
+      if (especial) return reply({ result: { type: "string", value: JSON.stringify(especial) } });
       const pg = url.match(/v2\/postings\?page=(\d+)/);
       const pagina = pg ? pages[Number(pg[1]) - 1] : undefined;
       // t_33a17369: 180d/total vêm de v1/statistic/posting (total = startPeriod 2000-01-01).
@@ -178,6 +204,7 @@ function coletar(cdp: string) {
     code: number | null;
     json: { online_all: number; online: number; items: Record<string, unknown>[] } | null;
     out: string;
+    arquivo: string;
   }>((resolve) => {
     const child = spawn(process.execPath, [`${DIR}coleta-portais.mjs`, "imovelweb", out], {
       env: { ...process.env, PORTAIS_CDP: cdp },
@@ -195,7 +222,7 @@ function coletar(cdp: string) {
       } catch {
         /* sem saída */
       }
-      resolve({ code, json, out: log });
+      resolve({ code, json, out: log, arquivo: out });
     });
   });
 }
@@ -267,11 +294,115 @@ describe("coletor Imovelweb pela janela: 180d e total (t_33a17369)", () => {
       expect(it).not.toHaveProperty("error_180d");
       expect(it).not.toHaveProperty("error_total");
     }
-    expect(r.out).toMatch(/^OK imovelweb .* erros=0 erros_180d=0 erros_total=0 tempo=/);
+    expect(r.out).toMatch(
+      /^OK imovelweb .* erros=0 erros_180d=0 erros_total=0 descartados=0 tempo=/,
+    );
     const tudo = r.out + JSON.stringify(r.json);
     for (const segredo of ["sessao-falsa", "sessionid", "x-panel-portal"]) {
       expect(tudo.toLowerCase()).not.toContain(segredo.toLowerCase());
     }
+  }, 60_000);
+});
+
+// Devolução 1 do t_33a17369 (D6): a sessão refletida pelo portal não pode chegar ao arquivo, ao stdout nem ao envio
+// ao banco (metricPayload). Marcadores sintéticos com "_" (não aparecem no caminho temporário do mkdtemp).
+describe("coletor Imovelweb pela janela: sessão refletida nunca sai (D6, devolução 1)", () => {
+  // Arquivo + stdout + payload que o conector mandaria ao banco: nenhum pode conter o marcador.
+  async function semMarcador(r: Awaited<ReturnType<typeof coletar>>, marcadores: string[]) {
+    let arquivo = "";
+    try {
+      arquivo = readFileSync(r.arquivo, "utf8");
+    } catch {
+      /* sem arquivo */
+    }
+    let envio = "";
+    try {
+      envio = JSON.stringify(metricPayload(r.json));
+    } catch (e) {
+      envio = String((e as Error).message);
+    }
+    for (const mk of marcadores) {
+      expect(r.out).not.toContain(mk);
+      expect(arquivo).not.toContain(mk);
+      expect(envio).not.toContain(mk);
+    }
+  }
+
+  it("sessão CURTA refletida no internalCode: o anúncio é descartado, os outros saem; nada contaminado é gravado", async () => {
+    const MK = "q_7";
+    const lista = postagens(3, 6000, [0, 1, 2]);
+    lista[1].internalCode = `630000000-${MK}`;
+    const cdp = await fakeCdp([lista], { sessoes: [MK] });
+    stop = cdp.close;
+    const r = await coletar(cdp.url);
+    expect(r.code, r.out).toBe(0);
+    expect(r.json?.items.map((x) => x.code)).toEqual(["630000000-6000", "630000000-6002"]);
+    expect((r.json as unknown as { descartados: number }).descartados).toBe(1);
+    expect(r.out).toMatch(/ descartados=1 /);
+    expect(metricPayload(r.json).items).toHaveLength(2);
+    await semMarcador(r, [MK]);
+  }, 60_000);
+
+  it("sessão RENOVADA (403 renova): a sessão nova refletida também é barrada", async () => {
+    const A = "sessao_A_original";
+    const B = "r_9";
+    const lista = postagens(2, 6100, [0, 1]);
+    lista[0].internalCode = `630000000-${B}`; // só a sessão NOVA aparece refletida
+    const cdp = await fakeCdp([lista], {
+      sessoes: [A, B],
+      // 1ª leitura da página 1 = 403 → espera e renova a sessão (navegação 2 manda B)
+      responder: (url, _s, n) =>
+        /v2\/postings\?page=1&/.test(url) && n === 0 ? { err: 403 } : undefined,
+    });
+    stop = cdp.close;
+    const r = await coletar(cdp.url);
+    expect(r.code, r.out).toBe(0);
+    expect(r.json?.items.map((x) => x.code)).toEqual(["630000000-6101"]);
+    expect((r.json as unknown as { descartados: number }).descartados).toBe(1);
+    await semMarcador(r, [A, B]);
+  }, 60_000);
+
+  it("exceptionDetails com a sessão na leitura da LISTA: falha com texto fixo, sem JSON e sem a sessão no stdout", async () => {
+    const MK = "x_sessao_lista";
+    const cdp = await fakeCdp([postagens(2, 6200, [0])], {
+      sessoes: [MK],
+      responder: (url, s) =>
+        /v2\/postings\?page=1&/.test(url)
+          ? { exc: `TypeError: sessionId=${s} recusado` }
+          : undefined,
+    });
+    stop = cdp.close;
+    const r = await coletar(cdp.url);
+    expect(r.code, r.out).toBe(1);
+    expect(r.json).toBeNull();
+    expect(r.out.trim()).toBe(
+      "FALHA imovelweb: Imovelweb lista HTTP falhou na pagina 1 (ja lidos 0)",
+    );
+    await semMarcador(r, [MK, "TypeError", "sessionId"]);
+  }, 60_000);
+
+  it("exceptionDetails com a sessão numa JANELA do anúncio: só aquela janela fica 'HTTP falhou'", async () => {
+    const MK = "y_sessao_janela";
+    const cdp = await fakeCdp([postagens(2, 6300, [0, 1])], {
+      sessoes: [MK],
+      responder: (url, s) =>
+        /statistic\/posting\/6300\?days=0&startPeriod=2000-01-01/.test(url)
+          ? { exc: `Error: ${s}` }
+          : undefined,
+    });
+    stop = cdp.close;
+    const r = await coletar(cdp.url);
+    expect(r.code, r.out).toBe(0);
+    const [a, b] = r.json?.items ?? [];
+    expect(a).toMatchObject({
+      code: "630000000-6300",
+      views: 2,
+      views_180d: 416,
+      error_total: "HTTP falhou",
+    });
+    expect(a).not.toHaveProperty("views_total");
+    expect(b).toMatchObject({ code: "630000000-6301", views_total: 1231 });
+    await semMarcador(r, [MK]);
   }, 60_000);
 });
 

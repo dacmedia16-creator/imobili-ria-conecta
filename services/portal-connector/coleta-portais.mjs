@@ -13,7 +13,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const CDP_REFUSED = 'CDP_BLOQUEADO';
 async function openTab(url, cdp = CDP, { openTimeoutMs = 10_000 } = {}) {
   const r0 = await fetch(`${cdp}/json/new?about:blank`, { method: 'PUT' }).catch(() => null);
-  if (!r0?.ok) throw new Error(`${CDP_REFUSED}: navegador não respondeu ao leitor (HTTP ${r0?.status ?? 'sem resposta'})`);
+  if (!r0?.ok) throw new FalhaIw(`${CDP_REFUSED}: navegador não respondeu ao leitor (HTTP ${Number.isInteger(r0?.status) ? r0.status : 'sem resposta'})`);
   const t = await r0.json();
   const ws = new WebSocket(t.webSocketDebuggerUrl);
   let id = 0; const pend = {}; const listeners = [];
@@ -27,7 +27,7 @@ async function openTab(url, cdp = CDP, { openTimeoutMs = 10_000 } = {}) {
   if (!opened) {
     try { ws.close(); } catch {}
     await fetch(`${cdp}/json/close/${t.id}`).catch(() => {});
-    throw new Error(`${CDP_REFUSED}: o navegador recusou a conexão do leitor (política de DevTools?)`);
+    throw new FalhaIw(`${CDP_REFUSED}: o navegador recusou a conexão do leitor (política de DevTools?)`);
   }
   ws.onerror = ws.onclose = null;
   const send = (method, params = {}) => new Promise(r => { const i = ++id; pend[i] = r; ws.send(JSON.stringify({ id: i, method, params })); });
@@ -43,12 +43,24 @@ async function openTab(url, cdp = CDP, { openTimeoutMs = 10_000 } = {}) {
 // Sessão caída usa o texto que o conector já reconhece (failureReason -> 'sessao_nao_encontrada').
 export const IW_SESSAO_CAIU = 'Imovelweb: sessão não encontrada (login expirado?)';
 export class SessaoCaiu extends Error { constructor() { super(IW_SESSAO_CAIU); this.name = 'SessaoCaiu'; } }
+// Falha com texto FIXO escrito por nós (só números já validados entram). No Imovelweb é a ÚNICA mensagem de erro que
+// chega ao stdout; qualquer outra exceção (CDP, JSON, rede, exceptionDetails da página) sai como IW_ERRO_INESPERADO,
+// sem o texto original (devolução 1 do t_33a17369, mesma regra da semanal t_16345bf2).
+export class FalhaIw extends Error { constructor(msg) { super(msg); this.name = 'FalhaIw'; } }
+export const IW_ERRO_INESPERADO = 'Imovelweb: erro inesperado na coleta';
+export const IW_SAIDA_COM_SESSAO = 'Imovelweb: saida recusada (dado da sessao na resposta)';
 // Erro curto de janela escrito por nós (nunca texto do portal): 'HTTP nnn' ou 'HTTP falhou' (rede/CDP/JSON/sem número).
 const httpCurto = s => (Number.isInteger(s) && s >= 100 && s <= 599 ? 'HTTP ' + s : 'HTTP falhou');
 const IW_LISTA = page => `/avisos-api/panel/api/v2/postings?page=${page}&limit=50&searchParameters=sort:modifiedNewer&onlineFirst=true`;
 const IW_30D = id => `/avisos-api/panel/api/v2/postings/getpostingviewsstats?postingId=${encodeURIComponent(id)}`;
 export const IW_STAT = (id, de, ate) => `/avisos-api/panel/api/v1/statistic/posting/${encodeURIComponent(id)}?days=0&startPeriod=${de}&endPeriod=${ate}`;
 export const IW_TOTAL_DESDE = '2000-01-01'; // "total" = o que o portal guarda (não informa data de publicação)
+// Formatos aceitos na SAÍDA (fronteira do sigilo, igual à semanal): código RE/MAX (letras, dígitos, ponto, hífen,
+// barra baixa), id numérico e data ISO. Nada fora disso vai para o JSON, o stdout ou o banco.
+const CODIGO_OK = /^[0-9A-Za-z][0-9A-Za-z._-]{0,59}$/;
+const ID_OK = /^[1-9][0-9]{0,19}$/;
+const DATA_OK = /^\d{4}-\d{2}-\d{2}$/;
+const idTexto = v => (Number.isSafeInteger(v) && v > 0 ? String(v) : typeof v === 'string' && ID_OK.test(v) ? v : null);
 
 // Repetição: só 403 e 5xx repetem (espera 20/40/60 s e renova a sessão). 401 = sessão caída: volta na hora, sem esperar.
 export function iwGetJson(get1, { sleep, refresh, esperaMs = 20000 }) {
@@ -68,6 +80,7 @@ export const diaBR = (ms = Date.now()) => new Date(ms - 3 * 3600e3).toISOString(
 export const somaDias = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 86400e3).toISOString().slice(0, 10);
 
 const contagem = v => (Number.isSafeInteger(v) && v >= 0 ? v : null);
+const data = v => (typeof v === 'string' && DATA_OK.test(v) ? v : null);
 // statistic/posting -> {views, impressions, contacts} ou {erro}. Sem visitas numéricas = sem dado (nunca copia o 30d).
 export function lerStat(g) {
   if (!g || g.falhou || g.err || !('ok' in g)) return { erro: g?.falhou ? 'HTTP falhou' : httpCurto(g?.err) };
@@ -80,22 +93,29 @@ export function lerStat(g) {
 // Lê TODOS os ONLINE (t_481bbe28/t_ef55495a): filtra ONLINE em todas as páginas e só para em página vazia ou página
 // inteira sem ONLINE; repetido por postingId (a lista desliza entre páginas) entra uma vez só.
 export async function iwListarOnline(getJson, { max = Infinity, sleep }) {
-  const items = []; const vistos = new Set(); let page = 1;
+  const items = []; const vistos = new Set(); let page = 1; let descartados = 0;
   while (true) {
     // shortcut: 200 páginas × 50 = 10 mil anúncios; acima disso falha em vez de girar sem fim.
-    if (page > 200) throw new Error('Imovelweb lista passou de 200 paginas');
-    const g = await getJson(IW_LISTA(page));
+    if (page > 200) throw new FalhaIw('Imovelweb lista passou de 200 paginas');
+    let g;
+    // exceção da página (exceptionDetails, JSON, CDP) nunca tem o texto repassado.
+    try { g = await getJson(IW_LISTA(page)); } catch { throw new FalhaIw('Imovelweb lista HTTP falhou na pagina ' + page + ' (ja lidos ' + items.length + ')'); }
     if (g?.err === 401) throw new SessaoCaiu();
-    if (!g || g.err || !('ok' in g)) throw new Error('Imovelweb lista ' + httpCurto(g?.err) + ' na pagina ' + page + ' (ja lidos ' + items.length + ')');
+    if (!g || g.err || !('ok' in g)) throw new FalhaIw('Imovelweb lista ' + httpCurto(g?.err) + ' na pagina ' + page + ' (ja lidos ' + items.length + ')');
     // HTTP 200 sem a lista é FALHA, não fim da paginação (t_16345bf2).
-    if (!Array.isArray(g.ok?.postings)) throw new Error('Imovelweb lista sem dados na pagina ' + page + ' (ja lidos ' + items.length + ')');
-    const p = g.ok.postings.map(x => ({ id: x?.postingId, code: x?.internalCode, st: x?.stateAndDates?.[0]?.status,
+    if (!Array.isArray(g.ok?.postings)) throw new FalhaIw('Imovelweb lista sem dados na pagina ' + page + ' (ja lidos ' + items.length + ')');
+    const p = g.ok.postings.map(x => ({ id: idTexto(x?.postingId), code: x?.internalCode, st: x?.stateAndDates?.[0]?.status,
       ops: (Array.isArray(x?.pricesOperationTypes) ? x.pricesOperationTypes : []).map(o => String(o?.operationType)) }));
     const on = p.filter(x => x.st === 'ONLINE');
-    for (const x of on) { const k = String(x.id); if (vistos.has(k)) continue; vistos.add(k); items.push(x); }
+    for (const x of on) {
+      // id ou código fora do formato não entra (não dá para consultar nem gravar com segurança); conta em descartados.
+      if (!x.id || typeof x.code !== 'string' || !CODIGO_OK.test(x.code)) { descartados++; continue; }
+      if (vistos.has(x.id)) continue; vistos.add(x.id); items.push(x);
+    }
     if (p.length === 0 || on.length === 0 || items.length >= max) break;
     page++; await sleep(600);
   }
+  items.descartados = descartados;
   return items;
 }
 
@@ -122,15 +142,69 @@ export async function iwColetar(getJson, { max = Infinity, sleep, hoje = diaBR()
     if ([g30, g180, gTot].some(g => g.err === 401)) { if (++seguidos401 >= 3) throw new SessaoCaiu(); } else seguidos401 = 0;
     const s = g30.ok;
     const r30 = g30.falhou || g30.err || !('ok' in g30) ? { error: g30.falhou ? 'HTTP falhou' : httpCurto(g30.err) }
-      : { impressions: s?.impressions ?? null, views: s?.views ?? null, contacts: s?.leadUsers ?? null, from: s?.from ?? null, to: s?.to ?? null };
+      : { impressions: contagem(s?.impressions), views: contagem(s?.views), contacts: contagem(s?.leadUsers), from: data(s?.from), to: data(s?.to) };
     const s180 = lerStat(g180); const sTot = lerStat(gTot);
-    res.push({ code: p.code, external_id: String(p.id), ...r30,
+    res.push({ code: p.code, external_id: p.id, ...r30,
       ...(s180.erro ? { error_180d: s180.erro } : { views_180d: s180.views, impressions_180d: s180.impressions, contacts_180d: s180.contacts, window_180_from: de180, window_180_to: hoje }),
       ...(sTot.erro ? { error_total: sTot.erro } : { views_total: sTot.views, impressions_total: sTot.impressions, contacts_total: sTot.contacts }) });
   }
-  return { portal: 'imovelweb', window: 'last_30d', scope: 'venda', online_all: items.length, ops_count: opsCount,
+  return { portal: 'imovelweb', window: 'last_30d', scope: 'venda', online_all: items.length, descartados: items.descartados ?? 0, ops_count: opsCount,
     online: sale.length, window_180: { from: de180, to: hoje }, total_from: IW_TOTAL_DESDE, items: res };
 }
+
+// ---- Fronteira de saída do Imovelweb (portada da semanal t_16345bf2; devolução 1 do t_33a17369). O JSON é REMONTADO
+// só com chaves conhecidas e valores validados (contagem inteira, data ISO, código/id no formato acima, erro curto da
+// janela). Anúncio com campo fora do formato ou com texto que contenha um valor de sessão visto nesta execução
+// (comparação por campo, qualquer tamanho, inclusive sessões renovadas) NÃO sai: é descartado e contado em
+// `descartados`. Na conferência final, se qualquer chave ou valor (inclusive número como texto) ainda contiver a sessão,
+// a saída inteira é recusada com mensagem fixa e nada é gravado (falha fechada).
+const ERROS_OK = /^HTTP ([1-5]\d\d|falhou)$/; // D2: só os 2 formatos curtos
+const NUM_ITEM = ['impressions', 'views', 'contacts', 'views_180d', 'impressions_180d', 'contacts_180d', 'views_total', 'impressions_total', 'contacts_total'];
+const DATA_ITEM = ['from', 'to', 'window_180_from', 'window_180_to'];
+const ERRO_ITEM = ['error', 'error_180d', 'error_total'];
+export function saidaIw(r, segredos = []) {
+  class Fora extends Error {}
+  const recusa = () => { throw new FalhaIw('Imovelweb: saida recusada (formato inesperado)'); };
+  const fora = () => { throw new Fora(); };
+  const sec = [...segredos].filter(v => typeof v === 'string' && v.length > 0);
+  const txt = (v, re, falha = recusa) => {
+    if (typeof v === 'string' && sec.some(s => v.includes(s))) { if (falha === fora) fora(); throw new FalhaIw(IW_SAIDA_COM_SESSAO); }
+    if (typeof v !== 'string' || !re.test(v)) falha();
+    return v;
+  };
+  const num = v => { if (v !== null && contagem(v) === null) recusa(); return v; };
+  if (!r || !Array.isArray(r.items)) recusa();
+  const ops = {};
+  for (const [k, v] of Object.entries(r.ops_count || {})) if (/^\d{1,2}$/.test(k)) ops[k] = num(v);
+  const items = []; let descartados = num(r.descartados ?? 0);
+  for (const x of r.items) {
+    try {
+      if (!x || typeof x !== 'object') fora();
+      const y = { code: txt(x.code, CODIGO_OK, fora), external_id: txt(x.external_id, ID_OK, fora) };
+      for (const k of NUM_ITEM) if (k in x) { const v = x[k] ?? null; if (v !== null && contagem(v) === null) fora(); y[k] = v; }
+      for (const k of DATA_ITEM) if (k in x) y[k] = x[k] == null ? null : txt(x[k], DATA_OK, fora);
+      for (const k of ERRO_ITEM) if (k in x) y[k] = txt(x[k], ERROS_OK, fora);
+      for (const k of Object.keys(x)) if (!(k in y)) fora(); // chave desconhecida = não passa adiante
+      items.push(y);
+    } catch (e) { if (!(e instanceof Fora)) throw e; descartados++; }
+  }
+  const saida = { portal: 'imovelweb', window: 'last_30d', scope: 'venda', online_all: num(r.online_all), descartados,
+    ops_count: ops, online: num(r.online), window_180: { from: txt(r.window_180?.from, DATA_OK), to: txt(r.window_180?.to, DATA_OK) },
+    total_from: txt(r.total_from, DATA_OK), items };
+  const folhas = v => (v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => [k, ...folhas(x)]) : [String(v)]);
+  if (sec.length && folhas(saida).some(t => sec.some(s => t.includes(s)))) throw new FalhaIw(IW_SAIDA_COM_SESSAO);
+  return saida;
+}
+// Valores de cabeçalho de sessão vistos nesta execução (qualquer tamanho, todas as renovações). Ficam na memória do
+// processo até o fim (inclusive na hora de imprimir), só para a checagem de saidaIw e da linha final do stdout.
+const SEGREDOS = new Set();
+export const lembrarSegredo = v => { if (typeof v === 'string' && v.length > 0) SEGREDOS.add(v); };
+// Mensagem de erro do Imovelweb para o stdout: só FalhaIw/SessaoCaiu (texto nosso); o resto vira texto fixo. Se ainda
+// assim o texto contiver um valor de sessão, sai o texto fixo.
+export const mensagemIw = (e, segredos = SEGREDOS) => {
+  const m = e instanceof SessaoCaiu ? IW_SESSAO_CAIU : e instanceof FalhaIw ? e.message : IW_ERRO_INESPERADO;
+  return [...segredos].some(s => typeof s === 'string' && s.length > 0 && m.includes(s)) ? IW_ERRO_INESPERADO : m;
+};
 
 async function imovelweb() {
   const tab = await openTab();
@@ -146,6 +220,7 @@ async function imovelweb() {
       const skip = new Set(['cookie', 'host', 'content-length', 'connection', 'accept-encoding', 'origin', 'referer', 'user-agent']);
       hdr = Object.fromEntries(Object.entries(h).filter(([k]) => !k.startsWith(':') && !k.startsWith('sec-') && !skip.has(k)));
       hdr.accept = 'application/json';
+      lembrarSegredo(hdr.sessionid); // toda sessão vista (inclusive após renovação) entra na checagem de saída
     }
   });
   await tab.send('Network.enable');
@@ -158,12 +233,13 @@ async function imovelweb() {
     await tab.evalJs(`window.__H=${JSON.stringify(hdr)};1`); hdr = null; // cabeçalho fica só dentro da página
     return true;
   };
-  if (!(await refresh())) { await tab.close(); throw new Error('Imovelweb: sessão não encontrada (login expirado?)'); }
+  if (!(await refresh())) { await tab.close(); throw new FalhaIw('Imovelweb: sessão não encontrada (login expirado?)'); }
   // Uma chamada GET; a página devolve só {ok: json} ou {err: status} (o cabeçalho nunca sai da página).
   const get1 = async url => JSON.parse(await tab.evalJs(`(async()=>{const r=await fetch(${JSON.stringify(url)},{headers:window.__H});
         return JSON.stringify(r.status===200?{ok:await r.json()}:{err:r.status});})()`));
   try {
-    return await iwColetar(iwGetJson(get1, { sleep, refresh }), { max: MAX, sleep });
+    // A saída passa pela fronteira (saidaIw): só campos validados e nenhum valor de sessão visto nesta execução.
+    return saidaIw(await iwColetar(iwGetJson(get1, { sleep, refresh }), { max: MAX, sleep }), SEGREDOS);
   } finally {
     await tab.evalJs('delete window.__H;1').catch(() => {}); await tab.close();
   }
@@ -329,8 +405,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const err = r.items.filter(x => x.error).length;
     // Imovelweb: só contagens na linha OK (nada vindo do portal nem da sessão).
     const extra = portal === 'imovelweb'
-      ? ` erros_180d=${r.items.filter(x => x.error_180d).length} erros_total=${r.items.filter(x => x.error_total).length}` : '';
+      ? ` erros_180d=${r.items.filter(x => x.error_180d).length} erros_total=${r.items.filter(x => x.error_total).length} descartados=${r.descartados}` : '';
     console.log(`OK ${portal} ativos_todos=${r.online_all ?? '?'} venda=${r.online} coletados=${r.items.length} erros=${err}${extra} tempo=${Math.round((Date.now() - t0) / 1000)}s -> ${out}`);
     process.exit(0);
-  } catch (e) { console.log(`FALHA ${portal}: ${e.message}`); process.exit(1); }
+  } catch (e) {
+    // Imovelweb: só diagnóstico fixo (mensagemIw); exceção de CDP/JSON/rede nunca tem o texto repassado.
+    console.log(portal === 'imovelweb' ? `FALHA imovelweb: ${mensagemIw(e)}` : `FALHA ${portal}: ${e.message}`); process.exit(1);
+  }
 }

@@ -296,6 +296,38 @@ describe("metricPayload aceita e valida 180d/total (D3)", () => {
       ]),
     ).toThrow("Anúncios duplicados");
   });
+
+  // Devolução 1: chave AUSENTE (banco preserva a janela do mesmo dia, 20270415150000) ≠ null EXPLÍCITO (janela lida
+  // sem número). Antes, as duas cópias eram "iguais" e o payload mudava conforme a ordem.
+  const sem = (o: Record<string, unknown>, k: string) => {
+    const c = { ...o };
+    delete c[k];
+    return c;
+  };
+  it.each([
+    ["views_180d", "180d"],
+    ["contacts_180d", "180d"],
+    ["window_180_from", "180d"],
+    ["views_total", "total"],
+    ["impressions_total", "total"],
+  ])("cópias com %s ausente numa e null na outra são recusadas nas DUAS ordens (%s)", (k) => {
+    const ausente = sem(cheio, k);
+    const nulo = { ...cheio, [k]: null };
+    expect(() => pay([ausente, nulo])).toThrow("Anúncios duplicados");
+    expect(() => pay([nulo, ausente])).toThrow("Anúncios duplicados");
+  });
+  it("cópias iguais continuam deduplicadas: as duas sem a chave, as duas com null, e undefined = ausente", () => {
+    const ausente = sem(cheio, "views_total");
+    expect(pay([ausente, { ...ausente }]).items).toEqual([ausente]);
+    const nulo = { ...cheio, views_180d: null };
+    expect(pay([nulo, { ...nulo }]).items).toEqual([nulo]);
+    // undefined não é serializado (JSON.stringify): vale como ausente nas duas ordens, payload idêntico.
+    const indef = { ...cheio, views_total: undefined };
+    const a = JSON.stringify(pay([ausente, indef]));
+    const b = JSON.stringify(pay([indef, ausente]));
+    expect(a).toBe(b);
+    expect(JSON.parse(a).items[0]).not.toHaveProperty("views_total");
+  });
 });
 
 describe("conector: payload final ao banco e prazo da leitura (D3, D5)", () => {

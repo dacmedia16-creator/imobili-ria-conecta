@@ -23,8 +23,12 @@ function badWindows(x) {
 // O Imovelweb às vezes devolve o MESMO anúncio duas vezes na paginação (visto em 26/11: mesmo código, mesmo id e
 // mesmos números). Cópia idêntica é descartada; mesmo código com números diferentes continua sendo recusado.
 // A deduplicação só roda DEPOIS de validar todos os itens originais: uma cópia com erro derruba a leitura inteira.
-const sameRow = (a, b) => ['code', 'external_id', 'views', 'contacts', 'impressions', 'from', 'to', 'error', ...EXTRA]
-  .every(k => (a[k] ?? null) === (b[k] ?? null));
+// Chaves extras: "ausente" e "null explícito" NÃO são a mesma coisa no envio ao banco (ausente = o banco preserva a
+// janela do mesmo dia, 20270415150000; null = a janela foi lida sem número). Por isso comparam também a PRESENÇA
+// exatamente como metricPayload serializa (k in x e valor diferente de undefined); senão a ordem das cópias mudaria o payload.
+const sent = (x, k) => k in x && x[k] !== undefined;
+const sameRow = (a, b) => ['code', 'external_id', 'views', 'contacts', 'impressions', 'from', 'to', 'error'].every(k => (a[k] ?? null) === (b[k] ?? null)) &&
+  EXTRA.every(k => sent(a, k) === sent(b, k) && (a[k] ?? null) === (b[k] ?? null));
 function dropExactDuplicates(items) {
   const seen = new Map(); const out = [];
   for (const x of items) {
