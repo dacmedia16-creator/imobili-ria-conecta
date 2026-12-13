@@ -209,6 +209,7 @@ import { deveGerarPdfAuto, PDF_AUTO_FALHA } from "@/lib/captacao-pdf-auto";
 import { Button } from "@/components/ui/button";
 import { ReuniaoProprietario } from "@/components/exclusividades/ReuniaoProprietario";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { HistoricoAuditadoCard } from "@/components/exclusividades/HistoricoAuditadoCard";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -3061,72 +3062,67 @@ function ExclusiveDetail() {
                 onDesfazer={() => action("devolver")}
               />
             )}
-          <Card>
-            <CardHeader>
-              <CardTitle>Histórico auditado</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-1 text-sm">
-              {history.map((h) => {
-                const quando = new Date(h.created_at).toLocaleString("pt-BR", {
-                  timeZone: "America/Sao_Paulo",
-                });
-                if (h.action === "transferida") {
-                  return (
-                    <div key={h.id} className="border-b py-1" data-testid="historico-transferida">
-                      Em {quando} · {textoTransferencia(lerTransferencia(h.detail))} ·{" "}
-                      {autorDoHistorico(h, user?.id)}
-                    </div>
-                  );
-                }
-                if (h.action === "contato_corrigido") {
-                  return (
-                    <div key={h.id} className="border-b py-1" data-testid="historico-contato">
-                      Em {quando} · contato do proprietário corrigido ·{" "}
-                      {autorDoHistorico(h, user?.id)}
-                      {h.detail ? ` · ${h.detail}` : ""}
-                    </div>
-                  );
-                }
-                if (h.action === "proprietario_removido") {
-                  return (
-                    <div
-                      key={h.id}
-                      className="border-b py-1"
-                      data-testid="historico-proprietario-removido"
-                    >
-                      Em {quando} · {textoProprietarioRemovido(h.detail)} ·{" "}
-                      {autorDoHistorico(h, user?.id)}
-                    </div>
-                  );
-                }
-                if (h.action === "corrigida") {
-                  const c = lerCorrecao(h.detail);
-                  return (
-                    <div key={h.id} className="border-b py-1" data-testid="historico-corrigida">
-                      Em {quando} · dados corrigidos (continua aprovada) ·{" "}
-                      {autorDoHistorico(h, user?.id)}
-                      {c.por ? ` (${c.por})` : ""}
-                      {c.mudancas.length > 0 && (
-                        <ul className="mt-1 list-inside list-disc text-muted-foreground">
-                          {c.mudancas.map((m, i) => (
-                            <li key={i}>{textoMudanca(m)}</li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  );
-                }
-                // Aprovação automática (t_2cbd375c, PR3b): o banco grava o captador/quem agiu, mas foi o sistema.
-                const autor = autorAprovacaoAutomatica(h.detail) ?? autorDoHistorico(h, user?.id);
+          <HistoricoAuditadoCard total={history.length}>
+            {history.map((h) => {
+              const quando = new Date(h.created_at).toLocaleString("pt-BR", {
+                timeZone: "America/Sao_Paulo",
+              });
+              if (h.action === "transferida") {
                 return (
-                  <div key={h.id} className="border-b py-1">
-                    Em {quando} · {h.action} · {autor}
+                  <div key={h.id} className="border-b py-1" data-testid="historico-transferida">
+                    Em {quando} · {textoTransferencia(lerTransferencia(h.detail))} ·{" "}
+                    {autorDoHistorico(h, user?.id)}
+                  </div>
+                );
+              }
+              if (h.action === "contato_corrigido") {
+                return (
+                  <div key={h.id} className="border-b py-1" data-testid="historico-contato">
+                    Em {quando} · contato do proprietário corrigido ·{" "}
+                    {autorDoHistorico(h, user?.id)}
                     {h.detail ? ` · ${h.detail}` : ""}
                   </div>
                 );
-              })}
-            </CardContent>
-          </Card>
+              }
+              if (h.action === "proprietario_removido") {
+                return (
+                  <div
+                    key={h.id}
+                    className="border-b py-1"
+                    data-testid="historico-proprietario-removido"
+                  >
+                    Em {quando} · {textoProprietarioRemovido(h.detail)} ·{" "}
+                    {autorDoHistorico(h, user?.id)}
+                  </div>
+                );
+              }
+              if (h.action === "corrigida") {
+                const c = lerCorrecao(h.detail);
+                return (
+                  <div key={h.id} className="border-b py-1" data-testid="historico-corrigida">
+                    Em {quando} · dados corrigidos (continua aprovada) ·{" "}
+                    {autorDoHistorico(h, user?.id)}
+                    {c.por ? ` (${c.por})` : ""}
+                    {c.mudancas.length > 0 && (
+                      <ul className="mt-1 list-inside list-disc text-muted-foreground">
+                        {c.mudancas.map((m, i) => (
+                          <li key={i}>{textoMudanca(m)}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                );
+              }
+              // Aprovação automática (t_2cbd375c, PR3b): o banco grava o captador/quem agiu, mas foi o sistema.
+              const autor = autorAprovacaoAutomatica(h.detail) ?? autorDoHistorico(h, user?.id);
+              return (
+                <div key={h.id} className="border-b py-1">
+                  Em {quando} · {h.action} · {autor}
+                  {h.detail ? ` · ${h.detail}` : ""}
+                </div>
+              );
+            })}
+          </HistoricoAuditadoCard>
         </>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
