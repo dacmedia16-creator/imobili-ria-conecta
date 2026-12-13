@@ -19,6 +19,11 @@ const WINDOW = { imovelweb: 'last30', zap: 'unknown', cliqueimudei: 'unknown', c
 const FINAL = new Set(['done', 'failed', 'revoked']);
 // Queda máxima aceita no número de anúncios em relação à melhor leitura boa recente (mesma regra do gravar-coleta.py).
 export const COLLECT_DROP_LIMIT = 0.2;
+// Prazo da leitura (t_33a17369): o Imovelweb faz 3 GET por anúncio de venda (30d, 180d, total) com 800 ms de pausa.
+// Pior medição real do 30d: 1418 s para 715 anúncios = 1,98 s/chamada (latência ~1,18 s + 0,8 s). Com 3 chamadas:
+// 716 × 3 × 1,98 s ≈ 71 min. Prazo de 90 min (margem de ~27%). O docker exec do coletor (server.mjs) para antes
+// (88 min) e o contêiner da janela (browser.sh) vive 105 min = login (10) + leitura (90) + folga.
+export const COLLECT_TIMEOUT_MS = 90 * 60_000;
 // Mensagem gravada em portal_collection_runs no corte: só números e data, igual à do gravar-coleta.py. Não bate no
 // regex de "sessão caída" do gatilho portal_connection_from_run (a conexão não é marcada como desconectada).
 export const collectCutMessage = (n, prev) => `Coleta cortada: ${n} anúncios contra ${prev.listings_ok} da última boa ` +
@@ -82,7 +87,7 @@ export function safeDetails(err) {
 }
 
 export function createConnector(config, deps) {
-  const { origin, appOrigin, allowedOrgs, loginTimeoutMs = 10 * 60_000, collectTimeoutMs = 35 * 60_000,
+  const { origin, appOrigin, allowedOrgs, loginTimeoutMs = 10 * 60_000, collectTimeoutMs = COLLECT_TIMEOUT_MS,
     pollMs = 4000, disabledPortals = {}, maxWindows = 3, openPerIp = 10, openPerOrg = 6, rateWindowMs = 10 * 60_000 } = config;
   const { docker, db, now = () => Date.now(), log = (line) => console.log(line), cnmState = async () => null } = deps;
   // '*' = todas as imobiliárias (t_57203a51). A org vem do ticket, que o banco só emite para o admin ativo da própria
@@ -201,7 +206,7 @@ export function createConnector(config, deps) {
 
   async function collect(job) {
     job.state = 'collecting';
-    job.deadline = now() + collectTimeoutMs; // Imovelweb leva ~20 min (1 chamada por anúncio).
+    job.deadline = now() + collectTimeoutMs; // Imovelweb: ~71 min para 716 anúncios (3 chamadas por anúncio).
     // Corta a tela remota: durante a leitura ninguém mexe no navegador (só leitura, nada é clicado no portal).
     for (const s of job.sockets ?? []) s.destroy();
     try {
@@ -269,7 +274,7 @@ let t=null;const poll=()=>{t=setInterval(async()=>{try{const s=await (await fetc
 if(s.state==='done'){clearInterval(t);step(4);end(true,'Pronto, '+s.updated+' anúncios atualizados. Esta janela será fechada.');b.remove();setTimeout(()=>window.close(),6000)}
 else if(s.state==='failed'||s.state==='revoked'||s.state==='gone'){clearInterval(t);end(false,s.state==='revoked'?'Janela encerrada pelo administrador.':'Não foi possível ler os anúncios. Nenhum número anterior foi apagado. Abra uma nova janela em Conexões dos portais.');b.remove()}
 }catch{}},3000)};
-b.onclick=async()=>{b.disabled=true;step(3);r.className='hint';r.textContent='Lendo visualizações e contatos agora. Não feche esta página (pode levar alguns minutos).';
+b.onclick=async()=>{b.disabled=true;step(3);r.className='hint';r.textContent='Lendo visualizações e contatos agora. Não feche esta página. No Imovelweb leva cerca de 1 hora; nos outros portais, alguns minutos.';
 try{const x=await fetch('/collect',{method:'POST'});if(!x.ok)throw 0;const f=document.getElementById('vnc');if(f)f.style.display='none';poll()}
 catch{step(2);r.className='err';r.textContent='Não foi possível iniciar a leitura. Confira se o login terminou e tente de novo.';b.disabled=false}};
 poll();})();`;

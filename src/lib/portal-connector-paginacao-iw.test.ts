@@ -147,11 +147,17 @@ async function fakeCdp(pages: Pagina[]) {
       const url: string = JSON.parse(f[1]);
       const pg = url.match(/v2\/postings\?page=(\d+)/);
       const pagina = pg ? pages[Number(pg[1]) - 1] : undefined;
+      // t_33a17369: 180d/total vêm de v1/statistic/posting (total = startPeriod 2000-01-01).
+      const st = url.match(/v1\/statistic\/posting\/\d+\?days=0&startPeriod=([\d-]+)/);
       const body = pg
         ? pagina && !Array.isArray(pagina)
           ? pagina.corpo
           : { postings: pagina ?? [] }
-        : { impressions: 10, views: 2, leadUsers: 0, from: "2026-11-12", to: "2026-12-11" };
+        : st
+          ? st[1] === "2000-01-01"
+            ? { visit: { total: 1231 }, impression: { total: 12310 }, leads: { total: 31 } }
+            : { visit: { total: 416 }, impression: { total: 4160 }, leads: { total: 9 } }
+          : { impressions: 10, views: 2, leadUsers: 0, from: "2026-11-12", to: "2026-12-11" };
       reply({ result: { type: "string", value: JSON.stringify({ ok: body }) } });
     });
   });
@@ -170,7 +176,7 @@ function coletar(cdp: string) {
   const out = join(mkdtempSync(join(tmpdir(), "iw-pag-")), "saida.json");
   return new Promise<{
     code: number | null;
-    json: { online_all: number; online: number; items: { code: string }[] } | null;
+    json: { online_all: number; online: number; items: Record<string, unknown>[] } | null;
     out: string;
   }>((resolve) => {
     const child = spawn(process.execPath, [`${DIR}coleta-portais.mjs`, "imovelweb", out], {
@@ -239,6 +245,33 @@ describe("coletor Imovelweb: paginação lê todos os anúncios ONLINE", () => {
     expect(r.code, r.out).toBe(0);
     expect(r.json?.online_all).toBe(60);
     expect(r.json?.items).toHaveLength(1);
+  }, 60_000);
+});
+
+describe("coletor Imovelweb pela janela: 180d e total (t_33a17369)", () => {
+  it("processo real grava 30d + 180d + total; sessionId e cabeçalhos ausentes do stdout e do JSON", async () => {
+    const cdp = await fakeCdp([postagens(3, 5000, [0, 2])]);
+    stop = cdp.close;
+    const r = await coletar(cdp.url);
+    expect(r.code, r.out).toBe(0);
+    expect(r.json?.items).toHaveLength(2);
+    for (const it of r.json?.items ?? []) {
+      expect(it).toMatchObject({
+        views: 2,
+        views_180d: 416,
+        contacts_180d: 9,
+        views_total: 1231,
+        contacts_total: 31,
+      });
+      expect(it.window_180_to).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(it).not.toHaveProperty("error_180d");
+      expect(it).not.toHaveProperty("error_total");
+    }
+    expect(r.out).toMatch(/^OK imovelweb .* erros=0 erros_180d=0 erros_total=0 tempo=/);
+    const tudo = r.out + JSON.stringify(r.json);
+    for (const segredo of ["sessao-falsa", "sessionid", "x-panel-portal"]) {
+      expect(tudo.toLowerCase()).not.toContain(segredo.toLowerCase());
+    }
   }, 60_000);
 });
 

@@ -83,7 +83,7 @@ const docker = {
   },
   async collect(name, portal) {
     const out = '/tmp/portal-result.json';
-    await run(['exec', name, 'node', '/opt/portal/coleta-portais.mjs', portal, out], { timeout: 34 * 60_000 });
+    await run(['exec', name, 'node', '/opt/portal/coleta-portais.mjs', portal, out], { timeout: 88 * 60_000 }); // < COLLECT_TIMEOUT_MS (90 min)
     return JSON.parse(await run(['exec', name, 'cat', out], { limit: 12_000_000, timeout: 30_000 }));
   },
   stop: name => run(['stop', '--time', '2', name], { limit: 200, timeout: 20_000 }),

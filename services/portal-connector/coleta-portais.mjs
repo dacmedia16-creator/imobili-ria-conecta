@@ -2,6 +2,7 @@
 // Uso: node coleta-portais.mjs imovelweb|cliqueimudei|zap|chavesnamao [saida.json] [--max N]
 // Nunca imprime cabeçalhos de sessão nem tokens. Só leitura (GET; no Chaves na Mão, POST de busca da listagem).
 import { writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 const [, , portal, out = `/tmp/${process.argv[2]}-${new Date().toISOString().slice(0, 10)}.json`] = process.argv;
 const maxIdx = process.argv.indexOf('--max'); const MAX = maxIdx > 0 ? Number(process.argv[maxIdx + 1]) : Infinity;
 const CDP = process.env.PORTAIS_CDP || 'http://127.0.0.1:9224';
@@ -35,6 +36,102 @@ async function openTab(url, cdp = CDP, { openTimeoutMs = 10_000 } = {}) {
   return { send, evalJs, close, on: f => listeners.push(f), url };
 }
 
+// ---- Imovelweb: núcleo sem CDP (testável com fetch falso). t_33a17369: MESMA lógica aprovada da coleta semanal
+// (F2 t_ef55495a, SPEC t_0bc8ce51 §4 regras 3, 6 e 8; revisão t_a5e4ec7a), portada de
+// max-tecnologia/t_16345bf2/cand/coleta-portais.mjs: por anúncio de venda, 30d + 180d + total.
+// get1(url) faz UMA chamada GET e devolve {ok: json} (HTTP 200) ou {err: status}. Nada aqui vê cabeçalho de sessão.
+// Sessão caída usa o texto que o conector já reconhece (failureReason -> 'sessao_nao_encontrada').
+export const IW_SESSAO_CAIU = 'Imovelweb: sessão não encontrada (login expirado?)';
+export class SessaoCaiu extends Error { constructor() { super(IW_SESSAO_CAIU); this.name = 'SessaoCaiu'; } }
+// Erro curto de janela escrito por nós (nunca texto do portal): 'HTTP nnn' ou 'HTTP falhou' (rede/CDP/JSON/sem número).
+const httpCurto = s => (Number.isInteger(s) && s >= 100 && s <= 599 ? 'HTTP ' + s : 'HTTP falhou');
+const IW_LISTA = page => `/avisos-api/panel/api/v2/postings?page=${page}&limit=50&searchParameters=sort:modifiedNewer&onlineFirst=true`;
+const IW_30D = id => `/avisos-api/panel/api/v2/postings/getpostingviewsstats?postingId=${encodeURIComponent(id)}`;
+export const IW_STAT = (id, de, ate) => `/avisos-api/panel/api/v1/statistic/posting/${encodeURIComponent(id)}?days=0&startPeriod=${de}&endPeriod=${ate}`;
+export const IW_TOTAL_DESDE = '2000-01-01'; // "total" = o que o portal guarda (não informa data de publicação)
+
+// Repetição: só 403 e 5xx repetem (espera 20/40/60 s e renova a sessão). 401 = sessão caída: volta na hora, sem esperar.
+export function iwGetJson(get1, { sleep, refresh, esperaMs = 20000 }) {
+  return async url => {
+    for (let a = 0; ; a++) {
+      const r = await get1(url);
+      if (r && 'ok' in r) return r;
+      const repete = r?.err === 403 || (r?.err >= 500 && r?.err <= 599);
+      if (!repete || a >= 3) return r;
+      await sleep(esperaMs * (a + 1)); await refresh();
+    }
+  };
+}
+
+// Dia em São Paulo (UTC−3, sem horário de verão desde 2019) e soma de dias em data ISO.
+export const diaBR = (ms = Date.now()) => new Date(ms - 3 * 3600e3).toISOString().slice(0, 10);
+export const somaDias = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 86400e3).toISOString().slice(0, 10);
+
+const contagem = v => (Number.isSafeInteger(v) && v >= 0 ? v : null);
+// statistic/posting -> {views, impressions, contacts} ou {erro}. Sem visitas numéricas = sem dado (nunca copia o 30d).
+export function lerStat(g) {
+  if (!g || g.falhou || g.err || !('ok' in g)) return { erro: g?.falhou ? 'HTTP falhou' : httpCurto(g?.err) };
+  const s = g.ok || {};
+  const views = contagem(s.visit?.total);
+  if (views === null) return { erro: 'HTTP falhou' };
+  return { views, impressions: contagem(s.impression?.total), contacts: contagem(s.leads?.total) };
+}
+
+// Lê TODOS os ONLINE (t_481bbe28/t_ef55495a): filtra ONLINE em todas as páginas e só para em página vazia ou página
+// inteira sem ONLINE; repetido por postingId (a lista desliza entre páginas) entra uma vez só.
+export async function iwListarOnline(getJson, { max = Infinity, sleep }) {
+  const items = []; const vistos = new Set(); let page = 1;
+  while (true) {
+    // shortcut: 200 páginas × 50 = 10 mil anúncios; acima disso falha em vez de girar sem fim.
+    if (page > 200) throw new Error('Imovelweb lista passou de 200 paginas');
+    const g = await getJson(IW_LISTA(page));
+    if (g?.err === 401) throw new SessaoCaiu();
+    if (!g || g.err || !('ok' in g)) throw new Error('Imovelweb lista ' + httpCurto(g?.err) + ' na pagina ' + page + ' (ja lidos ' + items.length + ')');
+    // HTTP 200 sem a lista é FALHA, não fim da paginação (t_16345bf2).
+    if (!Array.isArray(g.ok?.postings)) throw new Error('Imovelweb lista sem dados na pagina ' + page + ' (ja lidos ' + items.length + ')');
+    const p = g.ok.postings.map(x => ({ id: x?.postingId, code: x?.internalCode, st: x?.stateAndDates?.[0]?.status,
+      ops: (Array.isArray(x?.pricesOperationTypes) ? x.pricesOperationTypes : []).map(o => String(o?.operationType)) }));
+    const on = p.filter(x => x.st === 'ONLINE');
+    for (const x of on) { const k = String(x.id); if (vistos.has(k)) continue; vistos.add(k); items.push(x); }
+    if (p.length === 0 || on.length === 0 || items.length >= max) break;
+    page++; await sleep(600);
+  }
+  return items;
+}
+
+// Coleta: lista + por anúncio de venda 3 GET (30d; 180d; total), com pausa de 800 ms após cada chamada.
+// Janelas ISOLADAS: a falha de uma (401, HTTP, rede, JSON) só deixa aquela janela sem número (error / error_180d /
+// error_total); as outras seguem. O 30d nunca é copiado. Parada global (sem gravar) em 401 na lista ou em 401 em
+// 3 anúncios seguidos (SPEC regra 6).
+export async function iwColetar(getJson, { max = Infinity, sleep, hoje = diaBR(), pausaMs = 800 }) {
+  const items = await iwListarOnline(getJson, { max, sleep });
+  const opsCount = {}; items.forEach(p => p.ops.forEach(o => (opsCount[o] = (opsCount[o] || 0) + 1)));
+  const sale = items.filter(p => p.ops.includes('1')); // 1 = venda (2 = aluguel)
+  const de180 = somaDias(hoje, -180);
+  const janela = async url => {
+    let g;
+    try { g = await getJson(url); } catch { g = { falhou: true }; }
+    await sleep(pausaMs);
+    return g && typeof g === 'object' ? g : { falhou: true };
+  };
+  const res = []; let seguidos401 = 0;
+  for (const p of sale.slice(0, max)) {
+    const g30 = await janela(IW_30D(p.id));
+    const g180 = await janela(IW_STAT(p.id, de180, hoje));
+    const gTot = await janela(IW_STAT(p.id, IW_TOTAL_DESDE, hoje));
+    if ([g30, g180, gTot].some(g => g.err === 401)) { if (++seguidos401 >= 3) throw new SessaoCaiu(); } else seguidos401 = 0;
+    const s = g30.ok;
+    const r30 = g30.falhou || g30.err || !('ok' in g30) ? { error: g30.falhou ? 'HTTP falhou' : httpCurto(g30.err) }
+      : { impressions: s?.impressions ?? null, views: s?.views ?? null, contacts: s?.leadUsers ?? null, from: s?.from ?? null, to: s?.to ?? null };
+    const s180 = lerStat(g180); const sTot = lerStat(gTot);
+    res.push({ code: p.code, external_id: String(p.id), ...r30,
+      ...(s180.erro ? { error_180d: s180.erro } : { views_180d: s180.views, impressions_180d: s180.impressions, contacts_180d: s180.contacts, window_180_from: de180, window_180_to: hoje }),
+      ...(sTot.erro ? { error_total: sTot.erro } : { views_total: sTot.views, impressions_total: sTot.impressions, contacts_total: sTot.contacts }) });
+  }
+  return { portal: 'imovelweb', window: 'last_30d', scope: 'venda', online_all: items.length, ops_count: opsCount,
+    online: sale.length, window_180: { from: de180, to: hoje }, total_from: IW_TOTAL_DESDE, items: res };
+}
+
 async function imovelweb() {
   const tab = await openTab();
   let hdr = null;
@@ -62,47 +159,14 @@ async function imovelweb() {
     return true;
   };
   if (!(await refresh())) { await tab.close(); throw new Error('Imovelweb: sessão não encontrada (login expirado?)'); }
-  // Busca com nova tentativa: 403 costuma ser sessão/limite temporário -> espera, renova a sessão e tenta de novo.
-  const getJson = async (url) => {
-    for (let a = 0; a < 4; a++) {
-      const r = JSON.parse(await tab.evalJs(`(async()=>{const r=await fetch(${JSON.stringify(url)},{headers:window.__H});
+  // Uma chamada GET; a página devolve só {ok: json} ou {err: status} (o cabeçalho nunca sai da página).
+  const get1 = async url => JSON.parse(await tab.evalJs(`(async()=>{const r=await fetch(${JSON.stringify(url)},{headers:window.__H});
         return JSON.stringify(r.status===200?{ok:await r.json()}:{err:r.status});})()`));
-      if (r.ok) return r;
-      if (a < 3) { await sleep(20000 * (a + 1)); await refresh(); continue; }
-      return r;
-    }
-  };
-  // Lê TODOS os ONLINE (t_481bbe28/t_ef55495a): antes parava na 1ª página com qualquer anúncio fora de ONLINE
-  // (99 de 1446 em 11/12). Agora filtra ONLINE em todas as páginas e só para em página vazia ou página inteira sem
-  // ONLINE; repetido por postingId (a lista desliza entre páginas quando alguém edita um anúncio) entra uma vez só.
-  const items = []; const vistos = new Set(); let page = 1; let total = null;
-  while (true) {
-    // shortcut: 200 páginas × 50 = 10 mil anúncios; acima disso falha em vez de girar sem fim.
-    if (page > 200) { await tab.close(); throw new Error('Imovelweb lista passou de 200 paginas'); }
-    const g = await getJson(`/avisos-api/panel/api/v2/postings?page=${page}&limit=50&searchParameters=sort:modifiedNewer&onlineFirst=true`);
-    if (g.err) { await tab.close(); throw new Error('Imovelweb lista HTTP ' + g.err + ' na pagina ' + page + ' (ja lidos ' + items.length + ')'); }
-    // HTTP 200 sem a lista (campo ausente, nulo ou fora do formato) é FALHA, não fim da paginação (t_16345bf2): a
-    // leitura não é gravada. Fim só em página com lista explicitamente vazia ou inteira sem ONLINE.
-    if (!Array.isArray(g.ok?.postings)) { await tab.close(); throw new Error('Imovelweb lista sem dados na pagina ' + page + ' (ja lidos ' + items.length + ')'); }
-    const r = { total: g.ok.total ?? g.ok.totalElements ?? null, p: g.ok.postings.map(p => ({ id: p?.postingId, code: p?.internalCode, st: p?.stateAndDates?.[0]?.status, ops: (p?.pricesOperationTypes || []).map(o => String(o.operationType)) })) };
-    total ??= r.total;
-    const on = r.p.filter(p => p.st === 'ONLINE');
-    for (const p of on) { const k = String(p.id); if (vistos.has(k)) continue; vistos.add(k); items.push(p); }
-    if (r.p.length === 0 || on.length === 0 || items.length >= MAX) break;
-    page++; await sleep(600);
+  try {
+    return await iwColetar(iwGetJson(get1, { sleep, refresh }), { max: MAX, sleep });
+  } finally {
+    await tab.evalJs('delete window.__H;1').catch(() => {}); await tab.close();
   }
-  const opsCount = {}; items.forEach(p => p.ops.forEach(o => (opsCount[o] = (opsCount[o] || 0) + 1)));
-  const sale = items.filter(p => p.ops.includes('1')); // 1 = venda (2 = aluguel)
-  const res = [];
-  for (const p of sale.slice(0, MAX)) {
-    const g = await getJson(`/avisos-api/panel/api/v2/postings/getpostingviewsstats?postingId=${encodeURIComponent(p.id)}`);
-    const s = g.err ? { err: g.err } : g.ok;
-    res.push(s.err ? { code: p.code, external_id: String(p.id), error: 'HTTP ' + s.err }
-      : { code: p.code, external_id: String(p.id), impressions: s.impressions ?? null, views: s.views ?? null, contacts: s.leadUsers ?? null, from: s.from ?? null, to: s.to ?? null });
-    await sleep(800);
-  }
-  await tab.evalJs('delete window.__H;1'); await tab.close();
-  return { portal: 'imovelweb', window: 'last_30d', scope: 'venda', online_all: items.length, ops_count: opsCount, online: sale.length, items: res };
 }
 
 async function cliqueimudei() {
@@ -253,14 +317,20 @@ async function chavesnamao() {
   return { portal: 'chavesnamao', window: 'unknown', scope: 'venda', online_all: qtdAtivo, online: totalSale ?? res.length, items: res.slice(0, MAX) };
 }
 
-const fn = { imovelweb, cliqueimudei, zap, chavesnamao }[portal];
-if (!fn) { console.error('portal inválido'); process.exit(2); }
-const t0 = Date.now();
-try {
-  const r = await fn();
-  r.collected_at = new Date().toISOString();
-  writeFileSync(out, JSON.stringify(r), { mode: 0o600 });
-  const err = r.items.filter(x => x.error).length;
-  console.log(`OK ${portal} ativos_todos=${r.online_all ?? '?'} venda=${r.online} coletados=${r.items.length} erros=${err} tempo=${Math.round((Date.now() - t0) / 1000)}s -> ${out}`);
-  process.exit(0);
-} catch (e) { console.log(`FALHA ${portal}: ${e.message}`); process.exit(1); }
+// Só roda a coleta quando chamado direto (node coleta-portais.mjs ...); importar o arquivo (testes) não executa nada.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const fn = { imovelweb, cliqueimudei, zap, chavesnamao }[portal];
+  if (!fn) { console.error('portal inválido'); process.exit(2); }
+  const t0 = Date.now();
+  try {
+    const r = await fn();
+    r.collected_at = new Date().toISOString();
+    writeFileSync(out, JSON.stringify(r), { mode: 0o600 });
+    const err = r.items.filter(x => x.error).length;
+    // Imovelweb: só contagens na linha OK (nada vindo do portal nem da sessão).
+    const extra = portal === 'imovelweb'
+      ? ` erros_180d=${r.items.filter(x => x.error_180d).length} erros_total=${r.items.filter(x => x.error_total).length}` : '';
+    console.log(`OK ${portal} ativos_todos=${r.online_all ?? '?'} venda=${r.online} coletados=${r.items.length} erros=${err}${extra} tempo=${Math.round((Date.now() - t0) / 1000)}s -> ${out}`);
+    process.exit(0);
+  } catch (e) { console.log(`FALHA ${portal}: ${e.message}`); process.exit(1); }
+}

@@ -1,0 +1,7 @@
+conector: 180d e total gravados nas colunas
+conector: erro só no 180d grava error_180d e mantém total
+conector: erro só no total grava error_total e mantém 180d
+mesmo dia: conector com chaves substitui 180d/total do semanal
+mesmo dia: item sem as chaves preserva 180d/total (20270415150000)
+outra imobiliária: nada gravado nem alterado em B
+sem service_role ou sem login: recusa e não grava
