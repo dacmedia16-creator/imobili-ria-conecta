@@ -75,6 +75,15 @@ const zap = (d) => ({
   error: null,
 });
 function dados() {
+  // so30 (t_bb5100d2): leitura pela janela "Conecte seus portais", só com os 30 dias (153 / 5 contatos).
+  if (CENARIO === "so30") {
+    const nulas = Object.fromEntries(Object.keys(janelas).map((k) => [k, null]));
+    return {
+      snaps: [{ ...iw(1), ...nulas, views: 153, contacts: 5 }, zap(1)],
+      runs: [],
+      xml: false,
+    };
+  }
   // Variantes do mesmo imóvel (devolução 2): a de 4 dias + outra só lida há 9 ou 23 dias.
   // variante7 (devolução do ajuste 12/12): as duas válidas, 4 e 7 dias → soma 536 / 1.455, data mais antiga.
   if (CENARIO === "variante7" || CENARIO === "variante9" || CENARIO === "variante23") {

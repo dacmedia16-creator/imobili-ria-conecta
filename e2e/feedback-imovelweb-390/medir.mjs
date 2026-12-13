@@ -42,11 +42,13 @@ const VIEWPORTS = {
 const CASOS =
   ROTULO === "antes"
     ? [
+        ["so30", "corretor"],
         ["normal", "corretor"],
         ["falha", "corretor"],
         ["variante23", "corretor"],
       ]
     : [
+        ["so30", "corretor"],
         ["variante7", "corretor"],
         ["variante9", "corretor"],
         ["variante23", "corretor"],
@@ -169,11 +171,18 @@ for (const [cenario, papel] of CASOS) {
       const esperado =
         !m.faixa &&
         !m.temAviso &&
-        (cenario === "variante7"
-          ? m.temSoma && m.temColetadoEm && m.tracos === 0
-          : comNumero
-            ? m.temNumero416 && m.temColetadoEm
-            : !m.temNumero416 && m.tracos === 2 && !m.temColetadoEm);
+        (cenario === "so30"
+          ? // t_bb5100d2: 1 coluna "Últimos 30 dias" 153 · 5 contatos + data, sem 180d/total e sem "—".
+            /Últimos 30 dias \| 153 \| visualizações · 5 contatos/.test(m.texto) &&
+            m.temColetadoEm &&
+            m.tracos === 0 &&
+            !/180 dias|Total no Imovelweb/.test(m.texto) &&
+            m.colunas.length === 1
+          : cenario === "variante7"
+            ? m.temSoma && m.temColetadoEm && m.tracos === 0
+            : comNumero
+              ? m.temNumero416 && m.temColetadoEm
+              : !m.temNumero416 && m.tracos === 2 && !m.temColetadoEm);
       const vnc = !m.temChromeVnc;
       if (!(ok && esperado && vnc)) falhas++;
       console.log(`${ok && esperado && vnc ? "PASS" : "FAIL"} ${nome} — ${m.texto}`);
