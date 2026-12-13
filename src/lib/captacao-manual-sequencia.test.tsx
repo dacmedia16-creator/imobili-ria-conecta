@@ -377,23 +377,25 @@ describe("captação manual — sequência e atalhos das pendências", () => {
       '{step === "documentos" && manual && (',
       '{step === "documentos" && !manual && (',
     );
-    expect(docsManual).toContain("Documentos (opcionais)");
+    expect(docsManual).toContain("Documentos dos proprietários e do imóvel");
     expect(docsManual).toContain("{outrosCard()}");
     const dossie = trecho(
       '{step === "dossie" && form && (',
-      '{step === "assinado" && signedStep && (',
+      '{step === "assinado" && resumoAssinado}',
     );
-    expect(dossie).not.toContain("Documentos (opcionais)");
+    expect(dossie).not.toContain("Documentos dos proprietários e do imóvel");
     expect(dossie).not.toContain("outrosCard()");
     // Rota montada (rascunho, contrato anexado): o card aparece em Documentos e não no Plano.
     prepara({ docs: [doc("assinado")] });
     monta();
     const nav = await etapas();
     fireEvent.click(within(nav).getByRole("button", { name: /Documentos/ }));
-    expect(await screen.findByText("Documentos (opcionais)")).toBeTruthy();
-    expect(screen.getByText(/Anexe o que tiver: o sistema lê cada documento/)).toBeTruthy();
+    expect(await screen.findByText("Documentos dos proprietários e do imóvel")).toBeTruthy();
+    expect(screen.getByText(/Anexe a CNH ou o RG e o CPF de cada proprietário/)).toBeTruthy();
     fireEvent.click(within(nav).getByRole("button", { name: /Plano de Marketing/ }));
-    await waitFor(() => expect(screen.queryByText("Documentos (opcionais)")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByText("Documentos dos proprietários e do imóvel")).toBeNull(),
+    );
     cleanup();
     // Negativo em leitura: APROVADA com contrato, sem IPTU/matrícula/RG e sem prazo.
     prepara({
@@ -408,6 +410,9 @@ describe("captação manual — sequência e atalhos das pendências", () => {
       },
     });
     monta();
+    // A aprovada abre a gestão; somente a correção volta a exibir os passos.
+    expect(await screen.findByLabelText("Visão de gestão")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Corrigir dados" }));
     await etapas();
     await waitFor(() => expect(comCheck("revisao")).toBe(true)); // Envio = status (aprovada)
     expect(comCheck("contrato")).toBe(true);
@@ -419,6 +424,9 @@ describe("captação manual — sequência e atalhos das pendências", () => {
     // Controle em leitura: aprovada com todos os documentos e dados → ✔ em todos os passos.
     prepara({ status: "aprovada", docs: DOCS_TODOS });
     monta();
+    // A aprovada abre a gestão; somente a correção volta a exibir os passos.
+    expect(await screen.findByLabelText("Visão de gestão")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Corrigir dados" }));
     await etapas();
     await waitFor(() => expect(comCheck("revisao")).toBe(true));
     for (const k of ["contrato", "documentos", "dados", "dossie"])
@@ -434,6 +442,9 @@ describe("captação manual — sequência e atalhos das pendências", () => {
     // Captação normal aprovada: regra de hoje (✔ pelo status, mesmo faltando documento).
     prepara({ manual: false, status: "aprovada", docs: [] });
     monta();
+    // A aprovada abre a gestão; somente a correção volta a exibir os passos.
+    expect(await screen.findByLabelText("Visão de gestão")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Corrigir dados" }));
     await etapas();
     await waitFor(() => expect(comCheck("revisao")).toBe(true));
     for (const k of ["documentos", "dados", "dossie"]) expect(comCheck(k), k).toBe(true);
@@ -463,7 +474,7 @@ describe("captação manual — sequência e atalhos das pendências", () => {
     expect(await passoAtual()).toMatch(/Contrato assinado/);
     fireEvent.click(proximo);
     await waitFor(async () => expect(await passoAtual()).toMatch(/Documentos/));
-    expect(await screen.findByText("Documentos (opcionais)")).toBeTruthy();
+    expect(await screen.findByText("Documentos dos proprietários e do imóvel")).toBeTruthy();
     // Documento (IPTU) que preenche um campo: toast cita "Conferência dos dados".
     db.documentoLido = { classificacao_fiscal_iptu: "000.111.222" };
     fireEvent.change(screen.getByLabelText("Enviar IPTU"), {

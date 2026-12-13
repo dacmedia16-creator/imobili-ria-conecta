@@ -787,6 +787,18 @@ function preparaF(o: { tela?: unknown; comContrato?: boolean; modo?: string } = 
           },
         ]
       : [];
+  // Isole a leitura/contestação do contrato com os demais documentos já anexados.
+  for (const kind of ["cnh", "matricula", "iptu"]) {
+    B.docs.push({
+      id: kind,
+      capture_id: CAP_ID,
+      kind,
+      owner_index: kind === "cnh" ? 1 : 0,
+      storage_path: `teste/${kind}.pdf`,
+      file_name: `${kind}.pdf`,
+      created_at: "2026-11-30T12:00:00Z",
+    });
+  }
   B.outra = {
     ...B.capture,
     id: CAP_OUTRA,

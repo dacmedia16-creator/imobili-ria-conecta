@@ -231,6 +231,18 @@ function prepara(
           },
         ]
       : [];
+  // Estes casos isolam o contrato. Os outros documentos já foram enviados.
+  for (const kind of ["cnh", "matricula", "iptu"]) {
+    db.docs.push({
+      id: kind,
+      capture_id: ID,
+      kind,
+      owner_index: kind === "cnh" ? 1 : 0,
+      storage_path: `teste/${kind}.pdf`,
+      file_name: `${kind}.pdf`,
+      created_at: "2026-11-30T12:00:00Z",
+    });
+  }
   db.tela = o.tela ?? telaV(av());
   db.telaErro = null;
   db.modo = (o.tela as { modo?: string } | undefined)?.modo ?? "valendo";
