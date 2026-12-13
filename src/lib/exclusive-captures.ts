@@ -311,17 +311,19 @@ export function captureNextAction(status: CaptureStatus, manager: boolean, manua
 }
 
 /**
- * Documentos do imóvel obrigatórios para enviar ao gestor (captação normal; Denis, 15/10/2026).
- * Mesma lista do banco (exclusive_transition 'enviar'). Comprovante de residência é opcional.
+ * Documentos do imóvel obrigatórios para enviar nos dois fluxos. Residência é opcional.
  */
-export const PROPERTY_REQUIRED_DOCS: readonly (readonly [DocumentKind, string])[] = [
+export const PROPERTY_REQUIRED_DOCS = [
   ["matricula", "Matrícula do imóvel"],
   ["iptu", "IPTU do imóvel"],
-];
-export function propertyDocumentsMissing(docs: CaptureDocument[]): string[] {
+] as const satisfies readonly (readonly [DocumentKind, string])[];
+function faltantesImovel(docs: CaptureDocument[]) {
   return PROPERTY_REQUIRED_DOCS.filter(
     ([kind]) => !docs.some((d) => d.kind === kind && d.owner_index === 0),
-  ).map(([, label]) => label);
+  );
+}
+export function propertyDocumentsMissing(docs: CaptureDocument[]): string[] {
+  return faltantesImovel(docs).map(([, label]) => label);
 }
 export function ownerDocumentsComplete(docs: CaptureDocument[], owner: number): boolean {
   const types = new Set(docs.filter((d) => d.owner_index === owner).map((d) => d.kind));
@@ -657,11 +659,24 @@ export function applySignedContract(
   return { form: next, filled };
 }
 
-/**
- * Cadastro manual: o único DOCUMENTO obrigatório para enviar ao gestor é o contrato assinado
- * (o Plano de Marketing também é obrigatório; a tela soma essa regra, igual à captação normal).
- * O resto aparece como pendência (o gestor vê antes de aprovar).
- */
+/** Mesma matriz no envio manual e pelo sistema. Índices a partir de 1, sem dados pessoais. */
+export function documentosObrigatoriosFaltantes(form: CaptureForm, docs: CaptureDocument[]) {
+  const kinds = ownerDocKinds(docs);
+  const dono = captureOwners(form).flatMap((_, i) =>
+    kindsComplete(kinds.get(i + 1)) ? [] : [i + 1],
+  );
+  const faltantes = faltantesImovel(docs);
+  return {
+    dono,
+    imovel: faltantes.map(([kind]) => kind),
+    rotulos: [
+      ...dono.map((n) => `Proprietário ${n}: RG e CPF ou CNH`),
+      ...faltantes.map(([, label]) => label),
+    ],
+  };
+}
+
+/** Na manual o contrato anexado substitui gerar e assinar. A tela soma o Plano de Marketing. */
 export function manualPendencies(
   form: CaptureForm,
   docs: CaptureDocument[],
@@ -677,17 +692,9 @@ export function manualPendencies(
     required.push("Data de assinatura do contrato");
   if (!(Number.parseInt(form.condicoes.prazo_dias_numero ?? "", 10) > 0))
     optional.push("Prazo da exclusividade em dias");
-  const kinds = ownerDocKinds(docs);
-  captureOwners(form).forEach((_, i) => {
-    if (!kindsComplete(kinds.get(i + 1))) optional.push(`RG + CPF ou CNH do proprietário ${i + 1}`);
-  });
-  for (const [kind, label] of [
-    ["residencia", "Comprovante de residência"],
-    ["iptu", "IPTU"],
-    ["matricula", "Matrícula"],
-  ] as const)
-    // Só o documento do imóvel (owner 0): o comprovante do proprietário não substitui o do imóvel.
-    if (!docs.some((d) => d.kind === kind && d.owner_index === 0)) optional.push(label);
+  required.push(...documentosObrigatoriosFaltantes(form, docs).rotulos);
+  if (!docs.some((d) => d.kind === "residencia" && d.owner_index === 0))
+    optional.push("Comprovante de residência");
   return { required, optional };
 }
 export function missingRequirements(
@@ -702,16 +709,16 @@ export function missingRequirements(
   // (bloqueioContratoSemCreci trava a geração do PDF se não houver). `creci` fica na assinatura
   // para os chamadores não mudarem.
   void creci;
-  // Documentos indexados uma vez: com 30+ proprietários não varre a lista de novo por pessoa.
-  const kinds = ownerDocKinds(docs);
+  const documentos = documentosObrigatoriosFaltantes(form, docs);
+  // Mantém cada aviso logo após os campos do respectivo proprietário.
+  let proximo = 0;
   captureOwners(form).forEach((owner, index) => {
     for (const { key, label, required } of OWNER_FIELDS) {
       if (required && !owner[key]?.trim()) missing.push(`Proprietário ${index + 1}: ${label}`);
     }
-    if (!kindsComplete(kinds.get(index + 1)))
-      missing.push(`Proprietário ${index + 1}: RG e CPF ou CNH`);
+    if (documentos.dono[proximo] === index + 1) missing.push(documentos.rotulos[proximo++]);
   });
-  missing.push(...propertyDocumentsMissing(docs));
+  missing.push(...documentos.rotulos.slice(proximo));
   for (const { key, label, required } of PROPERTY_FIELDS) {
     if (required && !form.imovel[key]?.trim()) missing.push(label);
   }

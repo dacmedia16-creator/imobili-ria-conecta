@@ -104,27 +104,24 @@ describe("cadastro manual — leitura do contrato assinado (IA das Vendas)", () 
   });
 });
 
-describe("cadastro manual — obrigatórios: contrato e data de assinatura (PR3b, pergunta 3)", () => {
-  it("sem contrato: obrigatório; com contrato e data: só pendências opcionais", () => {
+describe("cadastro manual — contrato, data de assinatura e documentos", () => {
+  it("com contrato e data ainda faltam os documentos do proprietário e do imóvel", () => {
     const form = normalizeForm({});
+    const faltam = ["Proprietário 1: RG e CPF ou CNH", "Matrícula do imóvel", "IPTU do imóvel"];
     // PR3b: a data passou a ser obrigatória (o envio já aprova e a captação conta no mês da assinatura).
     expect(manualPendencies(form, []).required).toEqual([
       "Contrato assinado",
       "Data de assinatura do contrato",
+      ...faltam,
     ]);
     expect(manualPendencies(form, [doc("assinado")]).required).toEqual([
       "Data de assinatura do contrato",
+      ...faltam,
     ]);
     const r = manualPendencies(normalizeForm({ data_assinatura: "2026-06-02" }), [doc("assinado")]);
-    expect(r.required).toEqual([]);
-    expect(r.optional).toEqual(
-      expect.arrayContaining([
-        "Nome do proprietário",
-        "RG + CPF ou CNH do proprietário 1",
-        "IPTU",
-        "Matrícula",
-      ]),
-    );
+    expect(r.required).toEqual(faltam);
+    expect(r.optional).toContain("Nome do proprietário");
+    for (const item of faltam) expect(r.optional).not.toContain(item);
   });
 
   it("completo não deixa pendência; segundo proprietário só conta se existir", () => {
@@ -135,8 +132,8 @@ describe("cadastro manual — obrigatórios: contrato e data de assinatura (PR3b
     form.condicoes.prazo_dias_numero = "180";
     const docs = [doc("assinado"), doc("cnh", 1), doc("residencia"), doc("iptu"), doc("matricula")];
     expect(manualPendencies(form, docs)).toEqual({ required: [], optional: [] });
-    expect(manualPendencies({ ...form, proprietario_2: emptyOwner() }, docs).optional).toContain(
-      "RG + CPF ou CNH do proprietário 2",
+    expect(manualPendencies({ ...form, proprietario_2: emptyOwner() }, docs).required).toContain(
+      "Proprietário 2: RG e CPF ou CNH",
     );
   });
 

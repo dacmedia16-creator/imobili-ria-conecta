@@ -1290,7 +1290,7 @@ function ExclusiveDetail() {
         onRetry={loadFailed ? () => setReloadKey((k) => k + 1) : undefined}
       />
     );
-  // Manual: contrato assinado e Plano de Marketing são obrigatórios; o resto é pendência (o gestor vê).
+  // A manual exige os mesmos documentos, mas o contrato já veio assinado.
   const manualCheck = manual ? manualPendencies(form, docs) : null;
   // Lista de proprietários e documentos por proprietário calculados uma vez por render (30+).
   const owners = captureOwners(form);
@@ -1334,6 +1334,9 @@ function ExclusiveDetail() {
   const pendenciasVisiveis = pendenciasPasso.filter((p) =>
     captureSteps.some((c) => c.key === p.passo),
   );
+  const faltamDocs = manual
+    ? pendenciasPasso.filter((p) => !p.opcional && p.passo === "documentos").length
+    : 0;
   const rotuloPasso = (k: string) => captureSteps.find((c) => c.key === k)?.label ?? k;
   const passoOk = (k: string) =>
     editable
@@ -1571,8 +1574,7 @@ function ExclusiveDetail() {
           ? "Dispensado — RG e CPF enviados"
           : undefined;
     return fileInput(label, kind, owner, {
-      // Manual: documentos do proprietário são opcionais (aparecem como pendência).
-      required: !manual && !dispensa && !hasDoc(kind, owner),
+      required: (!manual || editable) && !dispensa && !hasDoc(kind, owner),
       dispensa,
     });
   };
@@ -2062,7 +2064,11 @@ function ExclusiveDetail() {
           className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
         >
           <h2 id="pendencias-titulo" className="text-sm font-semibold">
-            Pendências
+            {faltamDocs === 1
+              ? "Falta 1 documento para enviar"
+              : faltamDocs > 1
+                ? `Faltam ${faltamDocs} documentos para enviar`
+                : "Pendências"}
           </h2>
           {conflicts.length > 0 && (
             <div role="alert" className="text-sm">
@@ -2140,9 +2146,9 @@ function ExclusiveDetail() {
             <CardContent className="space-y-1 p-4 text-sm">
               <p className="font-medium">Envie o contrato de exclusividade já assinado</p>
               <p>
-                PDF ou foto legível (JPG, PNG ou WEBP, até 16 MB). É o único item obrigatório. O
-                sistema lê o contrato e preenche proprietário, imóvel, prazo, comissão e data de
-                assinatura; você só confere e completa.
+                PDF ou foto legível (JPG, PNG ou WEBP, até 16 MB). O sistema lê o contrato e
+                preenche proprietário, imóvel, prazo, comissão e data de assinatura; você só confere
+                e completa.
               </p>
             </CardContent>
           </Card>
@@ -2183,28 +2189,31 @@ function ExclusiveDetail() {
           className="space-y-5 [&_button]:min-h-11 [&_button]:min-w-11 [&_label:has(input[type=file])]:min-h-11 [&_input:not([type=file])]:min-h-11"
           data-testid="passo-documentos-manual"
         >
-          <Card className="border-violet-300 bg-violet-50/60">
-            <CardContent className="p-4 text-sm">
-              <p>
-                Anexe o que tiver: o sistema lê cada documento e preenche a conferência. O que
-                faltar fica pendente, sem impedir o envio.
-              </p>
-            </CardContent>
-          </Card>
+          {editable && (
+            <Card className="border-violet-300 bg-violet-50/60">
+              <CardContent className="p-4 text-sm">
+                Anexe a CNH ou o RG e o CPF de cada proprietário. Para o imóvel, anexe a matrícula e
+                o IPTU. O comprovante de residência é opcional. Você pode salvar o rascunho e
+                completar depois.
+              </CardContent>
+            </Card>
+          )}
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Documentos (opcionais)</CardTitle>
+              <CardTitle className="text-base">Documentos dos proprietários e do imóvel</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
               <OwnerBlocks
                 {...ownerBlocksCommon}
                 badges="docs"
-                docsOptional
+                docsOptional={!editable}
                 renderBody={ownerDocs}
               />
-              {fileInput("Comprovante de residência", "residencia", 0, {})}
-              {fileInput("IPTU", "iptu", 0)}
-              {fileInput("Matrícula", "matricula", 0, {})}
+              {fileInput("Comprovante de residência (opcional)", "residencia", 0, {})}
+              {fileInput("IPTU", "iptu", 0, { required: editable && !hasDoc("iptu", 0) })}
+              {fileInput("Matrícula", "matricula", 0, {
+                required: editable && !hasDoc("matricula", 0),
+              })}
             </CardContent>
           </Card>
           {outrosCard()}
@@ -2719,6 +2728,7 @@ function ExclusiveDetail() {
           {step === "revisao" &&
             manual &&
             manualCheck &&
+            !faltamDocs &&
             (capture.status !== "aprovada" || manager) && (
               <Card className="border-violet-300">
                 <CardHeader>
@@ -2727,18 +2737,18 @@ function ExclusiveDetail() {
                 <CardContent className="space-y-2 text-sm">
                   {manualCheck.required.length > 0 && (
                     <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-amber-900">
-                      Obrigatório: {manualCheck.required.join(" · ")}
+                      {editable ? "Obrigatório" : "Pendente"}: {manualCheck.required.join(" · ")}
                     </p>
                   )}
                   {manualCheck.optional.length ? (
                     <ul className="list-inside list-disc text-amber-900">
                       {manualCheck.optional.map((p) => (
-                        <li key={p}>Pendente: {p}</li>
+                        <li key={p}>Opcional: {p}</li>
                       ))}
                     </ul>
-                  ) : (
+                  ) : !manualCheck.required.length ? (
                     <p className="text-emerald-700">Nenhuma pendência.</p>
-                  )}
+                  ) : null}
                 </CardContent>
               </Card>
             )}
@@ -2790,7 +2800,11 @@ function ExclusiveDetail() {
                 <CardTitle>{tituloCartaoEnvio({ proprioGestor, manual })}</CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
-                {missing.length ? (
+                {faltamDocs > 0 ? (
+                  <p className="text-sm text-amber-800">
+                    Anexe os documentos indicados acima para enviar.
+                  </p>
+                ) : missing.length ? (
                   <p className="text-sm text-amber-800">Pendências: {missing.join(" · ")}</p>
                 ) : proprioGestor ? (
                   <div className="space-y-2 text-sm" data-testid="escolha-propria-revisao">
@@ -2861,6 +2875,7 @@ function ExclusiveDetail() {
                     busy={busy}
                     rotuloEnviar={textoBotaoEnvio({ proprioGestor, manual, dirty })}
                     pendencias={missing.length}
+                    faltamDocumentos={faltamDocs > 0}
                     hoje={hojeSaoPaulo()}
                     onEnviar={enviarValendo}
                     onInformarData={informarData}
@@ -2884,7 +2899,7 @@ function ExclusiveDetail() {
                       <Button
                         className="h-12 w-full text-base"
                         variant="outline"
-                        disabled={busy}
+                        disabled={busy || faltamDocs > 0}
                         data-testid="auto-erro-enviar-gestor"
                         onClick={encaminharGestor}
                       >
@@ -2893,7 +2908,11 @@ function ExclusiveDetail() {
                     )}
                   </div>
                 ) : (
-                  <Button disabled={busy || missing.length > 0} onClick={() => action("enviar")}>
+                  <Button
+                    className={manual ? "min-h-11" : undefined}
+                    disabled={busy || missing.length > 0}
+                    onClick={() => action("enviar")}
+                  >
                     {textoBotaoEnvio({ proprioGestor, manual, dirty })}
                   </Button>
                 )}
