@@ -3356,7 +3356,8 @@ function ChecklistCorretor({ capture }: { capture: Capture }) {
   const [retry, setRetry] = useState(0);
   const [saving, setSaving] = useState<string | null>(null);
   const [locked, setLocked] = useState(false);
-  const readOnly = locked || !!data?.locked || !!capture.archived_at || capture.status === "aprovada";
+  const readOnly =
+    locked || !!data?.locked || !!capture.archived_at || capture.status === "aprovada";
   useEffect(() => {
     if (!capture.id) return;
     let alive = true;
