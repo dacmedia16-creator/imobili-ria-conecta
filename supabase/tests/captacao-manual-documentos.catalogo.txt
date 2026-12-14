@@ -1,0 +1,33 @@
+M1 segundo sem documento
+M2 segundo so RG
+M3 extra sem documento
+M4 falta matricula
+M5 falta IPTU
+M6 primeiro sem documento e editores autorizados
+M7 segundo so CNH aprova
+M8 sem residencia aprova
+M9 assinado sem gerar nem Clicksign aprova
+M10 matricula fora do imovel
+M11 mensagem sem dados pessoais
+M12 recusa sem efeitos
+N1 segundo sem documento
+N2 segundo so RG
+N3 extra sem documento
+N4 falta matricula
+N5 falta IPTU
+N6 primeiro sem documento
+N7 segundo so CNH envia
+N8 sem residencia envia
+G1 encaminhar sem documento recusa
+G2 encaminhar completo envia so pelo captador
+A1 enviada sem documento recusa
+A2 enviada completa aprova
+D1 aprovada antiga intacta
+D2 documentos e historico intactos
+R1 devolvida incompleta recusa
+R2 devolvida completa aprova
+H1 auxiliar privado anon
+H2 auxiliar privado authenticated
+I1 isolamento por equipe e imobiliaria
+I2 sem login
+S1 salvar rascunho sem documento e anexar
