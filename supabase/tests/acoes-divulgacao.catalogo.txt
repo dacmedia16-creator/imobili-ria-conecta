@@ -1,0 +1,27 @@
+# Catálogo da suíte acoes-divulgacao.sql (t_e807de10, kit v3). TOTAL_ESPERADO = 25 =
+# 6 papéis (R, G, A, O, X, S) × 2 ações (inserir tipo novo; ler) = 12 + 10 regras + 3 de rollback.
+inserir tipo novo: R corretor responsável
+inserir tipo novo: G gestor/TL do R
+inserir tipo novo: A admin da imobiliária
+inserir tipo novo: O outro corretor (nega)
+inserir tipo novo: X outra imobiliária (nega)
+inserir tipo novo: S sem login (nega)
+ler: R corretor responsável
+ler: G gestor/TL do R
+ler: A admin da imobiliária
+ler: O outro corretor (não vê)
+ler: X outra imobiliária (não vê)
+ler: S sem login (não vê)
+regra: aceita panfletagem
+regra: aceita placa
+regra: aceita plantao
+regra: aceita rede
+regra: outro com qual aceito
+regra: outro sem qual recusado (23514)
+regra: canal inválido recusado (23514)
+regra: observação 201 recusada (200 aceita)
+regra: qual 61 recusado (60 aceito; só espaço recusado)
+regra: linhas antigas iguais antes/depois e outro antigo sem qual lido
+rollback: recusa com linha de tipo novo
+rollback: passa sem linhas novas
+rollback: reaplicar migration ok
