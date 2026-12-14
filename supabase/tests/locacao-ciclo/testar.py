@@ -1,0 +1,171 @@
+"""Teste destrutivo somente no contêiner novo, sem rede. Rodar da raiz do checkout."""
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import select
+import subprocess as sp
+import sys
+import time
+
+HERE = Path(__file__).resolve().parent
+MIG = (HERE.parents[1]/'migrations/20270430120000_locacao_ciclo.sql').read_text()
+RB = (HERE.parents[2]/'docs/sql/rollback/20270430120000_locacao_ciclo.rollback.sql').read_text()
+KIT = '/data/hermes-workspaces/max-tecnologia/fabrica/kit-testes/runner-sql.sh'
+IMAGE = 'public.ecr.aws/supabase/postgres:17.6.1.165'
+card = os.environ['HERMES_KANBAN_TASK']
+if not re.fullmatch(r't_[a-f0-9]{8}', card) or not __debug__:
+    raise SystemExit('Cartão/ambiente inválido')
+nonce = secrets.token_hex(8)
+
+
+def docker(*args):
+    return sp.check_output(['docker', *args], text=True,timeout=45).strip()
+
+
+def psql(db='postgres', user='postgres'):
+    return ['docker','exec','-i',cid,'psql','-XqAt','-v','ON_ERROR_STOP=1','-U',user,'-d',db]
+
+
+def sql(q,db='postgres',user='postgres'):
+    result=sp.run(psql(db,user),input='\\set VERBOSITY verbose\nset client_min_messages=warning;\n'+q+'\n',text=True,capture_output=True,timeout=45)
+    if result.returncode or result.stderr:
+        # Não repetir linhas, argumentos nem mensagens livres do banco.
+        raise RuntimeError('SQL: '+str(result.returncode)+' '+str(re.findall(r'(?:line |LINE |ERROR:  |WARNING:  |LOCATION: )([0-9A-Za-z_]+)',result.stderr)[:6]))
+    return result.stdout.strip()
+
+
+def check(q,db='postgres'):
+    assert sql('select ('+q+');',db)=='t', 'oráculo de estado'
+
+
+def dispute(first,second,expected,db):
+    # A deixa a transação aberta só depois de confirmar o efeito. B precisa esperar POR A.
+    with sp.Popen(psql(db),stdin=sp.PIPE,stdout=sp.PIPE,stderr=sp.PIPE,text=True) as a:
+        assert a.stdin and a.stdout
+        a.stdin.write("begin;set local application_name='primeira';"+first+"\n\\echo pronta\n")
+        a.stdin.flush()
+        assert select.select([a.stdout],[],[],8)[0] and a.stdout.readline().strip()=='pronta','primeira operação'
+        with sp.Popen(psql(db),stdin=sp.PIPE,stdout=sp.PIPE,stderr=sp.PIPE,text=True) as b:
+            assert b.stdin
+            b.stdin.write("\\set VERBOSITY sqlstate\nbegin;set local application_name='segunda';"+second+'\ncommit;\n')
+            b.stdin.flush()
+            try:
+                until=time.monotonic()+3
+                while sql("""select exists(select from pg_stat_activity b join pg_stat_activity a on a.pid=any(pg_blocking_pids(b.pid))
+                   where a.application_name='primeira' and b.application_name='segunda' and b.wait_event_type='Lock');""",db)!='t':
+                    assert time.monotonic()<until and b.poll() is None,'sem espera'
+            finally:
+                out,err=a.communicate('commit;\n',timeout=8)
+                assert a.returncode==0 and not out and not err
+            out,err=b.communicate(timeout=9)
+            assert not out
+            if expected:
+                assert b.returncode==3 and err.split()==['ERROR:',expected],('perdedor',b.returncode,re.findall(r'\b[0-9A-Z]{5}\b',err)[:2])
+            else:
+                assert b.returncode==0 and not err
+
+
+def rollback():
+    fp="""select md5(string_agg(pg_get_functiondef(oid)||coalesce(proacl::text,''),'' order by oid)) from pg_proc where pronamespace='public'::regnamespace and proname like 'locacao_%';
+    select md5(string_agg(to_jsonb(l)::text,'' order by id)) from locacoes l;
+    select md5(string_agg(to_jsonb(e)::text,'' order by id)) from locacao_eventos e;"""
+    original=sql(fp)
+    sql(MIG)
+    snapshot="select md5(string_agg((to_jsonb(f)-'revisao')::text,'' order by loc)) from loc_ciclo.ficha f;"
+    before=sql(snapshot)
+    assert before and len(original.splitlines())==3
+    sql('begin;'+RB+'commit;')
+    check("to_regnamespace('loc_ciclo') is null")
+    assert sql(fp)==original
+    sql(MIG)
+    assert sql(snapshot)==before and sql(fp)!=original
+    print('aplicar → reverter → reaplicar: catálogo, dados, eventos e classificação conferidos em novas conexões',flush=True)
+    write="insert into locacoes(organization_id,corretor_id,imovel_tipo) values(ensaio.id(101),ensaio.id(3),'casa');"
+    dispute(RB,write,None,'postgres')
+    check("to_regnamespace('loc_ciclo') is null and (select count(*)=8 from locacoes)")
+    sql(MIG)
+    dispute(write,RB,'55000','postgres')
+    check('(select count(*)=9 from loc_ciclo.ficha) and (select count(*)=9 from locacoes)')
+    return 2
+
+
+def races():
+    db='postgres'
+    sql('insert into loc_ciclo.portas values(ensaio.id(101),true,true,true,true);',db)
+    pairs=[('excluir','enviar'),('link','excluir'),('upload','excluir'),('upload','arquivar'),('decidir','arquivar'),('reabrir','reabrir'),('corrigir','enviar')]
+    count=0
+    for x,y in pairs:
+        for first,second in ((x,y),(y,x)):
+            print('disputa',first,second,flush=True)
+            i=f'ensaio.id({500+count})'
+            sql(f"""begin; insert into locacoes(id,organization_id,corretor_id,imovel_tipo,garantia,candidato,endereco,aluguel,ficha)
+            values({i},ensaio.id(101),ensaio.id(3),'casa','seguro_fianca',ensaio.dados()->'candidato','Rua Teste 999',1200,jsonb_set(ensaio.dados()->'ficha','{{imovel_id}}','"CORRIDA"'));
+            insert into locacao_eventos(organization_id,locacao_id,etapa,papel,descricao,ator_id) values(ensaio.id(101),{i},'pre_analise','corretor','Pré-análise iniciada',ensaio.id(3));commit;""",db)
+            def action(name,other=False):
+                v="'"+sql(f'select revisao from loc_ciclo.ficha where loc={i};',db)+"'::uuid"
+                if name=='upload':
+                    return f"set local role service_role;do $$begin perform locacao_ciclo_servico({i},'upload',{v});end$$;"
+                cmd={'enviar':f'locacao_enviar_pre({i})','corrigir':f'''locacao_salvar_pre({i},'{{"aluguel":1900}}')''',
+                     'link':f"locacao_pre_links_emitir({i},'locatario')",'modo':f"locacao_pre_links_modo({i},'cliente')",
+                     'decidir':f'locacao_gestora_decidir({i},true,null)','reprovar':f"locacao_gestora_decidir({i},false,'motivo válido')",
+                     'arquivar':f'locacao_arquivar({i},{v},gen_random_uuid())','reabrir':f'locacao_reabrir({i},{v},gen_random_uuid())',
+                     'excluir':f"locacao_excluir({i},{v},'true',gen_random_uuid())"}[name]
+                actor=5 if name in ('decidir','reprovar') or (name=='reabrir' and other) else 3
+                return f"do $$begin perform ensaio.login({actor},{v});perform {cmd};end$$;"
+            if x=='link': sql(action('modo'),db)
+            if y=='arquivar' or x in ('reabrir','corrigir'):
+                sql(action('enviar'),db)
+            if x in ('reabrir','corrigir'):
+                sql(action('reprovar'),db);sql(action('arquivar'),db)
+                if x=='corrigir': sql(action('reabrir'),db)
+            dispute(action(first,count%2==1),action(second,count%2==0),'42501',db)
+            state={'excluir':f'not exists(select from locacoes where id={i}) and exists(select from loc_ciclo.limpezas where loc={i})',
+                'link':f'exists(select from locacao_pre_links where locacao_id={i})',
+                'enviar':f"exists(select from locacoes where id={i} and etapa='aprovacao' and aluguel=1200)",
+                'corrigir':f"exists(select from locacoes where id={i} and etapa='pre_analise' and aluguel=1900)",
+                'upload':f'exists(select from loc_ciclo.reservas where loc={i})',
+                'arquivar':f'exists(select from loc_ciclo.ficha where loc={i} and arquivada is not null)',
+                'decidir':f"exists(select from locacoes where id={i} and etapa='documentacao')",
+                'reabrir':f"exists(select from locacoes where id={i} and devolvida and situacao='ativa')"}[first]
+            check(state,db)
+            notices=int(x in ('reabrir','corrigir'))+int(x=='corrigir' and first=='enviar')
+            sent=int(x in ('reabrir','corrigir') or y=='arquivar')+int(first=='enviar')
+            check(f"""(select count(*)={notices} from locacao_avisos where locacao_id={i}) and
+            (select count(*) filter(where descricao='Pré-análise enviada à gestora')={sent} and
+             count(*) filter(where descricao like 'Reaberta na Pré%')={int(x in ('reabrir','corrigir'))} from locacao_eventos where locacao_id={i})""",db)
+            count+=1
+    # Pós-commit em outras conexões. Recibo não é chave de execução.
+    sql("""set role service_role;do $$declare a jsonb;begin a:=locacao_ciclo_servico(null,'limpar',null);
+    if a->>'prefixo' is distinct from 'locacao-documentos/'||ensaio.id(101)||'/'||ensaio.id(500)||'/' then raise exception 'prefixo'; end if;
+    perform locacao_ciclo_servico(null,'concluida',(a->>'reserva')::uuid);end$$;""",db)
+    check("exists(select from loc_ciclo.limpezas where loc=ensaio.id(500) and estado='concluida' and reserva is null)",db)
+    sql("""set role service_role;do $$declare a jsonb;begin loop
+      a:=locacao_ciclo_servico(null,'limpar',null);exit when a is null;
+      perform locacao_ciclo_servico(null,'concluida',(a->>'reserva')::uuid);
+    end loop;end$$; reset role;delete from loc_ciclo.portas;""",db)
+    return count
+
+
+cid=docker('run','-d','--pull','never','--name','pg-loc-'+card+'-'+nonce,'--memory','1g','--label','max.cartao='+card,'--label','ensaio='+nonce,'--network','none','-e','POSTGRES_HOST_AUTH_METHOD=trust',IMAGE)
+assert re.fullmatch('[0-9a-f]{64}',cid)
+try:
+    info=json.loads(docker('inspect',cid))[0]
+    assert info['Id']==cid and info['Config']['Labels']['ensaio']==nonce and info['Config']['Labels']['max.cartao']==card
+    assert info['HostConfig']['NetworkMode']=='none' and info['HostConfig']['Memory']==2**30 and not info['HostConfig']['Binds']
+    for _ in range(60):
+        if sp.run(['docker','exec',cid,'pg_isready','-U','postgres','-h','127.0.0.1'],capture_output=True).returncode==0:break
+        time.sleep(.5)
+    else:raise RuntimeError('banco não iniciou')
+    check("to_regclass('public.locacoes') is null")
+    sql(sp.check_output([sys.executable,HERE/'base.py'],text=True),user='supabase_admin')
+    sql('begin;'+(HERE/'seed.sql').read_text()+'commit;')
+    n=rollback()+races()
+    sql(f'create table ensaio.provas as select true reverteu,{n} disputas;')
+    total=sql('select count(*) from loc_ciclo.ficha;')
+    sp.run(['bash',KIT,HERE/'suite.sql','328',HERE/'catalogo.txt'],env={**os.environ,'PSQL':' '.join(psql())},check=True)
+    check(f'not exists(select from loc_ciclo.portas) and (select count(*)={total} from loc_ciclo.ficha)')
+finally:
+    assert docker('rm','-fv',cid)==cid
+    assert not docker('ps','-aq','--filter','id='+cid)
