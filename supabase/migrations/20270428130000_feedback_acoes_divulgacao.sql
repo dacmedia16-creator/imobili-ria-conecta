@@ -7,7 +7,7 @@
 -- O CHECK antigo do canal é localizado por pg_constraint (não depende do nome gerado pelo Postgres).
 -- NÃO mexe em RLS, GRANT, gatilho (listing_paid_traffic_audit não referencia canal) nem índices; NÃO renomeia,
 -- anula, apaga nem migra dado. visualizacoes continua NOT NULL DEFAULT 0 e passa a ser a "quantidade" da ação.
--- Rollback: supabase/rollback/20270425120000_feedback_acoes_divulgacao.sql (recusa se já houver dado novo).
+-- Rollback: supabase/rollback/20270428130000_feedback_acoes_divulgacao.sql (recusa se já houver dado novo).
 BEGIN;
 DO $$ DECLARE c text; BEGIN
   FOR c IN SELECT conname FROM pg_constraint

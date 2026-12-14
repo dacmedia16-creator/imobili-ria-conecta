@@ -20,7 +20,7 @@ export LC_ALL=C
 DIR=$(cd "$(dirname "$0")" && pwd)
 RAIZ=$(cd "$DIR/../.." && pwd)
 : "${PSQL_BASE:?defina PSQL_BASE}"
-MIG="${MIG:-$RAIZ/supabase/migrations/20270425120000_feedback_acoes_divulgacao.sql}"
+MIG="${MIG:-$RAIZ/supabase/migrations/20270428130000_feedback_acoes_divulgacao.sql}"
 T=$(mktemp -d)
 trap 'rm -rf -- "$T"' EXIT
 P="$PSQL_BASE -X -q -At -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate"

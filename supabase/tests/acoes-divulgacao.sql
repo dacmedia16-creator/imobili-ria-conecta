@@ -1,4 +1,4 @@
--- Suíte: Ações de divulgação (migration 20270425120000, cartão t_e807de10, F1 da spec t_68259b16 §8).
+-- Suíte: Ações de divulgação (migration 20270428130000, cartão t_e807de10, F1 da spec t_68259b16 §8).
 -- Rode SÓ por supabase/tests/run-acoes-divulgacao.sh (runner-sql.sh v3 do kit, transação desfeita, banco descartável).
 -- Ordem: acoes-divulgacao.montagem.sql -> migration -> esta suíte. O rollback e a reaplicação da migration são
 -- executados AQUI a partir dos ARQUIVOS REAIS (variáveis psql rb64/mig64 = base64 do arquivo, postas pelo wrapper).

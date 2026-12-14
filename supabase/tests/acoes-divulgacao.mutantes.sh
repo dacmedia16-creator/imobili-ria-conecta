@@ -10,8 +10,8 @@ DIR=$(cd "$(dirname "$0")" && pwd)
 RAIZ=$(cd "$DIR/../.." && pwd)
 : "${PSQL_BASE:?defina PSQL_BASE (banco local descartável; nunca produção)}"
 KIT="${KIT:-/data/hermes-workspaces/max-tecnologia/fabrica/kit-testes/runner-sql.sh}"
-MIG="$RAIZ/supabase/migrations/20270425120000_feedback_acoes_divulgacao.sql"
-RB="$RAIZ/supabase/rollback/20270425120000_feedback_acoes_divulgacao.sql"
+MIG="$RAIZ/supabase/migrations/20270428130000_feedback_acoes_divulgacao.sql"
+RB="$RAIZ/supabase/rollback/20270428130000_feedback_acoes_divulgacao.sql"
 T=$(mktemp -d)
 trap 'rm -rf -- "$T"' EXIT
 
@@ -32,20 +32,20 @@ sub() { sed -E "$3" "$1" >"$2"; if cmp -s "$1" "$2"; then echo "mutante sem efei
 mkdir -p "$T/m"
 rodar controle "$MIG" "$RB"
 
-sub "$MIG" "$T/m/20270425120000_feedback_acoes_divulgacao.sql" "s/'rede',//"
-rodar m1_sem_rede "$T/m/20270425120000_feedback_acoes_divulgacao.sql" "$RB"
+sub "$MIG" "$T/m/20270428130000_feedback_acoes_divulgacao.sql" "s/'rede',//"
+rodar m1_sem_rede "$T/m/20270428130000_feedback_acoes_divulgacao.sql" "$RB"
 
-sub "$MIG" "$T/m/20270425120000_feedback_acoes_divulgacao.sql" "s/BETWEEN 1 AND 60/BETWEEN 1 AND 61/"
-rodar m2_qual_61 "$T/m/20270425120000_feedback_acoes_divulgacao.sql" "$RB"
+sub "$MIG" "$T/m/20270428130000_feedback_acoes_divulgacao.sql" "s/BETWEEN 1 AND 60/BETWEEN 1 AND 61/"
+rodar m2_qual_61 "$T/m/20270428130000_feedback_acoes_divulgacao.sql" "$RB"
 
-sub "$MIG" "$T/m/20270425120000_feedback_acoes_divulgacao.sql" "s/<= 200/<= 201/"
-rodar m3_obs_201 "$T/m/20270425120000_feedback_acoes_divulgacao.sql" "$RB"
+sub "$MIG" "$T/m/20270428130000_feedback_acoes_divulgacao.sql" "s/<= 200/<= 201/"
+rodar m3_obs_201 "$T/m/20270428130000_feedback_acoes_divulgacao.sql" "$RB"
 
-sub "$MIG" "$T/m/20270425120000_feedback_acoes_divulgacao.sql" "s/canal <> 'outro' OR canal_descricao IS NOT NULL/true/"
-rodar m4_outro_sem_qual "$T/m/20270425120000_feedback_acoes_divulgacao.sql" "$RB"
+sub "$MIG" "$T/m/20270428130000_feedback_acoes_divulgacao.sql" "s/canal <> 'outro' OR canal_descricao IS NOT NULL/true/"
+rodar m4_outro_sem_qual "$T/m/20270428130000_feedback_acoes_divulgacao.sql" "$RB"
 
-sub "$MIG" "$T/m/20270425120000_feedback_acoes_divulgacao.sql" "s/'outro'\)\),/'outro','tiktok')),/"
-rodar m5_canal_extra "$T/m/20270425120000_feedback_acoes_divulgacao.sql" "$RB"
+sub "$MIG" "$T/m/20270428130000_feedback_acoes_divulgacao.sql" "s/'outro'\)\),/'outro','tiktok')),/"
+rodar m5_canal_extra "$T/m/20270428130000_feedback_acoes_divulgacao.sql" "$RB"
 
 sub "$RB" "$T/m/rb.sql" "s/IF _tipo_novo > 0 OR _texto > 0 THEN/IF false THEN/"
 rodar m6_rollback_sem_recusa "$MIG" "$T/m/rb.sql"

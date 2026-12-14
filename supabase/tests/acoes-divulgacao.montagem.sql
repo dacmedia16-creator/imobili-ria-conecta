@@ -1,4 +1,4 @@
--- Montagem da suíte acoes-divulgacao.sql (t_e807de10). Roda ANTES da migration 20270425120000 (pelo runner do kit,
+-- Montagem da suíte acoes-divulgacao.sql (t_e807de10). Roda ANTES da migration 20270428130000 (pelo runner do kit,
 -- na mesma transação desfeita). Dados 100% fictícios; nenhuma pessoa real. Não imprime nada.
 -- Imobiliária A: adm (A, admin), ges (G, gestor e líder da equipe do R), cor (R, corretor responsável pelo anúncio L,
 -- broker_id da coleta, sem captação), out (O, outro corretor da mesma imobiliária e equipe).

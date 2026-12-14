@@ -32,8 +32,8 @@ RAIZ=$(cd "$DIR/../.." && pwd)
 recusa() { echo "Recusado: alvo não comprovado ($1); nada foi escrito"; exit 1; }
 [[ "$CARTAO" =~ ^t_[0-9a-f]{8}$ ]] || recusa "CARTAO inválido"
 C="pg-$CARTAO"
-MIG="$RAIZ/supabase/migrations/20270425120000_feedback_acoes_divulgacao.sql"
-RB="${RB:-$RAIZ/supabase/rollback/20270425120000_feedback_acoes_divulgacao.sql}"
+MIG="$RAIZ/supabase/migrations/20270428130000_feedback_acoes_divulgacao.sql"
+RB="${RB:-$RAIZ/supabase/rollback/20270428130000_feedback_acoes_divulgacao.sql}"
 T=$(mktemp -d)
 trap 'rm -rf -- "$T"' EXIT
 

@@ -1,4 +1,4 @@
--- Rollback da migration 20270425120000_feedback_acoes_divulgacao.sql (Ações de divulgação, t_e807de10).
+-- Rollback da migration 20270428130000_feedback_acoes_divulgacao.sql (Ações de divulgação, t_e807de10).
 -- RECUSA (RAISE EXCEPTION, nada é alterado) se já existir lançamento com canal fora de meta/google/outro OU com
 -- canal_descricao/observacao preenchidos: reverter apagaria esse dado. Nesse caso Denis decide antes exportar
 -- (SELECT * FROM public.listing_paid_traffic_entries WHERE canal NOT IN ('meta','google','outro')
