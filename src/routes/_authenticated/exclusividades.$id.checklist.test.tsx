@@ -181,7 +181,7 @@ vi.mock("sonner", () => ({
   toast: { error: env.error, success: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }));
 const { AuthContextParaTeste } = await import("@/lib/auth");
-const { Route } = await import("./exclusividades.$id");
+const { Route, ChecklistCorretor } = await import("./exclusividades.$id");
 const Detail = Route.options.component as () => ReactNode;
 const title = "Checklist do corretor";
 let executed = 0;
@@ -219,6 +219,7 @@ async function mount(role = "corretor") {
     </StrictMode>,
   );
   if (
+    state.id &&
     state.status !== "aprovada" &&
     !["outro_corretor", "outra_imobiliaria", "anon"].includes(role)
   )
@@ -361,6 +362,13 @@ it("10 cadastro manual também tem o bloco editável", async () => {
 it("11 sem id orienta salvar; sem acesso não revela ações nem faz chamadas de checklist", async () => {
   state.id = "";
   await mount();
+  // Uma leitura sem a identidade pedida não pode montar a ficha. O componente
+  // do rascunho sem id continua orientando a salvar, verificado separadamente.
+  await screen.findByText("Voltar para exclusividades");
+  expect(screen.queryByTestId("resumo-imovel")).toBeNull();
+  expect(screen.queryByText(title)).toBeNull();
+  cleanup();
+  render(<ChecklistCorretor capture={state as never} />);
   await screen.findByText("Salve o rascunho para marcar o checklist");
   expect(screen.getByText(title)).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Checklist do corretor/ })).toBeNull();

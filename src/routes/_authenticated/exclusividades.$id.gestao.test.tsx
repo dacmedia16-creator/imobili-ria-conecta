@@ -117,6 +117,8 @@ async function transport(input: RequestInfo | URL, init?: RequestInit) {
       });
     case "rpc/exclusive_listing_context":
       return json({
+        prefix: "630000000",
+        latest_collection: null,
         link: null,
         next_monday: "2026-03-02",
         suggestions: [],
@@ -593,8 +595,9 @@ for (const ids of [["outro", "adminB"], ["anon"]])
     for (const uid of ids) {
       await mount(uid);
       const read = calls.find((c) => c.path === "exclusive_captures");
-      expect(read).toBeTruthy();
-      if (uid !== "anon") expect(read?.auth).toContain(`.${uid}.`);
+      // Sem sessão, nem a consulta inicial deve sair do detalhe.
+      if (uid === "anon") expect(read).toBeUndefined();
+      else expect(read?.auth).toContain(`.${uid}.`);
       expect(screen.queryByLabelText("Visão de gestão")).toBeNull();
       expect(
         screen.queryByText(
