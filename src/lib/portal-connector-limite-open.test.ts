@@ -121,7 +121,7 @@ describe("sandbox do Chromium (t_5fae315f, achado A1)", () => {
     const p = JSON.parse(readFileSync("services/portal-connector/seccomp-chromium.json", "utf8"));
     expect(p.defaultAction).toBe("SCMP_ACT_ERRNO");
     const extra = p.syscalls.filter(
-      (s: { includes?: object; excludes?: object; args?: unknown }) =>
+      (s: { names: string[]; includes?: object; excludes?: object; args?: unknown }) =>
         s.names.includes("unshare") && !s.includes?.["caps" as never] && !s.args,
     );
     expect(extra.map((s: { names: string[] }) => s.names.sort())).toEqual([
