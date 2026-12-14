@@ -17,12 +17,13 @@ BEGIN
     WHEN 3 THEN UPDATE organization_members SET ativo=false WHERE user_id=u;
     WHEN 4 THEN DELETE FROM user_roles WHERE user_id=u AND organization_id=o;
     WHEN 5 THEN UPDATE profiles SET organization_id=pg_temp.id(102) WHERE id=u;
-    WHEN 11 THEN DELETE FROM organization_members WHERE user_id=u;
+    -- Perfil avulso, sem violar a FK do titular (revogação dele é o caso 3).
+    WHEN 11 THEN DELETE FROM organization_members WHERE user_id=novo;
     ELSE UPDATE user_roles SET role='locacao' WHERE user_id=u AND organization_id=o;
      IF i>6 THEN INSERT INTO locacao_papeis(user_id,organization_id,papel) VALUES(u,o,(ARRAY['contratos','gestora','vistoria','financeiro'])[i-6]); END IF;
    END CASE;
    SET LOCAL session_replication_role=origin;
-   PERFORM pg_temp.login(1);
+   PERFORM pg_temp.login(CASE WHEN i=11 THEN 5 ELSE 1 END);
    PERFORM pg_temp.exige(NOT EXISTS(SELECT FROM photo_sessions) AND NOT EXISTS(SELECT FROM photo_vouchers),'RLS');
    FOREACH q IN ARRAY ARRAY['photo_meu_resumo()','photo_grade(current_date,current_date)','photo_horarios_livres(current_date,current_date)',
     'photo_agenda_listar(current_date,current_date)','photo_abertos()','photo_staff_listar()','photo_financeiro(current_date)',
@@ -32,7 +33,7 @@ BEGIN
     format('photo_marcar_cobrado(%L)',s),format('photo_aviso_para_envio(%L,''marcada'')',s)] LOOP
      PERFORM pg_temp.exige(pg_temp.nega(q),'nega entrada '||i||' '||split_part(q,'(',1));
    END LOOP;
-   IF i>=4 AND i<>5 THEN
+   IF i BETWEEN 4 AND 10 AND i<>5 THEN
     PERFORM pg_temp.login(4); PERFORM photo_responder(s,false,'teste');
     PERFORM pg_temp.exige(photo_aviso_para_envio(s,'recusada')->'destinos'='[]','sem destino'); RESET ROLE;
     PERFORM pg_temp.exige(NOT EXISTS(SELECT FROM notifications WHERE tipo='foto_recusada'),'sem sino');
