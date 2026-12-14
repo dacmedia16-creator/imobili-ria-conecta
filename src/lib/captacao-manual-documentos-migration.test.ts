@@ -19,7 +19,7 @@ it("confere documentos da manual antes do Plano, do envio e da aprovação autom
 
 it("o ensaio usa o corpo exato da F2 sem efetivar a transação", () => {
   const migration = readFileSync(
-    "supabase/migrations/20270426120000_captacao_manual_documentos.sql",
+    "supabase/migrations/20270428140000_captacao_manual_documentos.sql",
     "utf8",
   );
   const ensaio = readFileSync("supabase/tests/captacao-manual-documentos-roteiro.sql", "utf8");
