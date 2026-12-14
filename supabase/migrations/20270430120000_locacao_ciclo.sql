@@ -286,7 +286,8 @@ begin
  select * into p from loc_ciclo.portas where org=l.organization_id;
  dono:=auth.uid()=l.corretor_id and loc_ciclo.corretor(l.organization_id);
  gerencia:=loc_ciclo.gestao(l.organization_id);
- opera:=(l.etapa='pre_analise' and auth.uid()=l.corretor_id) or public.has_any_role(auth.uid(),array['admin','super_admin']::public.app_role[])
+ -- O titular também opera convites em Documentação, mesmo sem poder arquivar.
+ opera:=(l.etapa in ('pre_analise','documentacao') and auth.uid()=l.corretor_id) or public.has_any_role(auth.uid(),array['admin','super_admin']::public.app_role[])
     or (l.etapa='aprovacao' and gerencia) or (l.etapa='conferencia' and public.locacao_tem_papel(auth.uid(),'contratos'));
  agir:=f.loc is not null and loc_ciclo.local_ok(l.organization_id);
  if agir and p.acoes and p.drenado and (dono or gerencia) and not loc_ciclo.ocupada(l.id) then
@@ -297,7 +298,7 @@ begin
  end if;
  return jsonb_build_object('arquivada',f.arquivada is not null,'arquivada_em',f.arquivada,
   'envio',coalesce(f.envio,'incerta'),'primeiro_envio',f.primeira,'reabrir_pre',r and retorno,
-  'revisao',case when agir and (x or a or r or (opera and l.situacao='ativa' and f.arquivada is null and l.etapa in ('pre_analise','aprovacao','conferencia'))) then f.revisao end,
+  'revisao',case when agir and (x or a or r or (opera and l.situacao='ativa' and f.arquivada is null and l.etapa in ('pre_analise','aprovacao','documentacao','conferencia'))) then f.revisao end,
   'excluir',x,'arquivar',a,'reabrir',r);
 end$$;
 
@@ -464,6 +465,12 @@ begin
  ('gestora_decidir',$q$'Pré-análise REPROVADA e locação encerrada: ' || _m);$q$,$q$'Pré-análise REPROVADA e locação encerrada: ' || _m); perform loc_ciclo.decidiu(_id);$q$),
  ('salvar_pre','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
  ('enviar_pre','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ -- O inicializador de _l já travou a locação e a ficha via locacao_pega.
+ -- Conferir a revisão da aba antes de substituir ou cancelar qualquer convite.
+ ('pre_links_emitir','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ ('pre_links_modo','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ ('links_emitir','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ ('links_modo','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
  ('enviar_pre',$q$'Pré-análise enviada à gestora');$q$,$q$'Pré-análise enviada à gestora'); perform loc_ciclo.aviso(_id,'reenvio_pre');$q$),
  ('trg_avisos','ELSIF NEW.devolvida',$q$ELSIF OLD.situacao='encerrada' and NEW.situacao='ativa' THEN RETURN NULL;
     ELSIF NEW.devolvida$q$),

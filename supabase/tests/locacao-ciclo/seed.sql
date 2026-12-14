@@ -76,6 +76,35 @@ begin
  end loop;
 end$$;
 
+-- Mesmas quatro escritas antes e depois da migration, sem portas nem revisão.
+create function ensaio.convites_legados() returns void language plpgsql as $$
+declare i uuid; e text; convite text; lista jsonb;
+begin
+ perform ensaio.login(3);
+ perform set_config('request.headers','{}',true);
+ i:=(locacao_criar('casa')->>'id')::uuid;
+ perform locacao_salvar_pre(i,ensaio.dados());
+ foreach e in array array['locacao_pre_','locacao_'] loop
+  if e='locacao_' then
+   perform locacao_enviar_pre(i);
+   perform ensaio.login(5);
+   perform locacao_gestora_decidir(i,true,null);
+   perform ensaio.login(3);
+   perform set_config('request.headers','{}',true);
+  end if;
+  execute format('select %slinks_modo($1,''cliente'')',e) using i;
+  execute format('select %slinks_emitir($1,''locatario'')->>''token''',e) into convite using i;
+  execute format('select %slinks_lista($1)',e) into lista using i;
+  if convite is null or (lista @> '{"modo":"cliente","links":[{"parte":"locatario"}]}') is not true then
+   raise exception 'Convite legado';
+  end if;
+  execute format('select %slinks_modo($1,''corretor'')',e) using i;
+  execute format('select %slinks_lista($1)',e) into lista using i;
+  if lista is distinct from '{"modo":"corretor","links":[]}'::jsonb then raise exception 'Modo legado'; end if;
+ end loop;
+ reset role;
+end$$;
+
 -- Sem header de revisão: o cliente anterior consegue enviar e decidir mesmo
 -- se o transporte antigo caiu entre reservar e concluir. Não repetir o envio.
 create function ensaio.fila_antiga() returns void language plpgsql as $$

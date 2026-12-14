@@ -280,6 +280,52 @@ begin
  perform pg_temp.ok((select to_jsonb(l)=a and devolvida from locacoes l where id=i) and not exists(select from locacao_avisos where locacao_id=i and evento='correcao_pre'),'jornada');
 end$$;
 
+-- Mesma etapa após reabrir: a revisão é da aba, não uma releitura automática no servidor.
+create function pg_temp.convite_vigente(i uuid,e text,velha uuid) returns void language plpgsql as $$
+declare detalhe text:=format('locacao_detalhe(%L)',i); emitir text:=format('%slinks_emitir(%L,''locatario'')',e,i);
+ cancelar text:=format('%slinks_modo(%L,''corretor'')',e,i); cmd text; vigente text; novo text;
+ reaberta uuid; v uuid; antes text; cod text; leitura jsonb; ator int;
+begin
+ reaberta:=(pg_temp.tenta(3,i,detalhe)#>>'{ciclo,revisao}')::uuid;
+ perform pg_temp.confere(reaberta=pg_temp.rev(i) and reaberta<>velha,'revisão da reabertura');
+ vigente:=pg_temp.tenta(3,i,emitir,null,reaberta)->>'token';
+ perform pg_temp.confere(pg_temp.rev(i)<>reaberta,'emissão avança revisão');
+ -- Mesmo com a revisão certa, outro corretor, admin B e anon não podem escrever.
+ foreach ator in array array[4,17,18] loop
+  perform pg_temp.tenta(ator,i,emitir,'42501');
+  perform pg_temp.tenta(ator,i,cancelar,'42501');
+ end loop;
+ antes:=pg_temp.foto(i);
+ -- Inclui a aba da própria reabertura, já superada pela emissão, e o desligamento posterior.
+ foreach v in array array[velha,reaberta,null::uuid] loop
+  foreach cmd in array array[emitir,cancelar] loop
+   perform ensaio.login(3,v);
+   if v is null then perform set_config('request.headers','{}',true); end if;
+   perform pg_temp.confere(current_user='authenticated' and auth.uid()=ensaio.id(3)
+     and (current_setting('request.headers')::jsonb->>'x-locacao-revisao') is not distinct from v::text,'aba original');
+   cod:=pg_temp.err('select '||cmd);
+   reset role;
+   perform pg_temp.confere(cod='42501' and pg_temp.foto(i)=antes,'escrita obsoleta sem efeito');
+   set local role service_role;
+   execute format('select %slink_ler($1,repeat(''c'',64))',e) into leitura using vigente;
+   reset role;
+   perform pg_temp.confere(leitura->>'ok'='true','convite vigente preservado');
+  end loop;
+ end loop;
+ v:=(pg_temp.tenta(3,i,detalhe)#>>'{ciclo,revisao}')::uuid;
+ perform pg_temp.confere(v=pg_temp.rev(i),'revisão para reemitir');
+ novo:=pg_temp.tenta(3,i,emitir,null,v)->>'token';
+ execute format('select %slink_ler($1,repeat(''c'',64))',e) into leitura using vigente;
+ perform pg_temp.confere(leitura='{"ok":false}','reemitir invalida anterior');
+ execute format('select %slink_ler($1,repeat(''c'',64))',e) into leitura using novo;
+ perform pg_temp.confere(leitura->>'ok'='true','reemitir com revisão atual');
+ v:=(pg_temp.tenta(3,i,detalhe)#>>'{ciclo,revisao}')::uuid;
+ perform pg_temp.confere(v=pg_temp.rev(i),'revisão para cancelar');
+ perform pg_temp.confere(pg_temp.tenta(3,i,cancelar,null,v)='true','modo com revisão atual');
+ execute format('select %slink_ler($1,repeat(''c'',64))',e) into leitura using novo;
+ perform pg_temp.confere(leitura='{"ok":false}','cancelamento legítimo');
+end$$;
+
 -- Falha injetada no fim: a tarefa e a ficha devem voltar juntas.
 create function pg_temp.falha() returns trigger language plpgsql as $$begin raise exception 'interrupção' using errcode='55000'; end$$;
 do $$declare i uuid; v uuid; o uuid:=ensaio.id(101); j int; a jsonb; b jsonb; op uuid; e text; chave uuid; arq jsonb; raiz text; token text; t timestamptz; doc uuid; cli uuid; resp jsonb; vizinha uuid; ped uuid;
@@ -333,7 +379,9 @@ begin
   perform pg_temp.confere(pg_temp.serv(i,'consumir',chave)='{"ok":true}'::jsonb and pg_temp.serv(i,'consultar',null)->>'revisao' is not null,'consumo reservado');
   perform pg_temp.ciclo(1,i,'arquivar','42501');perform pg_temp.serv(i,'liberar',chave);
   perform pg_temp.ciclo(1,i,'arquivar','42501',v);
-  v:=pg_temp.rev(i);op:=gen_random_uuid();
+  v:=(pg_temp.tenta(3,i,format('locacao_detalhe(%L)',i))#>>'{ciclo,revisao}')::uuid;
+  perform pg_temp.confere(v=pg_temp.rev(i),'revisão da aba antes do arquivo');
+  op:=gen_random_uuid();
   b:=pg_temp.ciclo(1,i,'arquivar',null,v,op);
   perform pg_temp.confere(b=pg_temp.ciclo(1,i,'arquivar',null,v,op),'repetição');
   perform pg_temp.ciclo(1,i,'reabrir','42501',null,op);
@@ -362,7 +410,21 @@ begin
   perform pg_temp.ciclo(1,i,'reabrir');perform pg_temp.ciclo(1,i,'arquivar','42501',v);
   execute format('select %slink_ler($1,repeat(''b'',64))',e) into a using token;
   perform pg_temp.confere(a='{"ok":false}' and (select count(*)=2 from locacao_eventos where locacao_id=i and papel='ciclo'),'não ressuscita');
+  perform pg_temp.convite_vigente(i,e,v);
+  update loc_ciclo.portas set acoes=false where org=o;
+  perform pg_temp.tenta(3,i,format('%slinks_modo(%L,''cliente'')',e,i));
+  perform pg_temp.convite_vigente(i,e,v);
+  update loc_ciclo.portas set acoes=true where org=o;
  end loop;
+ -- Titular apenas de Locação pode operar convites, mas não arquivar. Leitor não ganha revisão.
+ i:=pg_temp.nova(6,true,true);
+ perform pg_temp.tenta(5,i,format('locacao_gestora_decidir(%L,true,null)',i));
+ a:=pg_temp.tenta(6,i,format('locacao_detalhe(%L)',i))->'ciclo';
+ perform pg_temp.confere(a->>'arquivar'='false' and (a->>'revisao')::uuid=pg_temp.rev(i),'titular Documentação');
+ perform pg_temp.confere(pg_temp.tenta(9,i,format('locacao_detalhe(%L)',i))#>'{ciclo,revisao}'='null','leitor sem revisão');
+ perform pg_temp.tenta(6,i,format('locacao_links_modo(%L,''cliente'')',i),null,(a->>'revisao')::uuid);
+ perform pg_temp.tenta(9,i,format('locacao_links_emitir(%L,''locatario'')',i),'42501');
+ perform pg_temp.confere(pg_temp.tenta(6,i,format('locacao_links_emitir(%L,''locatario'')',i))->>'token' is not null,'titular emite');
  update locacao_config set reprovada_volta_ao_corretor=false;
  i:=pg_temp.nova(8,true,true);ped:=pg_temp.completa(i);
  insert into user_roles values(ensaio.id(8),o,'staff',true);
@@ -413,7 +475,7 @@ begin
  perform pg_temp.ok(not exists(select from pg_class where relnamespace='loc_ciclo'::regnamespace and relkind='r' and (not relrowsecurity or has_table_privilege('authenticated',oid,'select,insert,update,delete')))
  and not exists(select from pg_proc where pronamespace='loc_ciclo'::regnamespace and (has_function_privilege('anon',oid,'execute') or has_function_privilege('authenticated',oid,'execute')))
  and not has_function_privilege('anon','locacao_arquivar(uuid,uuid,uuid)','execute') and (select reverteu from ensaio.provas),'privilegios');
- perform pg_temp.ok((select disputas=16 from ensaio.provas),'concorrencia');
+ perform pg_temp.ok((select disputas=18 from ensaio.provas),'concorrencia');
 end$$;
 -- Relatório (não mude): só nome, ok/FALHA e contagem.
 SELECT CASE WHEN ok THEN 'ok   ' ELSE 'FALHA' END || ' ' || msg FROM r;

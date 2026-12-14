@@ -76,12 +76,12 @@ def rollback():
     insert into locacoes(id,organization_id,corretor_id,imovel_tipo,situacao,etapa)
     values(ensaio.id(308),ensaio.id(101),ensaio.id(3),'condominio','encerrada','aprovacao');
     select ensaio.arquivos(ensaio.id(308)); select ensaio.consultas(ensaio.id(308));
-    select ensaio.fila_antiga(); rollback;"""
+    select ensaio.fila_antiga(); select ensaio.convites_legados(); rollback;"""
     sql(legado)
     sql(MIG)
     check('not exists(select from loc_ciclo.portas)')
     sql(legado)
-    print('legado antes/depois: consultas e transições com fila antiga preservadas, portas desligadas',flush=True)
+    print('legado antes/depois: consultas, fila antiga e convites preservados, portas desligadas',flush=True)
     snapshot="select md5(string_agg((to_jsonb(f)-'revisao')::text,'' order by loc)) from loc_ciclo.ficha f;"
     before=sql(snapshot)
     assert before and len(original.splitlines())==3
@@ -105,6 +105,7 @@ def races():
     sql('insert into loc_ciclo.portas values(ensaio.id(101),true,true,true,true);',db)
     pairs=[('excluir','enviar'),('link','excluir'),('upload','excluir'),('upload','arquivar'),('decidir','arquivar'),('reabrir','reabrir'),('corrigir','enviar')]
     count=0
+    convites=0
     for x,y in pairs:
         for first,second in ((x,y),(y,x)):
             print('disputa',first,second,flush=True)
@@ -118,6 +119,7 @@ def races():
                     return f"set local role service_role;do $$begin perform locacao_ciclo_servico({i},'upload',{v});end$$;"
                 cmd={'enviar':f'locacao_enviar_pre({i})','corrigir':f'''locacao_salvar_pre({i},'{{"aluguel":1900}}')''',
                      'link':f"locacao_pre_links_emitir({i},'locatario')",'modo':f"locacao_pre_links_modo({i},'cliente')",
+                     'cancelar':f"locacao_pre_links_modo({i},'corretor')",
                      'decidir':f'locacao_gestora_decidir({i},true,null)','reprovar':f"locacao_gestora_decidir({i},false,'motivo válido')",
                      'arquivar':f'locacao_arquivar({i},{v},gen_random_uuid())','reabrir':f'locacao_reabrir({i},{v},gen_random_uuid())',
                      'excluir':f"locacao_excluir({i},{v},'true',gen_random_uuid())"}[name]
@@ -145,6 +147,16 @@ def races():
             (select count(*) filter(where descricao='Pré-análise enviada à gestora')={sent} and
              count(*) filter(where descricao like 'Reaberta na Pré%')={int(x in ('reabrir','corrigir'))} from locacao_eventos where locacao_id={i})""",db)
             count+=1
+            if x=='reabrir':
+                # Duas abas da mesma revisão após P3: só a primeira escrita deve valer.
+                sql(action('modo'),db)
+                a,b=('link','cancelar') if convites==0 else ('cancelar','link')
+                print('disputa após reabrir',a,b,flush=True)
+                dispute(action(a),action(b),'42501',db)
+                mode='cliente' if a=='link' else 'corretor'
+                check(f"""(select modo='{mode}' from locacao_pre_modos where locacao_id={i}) and
+                      (select count(*)={int(a=='link')} from locacao_pre_links where locacao_id={i})""",db)
+                convites+=1
     # Pós-commit em outras conexões. Recibo não é chave de execução.
     sql("""set role service_role;do $$declare a jsonb;begin a:=locacao_ciclo_servico(null,'limpar',null);
     if a->>'prefixo' is distinct from 'locacao-documentos/'||ensaio.id(101)||'/'||ensaio.id(500)||'/' then raise exception 'prefixo'; end if;
@@ -154,7 +166,8 @@ def races():
       a:=locacao_ciclo_servico(null,'limpar',null);exit when a is null;
       perform locacao_ciclo_servico(null,'concluida',(a->>'reserva')::uuid);
     end loop;end$$; reset role;delete from loc_ciclo.portas;""",db)
-    return count
+    assert convites==2
+    return count+convites
 
 
 cid=docker('run','-d','--pull','never','--name','pg-loc-'+card+'-'+nonce,'--memory','1g','--label','max.cartao='+card,'--label','ensaio='+nonce,'--network','none','-e','POSTGRES_HOST_AUTH_METHOD=trust',IMAGE)
