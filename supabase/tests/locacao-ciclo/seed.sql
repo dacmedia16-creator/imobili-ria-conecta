@@ -36,3 +36,73 @@ insert into locacao_eventos(organization_id,locacao_id,etapa,papel,descricao,ato
  values(ensaio.id(101),ensaio.id(305),'aprovacao','corretor','Pré-análise enviada à gestora',ensaio.id(3)),
  (ensaio.id(101),ensaio.id(305),'aprovacao','gestora','Pré-análise REPROVADA e locação encerrada: Motivo de teste',ensaio.id(5));
 update locacoes set pre_renda_dispensada=true where id=ensaio.id(306);
+
+-- Mesmas consultas com a base original, F1 desligada e arquivo efetivo.
+create function ensaio.arquivos(i uuid) returns void language plpgsql as $$
+declare o uuid:=ensaio.id(101); raiz text:=o||'/'||i||'/';
+begin
+ insert into locacao_documentos(organization_id,locacao_id,item,storage_path,nome_arquivo) values
+ (o,i,'Documento',raiz||'doc','comum.pdf'),(o,i,'Cópia do RG — Morador',raiz||'rg','rg.pdf');
+ insert into locacao_moradores(locacao_id,organization_id,pessoas) values(i,o,'[{"nome":"Morador"}]');
+ insert into locacao_anexos(organization_id,locacao_id,tipo,storage_path,nome_arquivo) values(o,i,'apolice',raiz||'ap','atual.pdf');
+ insert into locacao_minutas(organization_id,locacao_id,versao,origem,storage_path,nome_arquivo) values(o,i,1,'anexo',raiz||'min','minuta.pdf');
+ insert into locacao_docs_finais(organization_id,locacao_id,tipo,storage_path,nome_arquivo,sha256) values(o,i,'laudo',raiz||'laudo','final.pdf',repeat('a',64));
+end$$;
+
+create function ensaio.consultas(i uuid) returns void language plpgsql as $$
+declare n int; raiz text:=ensaio.id(101)||'/'||i||'/'; doc uuid; anexo uuid; minuta uuid; final_id uuid; consulta record; resposta jsonb;
+begin
+ select id into strict doc from locacao_documentos where locacao_id=i and item='Documento';
+ select id into strict anexo from locacao_anexos where locacao_id=i and arquivado_troca_id is null;
+ select id into strict minuta from locacao_minutas where locacao_id=i;
+ select id into strict final_id from locacao_docs_finais where locacao_id=i;
+ foreach n in array array[3,5,4,17,18] loop
+  perform ensaio.login(n);
+  for consulta in select * from (values
+   ('documento_ver',doc,jsonb_build_object('path',raiz||'doc')),
+   ('minuta_ver',minuta,jsonb_build_object('path',raiz||'min')),
+   ('anexo_ver',anexo,jsonb_build_object('path',raiz||'ap')),
+   ('final_ver',final_id,jsonb_build_object('path',raiz||'laudo')),
+   ('pacote_preparar',i,'{"moradores":[{"nome":"Morador"}]}'::jsonb)
+  ) c(rpc,alvo,esperado) loop
+   begin
+    execute format('select public.%I($1)','locacao_'||consulta.rpc) into resposta using consulta.alvo;
+    if n not in (3,5) or (resposta @> consulta.esperado) is not true then raise exception 'Consulta indevida ou incompleta: %',consulta.rpc; end if;
+   exception when insufficient_privilege then
+    if n in (3,5) then raise; end if;
+   end;
+  end loop;
+  reset role;
+ end loop;
+end$$;
+
+-- Sem header de revisão: o cliente anterior consegue enviar e decidir mesmo
+-- se o transporte antigo caiu entre reservar e concluir. Não repetir o envio.
+create function ensaio.fila_antiga() returns void language plpgsql as $$
+declare i uuid; o uuid:=ensaio.id(101); t timestamptz:=now()-interval '2 days'; r jsonb;
+begin
+ perform ensaio.login(3);
+ i:=(locacao_criar('casa')->>'id')::uuid;
+ perform locacao_salvar_pre(i,ensaio.dados());
+ reset role;
+ insert into locacao_avisos(organization_id,locacao_id,evento,chave,destinatario_id,texto,status,criado_em,reservado_em)
+ values(o,i,'andamento',i::text,ensaio.id(3),'Teste','enviando',t,t);
+ perform ensaio.login(3);
+ r:=locacao_enviar_pre(i);
+ reset role;
+ if (r @> '{"ok":true,"etapa":"aprovacao"}') is not true or not exists(select from locacoes where id=i and etapa='aprovacao') then
+  raise exception 'Envio pendente';
+ end if;
+ -- Acrescentar uma reserva antiga de documento final antes da decisão.
+ perform ensaio.arquivos(i);
+ insert into locacao_docs_finais_envios(organization_id,locacao_id,doc_final_id,tipo,sha256,destinatario,origem,status,criado_em)
+ select o,i,id,tipo,sha256,'locatario','auto','enviando',t from locacao_docs_finais where locacao_id=i;
+ perform ensaio.login(5);
+ r:=locacao_gestora_decidir(i,true,null);
+ reset role;
+ if (r @> '{"ok":true,"etapa":"documentacao"}') is not true or not exists(select from locacoes where id=i and etapa='documentacao')
+  or (select count(*) from locacao_avisos where locacao_id=i and status='enviando')<>1
+  or (select count(*) from locacao_docs_finais_envios where locacao_id=i and status='enviando')<>1 then
+  raise exception 'Decisão pendente ou fila alterada';
+ end if;
+end$$;

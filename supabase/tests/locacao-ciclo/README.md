@@ -14,6 +14,10 @@ bash "$F/resumir.sh" npm test -- src/lib/locacao-ciclo.route.test.ts
 
 O script só aceita o contêiner novo que cria (rede none, 1 GiB, rótulo, nonce). Usa papéis da imagem, migrations e ACLs de Locação, funções originais de contexto sobre vizinhos reduzidos e sessões fictícias; não é um dump de produção. Compara dados, eventos e RPCs antes/depois, prova 16 esperas com `pg_blocking_pids` e lê os efeitos por novas conexões. O runner v3 externo inalterado exige o catálogo exato (20×16 + 8). A suíte de rota (20 + 6) usa `beforeLoad` da rota de detalhe (`guardLocacaoRoute`), chamadores RPC e cliente reais, interceptando somente HTTP. Não há handler de upload no caminho dessas chamadas. O teste de rede não prova autorização: o oráculo de autorização é o SQL.
 
+A prova de legado roda as mesmas consultas e transições antes e depois da aplicação, com as portas vazias. `documento_ver`, `anexo_ver`, `minuta_ver`, `final_ver` e `pacote_preparar` mantêm suas autorizações inclusive em encerrada e arquivada. Consultar não autoriza registrar, emitir link, reservar nem reenviar. F2 deve preservar a leitura interna autorizada sem entregar uma URL pública reutilizável.
+
+Nas filas legadas, `enviando` impede transições por 10 minutos desde a reserva do aviso (na ausência dela, desde a criação) ou a criação do envio de documento final. Não há mudança de status nem repetição automática. Isso **não** prova drenagem: as reservas privadas F1 não expiram por idade. Antes de ativar, comprovar que nenhum efeito externo pode sobreviver à janela sem reserva explícita.
+
 ## F3/F4 — contrato autenticado
 
 - `locacao_lista` e `locacao_detalhe` acrescentam `ciclo` (não em `locacao_json`): `envio` = nunca/enviada/incerta, `primeiro_envio` e `arquivada_em` são instantes anuláveis, `arquivada`, `excluir`, `arquivar`, `reabrir`, `reabrir_pre` booleanos e `revisao` UUID opaco anulável. Sem data comprovada não inferir data. Sem capacidade não renderizar ação. Arquivada prevalece sobre encerrada, sem mudar a etapa. `locacao_consultar_imovel` separa `arquivadas` da contagem e dos códigos ativos, sem remover o imóvel da avaliação de disponibilidade.

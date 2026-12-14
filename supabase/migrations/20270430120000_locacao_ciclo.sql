@@ -151,9 +151,13 @@ begin
 end$$;
 
 create function loc_ciclo.ocupada(i uuid) returns boolean language sql stable set search_path='' as $$
+ -- Reservas do ciclo exigem liberação expressa. Só as filas legadas usam
+ -- a janela de locacao_final_reservar: o transporte pode cair sem concluir.
  select exists(select from loc_ciclo.reservas where loc=i)
- or exists(select from public.locacao_avisos where locacao_id=i and status='enviando')
- or exists(select from public.locacao_docs_finais_envios where locacao_id=i and status='enviando')
+ or exists(select from public.locacao_avisos where locacao_id=i and status='enviando'
+           and coalesce(reservado_em,criado_em) > now() - interval '10 minutes')
+ or exists(select from public.locacao_docs_finais_envios where locacao_id=i and status='enviando'
+           and criado_em > now() - interval '10 minutes')
 $$;
 create function loc_ciclo.eliminando(i uuid) returns boolean language sql volatile set search_path='' as $$
  select exists(select from loc_ciclo.limpezas where loc=i and tx=pg_current_xact_id() and ator=auth.uid())
@@ -473,6 +477,7 @@ begin
  ('final_reservar','BEGIN','BEGIN if loc_ciclo.aberta((select locacao_id from public.locacao_docs_finais where id=_doc)) is not true then return; end if;'),
  ('leitura_gravar','BEGIN','BEGIN perform loc_ciclo.exigir((select locacao_id from public.locacao_documentos where id=_doc));'),
  ('parceiro_pag_salvar','BEGIN','BEGIN perform loc_ciclo.exigir(_id);'),
+ -- Consultas internas (*_ver e pacote_preparar) conservam as permissões originais.
  ('pacote_registrar','BEGIN','BEGIN perform loc_ciclo.exigir(_id);'),
  ('link_validar','IF _escrita AND _l.id IS NOT NULL THEN','if loc_ciclo.aberta(_l.id) is not true then return null; end if; IF _l.id IS NOT NULL THEN'),
  ('link_validar','PERFORM 1 FROM public.locacoes WHERE id = _l.id FOR UPDATE;', 'SELECT * INTO _l FROM public.locacoes WHERE id = _k.locacao_id FOR UPDATE;'),
@@ -480,8 +485,6 @@ begin
  ('link_validar',$q$OR _k.status = 'enviado' OR _k.expira_em <= now()$q$,$q$OR (_escrita and _k.status = 'enviado') OR _k.expira_em <= clock_timestamp()$q$),
  ('pre_link_validar',$q$OR _k.status = 'enviado' OR _k.expira_em <= now()$q$,$q$OR (_escrita and _k.status = 'enviado') OR _k.expira_em <= clock_timestamp()$q$)
  ) a(nome,de,para)
- union all select n,' STABLE SECURITY DEFINER',' VOLATILE SECURITY DEFINER' from unnest(array['documento_ver','minuta_ver','anexo_ver','final_ver','pacote_preparar']) n
- union all select n,'RETURN jsonb_build_object(', 'perform loc_ciclo.exigir(_l.id); RETURN jsonb_build_object(' from unnest(array['documento_ver','minuta_ver','anexo_ver','final_ver','pacote_preparar']) n
  loop
   select oid into strict alvo from pg_proc where pronamespace='public'::regnamespace and proname='locacao_'||par.nome and prosecdef;
   antes:=pg_get_functiondef(alvo); depois:=replace(antes,par.de,par.para);

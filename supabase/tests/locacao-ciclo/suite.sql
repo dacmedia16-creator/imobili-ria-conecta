@@ -77,13 +77,11 @@ begin
  update locacoes set etapa='documentacao' where id=i;
  insert into locacao_garantia_trocas(organization_id,locacao_id,de_garantia,para_garantia,de_tipo,para_tipo,de_sem_adm,para_sem_adm,motivo,etapa_antes,etapa_depois,campos_arquivados)
  values(o,i,'caucao','seguro_fianca','residencial','residencial',false,false,'mudança teste','minuta','documentacao','{"restrito":1}') returning id into t;
- insert into locacao_documentos(organization_id,locacao_id,item,storage_path,nome_arquivo,arquivado_troca_id) values
- (o,i,'Documento',raiz||'doc','comum.pdf',null),(o,i,'Cópia do RG — Morador',raiz||'rg','rg.pdf',null),(o,i,'Anterior',raiz||'old','antigo.pdf',t);
- insert into locacao_moradores(locacao_id,organization_id,pessoas) values(i,o,'[{"nome":"Morador"}]');
+ perform ensaio.arquivos(i);
+ select id into strict d from locacao_docs_finais where locacao_id=i;
+ insert into locacao_documentos(organization_id,locacao_id,item,storage_path,nome_arquivo,arquivado_troca_id) values(o,i,'Anterior',raiz||'old','antigo.pdf',t);
  insert into locacao_eventos(organization_id,locacao_id,etapa,papel,descricao,ator_id) values(o,i,'documentacao','corretor','Cópia do RG — Morador',ensaio.id(3));
- insert into locacao_anexos(organization_id,locacao_id,tipo,storage_path,nome_arquivo,arquivado_troca_id) values(o,i,'apolice',raiz||'ap','atual.pdf',null),(o,i,'apolice',raiz||'velha','velha.pdf',t);
- insert into locacao_minutas(organization_id,locacao_id,versao,origem,storage_path,nome_arquivo) values(o,i,1,'anexo',raiz||'min','minuta.pdf');
- insert into locacao_docs_finais(organization_id,locacao_id,tipo,storage_path,nome_arquivo,sha256) values(o,i,'laudo',raiz||'laudo','final.pdf',repeat('a',64)) returning id into d;
+ insert into locacao_anexos(organization_id,locacao_id,tipo,storage_path,nome_arquivo,arquivado_troca_id) values(o,i,'apolice',raiz||'velha','velha.pdf',t);
  insert into locacao_docs_finais_envios(organization_id,locacao_id,doc_final_id,tipo,sha256,destinatario,origem,telefone_final,status) values(o,i,d,'laudo',repeat('a',64),'locatario','auto','0011','enviado');
  insert into locacao_andamentos(organization_id,locacao_id,etapa,texto) values(o,i,'documentacao','andamento teste');
  insert into locacao_garantia_pedidos(organization_id,locacao_id,de_garantia,para_garantia,motivo,pedido_por) select o,i,'seguro_fianca','fiador','pedido teste',corretor_id from locacoes where id=i returning id into p;
@@ -299,6 +297,26 @@ begin
  perform pg_temp.nega_excluir(i);
  perform pg_temp.ok((select count(*)=24 from loc_ciclo.grafo) and exists(select from locacao_intermediacoes where locacao_id=i),'dependencias');
 
+ -- Aviso criado há dias, reservado agora. O relógio é o da reserva.
+ i:=pg_temp.nova(3,true);
+ insert into locacao_avisos(organization_id,locacao_id,evento,chave,destinatario_id,texto,status,criado_em,reservado_em)
+ values(o,i,'andamento',i::text,ensaio.id(3),'Teste','enviando',now()-interval '2 days',now()-interval '9 minutes');
+ perform pg_temp.tenta(3,i,format('locacao_enviar_pre(%L)',i),'55000');
+ update locacao_avisos set reservado_em=now()-interval '10 minutes' where locacao_id=i;
+ -- Reserva F1 nunca expira pelo relógio do transporte legado.
+ chave:=(pg_temp.serv(i,'upload',pg_temp.rev(i))->>'reserva')::uuid;
+ update loc_ciclo.reservas set criada=now()-interval '2 days' where reserva=chave;
+ perform pg_temp.tenta(3,i,format('locacao_enviar_pre(%L)',i),'55000');
+ perform pg_temp.serv(i,'liberar',chave);
+ perform pg_temp.confere(pg_temp.tenta(3,i,format('locacao_enviar_pre(%L)',i)) @> '{"ok":true,"etapa":"aprovacao"}','aviso expirado');
+ perform ensaio.arquivos(i);
+ insert into locacao_docs_finais_envios(organization_id,locacao_id,doc_final_id,tipo,sha256,destinatario,origem,status,criado_em)
+ select o,i,id,tipo,sha256,'locatario','auto','enviando',now()-interval '9 minutes' from locacao_docs_finais where locacao_id=i;
+ perform pg_temp.tenta(5,i,format('locacao_gestora_decidir(%L,true,null)',i),'55000');
+ perform pg_temp.ciclo(3,i,'arquivar','42501');
+ update locacao_docs_finais_envios set criado_em=now()-interval '10 minutes' where locacao_id=i;
+ perform pg_temp.confere(pg_temp.tenta(5,i,format('locacao_gestora_decidir(%L,true,null)',i)) @> '{"ok":true,"etapa":"documentacao"}','final expirado');
+
  for j in 1..2 loop
   i:=pg_temp.nova(3,true,true);if j=1 then perform pg_temp.rejeitar(i); else update locacoes set etapa='documentacao' where id=i; end if;
   e:=case j when 1 then 'locacao_pre_' else 'locacao_' end;
@@ -306,7 +324,11 @@ begin
   token:=pg_temp.tenta(3,i,format('%slinks_emitir(%L,''locatario'')',e,i))->>'token';
   execute format('select %slink_ler($1,repeat(''b'',64))',e) into a using token;
   perform pg_temp.confere(a->>'ok'='true','link ativo');
-  if j=2 then ped:=pg_temp.completa(i); end if;
+  if j=2 then
+   update locacoes set imovel_tipo='condominio' where id=i;
+   ped:=pg_temp.completa(i);
+   perform ensaio.consultas(i);
+  end if;
   v:=pg_temp.rev(i);chave:=(pg_temp.serv(i,'upload',v)->>'reserva')::uuid;
   perform pg_temp.confere(pg_temp.serv(i,'consumir',chave)='{"ok":true}'::jsonb and pg_temp.serv(i,'consultar',null)->>'revisao' is not null,'consumo reservado');
   perform pg_temp.ciclo(1,i,'arquivar','42501');perform pg_temp.serv(i,'liberar',chave);
@@ -330,11 +352,11 @@ begin
    perform pg_temp.tenta(3,i,format('locacao_troca_pedido_cancelar(%L)',ped),'42501');
    perform pg_temp.tenta(3,i,format('locacao_troca_pedir(%L,''{}'')',i),'42501');
    select id into strict doc from locacao_docs_finais where locacao_id=i;
-   perform pg_temp.tenta(3,i,format('locacao_final_ver(%L)',doc),'42501');
+   perform ensaio.consultas(i);
+   perform pg_temp.tenta(3,i,format('locacao_pacote_registrar(%L)',i),'42501');
    perform pg_temp.confere(not exists(select from locacao_final_reservar(doc,'auto','locatario',null)),'finais');
    select id into strict doc from locacao_documentos where locacao_id=i and item='Documento';
    perform pg_temp.tenta(3,i,format('locacao_leitura_preparar(%L)',doc),'42501');
-   perform pg_temp.tenta(3,i,format('locacao_documento_ver(%L)',doc),'42501');
    perform pg_temp.confere(pg_temp.tenta(3,i,format('locacao_detalhe(%L)',i))::text like '%comum.pdf%','consulta interna');
   end if;
   perform pg_temp.ciclo(1,i,'reabrir');perform pg_temp.ciclo(1,i,'arquivar','42501',v);

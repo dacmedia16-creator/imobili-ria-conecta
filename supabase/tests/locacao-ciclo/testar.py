@@ -72,7 +72,16 @@ def rollback():
     select md5(string_agg(to_jsonb(l)::text,'' order by id)) from locacoes l;
     select md5(string_agg(to_jsonb(e)::text,'' order by id)) from locacao_eventos e;"""
     original=sql(fp)
+    legado="""begin;
+    insert into locacoes(id,organization_id,corretor_id,imovel_tipo,situacao,etapa)
+    values(ensaio.id(308),ensaio.id(101),ensaio.id(3),'condominio','encerrada','aprovacao');
+    select ensaio.arquivos(ensaio.id(308)); select ensaio.consultas(ensaio.id(308));
+    select ensaio.fila_antiga(); rollback;"""
+    sql(legado)
     sql(MIG)
+    check('not exists(select from loc_ciclo.portas)')
+    sql(legado)
+    print('legado antes/depois: consultas e transições com fila antiga preservadas, portas desligadas',flush=True)
     snapshot="select md5(string_agg((to_jsonb(f)-'revisao')::text,'' order by loc)) from loc_ciclo.ficha f;"
     before=sql(snapshot)
     assert before and len(original.splitlines())==3
