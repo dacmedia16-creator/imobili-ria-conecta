@@ -9,6 +9,7 @@ DECLARE
  d date:=date_trunc('week',current_date)::date+14; sex date:=d+4; virada date:=(date_trunc('year',current_date)+interval '1 year')::date-1;
  o uuid:=pg_temp.id(100); c uuid:=pg_temp.id(1); f uuid:=pg_temp.id(3); v uuid:=md5('v1')::uuid;
  s uuid; s2 uuid; g uuid; b uuid; t timestamptz; h timestamptz; q text; i int; j jsonb; k jsonb; antes text; nr int; r text;
+ esperados uuid[]; recebidos uuid[];
 BEGIN
  FOR nr IN 1..16 LOOP
   r:='R'||lpad(nr::text,2,'0');
@@ -173,6 +174,33 @@ BEGIN
      g:=photo_bloquear_dia(sex+1); PERFORM pg_temp.exige(photo_grade(sex,sex)#>>'{dias,0,personalizado}'='false',r);
      PERFORM photo_faixa_remover(g); s:=pg_temp.pedir(12,sex+time '23:30'); PERFORM pg_temp.login(3); PERFORM photo_responder(s,false);
      PERFORM pg_temp.exige(photo_grade(sex,sex)#>>'{dias,0,personalizado}'='true',r);
+
+     -- 1 pendente legado + 102 novos em A. Nem o recusado nem o pedido de B entram.
+     RESET ROLE;
+     SET LOCAL session_replication_role=replica;
+     INSERT INTO exclusive_captures(id,organization_id,captor_id,created_by,template,status,signed_on,form_data)
+     SELECT pg_temp.id(n),organization_id,captor_id,created_by,template,status,signed_on,form_data
+     FROM generate_series(200,301) n JOIN exclusive_captures ON id=pg_temp.id(10+n%2);
+     SET LOCAL session_replication_role=origin;
+     FOR i IN 200..301 LOOP
+      PERFORM pg_temp.pedir(i,d+i+time '08:00');
+     END LOOP;
+     s2:=pg_temp.pedir(39,d+time '08:00');
+     SELECT array_agg(id ORDER BY id) INTO esperados FROM photo_sessions
+      WHERE organization_id=o AND status='aguardando';
+     PERFORM pg_temp.exige(cardinality(esperados)=103,r);
+
+     PERFORM pg_temp.login(3);
+     j:=photo_abertos();
+     PERFORM pg_temp.exige(jsonb_array_length(j)=100 AND j=photo_abertos(),r);
+     k:=photo_abertos((j-> -1 ->>'id')::uuid);
+     PERFORM pg_temp.exige(jsonb_array_length(k)=3 AND k=photo_abertos((j-> -1 ->>'id')::uuid),r);
+     -- Comparar na ordem recebida, sem reordenar por ID nem deduplicar.
+     SELECT array_agg((item->>'id')::uuid ORDER BY pos) INTO recebidos
+      FROM jsonb_array_elements(j||k) WITH ORDINALITY AS pagina(item,pos);
+     PERFORM pg_temp.exige(recebidos=esperados AND photo_abertos((k-> -1 ->>'id')::uuid)='[]'::jsonb,r);
+     PERFORM pg_temp.login(7); j:=photo_abertos();
+     PERFORM pg_temp.exige(jsonb_array_length(j)=1 AND (j->0->>'id')::uuid=s2 AND photo_abertos(s2)='[]'::jsonb,r);
    END CASE;
    RAISE SQLSTATE 'ZX001';
   EXCEPTION WHEN SQLSTATE 'ZX001' THEN NULL;
