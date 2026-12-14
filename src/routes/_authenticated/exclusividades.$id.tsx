@@ -1342,7 +1342,10 @@ function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
       toast.error(errorMessage(e, "Falha ao reunir documentos"));
     }
   };
-  if (loading) return <ListSkeleton rows={5} label="Carregando captação" />;
+  // No mesmo escopo, EnvioAutoManual precisa comparar a leitura nova com a que estava
+  // em confirmação. Mantenha esse passo montado, mas sem interação durante a releitura.
+  const preservarEnvio = editable && valendo && step === "revisao";
+  if (loading && !preservarEnvio) return <ListSkeleton rows={5} label="Carregando captação" />;
   if (!capture || !form)
     return (
       <DetailNotFound
@@ -3048,7 +3051,7 @@ function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
                 capture.captor_id !== user?.id ? null : valendo ? (
                   <EnvioAutoManual
                     tela={telaAuto}
-                    busy={busy}
+                    busy={busy || loading}
                     rotuloEnviar={textoBotaoEnvio({ proprioGestor, manual, dirty })}
                     pendencias={missing.length}
                     faltamDocumentos={faltamDocs > 0}
@@ -3298,15 +3301,16 @@ function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
       </div>
     </>
   );
-  return (
+  const detalhe = (
     <div
+      hidden={loading}
       className={
         gestao
           ? "space-y-4 pb-10 [overflow-wrap:anywhere] [&_button:enabled]:min-h-11 [&_button:enabled]:min-w-11 [&_button:not([role=checkbox])]:min-h-11 [&_button:not([role=checkbox])]:h-auto [&_button]:whitespace-normal [&_input]:min-h-11 [&_input]:min-w-0"
           : "space-y-5 pb-10"
       }
     >
-      {cabecalho}
+      {!loading && cabecalho}
       {gestao ? (
         <>
           {avisos}
@@ -3435,6 +3439,12 @@ function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
         </DialogContent>
       </Dialog>
     </div>
+  );
+  return (
+    <>
+      {loading && <ListSkeleton rows={5} label="Carregando captação" />}
+      {detalhe}
+    </>
   );
 }
 

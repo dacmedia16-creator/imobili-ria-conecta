@@ -185,8 +185,13 @@ async function montar(opcoes: Partial<typeof estado> = {}) {
   if (!uid || NEGADOS.includes(uid))
     await screen.findByText("Captação não encontrada ou sem acesso.");
   else await screen.findByRole("navigation", { name: "Etapas da captação" });
+  if (!uid) {
+    // A guarda da rota deve negar antes de consultar até mesmo a captação.
+    expect(chamadas).toHaveLength(0);
+    return;
+  }
   const leitura = chamadas.find((c) => c.path === "exclusive_captures");
-  expect(leitura?.auth).toBe(uid ? `Bearer teste.${uid}.ficticio` : "Bearer ficticio");
+  expect(leitura?.auth).toBe(`Bearer teste.${uid}.ficticio`);
 }
 function passo(name: RegExp) {
   const nav = screen.getByRole("navigation", { name: "Etapas da captação" });
