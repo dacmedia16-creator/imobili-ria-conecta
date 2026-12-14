@@ -34,6 +34,7 @@ export function LeadTarefas({
   nomeDe: (id: string | null) => string;
   onChanged: () => void;
 }) {
+  const [falhou, setFalhou] = useState(false);
   const [tarefas, setTarefas] = useState<LeadTarefa[] | null>(null);
   const [titulo, setTitulo] = useState("");
   const [prazo, setPrazo] = useState("");
@@ -43,9 +44,13 @@ export function LeadTarefas({
 
   useEffect(() => {
     let vivo = true;
+    setFalhou(false);
+    setTarefas(null);
     listarTarefas(leadId)
       .then((t) => vivo && setTarefas(t))
-      .catch(() => vivo && setTarefas([]));
+      .catch(() => {
+        if (vivo) setFalhou(true);
+      });
     return () => {
       vivo = false;
     };
@@ -90,7 +95,12 @@ export function LeadTarefas({
           </span>
         )}
       </div>
-      {lista === null ? (
+      {falhou ? (
+        <p role="alert">
+          Tarefas indisponíveis.{" "}
+          <Button onClick={() => setVersao((v) => v + 1)}>Tentar de novo</Button>
+        </p>
+      ) : lista === null ? (
         <p className="text-muted-foreground">Carregando…</p>
       ) : lista.length === 0 ? (
         <p className="text-muted-foreground">Nenhuma tarefa ainda.</p>

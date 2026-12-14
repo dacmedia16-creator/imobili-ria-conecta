@@ -165,7 +165,7 @@ export function pedidoAoMover(
 /** Validação do próximo contato (mesmas regras de crm_validar_proximo). Devolve o erro ou null. */
 export function validarProximo(data: string, motivo: string, hoje: string): string | null {
   if (!data || !motivo.trim()) return "Informe a data e o motivo do próximo contato.";
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) return "Data inválida.";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(data) || somarDias(data, 0) !== data) return "Data inválida.";
   if (data < hoje) return "A data do próximo contato não pode ser no passado.";
   if (data > somarDias(hoje, 366)) return "Data do próximo contato longe demais (até 1 ano).";
   if (motivo.trim().length > 200) return "Motivo longo demais (até 200 caracteres).";

@@ -1,14 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 
 // t_e2f9a8f3: tarefas do lead no CRM (1ª entrega). Lógica do cartão + regra de desempenho
-// (o quadro inteiro pede o resumo das tarefas numa consulta só).
-const chamadas: { rpc: string; args: unknown }[] = [];
+// (até 500 IDs por lote, nunca uma chamada por cartão).
+const leadId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const chamadas: { rpc: string; args: unknown; opcoes: unknown }[] = [];
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
-    rpc: async (rpc: string, args: unknown) => {
-      chamadas.push({ rpc, args });
+    rpc: async (rpc: string, args: unknown, opcoes: unknown) => {
+      chamadas.push({ rpc, args, opcoes });
       return {
-        data: [{ lead_id: "l1", total: 3, concluidas: 1, proximo_prazo: "2026-11-27" }],
+        data: [{ lead_id: leadId(1), total: 3, concluidas: 1, proximo_prazo: "2026-11-27" }],
+        count: 1,
         error: null,
       };
     },
@@ -149,11 +151,20 @@ describe("foto do responsável", () => {
 describe("desempenho: quadro inteiro numa consulta só", () => {
   it("resumoTarefas faz UMA chamada lead_tarefas_resumo com todos os ids do quadro", async () => {
     chamadas.length = 0;
-    const ids = Array.from({ length: 300 }, (_, i) => `lead-${i}`);
+    const ids = Array.from({ length: 300 }, (_, i) => leadId(i + 1));
     const r = mapaResumo(await resumoTarefas(ids));
     expect(chamadas).toHaveLength(1);
-    expect(chamadas[0]).toEqual({ rpc: "lead_tarefas_resumo", args: { _ids: ids } });
-    expect(r.get("l1")?.total).toBe(3);
+    expect(chamadas[0]).toEqual({
+      rpc: "lead_tarefas_resumo",
+      args: { _ids: ids },
+      opcoes: { count: "exact" },
+    });
+    expect(r.size).toBe(1);
+    expect(r.get(leadId(1))?.total).toBe(3);
+  });
+
+  it("não aceita um resumo de fora do lote mesmo com contagem exata", async () => {
+    await expect(resumoTarefas([leadId(2)])).rejects.toMatchObject({ codigo: "inconsistente" });
   });
 
   it("quadro vazio não consulta o banco", async () => {

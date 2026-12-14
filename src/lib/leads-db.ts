@@ -181,13 +181,21 @@ async function lerContatos(ids: string[]): Promise<LeadContato[]> {
   return partes.flat();
 }
 
-export async function listarEventos(leadId: string): Promise<LeadEvento[]> {
-  const { data, error } = await db
+export async function listarEventos(leadId: string, exigirCompleto = false): Promise<LeadEvento[]> {
+  const { data, error, count } = await db
     .from("lead_eventos")
-    .select("id,lead_id,tipo,de,para,nota,autor_id,created_at")
+    .select(
+      "id,lead_id,tipo,de,para,nota,autor_id,created_at",
+      exigirCompleto ? { count: "exact" } : undefined,
+    )
     .eq("lead_id", leadId)
     .order("created_at", { ascending: true });
   if (error) falha(error);
+  if (
+    exigirCompleto &&
+    (!Array.isArray(data) || data.length !== count || data.some((e) => e.lead_id !== leadId))
+  )
+    throw new Error("Histórico indisponível");
   return (data ?? []) as LeadEvento[];
 }
 

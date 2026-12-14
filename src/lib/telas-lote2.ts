@@ -7,11 +7,12 @@
  */
 import { ORIGEM_LABEL, type Lead, type Origem } from "@/lib/leads";
 import { estadoProximo, FUNIL, nomeEtapa, type Etapa, type Funil } from "@/lib/crm";
+import { estaQuente } from "./crm-venda";
 import type { NavGroup, NavItem } from "@/lib/menu-lateral";
 
 // ---------------------------------------------------------------- CRM: filtros rápidos
 
-export type Situacao = "todos" | "atrasados" | "sem";
+export type Situacao = "todos" | "atrasados" | "sem" | "hoje" | "quentes";
 export type FiltroQuadro = { situacao: Situacao; origem: Origem | "" };
 export const FILTRO_VAZIO: FiltroQuadro = { situacao: "todos", origem: "" };
 
@@ -23,6 +24,8 @@ export function filtrarQuadro(leads: readonly Lead[], f: FiltroQuadro, hoje: str
     if (f.origem && l.origem !== f.origem) return false;
     if (f.situacao === "todos") return true;
     const est = estadoProximo(l, hoje);
+    if (f.situacao === "quentes") return estaQuente(l);
+    if (f.situacao === "hoje") return est === "hoje";
     return f.situacao === "atrasados" ? est === "atrasado" : est === "sem";
   });
 }

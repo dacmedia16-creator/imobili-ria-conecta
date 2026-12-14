@@ -11,7 +11,7 @@ const MIG = ler("supabase/migrations/20270121120000_leads_arquivar.sql");
 const RB = ler("docs/sql/rollback/20270121120000_leads_arquivar.rollback.sql");
 const PAGINA = ler("src/components/leads/LeadsPagina.tsx");
 const DETALHE = ler("src/components/leads/LeadDetalhe.tsx");
-const CRM = ler("src/components/crm/CrmPagina.tsx");
+
 const DB = ler("src/lib/leads-db.ts");
 const CRMDB = ler("src/lib/crm-db.ts");
 const COD = MIG.split("\n")
@@ -92,7 +92,7 @@ describe("Arquivar lead — telas", () => {
     expect(PAGINA).toMatch(/"Arquivados da empresa" : "Arquivados"} \(\s*\{arquivados.length\}\)/);
   });
   it("CRM (quadro e fila do dia) não mostra arquivado", () => {
-    expect(CRM).toMatch(/separarArquivados\(foraDoReativo\(todos, noReativo\)\)\.ativos/);
+    expect(CRMDB).toMatch(/separarArquivados\(foraDoReativo\(todos, noReativo\)\)\.ativos/);
     expect(CRMDB).toMatch(/arquivado_em/);
   });
   it("detalhe do lead: Arquivar com motivo da lista de perda e Desarquivar para o gestor", () => {
@@ -187,7 +187,8 @@ describe("Arquivar lead — site no ar antes da migration", () => {
     expect(DB).toMatch(/semColunaArquivo\(error\)/);
     expect(DB).toMatch(/q\.is\("arquivado_em", null\)/);
     expect(DB).toMatch(/LEAD_COLS_BASE = LEAD_COLS\.replace/);
-    expect(CRMDB).toMatch(/semColunaArquivo\(error\)/);
+    // F1 requer o arquivo: o CRM não pode repetir sem o filtro.
+    expect(CRMDB).not.toMatch(/semColunaArquivo/);
     expect(CRMDB).toMatch(/q\.is\("arquivado_em", null\)/);
   });
   it("rollback volta as 3 funções, o CHECK dos eventos e tira as colunas", () => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Link } from "@tanstack/react-router";
 import { Inbox, KanbanSquare, Plus, Trophy, Users, X } from "lucide-react";
@@ -19,7 +19,7 @@ import {
   type Situacao,
 } from "@/lib/telas-lote2";
 import { LeadDetalhe } from "@/components/leads/LeadDetalhe";
-import { separarArquivados } from "@/lib/leads-arquivo";
+
 import { NovoLeadDialog } from "@/components/leads/NovoLeadDialog";
 import { CrmQuadro } from "@/components/crm/CrmQuadro";
 import { BotaoNovoLead } from "@/components/crm/BotaoNovoLead";
@@ -57,8 +57,12 @@ import { seloVenda } from "@/lib/crm-venda-selo";
 import type { SaleStatus } from "@/lib/status";
 import { SeloVendaLead } from "@/components/crm/SeloVendaLead";
 import { mapaResumo, type ResumoTarefas } from "@/lib/crm-tarefas";
-import { foraDoReativo } from "@/lib/leads-reativo";
-import { idsNoReativo } from "@/lib/leads-reativo-db";
+
+import type { Venda, Temperatura } from "@/lib/crm-venda-db";
+import { estaQuente, ehVenda, prioridade } from "@/lib/crm-venda";
+import { ouvirTrocaEmOutraAba } from "@/lib/unidade-ativa";
+import { Classificacao } from "./Classificacao";
+import { podeAtenderLeads } from "@/lib/leads";
 
 const SELECT =
   "h-9 w-full rounded-md border border-input bg-background px-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
@@ -93,7 +97,26 @@ type Pedido = PedidoMover | { lead: Lead; para: null; tipo: "proximo" } | null;
  * t_b855dbb8): só os leads em que o usuário é o responsável. Visão de equipe fica no painel Leads.
  */
 export function CrmPagina() {
-  const { user, hasAny } = useAuth();
+  const { user, roles, platformContext, impersonation, loading, session } = useAuth();
+  const [unidade, setUnidade] = useState(0);
+  useEffect(() => ouvirTrocaEmOutraAba(() => setUnidade((v) => v + 1)), []);
+  if (loading) return <ListSkeleton />;
+  if (!user || platformContext || !podeAtenderLeads(roles))
+    return <p role="alert">CRM indisponível para este acesso.</p>;
+  // Troca de identidade desmonta a carteira e os formulários no próprio render.
+  const identidade = JSON.stringify([
+    unidade,
+    user.id,
+    roles,
+    user.app_metadata?.organization_id,
+    !!impersonation,
+    session?.expires_at,
+  ]);
+  return <Carteira key={identidade} />;
+}
+
+function Carteira() {
+  const { user, hasAny, impersonation } = useAuth();
   const gestor = hasAny(["admin", "super_admin", "gestor"]);
   // t_b9bc4578: corretor e team leader também cadastram lead (para si); o diálogo esconde o Responsável.
   const podeNovo = podeCadastrarLead(hasAny);
@@ -123,40 +146,127 @@ export function CrmPagina() {
   });
   const mudarFiltro = (f: Funil, novo: Partial<FiltroQuadro>) =>
     setFiltros((atual) => ({ ...atual, [f]: { ...atual[f], ...novo } }));
-  const hoje = hojeSP();
-
+  const [hoje, setHoje] = useState(() => hojeSP());
+  const [erro, setErro] = useState(false);
+  const [estadoTarefas, setEstadoTarefas] = useState<"lendo" | "erro" | "ok">("lendo");
+  const geracao = useRef(0);
+  const vivo = useRef(true);
+  const [aviso, setAviso] = useState("");
+  const [saiu, setSaiu] = useState(false);
+  const gravando = useRef(new Map<string, "enviando" | "relendo">());
+  const [pendentes, setPendentes] = useState(new Set<string>());
   const carregar = useCallback(async () => {
-    if (!meuId) return; // login ainda carregando: mantém o esqueleto
-    let lista: Lead[] = [];
+    if (!meuId || !vivo.current) return;
+    const vez = ++geracao.current;
+    const atual = () => vez === geracao.current && vivo.current;
+    setErro(false);
+    setHoje(hojeSP());
+    let lista: Lead[];
     try {
-      // t_a740a3a1: interessado da reativação ainda não distribuído fica só na página "Reativação".
-      const [todos, noReativo] = await Promise.all([listarLeadsCrm(meuId), idsNoReativo()]);
-      // t_8be64394: lead arquivado sai do quadro e da fila do dia (fica na aba "Arquivados" de Meus leads).
-      // O banco já filtra (listarLeadsCrm); esta é a segunda trava.
-      lista = separarArquivados(foraDoReativo(todos, noReativo)).ativos;
+      for (let tentativa = 0; ; tentativa++) {
+        const inicio = hojeSP();
+        try {
+          lista = await listarLeadsCrm(meuId);
+          if (!atual()) return;
+          if (inicio !== hojeSP()) throw new Error("virada");
+
+          break;
+        } catch (e) {
+          if (!tentativa && inicio !== hojeSP() && atual()) continue;
+          throw e;
+        }
+      }
+      setHoje(hojeSP());
       setLeads(lista);
-    } catch (e) {
-      setLeads([]);
-      toast.error(errorMessage(e, "Não foi possível carregar os leads."));
-      return;
-    }
-    // Tarefas do quadro inteiro numa consulta só (t_e2f9a8f3). Falha aqui não derruba o quadro:
-    // os cartões só voltam a mostrar a etapa do funil.
-    try {
-      setTarefas(mapaResumo(await resumoTarefas(lista.map((l) => l.id))));
-    } catch {
-      setTarefas(new Map());
-    }
-    // Status das vendas vinculadas, também numa consulta só (t_0a1a69a3). Falha = selo genérico.
-    try {
-      setVendas(await statusVendas(lista.map((l) => l.sale_id ?? "")));
-    } catch {
       setVendas(new Map());
+      setEstadoTarefas("lendo");
+      setTarefas(new Map());
+      const presente = (id: string) => lista.some((l) => l.id === id);
+      setAbertoId((id) => (id && presente(id) ? id : null));
+      const vigente = (anterior: Lead) =>
+        lista.some(
+          (l) =>
+            l.id === anterior.id &&
+            l.funil === anterior.funil &&
+            l.etapa === anterior.etapa &&
+            l.atribuido_em === anterior.atribuido_em &&
+            l.aceito_em === anterior.aceito_em,
+        );
+      setPedido((p) => (p && vigente(p.lead) ? p : null));
+      setFeito((l) => (l && vigente(l) ? l : null));
+    } catch {
+      if (!atual()) return;
+      setLeads(null);
+      setErro(true);
+      setAbertoId(null);
+      setPedido(null);
+      setFeito(null);
+      return;
+    } finally {
+      // Só a carga vigente pode liberar o próximo toque. Se ela falhou, a
+      // carteira já está oculta até o retry; escritas em trânsito ficam travadas.
+      if (atual() && gravando.current.size) {
+        for (const [id, fase] of gravando.current)
+          if (fase === "relendo") gravando.current.delete(id);
+        setPendentes(new Set(gravando.current.keys()));
+      }
     }
+    void resumoTarefas(lista.map((l) => l.id))
+      .then((rs) => {
+        if (atual()) {
+          setTarefas(mapaResumo(rs));
+          setEstadoTarefas("ok");
+        }
+      })
+      .catch(() => {
+        if (atual()) setEstadoTarefas("erro");
+      });
+    void statusVendas(lista.map((l) => l.sale_id ?? ""))
+      .then((m) => {
+        if (atual()) setVendas(m);
+      })
+      .catch(() => {
+        if (atual()) setVendas(new Map());
+      });
   }, [meuId]);
 
   useEffect(() => {
-    void carregar();
+    vivo.current = true;
+    let timer: number;
+    function atualizar() {
+      window.clearTimeout(timer);
+      void carregar();
+      // Dia civil de São Paulo. Ao voltar do segundo plano também refazemos o relógio.
+      const agora = Date.now();
+      let limite = agora + 27 * 3600000,
+        inicio = agora;
+      const dia = hojeSP(new Date(agora));
+      while (limite - inicio > 1) {
+        const meio = Math.floor((inicio + limite) / 2);
+        if (hojeSP(new Date(meio)) === dia) inicio = meio;
+        else limite = meio;
+      }
+      timer = window.setTimeout(atualizar, limite - agora);
+    }
+    function voltar() {
+      if (!document.hidden) {
+        atualizar();
+        setEventosVersao((v) => v + 1);
+      }
+    }
+    atualizar();
+    window.addEventListener("focus", voltar);
+    document.addEventListener("visibilitychange", voltar);
+    return () => {
+      vivo.current = false;
+      geracao.current++;
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", voltar);
+      document.removeEventListener("visibilitychange", voltar);
+    };
+  }, [carregar]);
+
+  useEffect(() => {
     carregarOpcoes()
       .then((o) => {
         setPessoas(o.responsaveis);
@@ -194,7 +304,56 @@ export function CrmPagina() {
   const grupos = useMemo(() => gruposDaFila(fila), [fila]);
   const aberto = leads?.find((l) => l.id === abertoId) ?? null;
 
+  const filtroAtual = useRef(filtros.venda);
+  useEffect(() => {
+    filtroAtual.current = filtros.venda;
+    setSaiu(false);
+  }, [filtros.venda]);
+  const podeMarcar = (l: Venda) =>
+    l.pode_classificar && hasAny(["corretor"]) && !impersonation && l.responsavel_id === meuId;
+  const marcar = async (l: Venda, valor: Temperatura) => {
+    if (!podeMarcar(l) || gravando.current.has(l.id)) return;
+    gravando.current.set(l.id, "enviando");
+    setPendentes(new Set(gravando.current.keys()));
+    setAviso("");
+    setHoje(hojeSP());
+    try {
+      const { classificar } = await import("@/lib/crm-venda-db");
+      if (!vivo.current) return;
+      const confirmado = await classificar(l, valor);
+      if (!vivo.current) return;
+      const filtro = filtroAtual.current;
+      if (
+        filtro.situacao === "quentes" &&
+        (!filtro.origem || filtro.origem === l.origem) &&
+        l.temperatura === "quente" &&
+        confirmado.temperatura !== "quente"
+      )
+        setSaiu(true);
+    } catch (e) {
+      if (!vivo.current) return;
+      const codigo = e instanceof Error && "codigo" in e ? e.codigo : "";
+      if (codigo === "42501") {
+        setAbertoId(null);
+        setPedido(null);
+        setFeito(null);
+        setLeads(null);
+      }
+      setAviso(
+        codigo === "40001"
+          ? "Este lead mudou. Atualize para continuar."
+          : codigo === "42501"
+            ? "Este lead não está mais disponível."
+            : "Não foi possível salvar. Tente de novo.",
+      );
+    } finally {
+      // Mesmo com resposta perdida não habilitar outro toque antes da releitura.
+      gravando.current.set(l.id, "relendo");
+      await carregar();
+    }
+  };
   const podeMexer = (l: Lead) =>
+    !(l.funil === "venda" && l.no_banco_desde) &&
     !aguardandoMeuAceite(l, user?.id) &&
     (gestor || l.responsavel_id === user?.id) &&
     (gestor || (l.etapa !== "ganho" && l.etapa !== "perdido"));
@@ -204,14 +363,16 @@ export function CrmPagina() {
   const podeContato = (l: Lead) => podeMexer(l) && l.etapa !== "ganho" && l.etapa !== "perdido";
   const editarProximo = (l: Lead) => setPedido({ lead: l, para: null, tipo: "proximo" });
 
-  // O cartão sai só após a confirmação do servidor. A lista é local: não precisa reler para removê-lo.
+  // Só retirar após confirmação. Invalidar também qualquer leitura anterior.
   const arquivado = (id: string) => {
     setPedido(null);
     setAbertoId(null);
     setLeads((lista) => lista?.filter((l) => l.id !== id) ?? null);
+    void carregar();
   };
 
   const pedirMover = (l: Lead, para: Etapa) => {
+    if (l.funil === "venda" && l.no_banco_desde) return;
     const p = pedidoAoMover(l, para, {
       gestor,
       aguardandoAceite: aguardandoMeuAceite(l, user?.id),
@@ -261,6 +422,16 @@ export function CrmPagina() {
               <Pill tom="green">Captação vinculada</Pill>
             ))}
         </div>
+        {ehVenda(l) && (
+          <Classificacao
+            key={`${l.id}:${l.revisao}:${l.atribuido_em}`}
+            lead={l}
+            pode={podeMarcar(l)}
+            ocupado={pendentes.has(l.id)}
+            onSalvar={marcar}
+          />
+        )}
+        {aviso && <p role="alert">{aviso}</p>}
         {aberta && (
           <p className={l.proximo_contato_em ? "" : "font-medium text-red-700 dark:text-red-300"}>
             Próximo contato:{" "}
@@ -359,9 +530,24 @@ export function CrmPagina() {
   const quadro = (f: Funil) => {
     const todos = doFunil(f);
     const filtro = filtros[f];
-    const conta = contarSituacoes(todos, filtro.origem, hoje);
+    const conta = {
+      ...contarSituacoes(todos, filtro.origem, hoje),
+      hoje: filtrarQuadro(todos, { ...filtro, situacao: "hoje" }, hoje).length,
+      quentes: todos.filter((l) => (!filtro.origem || filtro.origem === l.origem) && estaQuente(l))
+        .length,
+    };
+    const situacoes = [...SITUACOES];
+    if (f === "venda")
+      situacoes.splice(
+        2,
+        0,
+        { valor: "hoje", rotulo: "Hoje" },
+        { valor: "quentes", rotulo: "Quentes" },
+      );
     const origens = origensPresentes(todos);
     const filtrados = filtrarQuadro(todos, filtro, hoje);
+    if (f === "venda") filtrados.sort(prioridade(hoje));
+    if (leads === null) return <TabsContent value={f}>{!erro && <ListSkeleton />}</TabsContent>;
     return (
       <TabsContent value={f} className="space-y-3">
         <p className="text-sm text-muted-foreground">
@@ -376,10 +562,10 @@ export function CrmPagina() {
           aria-label="Filtros rápidos"
           data-testid={`crm-filtros-${f}`}
         >
-          {SITUACOES.map((o) => {
+          {situacoes.map((o) => {
             const ativo = filtro.situacao === o.valor;
             const n = conta[o.valor];
-            const alerta = o.valor !== "todos" && n > 0;
+            const alerta = (o.valor === "atrasados" || o.valor === "sem") && n > 0;
             return (
               <button
                 key={o.valor}
@@ -411,6 +597,9 @@ export function CrmPagina() {
             disabled={origens.length === 0}
           >
             <option value="">Todas as origens</option>
+            {filtro.origem && !origens.some((o) => o.valor === filtro.origem) && (
+              <option value={filtro.origem}>{ORIGEM_LABEL[filtro.origem]}</option>
+            )}
             {origens.map((o) => (
               <option key={o.valor} value={o.valor}>
                 {o.rotulo}
@@ -436,11 +625,22 @@ export function CrmPagina() {
             </span>
           )}
         </div>
-        {leads === null ? (
-          <ListSkeleton />
+        {f === "venda" && (saiu || (!filtrados.length && filtroAtivo(filtro))) && (
+          <div role="status">
+            {saiu ? "O lead saiu do filtro. " : ""}
+            {!filtrados.length ? "Nenhum resultado · " : ""}
+            <Button variant="outline" onClick={() => mudarFiltro(f, FILTRO_VAZIO)}>
+              Ver todos
+            </Button>
+          </div>
+        )}
+        {f === "venda" && !todos.length && !filtroAtivo(filtro) ? (
+          <p>Nenhum lead de Venda na sua carteira.</p>
         ) : (
           <CrmQuadro
+            key={f}
             funil={f}
+            venda={f === "venda" ? { pendentes, podeMarcar, marcar, estadoTarefas } : undefined}
             leads={filtrados}
             hoje={hoje}
             nomeDe={nomeDe}
@@ -461,7 +661,10 @@ export function CrmPagina() {
   };
 
   return (
-    <div className="space-y-4">
+    <div
+      data-testid="crm-carteira"
+      className="space-y-4 [&_button]:min-h-11 [&_button]:min-w-11 [&_select]:min-h-11 [&_button]:whitespace-normal"
+    >
       <PageHeader
         icon={KanbanSquare}
         title="CRM"
@@ -469,6 +672,24 @@ export function CrmPagina() {
         actions={podeNovo ? <BotaoNovoLead onClick={() => setNovo(true)} /> : undefined}
       />
 
+      {erro && (
+        <p role="alert">
+          Não foi possível carregar a carteira.{" "}
+          <Button onClick={() => void carregar()}>Tentar de novo</Button>
+        </p>
+      )}
+      {aviso && <p role="alert">{aviso}</p>}
+      {leads && estadoTarefas === "erro" && (
+        <p role="alert">
+          Tarefas indisponíveis. <Button onClick={() => void carregar()}>Tentar de novo</Button>
+        </p>
+      )}
+      {leads?.some((l) => l.contatoIndisponivel) && (
+        <p role="alert">
+          Não foi possível carregar o contato.{" "}
+          <Button onClick={() => void carregar()}>Tentar de novo</Button>
+        </p>
+      )}
       <Tabs value={aba} onValueChange={setAba}>
         {/* Celular (t_d97f306e, item 9): nomes curtos e contador pequeno, as 4 abas numa linha. */}
         <TabsList className="grid h-auto w-full grid-cols-4 sm:flex sm:w-auto sm:flex-wrap sm:justify-start">
@@ -493,13 +714,13 @@ export function CrmPagina() {
             <TabsTrigger
               key={a.v}
               value={a.v}
-              aria-label={`${a.longo} (${a.n})`}
-              className="gap-1 px-1.5 text-xs sm:px-3 sm:text-sm"
+              aria-label={leads ? `${a.longo} (${a.n})` : a.longo}
+              className="max-sm:flex-col max-sm:gap-0 gap-1 px-1.5 text-xs sm:px-3 sm:text-sm"
             >
               <span className="sm:hidden">{a.curto}</span>
               <span className="max-sm:hidden">{a.longo}</span>
               <span className="rounded-full bg-muted px-1.5 text-[10px] font-semibold tabular-nums text-muted-foreground sm:text-[11px]">
-                {a.n}
+                {leads ? a.n : "—"}
               </span>
             </TabsTrigger>
           ))}
@@ -519,7 +740,9 @@ export function CrmPagina() {
             </p>
           </div>
           {leads === null ? (
-            <ListSkeleton />
+            erro ? null : (
+              <ListSkeleton />
+            )
           ) : (
             <>
               {/* Contadores dos 4 grupos, com cor + texto (regra de Denis). Fila vazia: só o estado vazio. */}
@@ -670,6 +893,7 @@ export function CrmPagina() {
       </Tabs>
 
       <LeadDetalhe
+        key={aberto?.id}
         lead={aberto}
         onArchived={arquivado}
         gestor={gestor}
@@ -720,7 +944,7 @@ export function CrmPagina() {
         />
       )}
       {/* Na fila do dia o estado vazio é um só, com botões (t_7bd432c2). */}
-      {leads !== null && leads.length === 0 && aba !== "fila" && (
+      {leads !== null && leads.length === 0 && aba !== "fila" && aba !== "venda" && (
         <EmptyState icon={Users}>Nenhum lead ainda.</EmptyState>
       )}
     </div>

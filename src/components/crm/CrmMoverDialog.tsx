@@ -1,3 +1,4 @@
+import { proximaAcao } from "@/lib/crm-venda";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useNavigate } from "@tanstack/react-router";
@@ -74,16 +75,22 @@ export function CrmMoverDialog({
     pedido?.tipo === "proximo" ? sugestaoProximo(pedido.lead, pedido.para, hoje) : null;
 
   useEffect(() => {
+    const hoje = hojeSP();
     const s = pedido?.tipo === "proximo" ? sugestaoProximo(pedido.lead, pedido.para, hoje) : null;
     // Com sugestão: data sugerida; motivo sugerido (acompanhamento) ou o de antes (venda, sem motivo pronto).
     const atual = pedido?.lead.proximo_contato_em;
     setData(s ? s.data : atual && atual >= hoje ? atual : somarDias(hoje, 1));
     const motivoAntes = pedido?.para === null ? (pedido.lead.proximo_contato_motivo ?? "") : "";
-    setMotivo(s?.motivo || motivoAntes);
+    setMotivo(
+      s?.motivo ||
+        (motivoAntes.trim() ? motivoAntes : pedido ? proximaAcao(pedido.lead, pedido.para) : ""),
+    );
     setPerda("");
     setObs("");
+  }, [pedido]);
+  useEffect(() => {
     setUnidade(unidades.length === 1 ? unidades[0].id : "");
-  }, [pedido, hoje, unidades]);
+  }, [pedido, unidades]);
 
   if (!pedido) return null;
   const { lead, para, tipo } = pedido;
@@ -103,6 +110,14 @@ export function CrmMoverDialog({
   const erroProximo = tipo === "proximo" ? validarProximo(data, motivo, hoje) : null;
 
   const run = async (fn: () => Promise<void>, ok: string) => {
+    if (busy) return;
+    if (tipo === "proximo") {
+      const erro = validarProximo(data, motivo, hojeSP());
+      if (erro) {
+        toast.error(erro);
+        return;
+      }
+    }
     setBusy(true);
     try {
       await fn();
@@ -126,8 +141,8 @@ export function CrmMoverDialog({
           : `Mover para ${nomeEtapa(f, para)}`;
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-md">
+    <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
+      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-md [overflow-wrap:anywhere] [&_button]:min-h-11 [&_button]:min-w-11 [&_input]:min-h-11 [&_button]:whitespace-normal">
         <DialogHeader>
           <DialogTitle className="break-words">{titulo}</DialogTitle>
           <DialogDescription className="break-words">

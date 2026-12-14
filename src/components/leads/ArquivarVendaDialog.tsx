@@ -52,7 +52,7 @@ export function ArquivarVendaDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && !enviando.current && onClose()}>
-      <DialogContent className="w-[calc(100%-2rem)] grid-cols-1 rounded-lg p-5 sm:max-w-md">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere] [&_button]:min-h-11 [&_button]:min-w-11 w-[calc(100%-2rem)] grid-cols-1 rounded-lg p-5 sm:max-w-md">
         <DialogHeader className="text-left">
           <DialogTitle className="break-words">Arquivar {lead.nome}?</DialogTitle>
           <DialogDescription>

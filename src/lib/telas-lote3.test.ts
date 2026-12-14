@@ -197,7 +197,9 @@ describe("item 9 — celular: cabeçalho baixo e explicação recolhida", () => 
     expect(crm).toContain("<BotaoNovoLead onClick=");
     expect(botao).toContain("<span>Novo lead</span>");
     expect(botao + crm).not.toContain('max-sm:sr-only">Novo lead');
-    expect(crm).toContain("aria-label={`${a.longo} (${a.n})`}");
+    // Sem carteira confirmada não anunciar zero. Q16 e Q18 conferem as abas renderizadas.
+    expect(crm).toContain("aria-label={leads ? `${a.longo} (${a.n})` : a.longo}");
+    expect(crm).toContain('{leads ? a.n : "—"}');
     expect(crm).toContain("grid h-auto w-full grid-cols-4");
   });
 });

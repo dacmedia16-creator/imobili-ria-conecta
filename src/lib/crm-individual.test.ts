@@ -14,6 +14,7 @@ const LEADS = [
   { id: "l3", nome: "Lead da Andreia", responsavel_id: ANDREIA },
   { id: "l4", nome: "Lead no banco", responsavel_id: null },
 ];
+for (const l of LEADS) Object.assign(l, { funil: "locacao" });
 const filtros: [string, unknown][] = [];
 
 vi.mock("@/integrations/supabase/client", () => {
@@ -21,6 +22,7 @@ vi.mock("@/integrations/supabase/client", () => {
     const eqs: [string, unknown][] = [];
     const q = {
       select: () => q,
+      in: () => q,
       order: () => q,
       eq: (col: string, v: unknown) => {
         eqs.push([col, v]);
@@ -42,7 +44,22 @@ vi.mock("@/integrations/supabase/client", () => {
   return {
     supabase: {
       from: () => consulta(),
-      rpc: async () => ({ data: [], error: null }),
+      rpc: async (fn: string) => ({
+        data:
+          fn === "lead_reativo_sou_dono"
+            ? false
+            : fn === "crm_venda_quadro"
+              ? {
+                  hoje_sp: new Intl.DateTimeFormat("en-CA", {
+                    timeZone: "America/Sao_Paulo",
+                  }).format(new Date()),
+                  total: 0,
+                  itens: [],
+                }
+              : [],
+        count: 0,
+        error: null,
+      }),
       auth: { getSession: async () => ({ data: { session: null } }) },
     },
   };

@@ -117,7 +117,7 @@ describe("venda: retorno sugerido 7/10/15", () => {
       tipo: "proximo",
     });
     await waitFor(() => expect(campoData().value).toBe("2026-12-04"));
-    expect(campoMotivo().value).toBe("");
+    expect(campoMotivo().value).toBe("Enviar opções");
     const b7 = screen.getByRole("button", { name: "7 dias" });
     expect(b7.getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "15 dias" }));

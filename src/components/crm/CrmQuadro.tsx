@@ -30,7 +30,16 @@ import { cn } from "@/lib/utils";
 import { seloVenda } from "@/lib/crm-venda-selo";
 import type { SaleStatus } from "@/lib/status";
 import { SeloVendaLead } from "@/components/crm/SeloVendaLead";
-import type { Lead } from "@/lib/leads";
+import { ORIGEM_LABEL, type Lead } from "@/lib/leads";
+import { ehVenda, prazoContato, proximaAcao, rotulos } from "@/lib/crm-venda";
+import type { Venda, Temperatura } from "@/lib/crm-venda-db";
+
+type AcoesVenda = {
+  pendentes: Set<string>;
+  podeMarcar: (l: Venda) => boolean;
+  marcar: (l: Venda, t: Temperatura) => Promise<void>;
+  estadoTarefas: "lendo" | "erro" | "ok";
+};
 import {
   diaMes,
   emAlerta,
@@ -50,6 +59,7 @@ const ESTADO_TXT = {
 } as const;
 
 type CartaoProps = {
+  venda?: AcoesVenda;
   lead: Lead;
   hoje: string;
   nomeDe: (id: string | null) => string;
@@ -119,7 +129,7 @@ function BotoesContato({
       type="button"
       size="sm"
       variant={principal ? "default" : "outline"}
-      className="min-h-9 flex-1 px-2"
+      className="min-h-11 flex-1 px-2"
       onClick={(e) => {
         e.stopPropagation();
         acao();
@@ -130,7 +140,7 @@ function BotoesContato({
   );
   return (
     <div
-      className="mt-2 flex gap-1.5"
+      className="mt-2 flex flex-auto gap-1.5"
       data-testid="crm-card-contato"
       onPointerDown={parar}
       onMouseDown={parar}
@@ -155,8 +165,10 @@ function Cartao({
   arrastavel,
   onOpen,
   contato,
+  mover,
   ...p
 }: CartaoProps & {
+  mover?: (e: Etapa) => void;
   celular: boolean;
   arrastavel: boolean;
   onOpen: () => void;
@@ -185,23 +197,103 @@ function Cartao({
       ref={setNodeRef}
       {...listeners}
       {...attributes}
+      aria-disabled={undefined}
       onKeyDown={onKeyDown}
-      onClick={onOpen}
+      onClick={(e) => {
+        if (!(e.target as HTMLElement).closest("button,select,a")) onOpen();
+      }}
       aria-label={`Lead ${p.lead.nome}. Enter abre; Espaço pega para mover com as setas.`}
       data-testid="crm-cartao"
       className={cn(
-        classeCartao(p.lead, p.hoje, p.tarefas),
+        p.venda
+          ? "cursor-pointer touch-manipulation rounded-xl border bg-card p-3 text-sm shadow-sm transition hover:shadow-md [overflow-wrap:anywhere]"
+          : classeCartao(p.lead, p.hoje, p.tarefas),
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
         isDragging && "opacity-40",
       )}
     >
       <ConteudoCartao {...p} />
-      {contato && <BotoesContato lead={p.lead} {...contato} />}
+      <div
+        className="flex flex-wrap items-end gap-1"
+        onMouseDown={parar}
+        onTouchStart={parar}
+        onKeyDown={parar}
+        onClick={parar}
+      >
+        {mover && arrastavel && (
+          <select
+            value=""
+            aria-label={`Mover ${p.lead.nome}`}
+            className="mt-2 h-11 w-24 flex-auto rounded-md border bg-background px-1 text-sm font-medium"
+            onChange={(e) => {
+              if (e.target.value) mover(e.target.value as Etapa);
+            }}
+          >
+            <option value="">Mover</option>
+            {FUNIL.venda.etapas
+              .filter((e) => e !== p.lead.etapa)
+              .map((e) => (
+                <option key={e} value={e}>
+                  {nomeEtapa("venda", e)}
+                </option>
+              ))}
+          </select>
+        )}
+        {contato && <BotoesContato lead={p.lead} {...contato} />}
+      </div>
     </div>
   );
 }
 
-function ConteudoCartao({ lead, hoje, nomeDe, mostrarDono, tarefas, fotoDe, vendas }: CartaoProps) {
+function Fogo({ lead, acoes }: { lead: Venda; acoes: AcoesVenda }) {
+  const quente = lead.temperatura === "quente";
+  const pendente = acoes.pendentes.has(lead.id);
+  const texto = lead.temperatura ? rotulos[lead.temperatura] : "Sem classificação";
+  const classe = cn(
+    "inline-flex items-center gap-1 rounded-full px-2 text-xs font-semibold",
+    quente
+      ? "bg-orange-100 text-orange-900"
+      : lead.temperatura === "frio"
+        ? "bg-sky-100 text-sky-900"
+        : lead.temperatura === "morno"
+          ? "bg-amber-100 text-amber-900"
+          : "bg-muted text-muted-foreground",
+  );
+  return acoes.podeMarcar(lead) ? (
+    <button
+      type="button"
+      className={classe}
+      aria-label={quente ? "Desmarcar quente" : "Marcar como quente"}
+      aria-pressed={quente}
+      disabled={pendente}
+      onPointerDown={parar}
+      onMouseDown={parar}
+      onTouchStart={parar}
+      onKeyDown={parar}
+      onClick={(e) => {
+        parar(e);
+        void acoes.marcar(lead, quente ? null : "quente");
+      }}
+    >
+      <span aria-hidden className="text-lg">
+        🔥
+      </span>
+      <span role="status">{pendente ? "Salvando…" : texto}</span>
+    </button>
+  ) : (
+    <span className={cn(classe, "py-1")}>{texto}</span>
+  );
+}
+function ConteudoCartao({
+  lead,
+  hoje,
+  nomeDe,
+  mostrarDono,
+  tarefas,
+  fotoDe,
+  vendas,
+  venda,
+}: CartaoProps) {
   const est = estadoProximo(lead, hoje);
   const alerta = emAlerta(est);
   const prog = progressoCartao(lead, tarefas);
@@ -215,6 +307,22 @@ function ConteudoCartao({ lead, hoje, nomeDe, mostrarDono, tarefas, fotoDe, vend
         </div>
         <AvatarResp lead={lead} nomeDe={nomeDe} fotoDe={fotoDe} />
       </div>
+      {venda && ehVenda(lead) && (
+        <>
+          {lead.imovel_interesse?.trim() && (
+            <p className="my-1 whitespace-pre-wrap text-muted-foreground">
+              {lead.imovel_interesse}
+            </p>
+          )}
+          {lead.capture_id && <p>Imóvel vinculado</p>}
+          {lead.anuncio_codigo && <p>Código: {lead.anuncio_codigo}</p>}
+          <div className="my-2 flex flex-wrap items-center gap-2">
+            <Fogo lead={lead} acoes={venda} />
+            <span className="text-xs text-muted-foreground">{ORIGEM_LABEL[lead.origem]}</span>
+            {lead.no_banco_desde && <span>No banco</span>}
+          </div>
+        </>
+      )}
       {mostrarDono && (
         <div className="text-xs text-muted-foreground">
           {lead.no_banco_desde ? "No banco" : nomeDe(lead.responsavel_id)}
@@ -223,7 +331,7 @@ function ConteudoCartao({ lead, hoje, nomeDe, mostrarDono, tarefas, fotoDe, vend
       {!lead.aceito_em && lead.responsavel_id && est !== "fim" && (
         <div className="text-xs text-blue-700 dark:text-blue-300">Aguardando aceite</div>
       )}
-      {est !== "fim" && (
+      {!venda && est !== "fim" && (
         <div
           className={cn(
             "mt-1 flex items-center gap-1 text-xs",
@@ -247,31 +355,37 @@ function ConteudoCartao({ lead, hoje, nomeDe, mostrarDono, tarefas, fotoDe, vend
         )
       )}
       {/* Barra (t_e2f9a8f3): "x de y" tarefas; sem tarefas, volta para a etapa do funil + "sem tarefas". */}
-      <div className="mt-2" data-testid="crm-card-progresso" data-tipo={prog.tipo}>
-        <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-          <span className="truncate font-medium text-foreground/80">{prog.texto}</span>
-          {prog.aviso ? (
-            <span className="shrink-0 italic" data-testid="crm-card-sem-tarefas">
-              {prog.aviso}
-            </span>
-          ) : (
-            <span className="shrink-0 tabular-nums">{prog.pct}%</span>
-          )}
-        </div>
-        <div
-          className="h-1.5 overflow-hidden rounded-full bg-muted"
-          role="progressbar"
-          aria-valuenow={prog.pct}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-label={prog.texto}
-        >
+      {venda && venda.estadoTarefas !== "ok" ? (
+        <p role="status">
+          {venda.estadoTarefas === "erro" ? "Tarefas indisponíveis" : "Carregando tarefas…"}
+        </p>
+      ) : (
+        <div className="mt-2" data-testid="crm-card-progresso" data-tipo={prog.tipo}>
+          <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+            <span className="min-w-0 break-words font-medium text-foreground/80">{prog.texto}</span>
+            {prog.aviso ? (
+              <span className="shrink-0 italic" data-testid="crm-card-sem-tarefas">
+                {prog.aviso}
+              </span>
+            ) : (
+              <span className="shrink-0 tabular-nums">{prog.pct}%</span>
+            )}
+          </div>
           <div
-            className={cn("h-full rounded-full transition-all", prog.cor)}
-            style={{ width: `${prog.pct}%` }}
-          />
+            className="h-1.5 overflow-hidden rounded-full bg-muted"
+            role="progressbar"
+            aria-valuenow={prog.pct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-label={prog.texto}
+          >
+            <div
+              className={cn("h-full rounded-full transition-all", prog.cor)}
+              style={{ width: `${prog.pct}%` }}
+            />
+          </div>
         </div>
-      </div>
+      )}
       {prazo && estPrazo && (
         <div
           className={cn(
@@ -291,7 +405,21 @@ function ConteudoCartao({ lead, hoje, nomeDe, mostrarDono, tarefas, fotoDe, vend
           ) : (
             <CalendarClock className="h-3 w-3 shrink-0" aria-hidden />
           )}
-          <span className="truncate">{textoPrazoTarefa(prazo, hoje)}</span>
+          <span className="min-w-0 break-words">{textoPrazoTarefa(prazo, hoje)}</span>
+        </div>
+      )}
+      {venda && est !== "fim" && (
+        <div
+          className={cn(
+            "mt-3 rounded-lg px-2 py-1.5",
+            alerta ? "bg-rose-50 text-rose-800 dark:bg-rose-950 dark:text-rose-100" : "bg-muted",
+          )}
+        >
+          <p className="text-xs font-semibold">
+            {prazoContato(lead.proximo_contato_em, hoje)}
+            {lead.proximo_contato_em && ` · ${diaMes(lead.proximo_contato_em)}`}
+          </p>
+          <p>{lead.proximo_contato_motivo?.trim() || `Sugestão: ${proximaAcao(lead)}`}</p>
         </div>
       )}
     </>
@@ -317,6 +445,12 @@ function Coluna({
       data-coluna-n={posicaoEtapa(funil, etapa).n}
       className={cn(
         "flex h-full min-h-0 w-64 shrink-0 flex-col gap-2 rounded-lg border bg-muted/40 p-2",
+        funil === "venda" && "w-72 border-t-4 border-t-primary",
+        funil === "venda" && etapa === "em_atendimento" && "border-t-cyan-600",
+        funil === "venda" && etapa === "visita_agendada" && "border-t-violet-500",
+        funil === "venda" && etapa === "proposta" && "border-t-amber-500",
+        funil === "venda" && etapa === "ganho" && "border-t-green-600",
+        funil === "venda" && etapa === "perdido" && "border-t-slate-400",
         isOver && "border-primary bg-primary/5",
       )}
     >
@@ -361,7 +495,9 @@ export function CrmQuadro({
   podeContato,
   onFeito,
   onEditar,
+  venda,
 }: {
+  venda?: AcoesVenda;
   funil: Funil;
   leads: Lead[];
   hoje: string;
@@ -458,27 +594,47 @@ export function CrmQuadro({
     if (lead && para && para !== lead.etapa) onSoltar(lead, para);
   };
 
-  const cartoes = (e: Etapa, celular = false) =>
-    porEtapa(e).map((l) => (
-      <Cartao
-        celular={celular}
-        key={l.id}
-        lead={l}
-        hoje={hoje}
-        nomeDe={nomeDe}
-        mostrarDono={mostrarDono}
-        tarefas={tarefas?.get(l.id)}
-        fotoDe={fotoDe}
-        vendas={vendas}
-        arrastavel={podeArrastar(l)}
-        onOpen={() => onOpen(l)}
-        contato={
-          onFeito && onEditar && podeContato?.(l)
-            ? { onFeito: () => onFeito(l), onEditar: () => onEditar(l) }
-            : undefined
-        }
-      />
-    ));
+  // O recorte é integral; limitar só a montagem inicial do DOM nas duas vistas.
+  const [limites, setLimites] = useState<Partial<Record<Etapa, number>>>({});
+  const cartoes = (e: Etapa, celular = false) => {
+    const lista = porEtapa(e);
+    const limite = venda ? (limites[e] ?? 40) : lista.length;
+    return (
+      <>
+        {lista.slice(0, limite).map((l) => (
+          <Cartao
+            venda={venda}
+            mover={venda ? (etapa) => onSoltar(l, etapa) : undefined}
+            celular={celular}
+            key={l.id}
+            lead={l}
+            hoje={hoje}
+            nomeDe={nomeDe}
+            mostrarDono={mostrarDono}
+            tarefas={tarefas?.get(l.id)}
+            fotoDe={fotoDe}
+            vendas={vendas}
+            arrastavel={podeArrastar(l)}
+            onOpen={() => onOpen(l)}
+            contato={
+              onFeito && onEditar && podeContato?.(l)
+                ? { onFeito: () => onFeito(l), onEditar: () => onEditar(l) }
+                : undefined
+            }
+          />
+        ))}
+        {lista.length > limite && (
+          <Button
+            variant="outline"
+            className="shrink-0"
+            onClick={() => setLimites((a) => ({ ...a, [e]: limite + 40 }))}
+          >
+            Ver mais ({lista.length - limite})
+          </Button>
+        )}
+      </>
+    );
+  };
 
   return (
     <DndContext
@@ -525,7 +681,7 @@ export function CrmQuadro({
                 onChange={(ev) => setAbaCel(ev.target.value as Etapa)}
                 aria-label="Escolher etapa"
                 data-testid="crm-etapa-select"
-                className="h-9 w-full truncate rounded-md border border-input bg-background px-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-ring"
+                className="h-11 w-full truncate rounded-md border border-input bg-background px-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-ring"
               >
                 {etapas.map((e, i) => (
                   <option key={e} value={e}>
@@ -563,6 +719,11 @@ export function CrmQuadro({
           {porEtapa(abaCel).length === 0 ? (
             <p className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">
               Nenhum lead em “{nomeEtapa(funil, abaCel)}”.
+              {venda && leads[0] && (
+                <Button variant="link" onClick={() => setAbaCel(leads[0].etapa)}>
+                  Ver {nomeEtapa(funil, leads[0].etapa)}
+                </Button>
+              )}
             </p>
           ) : (
             cartoes(abaCel, true)
@@ -658,6 +819,7 @@ export function CrmQuadro({
             )}
           >
             <ConteudoCartao
+              venda={venda}
               lead={arrastando}
               hoje={hoje}
               nomeDe={nomeDe}
