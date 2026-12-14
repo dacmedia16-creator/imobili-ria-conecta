@@ -571,7 +571,7 @@ describe("F4 — selo na lista Minhas captações (rota real /minha-carreira)", 
     );
     expect(titulo.textContent).not.toContain("900001-1");
     expect(screen.queryByText("Feedback ao proprietário")).toBeNull(); // não ficou na lista
-    expect(document.body.textContent).toContain("222");
+    await waitFor(() => expect(document.body.textContent).toContain("222"));
     expect(st.calls.some((c) => c.path.startsWith("/rest/v1/rpc/owner_feedback_enabled"))).toBe(
       true,
     );

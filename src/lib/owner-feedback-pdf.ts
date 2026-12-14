@@ -8,7 +8,7 @@
 import { notaPortaisSemPeriodo, reportLines, type ListingFeedback } from "@/lib/owner-feedback";
 import { nextActions, type ActionSummary } from "@/lib/owner-feedback-actions";
 import { proximoTexto, type OwnerPlan } from "@/lib/feedback-captacao";
-import { paidOwnerLabel, paidPeriodText, type PaidTrafficSummary } from "@/lib/paid-traffic";
+import { paidActionLines, type PaidTrafficSummary } from "@/lib/paid-traffic";
 import { fmtMedia, type VisitasResumo } from "@/lib/owner-feedback-visitas";
 
 export interface OwnerPdfInput {
@@ -34,8 +34,8 @@ export interface OwnerPdfInput {
   /** Hoje (ISO) para a trava de variantes do Imovelweb 180 dias (padrão: hoje em São Paulo). */
   hoje?: string;
   /**
-   * Tráfego pago lançado no período do relatório (t_f3f64be0). Só visualizações e contatos: o tipo nem tem o
-   * valor investido, que não vai ao proprietário.
+   * Ações de divulgação no período do relatório (t_f3f64be0/t_68259b16): uma linha por ação. O tipo nem tem o
+   * valor investido nem a observação, que não vão ao proprietário.
    */
   paid?: PaidTrafficSummary | null;
   /** Visitas presenciais do Visita MAX no período (t_d3ea95ad). Sem visitas a seção não aparece. */
@@ -120,12 +120,27 @@ export async function buildOwnerFeedbackPdf(input: OwnerPdfInput): Promise<Uint8
     const out: string[] = [];
     for (const para of s(t).split("\n")) {
       let line = "";
-      for (const w of para.split(/\s+/).filter(Boolean)) {
-        const next = line ? `${line} ${w}` : w;
-        if (f.widthOfTextAtSize(next, size) > width && line) {
+      for (const word of para.split(/\s+/).filter(Boolean)) {
+        const next = line ? `${line} ${word}` : word;
+        if (f.widthOfTextAtSize(next, size) <= width) {
+          line = next;
+          continue;
+        }
+        if (line) {
           out.push(line);
-          line = w;
-        } else line = next;
+          line = "";
+        }
+        // Um "Qual ação?" válido pode ter 60 letras largas sem espaço; quebrar
+        // também dentro da palavra para não cortar caracteres no PDF renderizado.
+        let rest = word;
+        while (rest && f.widthOfTextAtSize(rest, size) > width) {
+          let fit = 1;
+          while (fit < rest.length && f.widthOfTextAtSize(rest.slice(0, fit + 1), size) <= width)
+            fit++;
+          out.push(rest.slice(0, fit));
+          rest = rest.slice(fit);
+        }
+        line = rest;
       }
       if (line) out.push(line);
     }
@@ -239,10 +254,7 @@ export async function buildOwnerFeedbackPdf(input: OwnerPdfInput): Promise<Uint8
   const mk = !op && input.marketing && input.marketing.total ? input.marketing : null;
 
   const linhas = reportLines(input.listing, { hoje: input.hoje });
-  const paid =
-    input.paid && (input.paid.views > 0 || input.paid.contacts > 0 || input.paid.lancamentos)
-      ? input.paid
-      : null;
+  const paid = input.paid && input.paid.acoes?.length ? input.paid : null;
   // Sem cartões de "Visualizações/Contatos" somados nem linha TOTAL (t_056d5a01): cada portal tem o próprio
   // período, e somar períodos diferentes enganaria o proprietário.
   {
@@ -279,7 +291,7 @@ export async function buildOwnerFeedbackPdf(input: OwnerPdfInput): Promise<Uint8
   }
 
   // ---------- portais ----------
-  section(paid ? "Desempenho nos portais e tráfego pago" : "Desempenho nos portais");
+  section(paid ? "Desempenho nos portais e ações de divulgação" : "Desempenho nos portais");
   {
     const c0 = M + 14;
     const c1 = M + 230;
@@ -316,18 +328,21 @@ export async function buildOwnerFeedbackPdf(input: OwnerPdfInput): Promise<Uint8
       page.drawLine({ start: { x: M, y }, end: { x: M + W, y }, thickness: 0.5, color: LINE });
     });
     if (paid) {
-      // Linha marcada "Tráfego pago" (lançada pelo corretor), sem valor investido.
-      // Rótulo inteiro (todos os canais): quebra em quantas linhas precisar, no tamanho em que é desenhado.
-      const rot = wrap(paidOwnerLabel(paid), 10, c1 - c0 - 8, bold);
-      const rh = 30 + rot.length * 12;
-      ensure(rh);
-      page.drawRectangle({ x: M, y: y - rh, width: W, height: rh, color: BLUE_SOFT });
-      rot.forEach((ln, i) => txt(ln, c0, y - 16 - i * 12, 10, bold, INK));
-      txt(`Período: ${paidPeriodText(paid)}`, c0, y - 16 - rot.length * 12 - 2, 7.5, font, MUTED);
-      txt(fmt(paid.views), c1, y - 22, 13, bold, BLUE_DARK);
-      txt(fmt(paid.contacts), c2, y - 22, 13, bold, BLUE_DARK);
-      txtRight("-", cR, y - 22, 13, bold, MUTED);
-      y -= rh;
+      // Bloco "Ações de divulgação" (SPEC t_68259b16 §4): uma linha por ação, quebra de linha e de página
+      // (ensure) para qualquer quantidade de ações. Sem valor investido e sem observação.
+      y -= 10;
+      ensure(40);
+      box(M, y, W, 22, 6, BLUE_SOFT);
+      txt("AÇÕES DE DIVULGAÇÃO", c0, y - 14.5, 8, bold, BLUE_DARK);
+      txtRight("informadas pelo corretor", cR, y - 14.5, 8, font, BLUE_DARK);
+      y -= 28;
+      for (const linha of paidActionLines(paid)) {
+        const ls = wrap(`• ${linha}`, 10, W - 28);
+        const h = ls.length * 13 + 5;
+        ensure(h);
+        ls.forEach((ln, i) => txt(ln, c0 + (i ? 8 : 0), y - 10.5 - i * 13, 10, font, INK));
+        y -= h;
+      }
       page.drawLine({ start: { x: M, y }, end: { x: M + W, y }, thickness: 0.5, color: LINE });
     }
     const mostrados = new Set(linhas.map((l) => l.portal));
@@ -481,7 +496,7 @@ export async function buildOwnerFeedbackPdf(input: OwnerPdfInput): Promise<Uint8
     p.drawText(
       s(
         paid
-          ? "Números dos portais informados pelos próprios portais; tráfego pago informado pelo corretor."
+          ? "Números dos portais informados pelos próprios portais; ações de divulgação informadas pelo corretor."
           : "Números informados pelos próprios portais de anúncio.",
       ),
       {

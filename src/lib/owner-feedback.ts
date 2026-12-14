@@ -4,12 +4,7 @@
  * Regra: só vai para o proprietário número com período confirmado; erro de coleta fica sem número.
  */
 
-import {
-  paidChannelsText,
-  paidOwnerLabel,
-  paidPeriodText,
-  type PaidTrafficSummary,
-} from "@/lib/paid-traffic";
+import { paidActionLines, type PaidTrafficSummary } from "@/lib/paid-traffic";
 import { visitasTexto, type VisitasResumo } from "@/lib/owner-feedback-visitas";
 
 export type PortalKey = "zap" | "imovelweb" | "cliqueimudei" | "chavesnamao";
@@ -591,19 +586,19 @@ export function totalContacts(l: ListingFeedback): number {
 
 /**
  * Diagnóstico simples (regra fixa; a IA entra depois). Usa só números confirmados dos portais
- * + o tráfego pago lançado dentro do período do relatório (t_f3f64be0), quando houver.
+ * + as ações de divulgação lançadas dentro do período do relatório (t_f3f64be0/t_68259b16), quando houver.
  */
 export function diagnosis(l: ListingFeedback, paid?: PaidTrafficSummary | null): string {
   const ok = l.lines.filter((x) => x.confirmed);
   // Exposição/conversão olham os PORTAIS: anúncio pago tem muita visualização e pouco contato por natureza e
-  // distorceria a razão. O tráfego pago entra como contatos extras e como texto próprio.
+  // distorceria a razão. As ações de divulgação entram como contatos extras (de todas) e como texto próprio.
   const v = ok.reduce((s, x) => s + (x.views ?? 0), 0);
   const c = ok.reduce((s, x) => s + (x.contacts ?? 0), 0) + (paid?.contacts ?? 0);
   if (!ok.length && !paid) return "";
   if (!ok.length && paid)
     return paid.contacts > 0
-      ? "O tráfego pago está trazendo contatos. Seguimos acompanhando os interessados."
-      : "O tráfego pago está gerando visualizações. Seguimos acompanhando para transformar em contatos.";
+      ? "As ações de divulgação estão trazendo contatos. Seguimos acompanhando os interessados."
+      : "As ações de divulgação estão em andamento. Seguimos acompanhando para transformar em contatos.";
   if (v < 20)
     return "O anúncio está com pouca exposição. Vale reforçar fotos, título e destaque nos portais.";
   if (c === 0 || c / v < 0.01)
@@ -625,7 +620,7 @@ export function ownerMessage(opts: {
   recommendation: string;
   /** Bloco "O que já fizemos / Próximos passos" do Plano da captação ligada (opcional). */
   planText?: string;
-  /** Tráfego pago lançado no período do relatório (sem valor investido, por construção). */
+  /** Ações de divulgação no período do relatório (sem valor investido nem observação, por construção). */
   paid?: PaidTrafficSummary | null;
   /** Visitas presenciais do Visita MAX no período (t_d3ea95ad). Sem visitas = mensagem igual à de antes. */
   visitas?: VisitasResumo | null;
@@ -639,10 +634,8 @@ export function ownerMessage(opts: {
     (x) =>
       `• ${x.label} (${x.periodText}): ${nOuTraco(x.views)} visualizações e ${nOuTraco(x.contacts)} contatos${x.contactsNote ? ` (${x.contactsNote})` : ""}`,
   );
-  if (paid)
-    linhas.push(
-      `• ${paidOwnerLabel(paid)} (${paidPeriodText(paid)}): ${n(paid.views)} visualizações e ${n(paid.contacts)} contatos`,
-    );
+  // Uma linha por ação (SPEC t_68259b16 §4), sem valor investido e sem observação.
+  if (paid) for (const l of paidActionLines(paid)) linhas.push(`• ${l}`);
   const agency = opts.agencyName?.trim();
   const assinatura = opts.brokerName
     ? `\n${opts.brokerName.split(" ")[0]}${agency ? ` — ${agency}` : ""}`
@@ -650,7 +643,7 @@ export function ownerMessage(opts: {
   const partes = [
     `Olá${opts.ownerName ? `, ${opts.ownerName.split(" ")[0]}` : ""}! Tudo bem?`,
     paid
-      ? `Segue o acompanhamento do seu imóvel (código ${listing.code}) nos portais e no tráfego pago:`
+      ? `Segue o acompanhamento do seu imóvel (código ${listing.code}) nos portais e nas ações de divulgação:`
       : `Segue o acompanhamento do seu imóvel (código ${listing.code}) nos portais:`,
     linhas.join("\n"),
     visitasTexto(opts.visitas ?? null),
@@ -709,8 +702,8 @@ export function diasDesde(iso: string, hoje: string): number | null {
 
 /**
  * Resumo só com números confirmados, para a IA escrever a recomendação. Sem dados pessoais.
- * Tráfego pago (t_f3f64be0): entra separado e com o canal lançado, sem valor investido, para a IA não
- * confundir com portal nem inventar origem.
+ * Ações de divulgação (t_f3f64be0/t_68259b16): uma linha por ação, separadas dos portais, sem valor investido
+ * nem observação, para a IA não confundir com portal nem inventar ação.
  */
 export function aiFacts(
   l: ListingFeedback,
@@ -754,7 +747,10 @@ export function aiFacts(
       );
   }
   const pago = paid
-    ? `- Tráfego pago lançado pelo corretor (${paidChannelsText(paid) || "canal não informado"}, ${paidPeriodText(paid)}): ${paid.views} visualizações, ${paid.contacts} contatos. Não é portal; cite só como "tráfego pago" e só esses canais.`
+    ? [
+        "Ações de divulgação lançadas pelo corretor (não são portal; cite só as ações listadas):",
+        ...paidActionLines(paid).map((l) => `- ${l}`),
+      ].join("\n")
     : "";
   return [
     linhas.length
