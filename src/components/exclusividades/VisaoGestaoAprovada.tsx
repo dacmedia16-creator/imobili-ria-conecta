@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Card } from "@/components/ui/card";
-import { documentosNaoAnexados } from "@/lib/captacao-gestao-documentos";
 import {
+  documentosObrigatoriosFaltantes,
   formatDateBR,
   VALIDITY_STYLE,
   validityElapsedPct,
@@ -89,7 +89,8 @@ export function VisaoGestaoAprovada({
   historico,
   desfazer,
 }: Props) {
-  const rotulos = documentosNaoAnexados(capture, docs);
+  // Na aprovada, a mesma conferência do envio serve apenas para consulta.
+  const { rotulos } = documentosObrigatoriosFaltantes(capture.form_data, docs);
   return (
     <section
       aria-label="Visão de gestão"

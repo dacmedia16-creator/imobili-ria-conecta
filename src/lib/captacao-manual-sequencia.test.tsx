@@ -19,6 +19,7 @@ const db = vi.hoisted(() => ({
   tela: null as unknown,
   modo: "so_registrar" as unknown,
   toasts: [] as string[],
+  envios: [] as { nome: string; args: Row }[],
   contratoLido: {} as Record<string, unknown>,
   documentoLido: {} as Record<string, string>,
 }));
@@ -79,6 +80,12 @@ vi.mock("@/integrations/supabase/client", () => {
     if (n === "current_org_id") return ok(ORG);
     if (n === "exclusive_auto_modo") return ok(db.modo);
     if (n === "exclusive_auto_tela") return ok(db.tela);
+    if (
+      ["exclusive_transition", "exclusive_auto_enviar", "exclusive_auto_enviar_gestor"].includes(n)
+    ) {
+      db.envios.push({ nome: n, args });
+      return ok({ status: "enviada" });
+    }
     if (n === "exclusive_save") {
       db.capture.form_data = args._form;
       return ok(null);
@@ -196,6 +203,7 @@ function prepara(o: {
         }
       : { modo: db.modo, manual: true, data_travada: false, avaliacao: null };
   db.toasts = [];
+  db.envios = [];
   db.contratoLido = {};
   db.documentoLido = {};
 }
@@ -377,23 +385,25 @@ describe("captação manual — sequência e atalhos das pendências", () => {
       '{step === "documentos" && manual && (',
       '{step === "documentos" && !manual && (',
     );
-    expect(docsManual).toContain("Documentos (opcionais)");
+    expect(docsManual).toContain("Documentos dos proprietários e do imóvel");
     expect(docsManual).toContain("{outrosCard()}");
     const dossie = trecho(
       '{step === "dossie" && form && (',
       '{step === "assinado" && resumoAssinado}',
     );
-    expect(dossie).not.toContain("Documentos (opcionais)");
+    expect(dossie).not.toContain("Documentos dos proprietários e do imóvel");
     expect(dossie).not.toContain("outrosCard()");
     // Rota montada (rascunho, contrato anexado): o card aparece em Documentos e não no Plano.
     prepara({ docs: [doc("assinado")] });
     monta();
     const nav = await etapas();
     fireEvent.click(within(nav).getByRole("button", { name: /Documentos/ }));
-    expect(await screen.findByText("Documentos (opcionais)")).toBeTruthy();
-    expect(screen.getByText(/Anexe o que tiver: o sistema lê cada documento/)).toBeTruthy();
+    expect(await screen.findByText("Documentos dos proprietários e do imóvel")).toBeTruthy();
+    expect(screen.getByText(/Anexe a CNH ou o RG e o CPF de cada proprietário/)).toBeTruthy();
     fireEvent.click(within(nav).getByRole("button", { name: /Plano de Marketing/ }));
-    await waitFor(() => expect(screen.queryByText("Documentos (opcionais)")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByText("Documentos dos proprietários e do imóvel")).toBeNull(),
+    );
     cleanup();
     // Negativo em leitura: APROVADA com contrato, sem IPTU/matrícula/RG e sem prazo.
     prepara({
@@ -472,7 +482,7 @@ describe("captação manual — sequência e atalhos das pendências", () => {
     expect(await passoAtual()).toMatch(/Contrato assinado/);
     fireEvent.click(proximo);
     await waitFor(async () => expect(await passoAtual()).toMatch(/Documentos/));
-    expect(await screen.findByText("Documentos (opcionais)")).toBeTruthy();
+    expect(await screen.findByText("Documentos dos proprietários e do imóvel")).toBeTruthy();
     // Documento (IPTU) que preenche um campo: toast cita "Conferência dos dados".
     db.documentoLido = { classificacao_fiscal_iptu: "000.111.222" };
     fireEvent.change(screen.getByLabelText("Enviar IPTU"), {
@@ -499,28 +509,96 @@ describe("captação manual — sequência e atalhos das pendências", () => {
     );
   });
 
-  it("T11 rota: manual NÃO aprovada mantém o envio da main (documentos opcionais, envio liberado)", async () => {
-    // Baseline main f20acfe6: na manual só o contrato e o Plano travam o envio; RG/CPF, residência,
-    // IPTU e matrícula seguem como pendência opcional. A Visão de gestão (#631 isolado) não muda isso.
+  it("T11 rota: rascunho e devolvida salvam sem documentos, mas só enviam completos, sem exigir residência", async () => {
+    const obrigatorios = [
+      "Proprietário 1: RG e CPF ou CNH",
+      "Matrícula do imóvel",
+      "IPTU do imóvel",
+    ];
+    const abrirEnvio = async () => {
+      const nav = await etapas();
+      fireEvent.click(
+        within(nav).getByRole("button", { name: new RegExp(ROTULO_PASSO_MANUAL_ENVIO) }),
+      );
+      expect(screen.queryByLabelText("Visão de gestão")).toBeNull();
+      return screen.findByRole<HTMLButtonElement>("button", {
+        name: /^(Salvar, )?[Ee]nviar e aprovar$/,
+      });
+    };
     for (const status of ["rascunho", "devolvida"]) {
       prepara({ status, docs: [doc("assinado")] });
       monta();
       const nav = await etapas();
       expect(screen.queryByLabelText("Visão de gestão")).toBeNull();
-      fireEvent.click(
-        within(nav).getByRole("button", { name: new RegExp(ROTULO_PASSO_MANUAL_ENVIO) }),
-      );
-      const bloco = await screen.findByTestId("bloco-pendencias");
-      expect(within(bloco).getByRole("heading", { name: "Pendências" })).toBeTruthy();
-      expect(within(bloco).queryByText(/para enviar/i)).toBeNull();
-      const lista = within(screen.getByTestId("pendencias-lista"));
-      for (const t of DOCS) expect(lista.getByText(`${t} (opcional)`), t).toBeTruthy();
-      const enviar = await screen.findByRole("button", {
-        name: /^(Salvar, )?[Ee]nviar e aprovar$/,
+      fireEvent.click(within(nav).getByRole("button", { name: /Conferência dos dados/ }));
+      fireEvent.change(screen.getByLabelText("Data de assinatura do contrato"), {
+        target: { value: "2026-11-29" },
       });
-      expect(enviar.hasAttribute("disabled"), status).toBe(false);
+      fireEvent.click(screen.getByRole("button", { name: "Salvar alterações" }));
+      await waitFor(() => expect(db.toasts).toContain("Rascunho salvo."));
+      expect(db.capture).toMatchObject({ status, form_data: { data_assinatura: "2026-11-29" } });
+      await waitFor(() =>
+        expect(screen.getByDisplayValue<HTMLInputElement>("2026-11-29").disabled).toBe(false),
+      );
+      const enviar = await abrirEnvio();
+      expect(enviar.disabled, status).toBe(true);
+      fireEvent.click(enviar);
+      expect(db.envios).toEqual([]);
+      expect(screen.getByRole("heading", { name: "Faltam 3 documentos para enviar" })).toBeTruthy();
+      const lista = within(screen.getByTestId("pendencias-lista"));
+      for (const t of obrigatorios) expect(lista.getByText(t)).toBeTruthy();
+      expect(lista.getByText("Comprovante de residência (opcional)")).toBeTruthy();
+      cleanup();
+
+      const semResidencia = DOCS_TODOS.filter((d) => d.kind !== "residencia");
+      prepara({ status, docs: semResidencia });
+      monta();
+      expect((await abrirEnvio()).disabled, status).toBe(false);
+      expect(screen.queryByTestId("auto-enviar-gestor")).toBeNull();
+      const bloco = within(screen.getByTestId("bloco-pendencias"));
+      expect(bloco.getByRole("heading", { name: "Pendências" })).toBeTruthy();
+      expect(bloco.queryByText(/para enviar/i)).toBeNull();
+      expect(bloco.getByText("Comprovante de residência (opcional)")).toBeTruthy();
       expect(screen.queryByText(/^Pendências: /)).toBeNull();
       cleanup();
+
+      // Leitura sem bloqueios: só os documentos podem impedir o envio automático.
+      for (const completo of [false, true]) {
+        const docs = completo ? semResidencia : [doc("assinado")];
+        prepara({ status, docs, modo: "valendo" });
+        db.tela = {
+          modo: "valendo",
+          manual: true,
+          data_travada: true,
+          document_id: docs[0].id,
+          leitura_em: docs[0].created_at,
+          avaliacao: {
+            bloqueios: [],
+            avisos: [],
+            motivos_gestor: [],
+            destino: "auto",
+            tem_leitura: true,
+            data_base: "2026-11-28",
+            data_fonte: "registro",
+            vence_em: "2027-05-27",
+          },
+        };
+        monta();
+        const automatico = await abrirEnvio();
+        const gestor = screen.getByTestId<HTMLButtonElement>("auto-enviar-gestor");
+        expect(automatico.disabled).toBe(!completo);
+        expect(gestor.disabled).toBe(!completo);
+        if (!completo) fireEvent.click(automatico);
+        fireEvent.click(gestor);
+        if (completo) {
+          await waitFor(() =>
+            expect(db.envios).toMatchObject([
+              { nome: "exclusive_auto_enviar_gestor", args: { _id: ID, _data_errada: false } },
+            ]),
+          );
+        } else expect(db.envios).toEqual([]);
+        cleanup();
+      }
     }
-  });
+  }, 15000);
 });
