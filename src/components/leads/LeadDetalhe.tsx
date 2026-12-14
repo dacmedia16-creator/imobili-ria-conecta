@@ -104,6 +104,7 @@ export function LeadDetalhe({
   onClose: () => void;
   onChanged: () => void;
 }) {
+  const [erroEventos, setErroEventos] = useState(false);
   const [eventos, setEventos] = useState<LeadEvento[] | null>(null);
   const [etapa, setEtapa] = useState<Etapa | "">("");
   const [motivo, setMotivo] = useState("");
@@ -128,21 +129,29 @@ export function LeadDetalhe({
   }, [lead?.id, lead?.responsavel_id]);
 
   const leadId = lead?.id ?? null;
+  const exigirCompleto = !!crm && lead?.funil === "venda";
   useEffect(() => {
     if (!leadId) return;
     let alive = true;
     setEventos(null);
-    listarEventos(leadId)
+    setErroEventos(false);
+    listarEventos(leadId, exigirCompleto)
       .then((e) => alive && setEventos(e))
-      .catch(() => alive && setEventos([]));
+      .catch(() => {
+        if (alive) setErroEventos(true);
+      });
     return () => {
       alive = false;
     };
-  }, [leadId, versao, eventosVersao]);
+  }, [leadId, versao, eventosVersao, exigirCompleto]);
 
   if (!lead) return null;
   const nomeDe = (id: string | null) =>
     pessoas.find((p) => p.id === id)?.nome ?? (id ? "Pessoa" : "—");
+  const ultimo = eventos
+    ?.slice()
+    .reverse()
+    .find((e) => e.tipo === "contato_feito");
   const captura = capturas.find((c) => c.id === lead.capture_id);
   const imovelTexto = lead.imovel_interesse?.trim() || "";
   // Antes do aceite, o responsável só vê o botão Aceitar (o banco também recusa atendimento sem aceite).
@@ -172,7 +181,13 @@ export function LeadDetalhe({
 
   return (
     <Sheet open={Boolean(lead)} onOpenChange={(o) => !o && onClose()}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
+      <SheetContent
+        className={
+          crm
+            ? "w-full overflow-y-auto sm:max-w-lg [overflow-wrap:anywhere] [&_button]:min-h-11 [&_button]:min-w-11 [&_button]:whitespace-normal [&_input]:min-h-11 [&_select]:min-h-11"
+            : "w-full overflow-y-auto sm:max-w-lg"
+        }
+      >
         <SheetHeader>
           <SheetTitle className="break-words">{lead.nome}</SheetTitle>
           <SheetDescription>
@@ -241,7 +256,12 @@ export function LeadDetalhe({
           )}
 
           <dl className="grid grid-cols-[110px_1fr] gap-x-2 gap-y-1">
-            {lead.contato_liberado ? (
+            {lead.contatoIndisponivel ? (
+              <dd>
+                Não foi possível carregar o contato.{" "}
+                <Button onClick={onChanged}>Tentar de novo</Button>
+              </dd>
+            ) : lead.contato_liberado ? (
               <>
                 <dt className="text-muted-foreground">Telefone</dt>
                 <dd className="break-all">{lead.telefone ?? "—"}</dd>
@@ -290,7 +310,19 @@ export function LeadDetalhe({
             <p className="whitespace-pre-wrap rounded-md border bg-muted/40 p-2">{lead.mensagem}</p>
           )}
 
-          {!precisaAceitar && crm}
+          {crm && venda && (
+            <p>
+              Último contato:{" "}
+              {erroEventos
+                ? "Histórico indisponível"
+                : !eventos
+                  ? "Carregando…"
+                  : ultimo
+                    ? `${dataHora(ultimo.created_at)} · ${textoEvento({ ...ultimo, nota: null }, nomeDe)}`
+                    : "Sem registro de Feito"}
+            </p>
+          )}
+          {crm}
 
           {/* Tarefas do lead (t_e2f9a8f3): quem vê o lead vê as tarefas; cria quem pode atender. */}
           {!precisaAceitar && (
@@ -527,7 +559,12 @@ export function LeadDetalhe({
 
           <section className="space-y-2">
             <h3 className="font-medium">Linha do tempo</h3>
-            {eventos === null ? (
+            {erroEventos ? (
+              <p role="alert">
+                Histórico indisponível.{" "}
+                <Button onClick={() => setVersao((v) => v + 1)}>Tentar de novo</Button>
+              </p>
+            ) : eventos === null ? (
               <p className="text-muted-foreground">Carregando…</p>
             ) : eventos.length === 0 ? (
               <p className="text-muted-foreground">Sem registros.</p>

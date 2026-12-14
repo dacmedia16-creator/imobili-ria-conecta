@@ -4,15 +4,19 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { redirect } from "@tanstack/react-router";
 import { supabase } from "@/integrations/supabase/client";
-import {
-  juntarContatos,
-  mensagemErroLead,
-  type Lead,
-  type LeadContato,
-  type LeadSemContato,
-} from "@/lib/leads";
+import { juntarContatos, mensagemErroLead, type Lead, type LeadSemContato } from "@/lib/leads";
 import { mensagemErroCrm, type Etapa, type Funil, type ResultadoContato } from "@/lib/crm";
-import { semColunaArquivo } from "@/lib/leads-arquivo";
+import {
+  contatosCrm,
+  emLotes,
+  ErroVenda,
+  quadroVenda,
+  tarefasCrm,
+  reservadosCrm,
+} from "./crm-venda-db";
+import { foraDoReativo } from "./leads-reativo";
+import { separarArquivados } from "./leads-arquivo";
+import { hojeSP } from "./crm";
 import type { LeadTarefa, ResumoTarefas } from "@/lib/crm-tarefas";
 import { mapaStatusVendas } from "@/lib/crm-venda-selo";
 import type { SaleStatus } from "@/lib/status";
@@ -49,24 +53,37 @@ export async function guardCrmRoute() {
  */
 export async function listarLeadsCrm(meuId: string | null | undefined): Promise<Lead[]> {
   if (!meuId) return [];
-  // t_8be64394: arquivado fica fora do quadro e da fila do dia (filtro no banco, não ocupa as 1000 vagas).
-  // Banco sem a migration do arquivar: consulta de antes (a tela não quebra se o site sair antes do banco).
-  const consulta = (comArquivo: boolean) => {
-    let q = db
-      .from("leads")
-      .select(comArquivo ? CRM_LEAD_COLS + ",arquivado_em" : CRM_LEAD_COLS)
-      .eq("responsavel_id", meuId);
-    if (comArquivo) q = q.is("arquivado_em", null);
-    return q.order("created_at", { ascending: false }).limit(1000); // shortcut: até 1000 leads por tela (piloto); acima disso precisa paginar.
-  };
-  let { data, error } = await consulta(true);
-  if (error && semColunaArquivo(error)) ({ data, error } = await consulta(false));
-  if (error) falha(error);
-  const leads = (data ?? []) as unknown as LeadSemContato[];
-  if (leads.length === 0) return [];
-  const { data: c, error: e2 } = await db.rpc("lead_contatos", { _ids: leads.map((l) => l.id) });
-  if (e2) falha(e2);
-  return juntarContatos(leads, (c ?? []) as LeadContato[]);
+  // P é a única fonte de Venda. O piloto dos outros funis mantém seu limite e a
+  // ordem; não deixar Venda ocupar as vagas nem entrar pela consulta antiga.
+  const dia = hojeSP();
+  const q = db
+    .from("leads")
+    .select(CRM_LEAD_COLS + ",arquivado_em")
+    .eq("responsavel_id", meuId)
+    .in("funil", ["captacao", "locacao"]);
+  const [venda, noReativo, { data, error }] = await Promise.all([
+    quadroVenda(meuId),
+    reservadosCrm(),
+    q.is("arquivado_em", null).order("created_at", { ascending: false }).limit(1000),
+  ]);
+  if (error || !Array.isArray(data)) throw new ErroVenda("leads");
+  const ids = new Set(venda.map((l) => l.id));
+  const outros = (data as unknown as LeadSemContato[]).filter(
+    (l) =>
+      l.responsavel_id === meuId &&
+      (l.funil === "captacao" || l.funil === "locacao") &&
+      !ids.has(l.id),
+  );
+  const todos = [...venda, ...outros];
+  const lista = separarArquivados(foraDoReativo(todos, noReativo)).ativos;
+  let resultado: Lead[];
+  try {
+    resultado = juntarContatos(lista, await contatosCrm(lista.map((l) => l.id)));
+  } catch {
+    resultado = juntarContatos(lista, []).map((l) => ({ ...l, contatoIndisponivel: true }));
+  }
+  if (dia !== hojeSP()) throw new ErroVenda("virada");
+  return resultado;
 }
 
 /** Mover no quadro. Etapa aberta exige próximo contato; perdido exige motivo da perda. */
@@ -139,26 +156,23 @@ const TAREFA_COLS =
   "id,lead_id,titulo,prazo,responsavel_id,concluida,concluida_em,criado_por,created_at";
 
 /**
- * Resumo de tarefas do quadro INTEIRO numa consulta só (nunca uma por cartão). A RLS do banco filtra:
- * só volta linha de lead que o usuário já vê. Lead sem tarefa não vem (a tela cai na etapa do funil).
+ * Uma linha por lead com tarefas. Se qualquer lote falhar não produzir zeros.
  */
 export async function resumoTarefas(leadIds: string[]): Promise<ResumoTarefas[]> {
-  if (leadIds.length === 0) return [];
-  const { data, error } = await db.rpc("lead_tarefas_resumo", { _ids: leadIds });
-  if (error) falha(error);
-  return (data ?? []) as ResumoTarefas[];
+  return tarefasCrm(leadIds);
 }
 
 /**
- * Status das vendas vinculadas aos leads do quadro, numa consulta só (t_0a1a69a3). Leitura comum de
+ * Status das vendas vinculadas aos leads do quadro, em lotes curtos (t_0a1a69a3). Leitura comum de
  * `sales`: o RLS atual decide; venda que o usuário não vê simplesmente não volta (selo genérico).
  */
 export async function statusVendas(saleIds: string[]): Promise<Map<string, SaleStatus>> {
-  const ids = [...new Set(saleIds.filter(Boolean))];
-  if (ids.length === 0) return new Map();
-  const { data, error } = await db.from("sales").select("id,status").in("id", ids);
-  if (error) falha(error);
-  return mapaStatusVendas(data as { id: string; status: string | null }[]);
+  const linhas = await emLotes(saleIds, 80, async (ids) => {
+    const { data, error } = await db.from("sales").select("id,status").in("id", ids);
+    if (error) falha(error);
+    return data as { id: string; status: string | null }[];
+  });
+  return mapaStatusVendas(linhas);
 }
 
 export async function listarTarefas(leadId: string): Promise<LeadTarefa[]> {

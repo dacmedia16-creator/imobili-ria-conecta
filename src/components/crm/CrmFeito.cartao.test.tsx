@@ -127,13 +127,13 @@ function quadro(l: Lead, opts: { pode?: boolean; tarefas?: Map<string, ResumoTar
 }
 
 describe("T6 cartão do quadro: Feito e Editar", () => {
-  it("botões presentes, lado a lado, com altura mínima de 36 px (min-h-9)", () => {
+  it("botões presentes, lado a lado, com altura mínima de 44 px (min-h-11)", () => {
     const { cartao } = quadro(lead());
     const feito = within(cartao).getByRole("button", { name: "✅ Feito" });
     const editar = within(cartao).getByRole("button", { name: "✏️ Editar" });
     expect(feito.parentElement).toBe(editar.parentElement);
-    expect(feito.className).toContain("min-h-9");
-    expect(editar.className).toContain("min-h-9");
+    expect(feito.className).toContain("min-h-11");
+    expect(editar.className).toContain("min-h-11");
   });
 
   it("clicar em Feito chama onFeito e NÃO abre o lead; idem Editar", () => {

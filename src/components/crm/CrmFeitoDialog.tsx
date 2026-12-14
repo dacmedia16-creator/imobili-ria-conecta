@@ -1,3 +1,4 @@
+import { proximaAcao } from "@/lib/crm-venda";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -45,6 +46,7 @@ export function CrmFeitoDialog({
   const [resultado, setResultado] = useState<ResultadoContato | "">("");
   const [obs, setObs] = useState("");
   const [data, setData] = useState(somarDias(hoje, 1));
+  const digitou = useRef(false);
   const [motivo, setMotivo] = useState("");
   const [busy, setBusy] = useState(false);
   // Trava síncrona contra clique duplo (o estado `busy` só vale no próximo render).
@@ -56,18 +58,25 @@ export function CrmFeitoDialog({
 
   useEffect(() => {
     if (!lead) return;
+    const hoje = hojeSP();
     const s = sugestaoProximo(lead, null, hoje);
     setResultado("");
     setObs("");
     setData(s ? s.data : somarDias(hoje, 1));
+    digitou.current = false;
     setMotivo(s?.motivo ?? "");
-  }, [lead, hoje]);
+  }, [lead]);
 
   if (!lead) return null;
   const erro = validarFeito(resultado, obs, data, motivo, hoje);
 
   const salvar = async () => {
-    if (erro || enviando.current) return;
+    if (enviando.current) return;
+    const mensagem = validarFeito(resultado, obs, data, motivo, hojeSP());
+    if (mensagem) {
+      toast.error(mensagem);
+      return;
+    }
     enviando.current = true;
     setBusy(true);
     try {
@@ -97,7 +106,7 @@ export function CrmFeitoDialog({
 
   return (
     <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-md [overflow-wrap:anywhere] [&_button]:min-h-11 [&_button]:min-w-11 [&_input]:min-h-11 [&_button]:whitespace-normal">
         <DialogHeader>
           <DialogTitle>Como foi?</DialogTitle>
           <DialogDescription className="break-words">
@@ -114,7 +123,11 @@ export function CrmFeitoDialog({
                 size="sm"
                 variant={resultado === r ? "default" : "outline"}
                 aria-pressed={resultado === r}
-                onClick={() => setResultado(r)}
+                onClick={() => {
+                  setResultado(r);
+                  if (!digitou.current && lead.funil === "venda")
+                    setMotivo(proximaAcao(lead, null, r));
+                }}
               >
                 {RESULTADO_CONTATO_LABEL[r]}
               </Button>
@@ -180,7 +193,10 @@ export function CrmFeitoDialog({
                 value={motivo}
                 maxLength={200}
                 placeholder="Ex.: ligar para confirmar a visita"
-                onChange={(e) => setMotivo(e.target.value)}
+                onChange={(e) => {
+                  digitou.current = true;
+                  setMotivo(e.target.value);
+                }}
               />
             </label>
           </div>

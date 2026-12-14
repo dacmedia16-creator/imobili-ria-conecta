@@ -2,11 +2,16 @@
 // Kit v3: monta as páginas das rotas com Supabase real e rede sintética. A matriz de RLS roda no PostgreSQL.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { hojeSP } from "@/lib/crm";
 import { CrmPagina } from "./CrmPagina";
 import { LeadsPagina } from "@/components/leads/LeadsPagina";
 import { listarLeads } from "@/lib/leads-db";
 
-const st = vi.hoisted(() => ({ user: { id: "dono" }, roles: ["corretor"], sucesso: vi.fn() }));
+const st = vi.hoisted(() => ({
+  user: { id: "00000000-0000-4000-8000-000000000002" },
+  roles: ["corretor"],
+  sucesso: vi.fn(),
+}));
 vi.mock("@/lib/auth", () => ({
   useAuth: () => ({ ...st, hasAny: (rs: string[]) => rs.some((r) => st.roles.includes(r)) }),
 }));
@@ -26,12 +31,12 @@ vi.mock("@/integrations/supabase/client", async () => {
   };
 });
 const lead = {
-  id: "alvo",
+  id: "00000000-0000-4000-8000-000000000001",
   nome: "Lead Fictício",
   funil: "venda",
   origem: "manual",
   etapa: "novo",
-  responsavel_id: "dono",
+  responsavel_id: "00000000-0000-4000-8000-000000000002",
   created_at: "2026-12-01",
   updated_at: "2026-12-01",
   etapa_em: "2026-12-01",
@@ -55,6 +60,48 @@ beforeEach(() => {
     const u = new URL(url);
     const nome = u.pathname.split("/").pop()!;
     chamadas.push(nome);
+    if (nome === "lead_reativo_sou_dono") return Response.json(false);
+    if (nome === "crm_venda_quadro") {
+      const tempo = "2026-12-01T12:00:00Z";
+      const item = {
+        ...lead,
+        id: "00000000-0000-4000-8000-000000000001",
+        responsavel_id: "00000000-0000-4000-8000-000000000002",
+        created_at: tempo,
+        updated_at: tempo,
+        etapa_em: tempo,
+        aceito_em: tempo,
+        mensagem: null,
+        atribuido_em: null,
+        capture_id: null,
+        captador_id: null,
+        motivo_perda_id: null,
+        motivo_perda_obs: null,
+        ultima_interacao_em: null,
+        no_banco_desde: null,
+        simulado: false,
+        anuncio_codigo: null,
+        anuncio_portal_id: null,
+        portal_tipo: null,
+        portal_temperatura: null,
+        portal_transacao: null,
+        proximo_contato_em: null,
+        proximo_contato_motivo: null,
+        sale_id: null,
+        capture_convertida_id: null,
+        convertido_em: null,
+        arquivado_em: null,
+        imovel_interesse: null,
+        temperatura: null,
+        revisao: 0,
+        pode_classificar: true,
+      };
+      return Response.json({
+        itens: arquivo.length ? [] : [item],
+        total: arquivo.length ? 0 : 1,
+        hoje_sp: hojeSP(),
+      });
+    }
     if (nome === "leads") {
       const de = Number(u.searchParams.get("offset"));
       const arq = u.searchParams.get("arquivado_em") === "not.is.null";
@@ -62,7 +109,9 @@ beforeEach(() => {
     }
     if (nome === "lead_motivos_perda") return Response.json([motivo]);
     if (nome === "lead_opcoes")
-      return Response.json({ responsaveis: [{ id: "dono", nome: "Pessoa Exemplo" }] });
+      return Response.json({
+        responsaveis: [{ id: "00000000-0000-4000-8000-000000000002", nome: "Pessoa Exemplo" }],
+      });
     if (nome === "lead_arquivar") {
       gravacoes.push(JSON.parse(String(init.body)));
       if (indisponivel)
@@ -72,6 +121,7 @@ beforeEach(() => {
           { code: "22023", message: "Lead ganho nao pode ser arquivado" },
           { status: 400 },
         );
+      arquivo = [lead];
       return Response.json("2026-12-02");
     }
     return Response.json([]);
@@ -116,8 +166,9 @@ it("confirma uma vez, sem obs vazia e sem envio", async () => {
   fireEvent.click(botao);
   fireEvent.click(botao);
   await waitFor(() => expect(screen.queryAllByTestId("crm-cartao")).toHaveLength(0));
-  expect(gravacoes).toEqual([{ _lead: "alvo", _motivo_id: "mot" }]);
-  expect(chamadas).toEqual(["lead_arquivar"]);
+  expect(gravacoes).toEqual([{ _lead: "00000000-0000-4000-8000-000000000001", _motivo_id: "mot" }]);
+  expect(chamadas.filter((n) => n === "lead_arquivar")).toEqual(["lead_arquivar"]);
+  expect(chamadas).toContain("crm_venda_quadro");
   expect(st.sucesso).toHaveBeenCalledWith("Lead arquivado. O gestor pode devolver.");
 });
 it("erro mantém motivo e cartão; nova tentativa explícita", async () => {
@@ -130,14 +181,20 @@ it("erro mantém motivo e cartão; nova tentativa explícita", async () => {
   falha = false;
   fireEvent.click(botao);
   await waitFor(() => expect(st.sucesso).toHaveBeenCalledTimes(1));
-  expect(gravacoes).toEqual(Array(2).fill({ _lead: "alvo", _motivo_id: "mot", _obs: "teste" }));
+  expect(gravacoes).toEqual(
+    Array(2).fill({
+      _lead: "00000000-0000-4000-8000-000000000001",
+      _motivo_id: "mot",
+      _obs: "teste",
+    }),
+  );
 });
 const arq = {
   ...lead,
   id: "arq",
   nome: "Arquivo Exemplo",
   arquivado_em: "2026-12-03",
-  arquivado_por: "dono",
+  arquivado_por: "00000000-0000-4000-8000-000000000002",
   arquivado_motivo_id: "mot",
 };
 it.each(["admin", "super_admin", "gestor", "team_leader"])(

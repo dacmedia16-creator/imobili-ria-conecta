@@ -102,6 +102,7 @@ export type Lead = {
   simulado: boolean;
   // Contato (migration 20261025160000): false = o banco não liberou telefone/e-mail (aguardando aceite).
   contato_liberado: boolean;
+  contatoIndisponivel?: boolean;
   // Grupo ZAP (migration 20261025170000). Só preenchidos em leads de origem "grupo_olx".
   anuncio_codigo?: string | null;
   anuncio_portal_id?: string | null;
