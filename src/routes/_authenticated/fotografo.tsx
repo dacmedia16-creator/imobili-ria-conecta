@@ -1,5 +1,8 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lerAgenda, type AcessoFoto, type LeituraAgenda } from "@/lib/agenda-fotografo";
+import { AgendaAutomatica } from "@/components/fotos/AgendaAutomatica";
+import { ehSoLocacao } from "@/lib/papel-locacao";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { CalendarDays, Camera, CheckCircle2, Lock, Trash2, Unlock, XCircle } from "lucide-react";
@@ -52,6 +55,7 @@ export const Route = createFileRoute("/_authenticated/fotografo")({
 /** Só-fotógrafo com o módulo desligado: aviso simples, sem redirecionar (evita vaivém). */
 function FotografoGate() {
   const { fotosDesligado } = Route.useRouteContext();
+  const { user, roles, loading, platformContext } = useAuth();
   if (fotosDesligado)
     return (
       <div className="space-y-6">
@@ -64,18 +68,143 @@ function FotografoGate() {
         </EmptyState>
       </div>
     );
-  return <FotografoPage />;
+  if (loading) return <ListSkeleton />;
+  if (!user || !roles.length || ehSoLocacao(roles))
+    return <p role="alert">Sem acesso à agenda desta imobiliária.</p>;
+  return (
+    <AgendaPorContexto
+      uid={user.id}
+      key={[user.id, platformContext?.organizationId, ...roles].join(":")}
+    />
+  );
+}
+
+function AgendaPorContexto({ uid }: { uid: string }) {
+  const { roles } = useAuth();
+  const { aba } = Route.useSearch();
+  const navigate = useNavigate({ from: Route.fullPath });
+  const [leitura, setLeitura] = useState<
+    (LeituraAgenda & { geracao: number; signal: AbortSignal }) | null
+  >(null);
+  const geracao = useRef(0);
+  const [erro, setErro] = useState(false);
+  const [mensagem, setMensagem] = useState("");
+  const escolha = useRef<string | null>(null);
+  const controle = useRef<AbortController | null>(null);
+  const gravando = useRef(false);
+  const atualizar = useCallback(() => {
+    if (gravando.current) return;
+    controle.current?.abort();
+    const req = new AbortController();
+    controle.current = req;
+    setErro(false);
+    setLeitura(null);
+    const inicio = performance.now();
+    let temporizador: number;
+    req.signal.addEventListener("abort", () => clearTimeout(temporizador));
+    void lerAgenda(uid, escolha.current, req.signal)
+      .then((dados) => {
+        if (req.signal.aborted) return;
+        if (dados.modo === "auto") {
+          const agora = Date.parse(dados.grade.agora);
+          let proxima = Date.parse(isoSaoPaulo(somarDias(dados.grade.hoje, 1), "00:00"));
+          for (const item of [...dados.lista, ...dados.grade.dias.flatMap((d) => d.blocos)]) {
+            const t = Date.parse(item.inicio);
+            if (t > agora && t < proxima) proxima = t;
+          }
+          temporizador = window.setTimeout(
+            atualizar,
+            Math.max(50, proxima - agora - (performance.now() - inicio) + 100),
+          );
+        }
+        // Mesmo quando React agrupa o fim da escrita e a releitura, descartar o diálogo e a trava visual anteriores.
+        setLeitura({ ...dados, geracao: ++geracao.current, signal: req.signal });
+      })
+      .catch(() => {
+        if (!req.signal.aborted) setErro(true);
+      });
+  }, [uid]);
+  useEffect(() => {
+    atualizar();
+    return () => controle.current?.abort();
+  }, [atualizar]);
+  const antigo = leitura?.modo === "anterior";
+  useEffect(() => {
+    if (antigo) return;
+    window.addEventListener("focus", atualizar);
+    return () => window.removeEventListener("focus", atualizar);
+  }, [antigo, atualizar]);
+  if (leitura?.modo === "anterior") return <FotografoPage inicial={leitura.perfil} />;
+  if (leitura?.modo === "negado")
+    return (
+      <EmptyState
+        icon={Camera}
+        action={
+          ehSoFotografo(roles) ? undefined : (
+            <Link to="/agendar-fotos">Voltar ao Agendar fotos</Link>
+          )
+        }
+      >
+        <p role="alert">
+          Esta tela é só do fotógrafo designado e da administração desta imobiliária.
+        </p>
+      </EmptyState>
+    );
+  return (
+    <div className="min-w-0 space-y-3">
+      {mensagem && (
+        <p role="status" className="rounded-lg border p-3">
+          {mensagem}
+        </p>
+      )}
+      {erro ? (
+        <div role="alert">
+          Não foi possível atualizar a agenda. Confira seu acesso e tente novamente.{" "}
+          <Button className="min-h-11" onClick={atualizar}>
+            Tentar de novo
+          </Button>
+        </div>
+      ) : !leitura ? (
+        <p role="status">Atualizando a agenda…</p>
+      ) : (
+        <AgendaAutomatica
+          key={leitura.geracao}
+          uid={uid}
+          dados={leitura}
+          aba={aba ?? "sessoes"}
+          onAba={(a: AbaFotografo) => void navigate({ search: { aba: a } })}
+          onDia={(d) => {
+            escolha.current = d;
+            setMensagem("");
+            atualizar();
+          }}
+          signal={leitura.signal}
+          iniciar={() => {
+            if (gravando.current) return false;
+            gravando.current = true;
+            setMensagem("");
+            return true;
+          }}
+          terminar={(m) => {
+            gravando.current = false;
+            setMensagem(m);
+            atualizar();
+          }}
+        />
+      )}
+    </div>
+  );
 }
 
 type Acao = { tipo: "recusar" | "desmarcar"; sessao: SessaoFoto } | null;
 
-function FotografoPage() {
+function FotografoPage({ inicial }: { inicial: AcessoFoto }) {
   const { aba } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const { roles } = useAuth();
   const soFotografo = ehSoFotografo(roles);
   const notify = useServerFn(notifyPhotoSession);
-  const [resumo, setResumo] = useState<ResumoFotos | null>(null);
+  const [resumo, setResumo] = useState<AcessoFoto | null>(null);
   const [agenda, setAgenda] = useState<AgendaFotografo | null>(null);
   const [historico, setHistorico] = useState<AgendaFotografo | null>(null);
   const [erro, setErro] = useState<string | null>(null);
@@ -84,8 +213,8 @@ function FotografoPage() {
   const [ocupado, setOcupado] = useState<string | null>(null);
   const [livres, setLivres] = useState<string[]>([]);
 
-  const carregar = useCallback(async () => {
-    const r = await fotosDb.rpc("photo_meu_resumo");
+  const carregar = useCallback(async (primeira?: AcessoFoto) => {
+    const r = primeira ? { data: primeira, error: null } : await fotosDb.rpc("photo_meu_resumo");
     if (r.error) return setErro(mensagemErroFoto(r.error, "Não foi possível carregar."));
     const res = r.data as ResumoFotos;
     setResumo(res);
@@ -101,8 +230,8 @@ function FotografoPage() {
     setHistorico((h.data as AgendaFotografo | null) ?? { faixas: [], sessoes: [] });
   }, []);
   useEffect(() => {
-    void carregar();
-  }, [carregar]);
+    void carregar(inicial);
+  }, [carregar, inicial]);
 
   const rodar = async (
     id: string,

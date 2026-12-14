@@ -52,6 +52,7 @@ export function EscolhaDataCard({
   onSelect,
   cores,
   aPartirDe,
+  calendario,
   children,
 }: {
   selected: string;
@@ -59,6 +60,8 @@ export function EscolhaDataCard({
   cores?: DiasColoridos;
   /** Bloqueia os dias antes desta data ("YYYY-MM-DD"). */
   aPartirDe?: string;
+  /** Permite à agenda de fotos fornecer o calendário com a legenda própria. */
+  calendario?: ReactNode;
   children?: ReactNode;
 }) {
   // O mês acompanha o dia escolhido (ex.: quando a tela escolhe o 1º dia livre no mês seguinte).
@@ -77,25 +80,27 @@ export function EscolhaDataCard({
         <CardDescription>Veja a agenda do dia selecionado.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <Calendar
-          mode="single"
-          selected={dataDeChave(selected)}
-          onSelect={(date) => date && onSelect(chaveDeData(date))}
-          month={mes}
-          onMonthChange={setMes}
-          className="mx-auto rounded-md border"
-          disabled={aPartirDe ? { before: dataDeChave(aPartirDe) } : undefined}
-          modifiers={
-            cores
-              ? {
-                  disponivel: cores.disponivel.map(dataDeChave),
-                  reservado: cores.reservado.map(dataDeChave),
-                  comIndicadorReserva: cores.comIndicadorReserva.map(dataDeChave),
-                }
-              : undefined
-          }
-          modifiersClassNames={cores ? CLASSES_COR : undefined}
-        />
+        {calendario ?? (
+          <Calendar
+            mode="single"
+            selected={dataDeChave(selected)}
+            onSelect={(date) => date && onSelect(chaveDeData(date))}
+            month={mes}
+            onMonthChange={setMes}
+            className="mx-auto rounded-md border"
+            disabled={aPartirDe ? { before: dataDeChave(aPartirDe) } : undefined}
+            modifiers={
+              cores
+                ? {
+                    disponivel: cores.disponivel.map(dataDeChave),
+                    reservado: cores.reservado.map(dataDeChave),
+                    comIndicadorReserva: cores.comIndicadorReserva.map(dataDeChave),
+                  }
+                : undefined
+            }
+            modifiersClassNames={cores ? CLASSES_COR : undefined}
+          />
+        )}
         {cores && <LegendaCores />}
         {children}
       </CardContent>
