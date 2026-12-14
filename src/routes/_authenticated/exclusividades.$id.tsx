@@ -49,8 +49,6 @@ import {
   manualPendencies,
   ownerNamesSummary,
   formatDateBR,
-  VALIDITY_STYLE,
-  validityText,
   fillExclusiveTemplate,
   missingRequirements,
   addOwner,
@@ -158,7 +156,8 @@ import {
   type PlanoSemanas,
 } from "@/lib/capture-dossie";
 import { canBuildCompletePdf, completePdfDocs, signaturePdfName } from "@/lib/capture-pdfs";
-import type { FeedbackAction } from "@/lib/owner-feedback-actions";
+import { ActionsCard } from "@/components/feedback/ActionsCard";
+import { summarizeActions, type FeedbackAction } from "@/lib/owner-feedback-actions";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import {
@@ -210,6 +209,10 @@ import { Button } from "@/components/ui/button";
 import { ReuniaoProprietario } from "@/components/exclusividades/ReuniaoProprietario";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { HistoricoAuditadoCard } from "@/components/exclusividades/HistoricoAuditadoCard";
+import {
+  VisaoGestaoAprovada,
+  VigenciaAprovada,
+} from "@/components/exclusividades/VisaoGestaoAprovada";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -1829,9 +1832,151 @@ function ExclusiveDetail() {
   // botão Aprovar) passa para o passo 5 "Documento assinado".
   const approvalStep: CaptureStep = signedStep ? "assinado" : "revisao";
   const lastStep = captureSteps[captureSteps.length - 1].key;
-  return (
-    <div className="space-y-5 pb-10">
-      <Link to="/exclusividades" className="text-sm text-primary underline">
+  const gestao = capture.status === "aprovada" && !corrigindoAtivo;
+  const reuniao = <ReuniaoProprietario capture={capture} podeRegistrar={!corrigindoAtivo} />;
+  const checklist = (
+    <ChecklistCorretor
+      key={`${capture.id}:${user?.id}:${capture.status}:${archived}`}
+      capture={capture}
+    />
+  );
+  const historico = (gestao || step === "revisao" || step === "assinado") && (
+    <HistoricoAuditadoCard total={history.length}>
+      {history.map((h) => {
+        const quando = new Date(h.created_at).toLocaleString("pt-BR", {
+          timeZone: "America/Sao_Paulo",
+        });
+        if (h.action === "transferida") {
+          return (
+            <div key={h.id} className="border-b py-1" data-testid="historico-transferida">
+              Em {quando} · {textoTransferencia(lerTransferencia(h.detail))} ·{" "}
+              {autorDoHistorico(h, user?.id)}
+            </div>
+          );
+        }
+        if (h.action === "contato_corrigido") {
+          return (
+            <div key={h.id} className="border-b py-1" data-testid="historico-contato">
+              Em {quando} · contato do proprietário corrigido · {autorDoHistorico(h, user?.id)}
+              {h.detail ? ` · ${h.detail}` : ""}
+            </div>
+          );
+        }
+        if (h.action === "proprietario_removido") {
+          return (
+            <div key={h.id} className="border-b py-1" data-testid="historico-proprietario-removido">
+              Em {quando} · {textoProprietarioRemovido(h.detail)} · {autorDoHistorico(h, user?.id)}
+            </div>
+          );
+        }
+        if (h.action === "corrigida") {
+          const c = lerCorrecao(h.detail);
+          return (
+            <div key={h.id} className="border-b py-1" data-testid="historico-corrigida">
+              Em {quando} · dados corrigidos (continua aprovada) · {autorDoHistorico(h, user?.id)}
+              {c.por ? ` (${c.por})` : ""}
+              {c.mudancas.length > 0 && (
+                <ul className="mt-1 list-inside list-disc text-muted-foreground">
+                  {c.mudancas.map((m, i) => (
+                    <li key={i}>{textoMudanca(m)}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          );
+        }
+        // Aprovação automática (t_2cbd375c, PR3b): o banco grava o captador/quem agiu, mas foi o sistema.
+        const autor = autorAprovacaoAutomatica(h.detail) ?? autorDoHistorico(h, user?.id);
+        return (
+          <div key={h.id} className="border-b py-1">
+            Em {quando} · {h.action} · {autor}
+            {h.detail ? ` · ${h.detail}` : ""}
+          </div>
+        );
+      })}
+    </HistoricoAuditadoCard>
+  );
+  const acoesDocumentos = (
+    <div className="flex flex-wrap gap-2 pt-2">
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={docs.length === 0}
+        onClick={() => allDocs(true)}
+      >
+        <Printer className="mr-2 h-4 w-4" />
+        Imprimir todos
+      </Button>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={docs.length === 0}
+        onClick={() => allDocs(false)}
+      >
+        <Download className="mr-2 h-4 w-4" />
+        Baixar todos (PDF)
+      </Button>
+    </div>
+  );
+  const pdfCompleto = canBuildCompletePdf(capture, docs, !!currentSigned) && (
+    <Button size="sm" disabled={busy} onClick={downloadComplete}>
+      <Download className="mr-1 h-4 w-4" /> Baixar PDF completo (contrato assinado + documentos)
+    </Button>
+  );
+  const desfazer = podeDesfazerAprovada({
+    admin: isAdmin,
+    status: capture.status,
+    archived,
+    temVendaAtiva: !!vendaInfo.venda,
+  }) && (
+    <CartaoDesfazerAprovada
+      busy={busy}
+      reason={reason}
+      onReason={setReason}
+      onDesfazer={() => action("devolver")}
+    />
+  );
+  const resumoAssinado = signedStep && (
+    <DocumentoAssinadoResumo
+      info={signedInfo}
+      fileName={signedDoc?.file_name}
+      anexadoEm={signedDoc?.created_at}
+      aprovada={capture.status === "aprovada"}
+    />
+  );
+  const desempenho = (
+    <>
+      {/* Nota do imóvel também na captação (t_4e14c8ed item 5, aprovado por Denis 13/12): mesmo card do
+          Feedback, mesma regra (dono/admin responde T3/T5, gestão da equipe só lê; sem assinatura =
+          "Nota disponível depois da assinatura"). Captação encerrada não tem nota. */}
+      {!archived && !finalizada && <NotaImovelCard key={capture.id} captureId={capture.id} />}
+      {capture.status === "aprovada" && (
+        <>
+          <AnuncioPortais captureId={capture.id} />
+          <PlanoChecklist
+            captureId={capture.id}
+            editable={!archived}
+            encerrada={encerradaPelaVenda(vendaInfo.venda)}
+          />
+          {/* Proposta de compra (t_da0dac53): só com o módulo proposta_compra ligado. */}
+          <PropostasCaptacao
+            captureId={capture.id}
+            podeCriar={vendaInfo.pode_virar && !vendaInfo.venda && !archived}
+          />
+        </>
+      )}
+    </>
+  );
+  const cabecalho = (
+    <>
+      <Link
+        to="/exclusividades"
+        className={
+          gestao
+            ? "inline-flex min-h-11 items-center text-sm text-primary underline"
+            : "text-sm text-primary underline"
+        }
+      >
         ← Captações
       </Link>
       <div className="rounded-2xl border bg-gradient-to-br from-primary/10 via-card to-card p-4 shadow-sm sm:p-6">
@@ -1839,6 +1984,11 @@ function ExclusiveDetail() {
           Captação exclusiva · {captureUnitLabel(capture, units)}
         </h1>
         <p className="text-sm text-muted-foreground">
+          {gestao && archived && (
+            <span className="mr-2 rounded-full bg-muted px-2 py-1 text-xs font-semibold">
+              Arquivada
+            </span>
+          )}
           {manual && (
             <span
               className="mr-2 rounded-full px-2 py-0.5 text-xs font-medium text-white"
@@ -1856,7 +2006,11 @@ function ExclusiveDetail() {
               : capture.status === "enviada" && proprioGestor
                 ? "Pronta para assinatura"
                 : statusLabels[capture.status]}{" "}
-          · Criada em {capture.created_on_sp} (São Paulo). Captador: {capture.broker_name}
+          · Criada em{" "}
+          {gestao && capture.created_on_sp
+            ? formatDateBR(capture.created_on_sp)
+            : capture.created_on_sp}{" "}
+          (São Paulo). Captador: {capture.broker_name}
         </p>
         {capture.status === "aprovada" && (
           <p
@@ -1868,27 +2022,11 @@ function ExclusiveDetail() {
           </p>
         )}
         {capture.status === "aprovada" && (
-          <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-            {validity ? (
-              <>
-                <span
-                  className={`rounded-full px-2 py-0.5 font-medium ${VALIDITY_STYLE[validity.level]}`}
-                >
-                  {validityText(validity)}
-                </span>
-                <span className="text-muted-foreground">
-                  Exclusividade de {validity.days} dias: assinada em {formatDateBR(validity.start)},
-                  válida até {formatDateBR(validity.end)}.
-                </span>
-              </>
-            ) : (
-              <span className="text-muted-foreground">Data de assinatura não registrada.</span>
-            )}
-          </div>
+          <VigenciaAprovada validity={validity} signedOn={capture.signed_on} />
         )}
         {/* Reunião de 45 dias (t_c337fc12): só com o módulo avisos_exclusividade ligado. Quem vê a
             captação registra; o banco repete a checagem (exclusive_reuniao_registrar). */}
-        <ReuniaoProprietario capture={capture} podeRegistrar={!corrigindoAtivo} />
+        {!gestao && reuniao}
         {vendaInfo.venda && <VendaDaCaptacaoAviso venda={vendaInfo.venda} />}
         {finalizada && (
           <p
@@ -1940,7 +2078,11 @@ function ExclusiveDetail() {
             capture.status === "aprovada" && (
               <Button
                 size="sm"
-                className="bg-emerald-600 text-white hover:bg-emerald-700"
+                className={
+                  gestao
+                    ? "bg-emerald-700 text-white hover:bg-emerald-800"
+                    : "bg-emerald-600 text-white hover:bg-emerald-700"
+                }
                 disabled={busy || corrigindoAtivo}
                 onClick={virouVenda}
               >
@@ -1958,12 +2100,7 @@ function ExclusiveDetail() {
               <CircleCheckBig className="mr-1 h-4 w-4" /> Finalizar captação
             </Button>
           )}
-          {canBuildCompletePdf(capture, docs, !!currentSigned) && (
-            <Button size="sm" disabled={busy} onClick={downloadComplete}>
-              <Download className="mr-1 h-4 w-4" /> Baixar PDF completo (contrato assinado +
-              documentos)
-            </Button>
-          )}
+          {!gestao && pdfCompleto}
           {!hasContract ? (
             <Button
               variant="outline"
@@ -2007,6 +2144,202 @@ function ExclusiveDetail() {
           )}
         </div>
       </div>
+    </>
+  );
+  const avisos = temPendencias && (
+    <section
+      aria-labelledby="pendencias-titulo"
+      data-testid="bloco-pendencias"
+      className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+    >
+      <h2 id="pendencias-titulo" className="text-sm font-semibold">
+        {gestao ? "Avisos" : "Pendências"}
+      </h2>
+      {conflicts.length > 0 && (
+        <div role="alert" className="text-sm">
+          <strong>Atenção: já existe captação ativa neste endereço.</strong>
+          <ul className="mt-1 list-disc pl-5">
+            {conflicts.map((c, i) => (
+              <li key={i}>
+                {c.broker_name || "—"} · {statusLabels[c.status as Capture["status"]] ?? c.status} ·
+                criada em {formatDateBR(c.created_on_sp)}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 text-xs">{textoConfiraConflito(propriaTexto)}</p>
+        </div>
+      )}
+      {capture.status === "devolvida" && cancelamentoCorrigir && (
+        <div role="alert" className="text-sm" data-testid="faixa-cancelado-corrigir">
+          <strong>Envio cancelado para correção</strong>: Cancelado por {cancelamentoCorrigir.quem}{" "}
+          em {cancelamentoCorrigir.quando}: {cancelamentoCorrigir.motivo}
+          <br />
+          Corrija os dados e envie de novo ao gestor: ele gera o PDF e envia pela Clicksign.
+        </div>
+      )}
+      {capture.status === "devolvida" && devolucao && !cancelamentoCorrigir && (
+        <div role="alert" className="text-sm">
+          <strong>Devolvida para ajuste</strong> por {devolucao.quem} em {devolucao.quando}.
+          <br />
+          Motivo: {devolucao.motivo}
+        </div>
+      )}
+      {archived && !finalizada && (
+        <p className="text-sm">
+          Captação arquivada: fora da lista principal e sem edição. Desarquive para voltar a usar.
+        </p>
+      )}
+      {avisoTransferida && (
+        <p role="status" data-testid="aviso-transferida" className="text-sm">
+          {avisoTransferida}
+        </p>
+      )}
+      {pendenciasVisiveis.length > 0 && (
+        <ul className="space-y-1 text-sm" data-testid="pendencias-lista">
+          {pendenciasVisiveis.map((p) => (
+            <li key={p.texto} className="flex flex-wrap items-center gap-x-2">
+              <span>
+                {p.texto}
+                {p.opcional ? " (opcional)" : ""}
+              </span>
+              {step !== p.passo && (
+                <button
+                  type="button"
+                  // Manual no celular: alvo >= 44 px (t_f5d57861); captação normal como antes.
+                  className={
+                    manual
+                      ? "min-h-11 min-w-11 text-left font-medium text-primary underline"
+                      : "min-h-8 font-medium text-primary underline"
+                  }
+                  onClick={() => setStep(p.passo as CaptureStep)}
+                >
+                  Ir para {rotuloPasso(p.passo)}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+  // Proprietários, imóvel, ficha e condições: o mesmo JSX no passo "Dados" e na consulta da gestão.
+  // Fora do rascunho/devolvida e sem Corrigir dados ativo, editaDados=false: todos os campos ficam travados.
+  const dadosCadastro = (
+    <>
+      <OwnerBlocks
+        {...ownerBlocksCommon}
+        badges="fields"
+        title="Proprietários (CONTRATANTES)"
+        renderBody={ownerFields}
+      />
+      <Card>
+        <CardHeader>
+          <CardTitle>Imóvel</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            {PROPERTY_FIELDS.map(({ key, label, required }) =>
+              key === "valor_imovel" ? (
+                <div key={label} className="space-y-1">
+                  <Label>
+                    {label}
+                    {required ? " *" : ""}
+                  </Label>
+                  <Input
+                    aria-label={label}
+                    inputMode="numeric"
+                    placeholder="R$ 0,00"
+                    value={normalizeReais(form.imovel.valor_imovel)}
+                    disabled={!editaDados || busy}
+                    onChange={(e) => edit("imovel", "valor_imovel", typeReais(e.target.value))}
+                  />
+                </div>
+              ) : key === "tipo_imovel" ? (
+                <div key={label} className="space-y-1">
+                  <Label>
+                    {label}
+                    {required && !manual ? " *" : ""}
+                  </Label>
+                  <Select
+                    value={
+                      (isTipoImovel(form.imovel.tipo_imovel)
+                        ? form.imovel.tipo_imovel
+                        : tipoImovelDoTexto(form.imovel.tipo_imovel)) ?? ""
+                    }
+                    disabled={!editaDados || busy}
+                    onValueChange={(v) => edit("imovel", "tipo_imovel", v)}
+                  >
+                    <SelectTrigger aria-label={label}>
+                      <SelectValue placeholder="Selecione" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {TIPOS_IMOVEL.map((t) => (
+                        <SelectItem key={t} value={t}>
+                          {t}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              ) : (
+                field(
+                  label,
+                  form.imovel[key],
+                  (v) => edit("imovel", key as PropertyField, v),
+                  required,
+                  true,
+                )
+              ),
+            )}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Documentos opcionais não dispensam o preenchimento manual dos dados necessários ao
+            contrato.
+          </p>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>Ficha do imóvel</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            {FICHA_CAPTACAO_CAMPOS.filter(({ key }) =>
+              campoVisivel(key, tipoImovelDoTexto(form.imovel.tipo_imovel)),
+            ).map(({ key, label, area }) => (
+              <div key={key} className="space-y-1">
+                <Label>{label}</Label>
+                <Input
+                  aria-label={label}
+                  inputMode={area ? "decimal" : "numeric"}
+                  maxLength={20}
+                  value={form.ficha?.[key] ?? ""}
+                  disabled={!editaDados || busy}
+                  onChange={(e) => editFicha(key, e.target.value)}
+                />
+              </div>
+            ))}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Mesmos campos do Estudo de Mercado. Quando a captação virar venda, estes dados vão para
+            a venda como sugestão; o corretor confirma a área útil lá.
+          </p>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>Condições do contrato</CardTitle>
+        </CardHeader>
+        <CardContent className="grid gap-3 sm:grid-cols-2">
+          {TERMS_FIELDS.map(({ key, label }) =>
+            field(label, form.condicoes[key], (v) => edit("condicoes", key as TermsField, v), true),
+          )}
+        </CardContent>
+      </Card>
+    </>
+  );
+  const etapas = !gestao && (
+    <>
       <nav
         aria-label="Etapas da captação"
         className={`grid grid-cols-2 gap-2 ${captureSteps.length > 4 ? "sm:grid-cols-5" : "sm:grid-cols-4"}`}
@@ -2035,104 +2368,8 @@ function ExclusiveDetail() {
           </Button>
         ))}
       </nav>
-      {/* Nota do imóvel também na captação (t_4e14c8ed item 5, aprovado por Denis 13/12): mesmo card do
-          Feedback, mesma regra (dono/admin responde T3/T5, gestão da equipe só lê; sem assinatura =
-          "Nota disponível depois da assinatura"). Captação encerrada não tem nota. */}
-      {!archived && !finalizada && <NotaImovelCard key={capture.id} captureId={capture.id} />}
-      {capture.status === "aprovada" && (
-        <>
-          <AnuncioPortais captureId={capture.id} />
-          <PlanoChecklist
-            captureId={capture.id}
-            editable={!archived}
-            encerrada={encerradaPelaVenda(vendaInfo.venda)}
-          />
-          {/* Proposta de compra (t_da0dac53): só com o módulo proposta_compra ligado. */}
-          <PropostasCaptacao
-            captureId={capture.id}
-            podeCriar={vendaInfo.pode_virar && !vendaInfo.venda && !archived}
-          />
-        </>
-      )}
-      {temPendencias && (
-        <section
-          aria-labelledby="pendencias-titulo"
-          data-testid="bloco-pendencias"
-          className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
-        >
-          <h2 id="pendencias-titulo" className="text-sm font-semibold">
-            Pendências
-          </h2>
-          {conflicts.length > 0 && (
-            <div role="alert" className="text-sm">
-              <strong>Atenção: já existe captação ativa neste endereço.</strong>
-              <ul className="mt-1 list-disc pl-5">
-                {conflicts.map((c, i) => (
-                  <li key={i}>
-                    {c.broker_name || "—"} ·{" "}
-                    {statusLabels[c.status as Capture["status"]] ?? c.status} · criada em{" "}
-                    {formatDateBR(c.created_on_sp)}
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-1 text-xs">{textoConfiraConflito(propriaTexto)}</p>
-            </div>
-          )}
-          {capture.status === "devolvida" && cancelamentoCorrigir && (
-            <div role="alert" className="text-sm" data-testid="faixa-cancelado-corrigir">
-              <strong>Envio cancelado para correção</strong>: Cancelado por{" "}
-              {cancelamentoCorrigir.quem} em {cancelamentoCorrigir.quando}:{" "}
-              {cancelamentoCorrigir.motivo}
-              <br />
-              Corrija os dados e envie de novo ao gestor: ele gera o PDF e envia pela Clicksign.
-            </div>
-          )}
-          {capture.status === "devolvida" && devolucao && !cancelamentoCorrigir && (
-            <div role="alert" className="text-sm">
-              <strong>Devolvida para ajuste</strong> por {devolucao.quem} em {devolucao.quando}.
-              <br />
-              Motivo: {devolucao.motivo}
-            </div>
-          )}
-          {archived && !finalizada && (
-            <p className="text-sm">
-              Captação arquivada: fora da lista principal e sem edição. Desarquive para voltar a
-              usar.
-            </p>
-          )}
-          {avisoTransferida && (
-            <p role="status" data-testid="aviso-transferida" className="text-sm">
-              {avisoTransferida}
-            </p>
-          )}
-          {pendenciasVisiveis.length > 0 && (
-            <ul className="space-y-1 text-sm" data-testid="pendencias-lista">
-              {pendenciasVisiveis.map((p) => (
-                <li key={p.texto} className="flex flex-wrap items-center gap-x-2">
-                  <span>
-                    {p.texto}
-                    {p.opcional ? " (opcional)" : ""}
-                  </span>
-                  {step !== p.passo && (
-                    <button
-                      type="button"
-                      // Manual no celular: alvo >= 44 px (t_f5d57861); captação normal como antes.
-                      className={
-                        manual
-                          ? "min-h-11 min-w-11 text-left font-medium text-primary underline"
-                          : "min-h-8 font-medium text-primary underline"
-                      }
-                      onClick={() => setStep(p.passo as CaptureStep)}
-                    >
-                      Ir para {rotuloPasso(p.passo)}
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
+      {desempenho}
+      {avisos}
       {step === "contrato" && manual && (
         <>
           <Card className="border-violet-300 bg-violet-50/60">
@@ -2228,26 +2465,7 @@ function ExclusiveDetail() {
               <p className="text-muted-foreground">
                 PDF, JPG, PNG ou WEBP de até 16 MB. Os anexos são privados.
               </p>
-              <div className="flex flex-wrap gap-2 pt-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={docs.length === 0}
-                  onClick={() => allDocs(true)}
-                >
-                  <Printer className="mr-2 h-4 w-4" />
-                  Imprimir todos
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={docs.length === 0}
-                  onClick={() => allDocs(false)}
-                >
-                  <Download className="mr-2 h-4 w-4" />
-                  Baixar todos (PDF)
-                </Button>
-              </div>
+              {acoesDocumentos}
             </CardContent>
           </Card>
           <OwnerBlocks {...ownerBlocksCommon} badges="docs" renderBody={ownerDocs} />
@@ -2474,121 +2692,7 @@ function ExclusiveDetail() {
               avisado para corrigir lá.
             </p>
           )}
-          <OwnerBlocks
-            {...ownerBlocksCommon}
-            badges="fields"
-            title="Proprietários (CONTRATANTES)"
-            renderBody={ownerFields}
-          />
-          <Card>
-            <CardHeader>
-              <CardTitle>Imóvel</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid gap-3 sm:grid-cols-2">
-                {PROPERTY_FIELDS.map(({ key, label, required }) =>
-                  key === "valor_imovel" ? (
-                    <div key={label} className="space-y-1">
-                      <Label>
-                        {label}
-                        {required ? " *" : ""}
-                      </Label>
-                      <Input
-                        aria-label={label}
-                        inputMode="numeric"
-                        placeholder="R$ 0,00"
-                        value={normalizeReais(form.imovel.valor_imovel)}
-                        disabled={!editaDados || busy}
-                        onChange={(e) => edit("imovel", "valor_imovel", typeReais(e.target.value))}
-                      />
-                    </div>
-                  ) : key === "tipo_imovel" ? (
-                    <div key={label} className="space-y-1">
-                      <Label>
-                        {label}
-                        {required && !manual ? " *" : ""}
-                      </Label>
-                      <Select
-                        value={
-                          (isTipoImovel(form.imovel.tipo_imovel)
-                            ? form.imovel.tipo_imovel
-                            : tipoImovelDoTexto(form.imovel.tipo_imovel)) ?? ""
-                        }
-                        disabled={!editaDados || busy}
-                        onValueChange={(v) => edit("imovel", "tipo_imovel", v)}
-                      >
-                        <SelectTrigger aria-label={label}>
-                          <SelectValue placeholder="Selecione" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {TIPOS_IMOVEL.map((t) => (
-                            <SelectItem key={t} value={t}>
-                              {t}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  ) : (
-                    field(
-                      label,
-                      form.imovel[key],
-                      (v) => edit("imovel", key as PropertyField, v),
-                      required,
-                      true,
-                    )
-                  ),
-                )}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Documentos opcionais não dispensam o preenchimento manual dos dados necessários ao
-                contrato.
-              </p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader>
-              <CardTitle>Ficha do imóvel</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <div className="grid gap-3 sm:grid-cols-2">
-                {FICHA_CAPTACAO_CAMPOS.filter(({ key }) =>
-                  campoVisivel(key, tipoImovelDoTexto(form.imovel.tipo_imovel)),
-                ).map(({ key, label, area }) => (
-                  <div key={key} className="space-y-1">
-                    <Label>{label}</Label>
-                    <Input
-                      aria-label={label}
-                      inputMode={area ? "decimal" : "numeric"}
-                      maxLength={20}
-                      value={form.ficha?.[key] ?? ""}
-                      disabled={!editaDados || busy}
-                      onChange={(e) => editFicha(key, e.target.value)}
-                    />
-                  </div>
-                ))}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Mesmos campos do Estudo de Mercado. Quando a captação virar venda, estes dados vão
-                para a venda como sugestão; o corretor confirma a área útil lá.
-              </p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader>
-              <CardTitle>Condições do contrato</CardTitle>
-            </CardHeader>
-            <CardContent className="grid gap-3 sm:grid-cols-2">
-              {TERMS_FIELDS.map(({ key, label }) =>
-                field(
-                  label,
-                  form.condicoes[key],
-                  (v) => edit("condicoes", key as TermsField, v),
-                  true,
-                ),
-              )}
-            </CardContent>
-          </Card>
+          {dadosCadastro}
           {testemunhas &&
           !manual &&
           ((testemunhas.modo === "sem_creci" && !creciReal(creci)) ||
@@ -2651,6 +2755,7 @@ function ExclusiveDetail() {
       )}
       {step === "dossie" && form && (
         <>
+          {checklist}
           {manual ? (
             <CaptureDossieStep
               actions={dossieActions}
@@ -2686,14 +2791,7 @@ function ExclusiveDetail() {
           )}
         </>
       )}
-      {step === "assinado" && signedStep && (
-        <DocumentoAssinadoResumo
-          info={signedInfo}
-          fileName={signedDoc?.file_name}
-          anexadoEm={signedDoc?.created_at}
-          aprovada={capture.status === "aprovada"}
-        />
-      )}
+      {step === "assinado" && resumoAssinado}
       {step === "revisao" && signedStep && (
         <p
           role="status"
@@ -3048,81 +3146,8 @@ function ExclusiveDetail() {
               onVerPlano={() => setStep("dossie")}
             />
           )}
-          {step === approvalStep &&
-            podeDesfazerAprovada({
-              admin: isAdmin,
-              status: capture.status,
-              archived,
-              temVendaAtiva: !!vendaInfo.venda,
-            }) && (
-              <CartaoDesfazerAprovada
-                busy={busy}
-                reason={reason}
-                onReason={setReason}
-                onDesfazer={() => action("devolver")}
-              />
-            )}
-          <HistoricoAuditadoCard total={history.length}>
-            {history.map((h) => {
-              const quando = new Date(h.created_at).toLocaleString("pt-BR", {
-                timeZone: "America/Sao_Paulo",
-              });
-              if (h.action === "transferida") {
-                return (
-                  <div key={h.id} className="border-b py-1" data-testid="historico-transferida">
-                    Em {quando} · {textoTransferencia(lerTransferencia(h.detail))} ·{" "}
-                    {autorDoHistorico(h, user?.id)}
-                  </div>
-                );
-              }
-              if (h.action === "contato_corrigido") {
-                return (
-                  <div key={h.id} className="border-b py-1" data-testid="historico-contato">
-                    Em {quando} · contato do proprietário corrigido ·{" "}
-                    {autorDoHistorico(h, user?.id)}
-                    {h.detail ? ` · ${h.detail}` : ""}
-                  </div>
-                );
-              }
-              if (h.action === "proprietario_removido") {
-                return (
-                  <div
-                    key={h.id}
-                    className="border-b py-1"
-                    data-testid="historico-proprietario-removido"
-                  >
-                    Em {quando} · {textoProprietarioRemovido(h.detail)} ·{" "}
-                    {autorDoHistorico(h, user?.id)}
-                  </div>
-                );
-              }
-              if (h.action === "corrigida") {
-                const c = lerCorrecao(h.detail);
-                return (
-                  <div key={h.id} className="border-b py-1" data-testid="historico-corrigida">
-                    Em {quando} · dados corrigidos (continua aprovada) ·{" "}
-                    {autorDoHistorico(h, user?.id)}
-                    {c.por ? ` (${c.por})` : ""}
-                    {c.mudancas.length > 0 && (
-                      <ul className="mt-1 list-inside list-disc text-muted-foreground">
-                        {c.mudancas.map((m, i) => (
-                          <li key={i}>{textoMudanca(m)}</li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                );
-              }
-              // Aprovação automática (t_2cbd375c, PR3b): o banco grava o captador/quem agiu, mas foi o sistema.
-              const autor = autorAprovacaoAutomatica(h.detail) ?? autorDoHistorico(h, user?.id);
-              return (
-                <div key={h.id} className="border-b py-1">
-                  Em {quando} · {h.action} · {autor}
-                  {h.detail ? ` · ${h.detail}` : ""}
-                </div>
-              );
-            })}
-          </HistoricoAuditadoCard>
+          {step === approvalStep && desfazer}
+          {historico}
         </>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
@@ -3169,6 +3194,53 @@ function ExclusiveDetail() {
           Próximo <ArrowRight className="ml-1 h-4 w-4" />
         </Button>
       </div>
+    </>
+  );
+  return (
+    <div
+      className={
+        gestao
+          ? "space-y-4 pb-10 [overflow-wrap:anywhere] [&_button:enabled]:min-h-11 [&_button:enabled]:min-w-11 [&_button:not([role=checkbox])]:min-h-11 [&_button:not([role=checkbox])]:h-auto [&_button]:whitespace-normal [&_input]:min-h-11 [&_input]:min-w-0"
+          : "space-y-5 pb-10"
+      }
+    >
+      {cabecalho}
+      {gestao ? (
+        <>
+          {avisos}
+          <VisaoGestaoAprovada
+            capture={capture}
+            docs={docs}
+            documentos={
+              <>
+                {resumoAssinado}
+                {[...docs]
+                  .sort((a, b) => Number(b.kind === "assinado") - Number(a.kind === "assinado"))
+                  .map((doc) => (
+                    <div className="space-y-1" key={doc.id}>
+                      <p className="text-sm font-medium">
+                        {documentLabels[doc.kind]}
+                        {doc.owner_index > 0 && ` · Proprietário ${doc.owner_index}`}
+                        {doc.kind === "outros" && doc.descricao && ` · ${doc.descricao}`}
+                      </p>
+                      {docRow(doc)}
+                    </div>
+                  ))}
+                {pdfCompleto}
+                {!manual && acoesDocumentos}
+              </>
+            }
+            dados={dadosCadastro}
+            desempenho={desempenho}
+            reuniao={reuniao}
+            checklist={checklist}
+            historico={historico}
+            desfazer={desfazer}
+          />
+        </>
+      ) : (
+        etapas
+      )}
       {podeFin && (
         <FinalizarCaptacaoDialog
           captureId={capture.id}
@@ -3308,5 +3380,131 @@ function VendaDaCaptacaoAviso({ venda }: { venda: VendaDaCaptacao }) {
       <strong>Ativa</strong> até a venda ser enviada ao gestor. Se a venda for arquivada ou
       cancelada, o botão "Virou venda" volta a funcionar.
     </p>
+  );
+}
+
+// O checklist é independente do formulário, das pendências e das ações obrigatórias do Plano.
+const checklistDb = supabase as unknown as SupabaseClient;
+
+type ItemChecklist = {
+  action_id: string;
+  label: string;
+  sort_order: number;
+  done_at: string | null;
+  travado: boolean;
+};
+
+async function lerChecklist(captureId: string) {
+  // A RPC já consolida as ações da captação e as de códigos antigos, inclusive inativas.
+  const { data, error } = await checklistDb.rpc("captacao_checklist", { _capture: captureId });
+  if (error) throw error;
+  const rows = data as ItemChecklist[];
+  const doneAt: Record<string, string> = {};
+  const actions = rows.map((row): FeedbackAction => {
+    if (row.done_at) doneAt[row.action_id] = row.done_at;
+    return {
+      id: row.action_id,
+      list: "checklist",
+      category: "Antes da exclusividade",
+      label: row.label,
+      sort: row.sort_order,
+      weight: null,
+    };
+  });
+  return {
+    summary: summarizeActions(actions, doneAt, "checklist"),
+    locked: rows.some((row) => row.travado),
+  };
+}
+
+function ChecklistCorretor({ capture }: { capture: Capture }) {
+  const [data, setData] = useState<Awaited<ReturnType<typeof lerChecklist>> | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [saving, setSaving] = useState<string | null>(null);
+  const [locked, setLocked] = useState(false);
+  const readOnly =
+    locked || !!data?.locked || !!capture.archived_at || capture.status === "aprovada";
+  useEffect(() => {
+    if (!capture.id) return;
+    let alive = true;
+    // Não iniciar a consulta de uma montagem já descartada (inclusive no StrictMode).
+    queueMicrotask(async () => {
+      if (!alive) return;
+      try {
+        const current = await lerChecklist(capture.id);
+        if (alive) setData(current);
+      } catch {
+        if (alive) setFailed(true);
+      } finally {
+        if (alive) setSaving(null);
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [capture.id, retry]);
+
+  const toggle = async (id: string, on: boolean) => {
+    if (!capture.id || !data || saving || readOnly) return;
+    setSaving(id);
+    try {
+      const { error } = await checklistDb.rpc("captacao_checklist_marcar", {
+        _capture: capture.id,
+        _action: id,
+        _feito: on,
+      });
+      if (error?.code === "42501") {
+        if (error.message === "Checklist travado: captação ativa") {
+          setLocked(true);
+          toast.error("Esta captação já está ativa. O checklist não pode mais mudar.");
+        } else {
+          setData(null);
+          toast.error("Você não tem permissão para alterar o checklist.");
+        }
+      } else if (error) {
+        throw error;
+      }
+    } catch {
+      toast.error("Não foi possível salvar o checklist. Tente novamente.");
+    }
+    // Confirma o estado mesmo se a resposta se perdeu. Não sobrescreve o formulário.
+    setRetry((n) => n + 1);
+  };
+
+  if (failed)
+    return (
+      <div role="alert" className="rounded-lg border p-4 text-sm">
+        Não foi possível carregar o checklist do corretor.{" "}
+        <Button
+          type="button"
+          variant="outline"
+          className="min-h-11"
+          onClick={() => {
+            setFailed(false);
+            setData(null);
+            setRetry((n) => n + 1);
+          }}
+        >
+          Tentar de novo
+        </Button>
+      </div>
+    );
+  if (capture.id && !data)
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        Carregando checklist…
+      </p>
+    );
+  return (
+    <ActionsCard
+      title="Checklist do corretor"
+      list="checklist"
+      summary={data?.summary ?? summarizeActions([], {}, "checklist")}
+      saving={saving}
+      onToggle={toggle}
+      readOnly={readOnly}
+      emptyHint={!capture.id ? "Salve o rascunho para marcar o checklist" : undefined}
+    />
   );
 }

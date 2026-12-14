@@ -3,6 +3,8 @@ import {
   DndContext,
   DragOverlay,
   MouseSensor,
+  pointerWithin,
+  rectIntersection,
   TouchSensor,
   KeyboardSensor,
   useDraggable,
@@ -149,11 +151,13 @@ function BotoesContato({
 }
 
 function Cartao({
+  celular,
   arrastavel,
   onOpen,
   contato,
   ...p
 }: CartaoProps & {
+  celular: boolean;
   arrastavel: boolean;
   onOpen: () => void;
   /** Botões do próximo contato (só quando a página libera: mesmo podeMexer de hoje + lead aberto). */
@@ -162,7 +166,8 @@ function Cartao({
   // O cartão em si fica parado (meio apagado) enquanto o "cartão flutuante" (DragOverlay) segue o
   // ponteiro: assim ele não é cortado pela rolagem da coluna e o quadro pode rolar sozinho.
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
-    id: p.lead.id,
+    id: celular ? `cel-${p.lead.id}` : p.lead.id,
+    data: { leadId: p.lead.id },
     disabled: !arrastavel,
   });
   // Teclado (item 11 t_532125eb): Enter abre o lead; Espaço pega/solta o cartão para mover com as
@@ -444,18 +449,19 @@ export function CrmQuadro({
   const proxCel = etapaVizinha(funil, abaCel, 1);
 
   const inicio = (ev: DragStartEvent) =>
-    setArrastando(leads.find((l) => l.id === ev.active.id) ?? null);
+    setArrastando(leads.find((l) => l.id === ev.active.data.current?.leadId) ?? null);
 
   const fim = (ev: DragEndEvent) => {
     setArrastando(null);
-    const lead = leads.find((l) => l.id === ev.active.id);
-    const para = ev.over?.id as Etapa | undefined;
+    const lead = leads.find((l) => l.id === ev.active.data.current?.leadId);
+    const para = (ev.over?.id === "arquivo-cel" ? "perdido" : ev.over?.id) as Etapa | undefined;
     if (lead && para && para !== lead.etapa) onSoltar(lead, para);
   };
 
-  const cartoes = (e: Etapa) =>
+  const cartoes = (e: Etapa, celular = false) =>
     porEtapa(e).map((l) => (
       <Cartao
+        celular={celular}
         key={l.id}
         lead={l}
         hoje={hoje}
@@ -477,6 +483,11 @@ export function CrmQuadro({
   return (
     <DndContext
       sensors={sensors}
+      collisionDetection={(args) =>
+        String(args.active.id).startsWith("cel-") && funil === "venda"
+          ? pointerWithin(args)
+          : rectIntersection(args)
+      }
       onDragStart={inicio}
       onDragEnd={fim}
       onDragCancel={() => setArrastando(null)}
@@ -487,6 +498,7 @@ export function CrmQuadro({
           etapas; a faixa de pontos mostra onde o corretor está no funil. Mover de etapa continua no
           "Mover para…" do lead ou segurando o cartão. */}
       <div className="md:hidden" data-testid="crm-celular">
+        {arrastando && funil === "venda" && <DestinoArquivoCelular />}
         <div className="mb-2 rounded-lg border bg-muted/40 p-2">
           <div className="flex items-center gap-1.5">
             <Button
@@ -553,7 +565,7 @@ export function CrmQuadro({
               Nenhum lead em “{nomeEtapa(funil, abaCel)}”.
             </p>
           ) : (
-            cartoes(abaCel)
+            cartoes(abaCel, true)
           )}
         </div>
       </div>
@@ -658,5 +670,21 @@ export function CrmQuadro({
         ) : null}
       </DragOverlay>
     </DndContext>
+  );
+}
+
+// No celular só há uma coluna visível. Durante o arraste ofereça a etapa 6 sem trocar a origem.
+function DestinoArquivoCelular() {
+  const { setNodeRef, isOver } = useDroppable({ id: "arquivo-cel" });
+  return (
+    <div
+      ref={setNodeRef}
+      className={cn(
+        "fixed inset-x-4 bottom-6 z-50 rounded-lg border-2 border-primary bg-background p-5 text-center font-semibold shadow-lg",
+        isOver && "bg-primary text-primary-foreground",
+      )}
+    >
+      Solte aqui: 6. Arquivado
+    </div>
   );
 }

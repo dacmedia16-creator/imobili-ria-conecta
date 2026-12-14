@@ -1,0 +1,33 @@
+# Catálogo da suíte checklist-trava.sql (cartão t_9e3e573d, SPEC t_10b53014 §6 F1). Kit v3: um rótulo por linha.
+# Total = 29 = 12 (ativa: 4 papéis × 3 ações) + 6 (rascunho: 3 papéis × 2 ações) + 2 (enviada, em_assinatura)
+#        + 2 (marketing em ativa) + 1 (código antigo) + 1 (aguardando_gestor) + 1 (sem captação) + 1 (descartada)
+#        + 1 (outra imobiliária) + 1 (anon) + 1 (manutenção postgres).
+ativa: corretor inserir negado (42501, contagem igual)
+ativa: corretor apagar negado (42501, contagem igual)
+ativa: corretor atualizar negado (sem policy, marcação igual)
+ativa: gestor inserir negado (42501, contagem igual)
+ativa: gestor apagar negado (42501, contagem igual)
+ativa: gestor atualizar negado (sem policy, marcação igual)
+ativa: admin inserir negado (42501, contagem igual)
+ativa: admin apagar negado (42501, contagem igual)
+ativa: admin atualizar negado (sem policy, marcação igual)
+ativa: service_role inserir negado (42501, contagem igual)
+ativa: service_role apagar negado (42501, contagem igual)
+ativa: service_role atualizar negado (42501, marcação igual)
+rascunho: corretor inserir permitido
+rascunho: corretor apagar permitido
+rascunho: gestor inserir permitido
+rascunho: gestor apagar permitido
+rascunho: admin inserir permitido
+rascunho: admin apagar permitido
+enviada: corretor inserir permitido
+em_assinatura: corretor inserir permitido
+ativa: marketing inserir pelo corretor permitido
+ativa: marketing apagar pelo corretor permitido
+codigo antigo trocado de captacao ativa bloqueia
+link aguardando_gestor de captacao ativa bloqueia
+codigo sem captacao permite
+captacao aprovada descartada permite
+outra imobiliaria: mesma chave nao e afetada
+sem login (anon) recusado, contagem igual
+manutencao postgres permitida em captacao ativa

@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { errorMessage } from "@/lib/errors";
+import { ArquivarVendaDialog } from "@/components/leads/ArquivarVendaDialog";
 import type { Lead, MotivoPerda } from "@/lib/leads";
 import type { ExclusiveUnit } from "@/lib/exclusive-captures";
 import {
@@ -49,6 +50,7 @@ export function CrmMoverDialog({
   unidades,
   onClose,
   onDone,
+  onArchived,
 }: {
   pedido: PedidoMover | { lead: Lead; para: null; tipo: "proximo" } | null;
   motivos: MotivoPerda[];
@@ -56,6 +58,7 @@ export function CrmMoverDialog({
   unidades: ExclusiveUnit[];
   onClose: () => void;
   onDone: () => void;
+  onArchived: (id: string) => void;
 }) {
   const navigate = useNavigate();
   const hoje = hojeSP();
@@ -85,6 +88,17 @@ export function CrmMoverDialog({
   if (!pedido) return null;
   const { lead, para, tipo } = pedido;
   const f = funilDe(lead);
+  if (tipo === "perda" && f === "venda") {
+    return (
+      <ArquivarVendaDialog
+        key={lead.id}
+        lead={lead}
+        motivos={motivos}
+        onClose={onClose}
+        onArchived={onArchived}
+      />
+    );
+  }
   const ativas = unidades.filter((u) => (u as { ativo?: boolean }).ativo !== false);
   const erroProximo = tipo === "proximo" ? validarProximo(data, motivo, hoje) : null;
 

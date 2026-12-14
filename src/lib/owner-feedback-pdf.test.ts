@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import {
   groupByListing,
   IMOVELWEB_CONTATOS_JANELAS,
@@ -29,6 +29,78 @@ const snap = (p: Partial<Snapshot>): Snapshot => ({
 });
 
 describe("PDF do feedback", () => {
+  describe("F3 — relatório ao proprietário", () => {
+    let executados = 0;
+    afterAll(() => expect(executados).toBe(3));
+    const acoes: FeedbackAction[] = [
+      {
+        id: "m",
+        list: "marketing",
+        category: "Divulgação",
+        label: "Fotos do imóvel",
+        sort: 1,
+        weight: "vital",
+      },
+      {
+        id: "c",
+        list: "checklist",
+        category: "Antes da captação",
+        label: "Roteiro interno",
+        sort: 2,
+        weight: null,
+      },
+    ];
+    const feitas = { m: "2026-10-05", c: "2026-10-05" };
+    // Simula um chamador antigo que ainda envia o campo, mesmo fora do contrato atual.
+    const legado = {
+      listing: groupByListing([snap({})])[0],
+      brokerName: "Corretor de teste",
+      ownerName: "",
+      recommendation: "Manter a divulgação.",
+      marketing: summarizeActions(acoes, feitas, "marketing"),
+      checklist: summarizeActions(acoes, feitas, "checklist"),
+      issuedAt: new Date("2026-10-06T12:00:00Z"),
+      hoje: "2026-10-06",
+    };
+    async function texto() {
+      executados++;
+      return execFileSync("pdftotext", ["-raw", "-", "-"], {
+        input: await buildOwnerFeedbackPdf(legado),
+        encoding: "utf8",
+      });
+    }
+    it("F3.2 não imprime KPI Checklist mesmo com marcações antigas", async () => {
+      const pdf = await texto();
+      expect(pdf).toContain("PLANO EXECUTADO");
+      expect(pdf).not.toMatch(/^Checklist$|^1\/1$/im);
+    });
+    it("F3.3 não imprime a lista, categoria nem item interno", async () => {
+      const pdf = await texto();
+      expect(pdf).toContain("Fotos do imóvel");
+      expect(pdf).not.toMatch(/Checklist do corretor|Antes da captação|Roteiro interno/i);
+    });
+    it("F3.4 preserva números, Plano de Marketing e recomendação", async () => {
+      const linhas = (await texto())
+        .split("\n")
+        .filter((l) =>
+          /PLANO EXECUTADO|Imovelweb|120|PLANO DE MARKETING|Fotos do imóvel|PALAVRA DO SEU CORRETOR|Manter a divulgação/.test(
+            l,
+          ),
+        );
+      expect(linhas).toMatchInlineSnapshot(`
+        [
+          "Imovelweb",
+          "PLANO EXECUTADO",
+          "Imovelweb",
+          "120 3 900",
+          "PLANO DE MARKETING 1 de 1 ações concluídas · 100%",
+          "Fotos do imóvel",
+          "PALAVRA DO SEU CORRETOR",
+          "Manter a divulgação.",
+        ]
+      `);
+    });
+  });
   it("gera PDF sem plano: 1 página com logo, sem quebrar com emoji", async () => {
     const listing = groupByListing([
       snap({}),
@@ -266,7 +338,6 @@ describe("PDF do feedback", () => {
       ownerName: "João",
       recommendation: "Seguimos.",
       marketing: summarizeActions(acts, done, "marketing"),
-      checklist: summarizeActions(acts, done, "checklist"),
       issuedAt: new Date("2026-10-06T12:00:00Z"),
     });
     const { PDFDocument } = await import("pdf-lib");
