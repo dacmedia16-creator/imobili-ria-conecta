@@ -156,3 +156,29 @@ begin
   raise exception 'Decisão pendente ou fila alterada';
  end if;
 end$$;
+
+-- Cliente sem cabeçalho, antes e depois da F1 com as portas vazias.
+create function ensaio.cadeia_legada() returns void language plpgsql as $$
+declare i uuid; r jsonb; doc jsonb:='{"v":1,"paragrafos":[{"tipo":"p","trechos":[{"t":"Teste"}]}]}';
+begin
+ perform ensaio.login(3); perform set_config('request.headers','{}',true);
+ i:=(locacao_criar('casa')->>'id')::uuid;
+ if locacao_imovel_tipo_definir(i,'condominio') is distinct from '{"ok":true,"tipo":"residencial"}'::jsonb
+    or locacao_salvar_pre(i,ensaio.dados()) is distinct from '{"ok":true}'::jsonb then raise exception 'Pré legada'; end if;
+ reset role;
+ update locacoes set etapa='documentacao' where id=i;
+ perform ensaio.login(3); perform set_config('request.headers','{}',true);
+ r:=locacao_contrato_salvar(i,'{"loc_nome":"Teste"}');
+ if (r @> '{"ok":true,"campos":1}' and r ? 'faltando' and not r ? 'revisao_ficha') is not true then raise exception 'Documentação legada'; end if;
+ reset role;
+ update locacoes set etapa='minuta' where id=i;
+ insert into locacao_documentos(organization_id,locacao_id,item,storage_path,nome_arquivo)
+  select l.organization_id,i,t,l.organization_id||'/'||i||'/'||gen_random_uuid()||'.pdf','teste.pdf'
+  from locacoes l cross join lateral unnest(locacao_docs_faltando(l)) t where l.id=i;
+ perform ensaio.login(6); perform set_config('request.headers','{}',true);
+ if locacao_montagem_salvar(i,'{"numero":"1"}') is distinct from '{"ok":true}'::jsonb then raise exception 'Montagem legada'; end if;
+ r:=locacao_texto_rascunho_salvar(i,doc,0,'seguro_porto',0,'abcdef12','{}');
+ if (r @> '{"revisao":1}' and r ? 'campos_travados_alterados' and not r ? 'revisao_ficha') is not true then raise exception 'Rascunho legado'; end if;
+ if locacao_texto_regerar(i,doc,1,'seguro_porto',0,'abcdef12','{}') is distinct from '{"revisao":3}'::jsonb then raise exception 'Regerar legado'; end if;
+ reset role;
+end$$;

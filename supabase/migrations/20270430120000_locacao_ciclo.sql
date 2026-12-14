@@ -458,6 +458,17 @@ begin
   and v is distinct from f.revisao::text then raise insufficient_privilege using message='Atualize a ficha antes de continuar.'; end if;
 end$$;
 
+-- Só no retorno de sucesso das RPCs de operador abaixo, ainda sob as duas travas.
+-- VOLATILE: observar também o último gatilho da própria gravação. Sem cabeçalho
+-- no legado, preservar o JSON original. A revisão numérica do texto é independente.
+create function loc_ciclo.sucessora(l public.locacoes) returns jsonb language plpgsql volatile set search_path='' as $$
+declare v uuid;
+begin
+ if nullif(current_setting('request.headers',true),'')::jsonb->>'x-locacao-revisao' is null then return '{}'; end if;
+ select revisao into strict v from loc_ciclo.ficha where org=l.organization_id and loc=l.id;
+ return jsonb_build_object('revisao_ficha',v);
+end$$;
+
 do $patch$
 declare par record; alvo regprocedure; antes text; depois text;
 begin
@@ -472,6 +483,24 @@ begin
  ('gestora_decidir','IF _aprovar IS NULL','perform loc_ciclo.atual(_l); IF _aprovar IS NULL'),
  ('gestora_decidir',$q$'Pré-análise REPROVADA e locação encerrada: ' || _m);$q$,$q$'Pré-análise REPROVADA e locação encerrada: ' || _m); perform loc_ciclo.decidiu(_id);$q$),
  ('salvar_pre','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ ('imovel_tipo_definir','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ -- montagem_pega também inicializa _l via locacao_pega.
+ ('montagem_salvar','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ ('texto_rascunho_salvar','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ ('texto_regerar','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ -- Documentação pode salvar antes de enviar ou preparar a leitura do anexo.
+ ('contrato_salvar','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ ('enviar_documentacao','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ ('leitura_preparar','_l := public.locacao_pega(_d.locacao_id);','_l := public.locacao_pega(_d.locacao_id); perform loc_ciclo.atual(_l);'),
+ -- Incluir também o retorno sem mudança do tipo (mesmo UUID).
+ ('salvar_pre','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
+ ('imovel_tipo_definir','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
+ ('montagem_salvar','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
+ ('texto_rascunho_salvar','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
+ ('texto_regerar','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
+ ('documento_registrar','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
+ ('contrato_salvar','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
+ ('leitura_preparar','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
  ('enviar_pre','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
  -- O inicializador de _l já travou a locação e a ficha via locacao_pega.
  -- Conferir a revisão da aba antes de substituir ou cancelar qualquer convite.

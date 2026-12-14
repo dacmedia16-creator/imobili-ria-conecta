@@ -76,12 +76,12 @@ def rollback():
     insert into locacoes(id,organization_id,corretor_id,imovel_tipo,situacao,etapa)
     values(ensaio.id(308),ensaio.id(101),ensaio.id(3),'condominio','encerrada','aprovacao');
     select ensaio.arquivos(ensaio.id(308)); select ensaio.consultas(ensaio.id(308));
-    select ensaio.fila_antiga(); select ensaio.convites_legados(); select ensaio.documento_legado(); rollback;"""
+    select ensaio.fila_antiga(); select ensaio.convites_legados(); select ensaio.documento_legado(); select ensaio.cadeia_legada(); rollback;"""
     sql(legado)
     sql(MIG)
     check('not exists(select from loc_ciclo.portas)')
     sql(legado)
-    print('legado antes/depois: consultas, fila antiga, convites e documento preservados, portas desligadas',flush=True)
+    print('legado antes/depois: consultas, fila antiga, convites, documento e cadeias preservados, portas desligadas',flush=True)
     snapshot="select md5(string_agg((to_jsonb(f)-'revisao')::text,'' order by loc)) from loc_ciclo.ficha f;"
     before=sql(snapshot)
     assert before and len(original.splitlines())==3
@@ -98,6 +98,40 @@ def rollback():
     dispute(write,RB,'55000','postgres')
     check('(select count(*)=9 from loc_ciclo.ficha) and (select count(*)=9 from locacoes)')
     return 2
+
+
+def save_races():
+    # Outra conexão tenta gravar na mesma revisão. Só a primeira recebe a sucessora.
+    db='postgres'
+    count=0
+    for a,b in [('tipo','pre'),('montagem','rascunho_salvar'),('montagem','regerar')]:
+        for first,second in ((a,b),(b,a)):
+            i=f'ensaio.id({800+count})'
+            actor=3 if a=='tipo' else 6
+            sql(f"""insert into locacoes(id,organization_id,corretor_id,imovel_tipo,garantia,etapa)
+                values({i},ensaio.id(101),ensaio.id(3),'casa','seguro_fianca','{'pre_analise' if actor==3 else 'minuta'}');""")
+            if actor==6:
+                sql(f"""insert into locacao_documentos(organization_id,locacao_id,item,storage_path,nome_arquivo)
+                    select l.organization_id,l.id,t,l.organization_id||'/'||l.id||'/'||gen_random_uuid()||'.pdf','teste.pdf'
+                    from locacoes l cross join lateral unnest(locacao_docs_faltando(l)) t where l.id={i};""")
+            v=sql(f"begin;select ensaio.login({actor});select (locacao_detalhe({i})#>>'{{ciclo,revisao}}')::uuid;commit;")
+            assert re.fullmatch('[0-9a-f-]{36}',v)
+            def save(name):
+                cmd={'tipo':f"locacao_imovel_tipo_definir({i},'condominio')",
+                     'pre':f'''locacao_salvar_pre({i},'{{"aluguel":1900}}')''',
+                     'montagem':f'''locacao_montagem_salvar({i},'{{"numero":"1"}}')'''}.get(name,
+                     f'''locacao_texto_{name}({i},'{{"v":1,"paragrafos":[{{"tipo":"p","trechos":[{{"t":"Teste"}}]}}]}}',0,'seguro_porto',0,'abcdef12','{{}}')''')
+                return f"""do $$declare r jsonb;begin perform ensaio.login({actor},'{v}');r:={cmd};reset role;
+                    insert into ensaio.sucessoras values({i},(r->>'revisao_ficha')::uuid);end$$;"""
+            print('disputa de gravação',first,second,flush=True)
+            dispute(save(first),save(second),'42501',db)
+            check(f"""exists(select from ensaio.sucessoras join loc_ciclo.ficha using(loc,revisao)
+                     where loc={i} and revisao<>'{v}') and
+                (select (imovel_tipo='condominio')={first=='tipo'} and (aluguel is not distinct from 1900)={first=='pre'} from locacoes where id={i}) and
+                exists(select from locacao_montagem where locacao_id={i})={first=='montagem'} and
+                exists(select from locacao_minuta_textos where locacao_id={i})={first in ('regerar','rascunho_salvar')}""")
+            count+=1
+    return count
 
 
 def races():
@@ -176,6 +210,8 @@ def races():
                 check(f"""(select modo='{mode}' from locacao_pre_modos where locacao_id={i}) and
                       (select count(*)={int(a=='link')} from locacao_pre_links where locacao_id={i})""",db)
                 convites+=1
+    sql("create table ensaio.sucessoras(loc uuid primary key,revisao uuid not null);")
+    count+=save_races()
     # Pós-commit em outras conexões. Recibo não é chave de execução.
     sql("""set role service_role;do $$declare a jsonb;begin a:=locacao_ciclo_servico(null,'limpar',null);
     if a->>'prefixo' is distinct from 'locacao-documentos/'||ensaio.id(101)||'/'||ensaio.id(500)||'/' then raise exception 'prefixo'; end if;
