@@ -30,6 +30,7 @@ import {
   Pill,
 } from "@/components/visual/base";
 import { LeadDetalhe } from "@/components/leads/LeadDetalhe";
+import { QuentesPorCorretor } from "@/components/leads/QuentesPorCorretor";
 import { LeadsBanco } from "@/components/leads/LeadsBanco";
 import { LeadsConfigDialog } from "@/components/leads/LeadsConfigDialog";
 import { NovoLeadDialog } from "@/components/leads/NovoLeadDialog";
@@ -118,8 +119,11 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
   const [reativados, setReativados] = useState<Set<string>>(new Set());
   const [erroCarga, setErroCarga] = useState(false);
   const [recarregando, setRecarregando] = useState(false);
+  const [versaoGestao, setVersaoGestao] = useState(0);
 
   const carregar = useCallback(async () => {
+    // Revalidar junto com a lista, sem depender da resposta dos cartões antigos.
+    if (modo === "painel") setVersaoGestao((v) => v + 1);
     setRecarregando(true);
     try {
       // t_a740a3a1: leads da reativação ainda não distribuídos ficam só na página "Reativação" (do dono);
@@ -194,13 +198,16 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
   // t_23cb4475: filtro Todos | Venda | Locação só no Painel; última escolha guardada por usuário
   // neste navegador. Sem escolha salva = "Todos" (igual a antes). "Meus leads" não usa o filtro.
   const [transacao, setTransacao] = useState<FiltroTransacao>(TRANSACAO_PADRAO);
+  // Não disparar a leitura de Venda antes de restaurar uma eventual Locação salva.
+  const [filtroDe, setFiltroDe] = useState<string>();
   useEffect(() => {
     if (!painel || !user) return;
     try {
       setTransacao(lerFiltroTransacao(window.localStorage.getItem(chaveTransacao(user.id))));
     } catch {
-      /* navegador sem localStorage: fica em Todos */
+      setTransacao(TRANSACAO_PADRAO);
     }
+    setFiltroDe(user.id);
   }, [painel, user]);
   const escolherTransacao = (t: FiltroTransacao) => {
     setTransacao(t);
@@ -353,6 +360,10 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
             </span>
           ) : null}
         </p>
+      )}
+
+      {painel && aba === "equipe" && user && filtroDe === user.id && transacao !== "locacao" && (
+        <QuentesPorCorretor key={`${transacao}:${versaoGestao}`} transacao={transacao} />
       )}
 
       <Tabs value={aba} onValueChange={(v) => setAba(v as "equipe" | "banco" | "arquivados")}>
