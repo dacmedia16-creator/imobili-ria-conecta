@@ -1,5 +1,10 @@
+import { useAuth } from "@/lib/auth";
+import { ehSoLocacao } from "@/lib/papel-locacao";
+import { ehSoFotografo } from "@/lib/fotografo";
+import { usePedidosFotos } from "@/components/fotos/usePedidosFotos";
+import { MinhaAgendaFotos } from "@/components/fotos/MinhaAgendaFotos";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { Camera, CalendarClock, CalendarDays, Clock3 } from "lucide-react";
@@ -38,43 +43,90 @@ export const Route = createFileRoute("/_authenticated/agendar-fotos")({
 
 function AgendarFotosPage() {
   const { captacao } = Route.useSearch();
-  const [resumo, setResumo] = useState<ResumoFotos | null>(null);
-  const [erro, setErro] = useState<string | null>(null);
-
-  const carregar = useCallback(async () => {
-    const { data, error } = await fotosDb.rpc("photo_meu_resumo");
-    if (error) setErro(mensagemErroFoto(error, "Não foi possível carregar o Agendar fotos."));
-    else setResumo(data as ResumoFotos);
-  }, []);
-  useEffect(() => {
-    void carregar();
-  }, [carregar]);
-
+  const { roles, user, platformContext, impersonation, loading } = useAuth();
+  if (loading) return <p role="status">Conferindo acesso…</p>;
+  if (!user || !roles.length || ehSoLocacao(roles) || ehSoFotografo(roles))
+    return <p role="alert">Sem acesso ao Agendar fotos.</p>;
+  return (
+    <Agenda
+      key={[
+        user.id,
+        platformContext?.organizationId,
+        impersonation?.auditId,
+        ...roles,
+        captacao,
+      ].join(":")}
+      uid={user.id}
+      org={platformContext?.organizationId}
+      captacao={captacao}
+    />
+  );
+}
+function Agenda({ uid, org, captacao }: { uid: string; org?: string; captacao?: string }) {
+  const { agenda, aba, setAba, carregar, fase, agir, mensagem, informar, reinicio } =
+    usePedidosFotos(uid, org);
+  const [atalho, setAtalho] = useState(captacao);
+  const atualizar = () => void carregar();
+  if (fase === "erro")
+    return (
+      <div className="space-y-3" role="alert">
+        {mensagem && <p>{mensagem}</p>}
+        <p>Não foi possível conferir a agenda. Verifique seu acesso e tente novamente.</p>
+        <Button className="min-h-11" onClick={atualizar}>
+          Tentar de novo
+        </Button>
+      </div>
+    );
+  if (!agenda)
+    return (
+      <div role="status">
+        Consultando a agenda…
+        <ListSkeleton />
+      </div>
+    );
+  const { resumo, grade } = agenda;
+  const auto = grade.automatica;
+  const ocupado = fase !== "pronta";
+  const limpar = () => informar("");
+  const mudar = (nova: string) => {
+    if (!ocupado) {
+      limpar();
+      setAba(nova);
+      if (auto && ["agendar", "agenda"].includes(nova)) atualizar();
+    }
+  };
   const podeFinanceiro = resumo?.eh_financeiro === true;
   return (
-    <div className="space-y-6">
-      <PageHeader
-        icon={Camera}
-        title="Agendar fotos"
-        description="Sessões de 2 horas com o fotógrafo da imobiliária, com ou sem voucher."
-        actions={
-          resumo && (resumo.eh_fotografo || resumo.eh_admin) ? (
-            <Button asChild variant="outline" size="sm">
-              <Link to="/fotografo" data-testid="link-agenda-fotografo">
-                <CalendarDays className="mr-1 h-4 w-4" aria-hidden /> Agenda do fotógrafo
-              </Link>
-            </Button>
-          ) : null
-        }
-      />
-      {erro ? (
-        <p className="text-sm text-destructive">{erro}</p>
-      ) : !resumo ? (
-        <ListSkeleton />
-      ) : (
-        <Tabs defaultValue="agendar">
+    <div data-testid="pedidos-fotos" className="space-y-4">
+      <div role="status" aria-live="polite">
+        {ocupado ? (fase === "gravando" ? "Salvando…" : "Consultando a agenda…") : mensagem}
+      </div>
+      <div className="space-y-4" inert={ocupado} aria-busy={ocupado}>
+        <PageHeader
+          icon={Camera}
+          title="Agendar fotos"
+          description={
+            auto
+              ? undefined
+              : "Sessões de 2 horas com o fotógrafo da imobiliária, com ou sem voucher."
+          }
+          className="[&_h1]:whitespace-normal"
+          actions={
+            resumo &&
+            ((resumo.eh_fotografo &&
+              (!auto || (grade.fotografo_valido && resumo.fotografo_id === uid))) ||
+              resumo.eh_admin) ? (
+              <Button asChild className="min-h-11" variant="outline" size="sm">
+                <Link to="/fotografo" data-testid="link-agenda-fotografo">
+                  <CalendarDays className="mr-1 h-4 w-4" aria-hidden /> Agenda do fotógrafo
+                </Link>
+              </Button>
+            ) : null
+          }
+        />
+        <Tabs value={aba} onValueChange={mudar}>
           <div className="overflow-x-auto">
-            <TabsList className="h-auto flex-wrap justify-start gap-1">
+            <TabsList className="h-auto max-w-full flex-wrap justify-start gap-1 [&_button]:min-h-11">
               <TabsTrigger value="agendar">Agendar</TabsTrigger>
               <TabsTrigger value="agenda">Minha agenda</TabsTrigger>
               {podeFinanceiro && <TabsTrigger value="financeiro">Financeiro</TabsTrigger>}
@@ -82,10 +134,35 @@ function AgendarFotosPage() {
             </TabsList>
           </div>
           <TabsContent value="agendar" className="space-y-4">
-            <AgendarSessao resumo={resumo} captacao={captacao} onFeito={carregar} />
+            <AgendarSessao
+              key={reinicio}
+              resumo={resumo}
+              captacao={
+                reinicio && resumo.imoveis.some((i) => i.id === atalho && i.tem_sessao_aberta)
+                  ? undefined
+                  : atalho
+              }
+              onFeito={atualizar}
+              automatico={
+                auto
+                  ? { agenda, onDia: (d) => void carregar(d), onAcao: agir, limpar, erro: mensagem }
+                  : undefined
+              }
+            />
           </TabsContent>
           <TabsContent value="agenda" className="space-y-4">
-            <MinhaAgenda resumo={resumo} onFeito={carregar} />
+            {auto ? (
+              <MinhaAgendaFotos
+                resumo={resumo}
+                desmarcar={(id) => void agir({ desmarcar: id })}
+                outro={(id) => {
+                  setAtalho(id);
+                  mudar("agendar");
+                }}
+              />
+            ) : (
+              <MinhaAgenda resumo={resumo} onFeito={atualizar} />
+            )}
           </TabsContent>
           {podeFinanceiro && (
             <TabsContent value="financeiro">
@@ -94,11 +171,11 @@ function AgendarFotosPage() {
           )}
           {resumo.eh_admin && (
             <TabsContent value="config">
-              <ConfigFotos resumo={resumo} onSalvo={carregar} />
+              <ConfigFotos resumo={resumo} onSalvo={atualizar} />
             </TabsContent>
           )}
         </Tabs>
-      )}
+      </div>
     </div>
   );
 }

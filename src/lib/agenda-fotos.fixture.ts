@@ -70,7 +70,7 @@ export class BancoFotos {
       ].includes(c.fn),
     );
   }
-  responder(fn: string, args: Record<string, string>) {
+  responder(fn: string, args: Record<string, string>): unknown {
     this.chamadas.push({ fn, args });
     const { _de, _ate, _apos, _session, _dia, _inicio, _fim, _id } = args;
     const foto = this.designado === this.uid && this.valido;
