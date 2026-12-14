@@ -795,13 +795,29 @@ caso("Q08", async () => {
   await screen.findByText(/Não foi possível salvar/);
   await waitFor(() => expect((fogo() as HTMLButtonElement).disabled).toBe(false));
   expect(fogo().getAttribute("aria-pressed")).toBe("false");
+  // Após resposta perdida, o foco substitui a releitura. O retorno descartado
+  // não pode habilitar outro toque sobre a revisão antiga.
+  const antiga = barreira();
+  const vigente = barreira();
+  const consultas = chamadasDe(P).length;
   interceptar = (c) => {
     if (c.fn === W) {
       Object.assign(carteira[0], { temperatura: "quente", revisao: 1 });
       return erro();
     }
+    if (c.fn === P)
+      return (chamadasDe(P).length === consultas + 1 ? antiga : vigente).p.then(quadro);
   };
   clique(fogo());
+  await waitFor(() => expect(chamadasDe(P)).toHaveLength(consultas + 1));
+  foco();
+  await waitFor(() => expect(chamadasDe(P)).toHaveLength(consultas + 2));
+  const contatos = chamadasDe("lead_contatos").length;
+  await act(async () => antiga.liberar());
+  await waitFor(() => expect(chamadasDe("lead_contatos")).toHaveLength(contatos + 1));
+  expect((fogo() as HTMLButtonElement).disabled).toBe(true);
+  clique(fogo());
+  await act(async () => vigente.liberar());
   await waitFor(() => expect(totais()[3]).toBe(1));
   expect(chamadasDe(W)).toHaveLength(2);
   interceptar = () => undefined;
@@ -1052,6 +1068,17 @@ caso("Q18", async () => {
   interceptar = (c) => (c.fn === P ? erro() : undefined);
   const renovar = await abrir();
   await screen.findByText(/Não foi possível carregar a carteira/);
+  const semContagem = () => {
+    const abas = screen.getAllByRole("tab");
+    expect(abas.map((aba) => aba.getAttribute("aria-label"))).toEqual([
+      "Funil de Venda",
+      "Funil de Captação",
+      "Funil de Locação",
+      "Minha fila do dia",
+    ]);
+    for (const aba of abas) expect(aba.lastElementChild?.textContent).toBe("—");
+  };
+  semContagem();
   expect(screen.queryByTestId("crm-filtro-venda-todos")).toBeNull();
   const b = barreira();
   interceptar = async (c) => {
@@ -1063,12 +1090,15 @@ caso("Q18", async () => {
   };
   clique(botao("Tentar de novo"));
   await waitFor(() => expect(chamadasDe(P)).toHaveLength(2));
+  semContagem();
   expect(screen.queryByTestId("crm-cartao")).toBeNull();
   interceptar = () => undefined;
   carteira = [item(2)];
   foco();
   await espera(2);
   await act(async () => b.liberar());
+  const venda = screen.getByRole("tab", { name: "Funil de Venda (1)" });
+  expect(venda.lastElementChild?.textContent).toBe("1");
   expect(screen.queryByText("Ficha 1")).toBeNull();
   clique(cartao(2));
   const t = barreira();

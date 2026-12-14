@@ -153,7 +153,7 @@ function Carteira() {
   const vivo = useRef(true);
   const [aviso, setAviso] = useState("");
   const [saiu, setSaiu] = useState(false);
-  const gravando = useRef(new Set<string>());
+  const gravando = useRef(new Map<string, "enviando" | "relendo">());
   const [pendentes, setPendentes] = useState(new Set<string>());
   const carregar = useCallback(async () => {
     if (!meuId || !vivo.current) return;
@@ -202,6 +202,14 @@ function Carteira() {
       setPedido(null);
       setFeito(null);
       return;
+    } finally {
+      // Só a carga vigente pode liberar o próximo toque. Se ela falhou, a
+      // carteira já está oculta até o retry; escritas em trânsito ficam travadas.
+      if (atual() && gravando.current.size) {
+        for (const [id, fase] of gravando.current)
+          if (fase === "relendo") gravando.current.delete(id);
+        setPendentes(new Set(gravando.current.keys()));
+      }
     }
     void resumoTarefas(lista.map((l) => l.id))
       .then((rs) => {
@@ -305,8 +313,8 @@ function Carteira() {
     l.pode_classificar && hasAny(["corretor"]) && !impersonation && l.responsavel_id === meuId;
   const marcar = async (l: Venda, valor: Temperatura) => {
     if (!podeMarcar(l) || gravando.current.has(l.id)) return;
-    gravando.current.add(l.id);
-    setPendentes(new Set(gravando.current));
+    gravando.current.set(l.id, "enviando");
+    setPendentes(new Set(gravando.current.keys()));
     setAviso("");
     setHoje(hojeSP());
     try {
@@ -340,9 +348,8 @@ function Carteira() {
       );
     } finally {
       // Mesmo com resposta perdida não habilitar outro toque antes da releitura.
+      gravando.current.set(l.id, "relendo");
       await carregar();
-      gravando.current.delete(l.id);
-      if (vivo.current) setPendentes(new Set(gravando.current));
     }
   };
   const podeMexer = (l: Lead) =>
