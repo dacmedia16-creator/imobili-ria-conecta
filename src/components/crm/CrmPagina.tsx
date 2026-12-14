@@ -204,6 +204,13 @@ export function CrmPagina() {
   const podeContato = (l: Lead) => podeMexer(l) && l.etapa !== "ganho" && l.etapa !== "perdido";
   const editarProximo = (l: Lead) => setPedido({ lead: l, para: null, tipo: "proximo" });
 
+  // O cartão sai só após a confirmação do servidor. A lista é local: não precisa reler para removê-lo.
+  const arquivado = (id: string) => {
+    setPedido(null);
+    setAbertoId(null);
+    setLeads((lista) => lista?.filter((l) => l.id !== id) ?? null);
+  };
+
   const pedirMover = (l: Lead, para: Etapa) => {
     const p = pedidoAoMover(l, para, {
       gestor,
@@ -664,6 +671,7 @@ export function CrmPagina() {
 
       <LeadDetalhe
         lead={aberto}
+        onArchived={arquivado}
         gestor={gestor}
         userId={user?.id}
         config={config}
@@ -677,6 +685,7 @@ export function CrmPagina() {
       />
       <CrmMoverDialog
         pedido={pedido}
+        onArchived={arquivado}
         motivos={motivos}
         captacaoLigada={captacaoLigada}
         unidades={unidades}

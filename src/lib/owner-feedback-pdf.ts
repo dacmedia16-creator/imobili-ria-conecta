@@ -16,9 +16,8 @@ export interface OwnerPdfInput {
   brokerName: string;
   ownerName: string;
   recommendation: string;
-  /** Plano de marketing e checklist (opcionais; sem eles a seção não aparece). */
+  /** Plano de marketing opcional. */
   marketing?: ActionSummary | null;
-  checklist?: ActionSummary | null;
   /**
    * Plano da captação ligada ao anúncio (opcional). Quando presente, substitui as seções de
    * marketing/próximas ações: feitas com data e próximos passos ("esta semana" no lugar de atraso).
@@ -238,7 +237,7 @@ export async function buildOwnerFeedbackPdf(input: OwnerPdfInput): Promise<Uint8
   // ---------- cartões de resumo ----------
   const op = input.ownerPlan && input.ownerPlan.resumo.total ? input.ownerPlan : null;
   const mk = !op && input.marketing && input.marketing.total ? input.marketing : null;
-  const ck = input.checklist && input.checklist.total ? input.checklist : null;
+
   const linhas = reportLines(input.listing, { hoje: input.hoje });
   const paid =
     input.paid && (input.paid.views > 0 || input.paid.contacts > 0 || input.paid.lancamentos)
@@ -258,8 +257,7 @@ export async function buildOwnerFeedbackPdf(input: OwnerPdfInput): Promise<Uint8
     } else if (mk) {
       kpis.push({ v: `${mk.percent}%`, k: "Plano executado", accent: GREEN, pct: mk.percent });
     }
-    if (ck && kpis.length < 4)
-      kpis.push({ v: `${ck.done}/${ck.total}`, k: "Checklist", accent: GREEN });
+
     if (kpis.length) {
       const gap = 10;
       const bw = (W - gap * (kpis.length - 1)) / kpis.length;
@@ -441,7 +439,6 @@ export async function buildOwnerFeedbackPdf(input: OwnerPdfInput): Promise<Uint8
     y -= 14;
   }
   if (mk) doneList("Plano de marketing", mk);
-  if (ck) doneList("Checklist do corretor", ck);
 
   // ---------- próximas ações ----------
   const next = op

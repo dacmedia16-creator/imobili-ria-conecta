@@ -97,6 +97,8 @@ const dataCurta = (iso: string) =>
 export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
   const { user, hasAny, roles } = useAuth();
   const gestor = hasAny(["admin", "super_admin", "gestor"]);
+  const lider = hasAny(["team_leader"]);
+  const gestaoArquivo = gestor || lider;
   const admin = hasAny(["admin", "super_admin"]);
   const atende = podeAtenderLeads(roles);
   const [config, setConfig] = useState<LeadConfig>(CONFIG_PADRAO);
@@ -139,7 +141,12 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
       const l = separarArquivados(foraDoReativo(todos, noReativo)).ativos;
       setLeads(l);
       setContagem(cont);
-      setArquivados(separarArquivados(arqs).arquivados);
+      // Sem gestão, só permanecem os arquivos dos outros funis. A RLS também barra Venda.
+      setArquivados(
+        separarArquivados(arqs).arquivados.filter(
+          (l) => gestaoArquivo || l.funil === "locacao" || l.funil === "captacao",
+        ),
+      );
       // t_75223afe: etiqueta "Reativação" (o banco diz quais são; sem a migration, nenhum).
       void idsReativacao(l.map((x) => x.id)).then(setReativados);
       setErroCarga(false);
@@ -152,7 +159,7 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
     } finally {
       setRecarregando(false);
     }
-  }, [modo, user]);
+  }, [modo, user, gestaoArquivo]);
 
   useEffect(() => {
     void carregar();
@@ -358,9 +365,12 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
               Banco da imobiliária ({totalBanco ?? "…"})
             </TabsTrigger>
           )}
-          <TabsTrigger value="arquivados" data-testid="aba-arquivados">
-            Arquivados ({arquivados.length})
-          </TabsTrigger>
+          {(gestaoArquivo || arquivados.length > 0) && (
+            <TabsTrigger value="arquivados" data-testid="aba-arquivados">
+              {painel && gestaoArquivo ? "Arquivados da empresa" : "Arquivados"} (
+              {arquivados.length})
+            </TabsTrigger>
+          )}
         </TabsList>
 
         <TabsContent value="equipe" className="space-y-3">
@@ -534,6 +544,7 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
                     <div className="truncate text-xs text-muted-foreground">
                       {painel ? `${nomeDe(l.responsavel_id)} · ` : ""}
                       arquivado em {l.arquivado_em ? dataCurta(l.arquivado_em) : "—"}
+                      {l.funil === "venda" && l.arquivado_por && ` por ${nomeDe(l.arquivado_por)}`}
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
@@ -559,6 +570,12 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
 
       <LeadDetalhe
         lead={aberto}
+        lider={lider}
+        onArchived={(id) => {
+          setLeads((lista) => lista?.filter((l) => l.id !== id) ?? null);
+          setContagem(null);
+          void carregar();
+        }}
         gestor={gestor}
         userId={user?.id}
         config={config}

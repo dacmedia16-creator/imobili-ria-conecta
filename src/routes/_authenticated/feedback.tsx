@@ -45,13 +45,8 @@ import { guardOwnerFeedbackRoute } from "@/lib/owner-feedback-module";
 import { suggestOwnerRecommendation } from "@/lib/owner-feedback.functions";
 import { buildOwnerFeedbackPdf, pdfFileName } from "@/lib/owner-feedback-pdf";
 import { loadCurrentAgencyBrand, logoForPdf, type AgencyBrandInfo } from "@/lib/agency-brand";
-import {
-  summarizeActions,
-  type ActionList,
-  type ActionSummary,
-  type FeedbackAction,
-} from "@/lib/owner-feedback-actions";
-import { Checkbox } from "@/components/ui/checkbox";
+import { summarizeActions, type FeedbackAction } from "@/lib/owner-feedback-actions";
+import { ActionsCard } from "@/components/feedback/ActionsCard";
 import { VinculosXmlPanel } from "@/components/feedback/VinculosXmlPanel";
 import { TrafegoPagoCard } from "@/components/feedback/TrafegoPagoCard";
 import { VisitasPresenciaisCard } from "@/components/feedback/VisitasPresenciaisCard";
@@ -542,6 +537,7 @@ function Review({
             .from("owner_feedback_actions")
             .select("id,list,category,label,weight,sort")
             .eq("active", true)
+            .eq("list", "marketing")
             .order("sort"),
           // Histórico da captação (código aberto + códigos antigos trocados), migration 20261028160000.
           db.rpc("owner_feedback_historico", { _code: listing.code }),
@@ -578,10 +574,7 @@ function Review({
     () => summarizeActions(actions, doneAt, "marketing"),
     [actions, doneAt],
   );
-  const checklist = useMemo(
-    () => summarizeActions(actions, doneAt, "checklist"),
-    [actions, doneAt],
-  );
+
   const toggle = async (id: string, on: boolean) => {
     setSaving(id);
     try {
@@ -630,7 +623,6 @@ function Review({
         ownerName,
         recommendation: rec,
         marketing: ownerPlanData ? null : marketing,
-        checklist,
         ownerPlan: ownerPlanData,
         imovel,
         logoPng: logo,
@@ -877,13 +869,7 @@ function Review({
           onToggle={toggle}
         />
       )}
-      <ActionsCard
-        title="Checklist do corretor"
-        list="checklist"
-        summary={checklist}
-        saving={saving}
-        onToggle={toggle}
-      />
+
       {cap && <NotaImovelCard key={cap.capture_id} captureId={cap.capture_id} />}
 
       <Card>
@@ -970,84 +956,5 @@ function Review({
         </CardContent>
       </Card>
     </div>
-  );
-}
-
-function ActionsCard({
-  title,
-  list,
-  summary,
-  saving,
-  onToggle,
-}: {
-  title: string;
-  list: ActionList;
-  summary: ActionSummary;
-  saving: string | null;
-  onToggle: (id: string, on: boolean) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  if (!summary.total) return null;
-  return (
-    <Card>
-      <CardHeader className="pb-2">
-        <button
-          type="button"
-          className="flex w-full items-center justify-between gap-2 text-left"
-          onClick={() => setOpen((o) => !o)}
-          aria-expanded={open}
-        >
-          <CardTitle className="text-base">{title}</CardTitle>
-          <span className="text-sm text-muted-foreground">
-            {summary.done} de {summary.total} feitas ({summary.percent}%)
-            {open ? " ▲" : " ▼"}
-          </span>
-        </button>
-        <div className="mt-2 h-2 w-full overflow-hidden rounded bg-muted">
-          <div
-            className="h-2 bg-emerald-600 dark:bg-emerald-500"
-            style={{ width: `${summary.percent}%` }}
-          />
-        </div>
-      </CardHeader>
-      {open && (
-        <CardContent className="space-y-4 text-sm">
-          <p className="text-xs text-muted-foreground">
-            Marque o que você já fez neste imóvel. O que estiver marcado aparece no PDF do
-            proprietário.
-          </p>
-          {summary.groups.map((g) => (
-            <div key={g.category}>
-              <div className="mb-1 text-xs font-semibold uppercase text-muted-foreground">
-                {g.category}
-              </div>
-              <div className="space-y-1">
-                {g.items.map((it) => (
-                  <label
-                    key={it.id}
-                    className="flex cursor-pointer items-start gap-2 rounded px-1 py-1 hover:bg-muted"
-                  >
-                    <Checkbox
-                      checked={it.done}
-                      disabled={saving === it.id}
-                      onCheckedChange={(v) => onToggle(it.id, v === true)}
-                      className="mt-0.5"
-                    />
-                    <span className={it.done ? "text-foreground" : "text-muted-foreground"}>
-                      {it.label}
-                      {it.doneAt && (
-                        <span className="ml-2 text-[10px] text-muted-foreground">
-                          feito em {new Date(it.doneAt).toLocaleDateString("pt-BR")}
-                        </span>
-                      )}
-                    </span>
-                  </label>
-                ))}
-              </div>
-            </div>
-          ))}
-        </CardContent>
-      )}
-    </Card>
   );
 }

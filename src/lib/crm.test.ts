@@ -58,7 +58,7 @@ describe("funis", () => {
       "Visita",
       "Proposta",
       "Fechado",
-      "Perdido",
+      "Arquivado",
     ]);
     expect(FUNIL.captacao.etapas.map((e) => FUNIL.captacao.label[e])).toEqual([
       // Método Denis (t_ab39e04e, 27/11): rótulos novos; as etapas internas são as mesmas + acompanhamento.
@@ -136,7 +136,12 @@ describe("visão do gestor", () => {
     const agora = new Date("2026-10-29T12:00:00Z");
     const ls = [
       lead({ responsavel_id: "ana", origem: "grupo_olx", sale_id: "s1", etapa: "ganho" }),
-      lead({ responsavel_id: "ana", origem: "grupo_olx", proximo_contato_em: "2026-11-01", proximo_contato_motivo: "x" }),
+      lead({
+        responsavel_id: "ana",
+        origem: "grupo_olx",
+        proximo_contato_em: "2026-11-01",
+        proximo_contato_motivo: "x",
+      }),
       lead({
         responsavel_id: "bia",
         origem: "manual",
@@ -150,7 +155,11 @@ describe("visão do gestor", () => {
     expect(r.total).toBe(4);
     expect(r.convertidos).toBe(2);
     expect(r.pct).toBe(50);
-    expect(r.porCorretor.find((x) => x.rotulo === "Ana")).toMatchObject({ leads: 2, venda: 1, pct: 50 });
+    expect(r.porCorretor.find((x) => x.rotulo === "Ana")).toMatchObject({
+      leads: 2,
+      venda: 1,
+      pct: 50,
+    });
     expect(r.porCorretor.find((x) => x.rotulo === "Bia")).toMatchObject({ captacao: 1 });
     expect(r.porOrigem.map((x) => x.chave).sort()).toEqual(["grupo_olx", "manual"]);
     expect(r.parados.map((p) => p.estado)).toEqual(["sem"]);
@@ -159,7 +168,9 @@ describe("visão do gestor", () => {
 
 describe("mensagens do banco", () => {
   it("traduz as recusas das RPCs crm_*", () => {
-    expect(mensagemErroCrm("Informe a data e o motivo do proximo contato")).toMatch(/próximo contato/);
+    expect(mensagemErroCrm("Informe a data e o motivo do proximo contato")).toMatch(
+      /próximo contato/,
+    );
     expect(mensagemErroCrm("Captacao exclusiva desligada nesta imobiliaria")).toMatch(/desligada/);
     expect(mensagemErroCrm("Modulo CRM desligado nesta imobiliaria")).toMatch(/CRM está desligado/);
     expect(mensagemErroCrm("outra coisa")).toBeNull();
@@ -191,7 +202,13 @@ describe("migration e rollback (travas de texto)", () => {
     expect(MIG).toMatch(/SELECT public\.leads_enabled\(\) AND/);
   });
   it("RPCs do CRM são SECURITY DEFINER com search_path vazio", () => {
-    for (const f of ["crm_mover", "crm_proximo_contato", "crm_definir_funil", "crm_converter_venda", "crm_converter_captacao"]) {
+    for (const f of [
+      "crm_mover",
+      "crm_proximo_contato",
+      "crm_definir_funil",
+      "crm_converter_venda",
+      "crm_converter_captacao",
+    ]) {
       const bloco = MIG.split(`FUNCTION public.${f}(`)[1]?.slice(0, 400) ?? "";
       expect(bloco, f).toMatch(/SECURITY DEFINER SET search_path TO ''/);
     }
