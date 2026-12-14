@@ -76,12 +76,12 @@ def rollback():
     insert into locacoes(id,organization_id,corretor_id,imovel_tipo,situacao,etapa)
     values(ensaio.id(308),ensaio.id(101),ensaio.id(3),'condominio','encerrada','aprovacao');
     select ensaio.arquivos(ensaio.id(308)); select ensaio.consultas(ensaio.id(308));
-    select ensaio.fila_antiga(); select ensaio.convites_legados(); rollback;"""
+    select ensaio.fila_antiga(); select ensaio.convites_legados(); select ensaio.documento_legado(); rollback;"""
     sql(legado)
     sql(MIG)
     check('not exists(select from loc_ciclo.portas)')
     sql(legado)
-    print('legado antes/depois: consultas, fila antiga e convites preservados, portas desligadas',flush=True)
+    print('legado antes/depois: consultas, fila antiga, convites e documento preservados, portas desligadas',flush=True)
     snapshot="select md5(string_agg((to_jsonb(f)-'revisao')::text,'' order by loc)) from loc_ciclo.ficha f;"
     before=sql(snapshot)
     assert before and len(original.splitlines())==3
@@ -103,7 +103,7 @@ def rollback():
 def races():
     db='postgres'
     sql('insert into loc_ciclo.portas values(ensaio.id(101),true,true,true,true);',db)
-    pairs=[('excluir','enviar'),('link','excluir'),('upload','excluir'),('upload','arquivar'),('decidir','arquivar'),('reabrir','reabrir'),('corrigir','enviar')]
+    pairs=[('excluir','enviar'),('link','excluir'),('upload','excluir'),('upload','arquivar'),('decidir','arquivar'),('reabrir','reabrir'),('corrigir','enviar'),('registrar','remover')]
     count=0
     convites=0
     for x,y in pairs:
@@ -118,6 +118,8 @@ def races():
                 if name=='upload':
                     return f"set local role service_role;do $$begin perform locacao_ciclo_servico({i},'upload',{v});end$$;"
                 cmd={'enviar':f'locacao_enviar_pre({i})','corrigir':f'''locacao_salvar_pre({i},'{{"aluguel":1900}}')''',
+                     'registrar':f"locacao_documento_registrar({i},{item},'{caminho}','novo.pdf')",
+                     'remover':f'locacao_documento_remover(ensaio.id({700+count}))',
                      'link':f"locacao_pre_links_emitir({i},'locatario')",'modo':f"locacao_pre_links_modo({i},'cliente')",
                      'cancelar':f"locacao_pre_links_modo({i},'corretor')",
                      'decidir':f'locacao_gestora_decidir({i},true,null)','reprovar':f"locacao_gestora_decidir({i},false,'motivo válido')",
@@ -125,13 +127,30 @@ def races():
                      'excluir':f"locacao_excluir({i},{v},'true',gen_random_uuid())"}[name]
                 actor=5 if name in ('decidir','reprovar') or (name=='reabrir' and other) else 3
                 return f"do $$begin perform ensaio.login({actor},{v});perform {cmd};end$$;"
+            item=caminho=None
+            eventos=0
             if x=='link': sql(action('modo'),db)
-            if y=='arquivar' or x in ('reabrir','corrigir'):
+            if y=='arquivar' or x in ('reabrir','corrigir','registrar'):
                 sql(action('enviar'),db)
+            if x=='registrar':
+                sql(action('decidir'),db)
+                item=sql(f"select quote_literal((locacao_checklist_l(l))[1]) from locacoes l where id={i}")
+                caminho=sql(f"select ensaio.id(101)||'/'||{i}||'/'||gen_random_uuid()||'.pdf'")
+                sql(f"""insert into locacao_documentos(id,organization_id,locacao_id,item,storage_path,nome_arquivo)
+                    values(ensaio.id({700+count}),ensaio.id(101),{i},{item},ensaio.id(101)||'/'||{i}||'/atual.pdf','atual.pdf');
+                    insert into storage.objects values('locacao-documentos','{caminho}','{{"mimetype":"application/pdf"}}');""",db)
+                sql(action('arquivar'),db);sql(action('reabrir'),db)
+                eventos=int(sql(f'select count(*) from locacao_eventos where locacao_id={i}'))
             if x in ('reabrir','corrigir'):
                 sql(action('reprovar'),db);sql(action('arquivar'),db)
                 if x=='corrigir': sql(action('reabrir'),db)
             dispute(action(first,count%2==1),action(second,count%2==0),'42501',db)
+            if x=='registrar':
+                check(f"""(select count(*)={eventos+1} from locacao_eventos where locacao_id={i}) and
+                    (select (removido_em is null)={first=='registrar'} from locacao_documentos where id=ensaio.id({700+count})) and
+                    (select count(*)={int(first=='registrar')} from locacao_documentos where locacao_id={i} and storage_path='{caminho}')""",db)
+                count+=1
+                continue
             state={'excluir':f'not exists(select from locacoes where id={i}) and exists(select from loc_ciclo.limpezas where loc={i})',
                 'link':f'exists(select from locacao_pre_links where locacao_id={i})',
                 'enviar':f"exists(select from locacoes where id={i} and etapa='aprovacao' and aluguel=1200)",

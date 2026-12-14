@@ -76,6 +76,27 @@ begin
  end loop;
 end$$;
 
+-- Mesmo registro e remoção antes/depois, sem cabeçalho, em ficha sem ciclo.
+create function ensaio.documento_legado() returns void language plpgsql as $$
+declare i uuid:=ensaio.id(303); item_teste text; caminho text; doc uuid;
+begin
+ update locacoes set garantia='seguro_fianca' where id=i;
+ select (locacao_checklist_l(l))[1] into strict item_teste from locacoes l where id=i;
+ perform ensaio.login(3);
+ perform set_config('request.headers','{}',true);
+ caminho:=locacao_documento_preparar(i,item_teste,'pdf')->>'path';
+ reset role;
+ insert into storage.objects values('locacao-documentos',caminho,'{"mimetype":"application/pdf"}');
+ perform ensaio.login(3);
+ perform set_config('request.headers','{}',true);
+ doc:=(locacao_documento_registrar(i,item_teste,caminho,'teste.pdf')->>'id')::uuid;
+ if locacao_documento_remover(doc) is not true then raise exception 'remoção legada'; end if;
+ reset role;
+ if not exists(select from locacao_documentos where id=doc and locacao_id=i and removido_em is not null) then
+  raise exception 'documento legado';
+ end if;
+end$$;
+
 -- Mesmas quatro escritas antes e depois da migration, sem portas nem revisão.
 create function ensaio.convites_legados() returns void language plpgsql as $$
 declare i uuid; e text; convite text; lista jsonb;

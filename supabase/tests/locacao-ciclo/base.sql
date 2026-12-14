@@ -1,6 +1,9 @@
 -- Recorte sintético dos módulos vizinhos para a imagem Supabase PG17 offline.
 -- As tabelas, ACLs, RPCs e triggers da Locação vêm das migrations originais.
 create table storage.buckets(id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
+-- Catálogo fictício para o SELECT das RPCs de registro; nenhum objeto ou API real.
+create table storage.objects(bucket_id text, name text, metadata jsonb, primary key(bucket_id,name));
+grant select,insert on storage.objects to postgres;
 create function auth.jwt() returns jsonb language sql stable as $$ select nullif(current_setting('request.jwt.claims',true),'')::jsonb $$;
 create table auth.sessions(id uuid primary key,user_id uuid,not_after timestamptz);
 create role mt_1b_definer;

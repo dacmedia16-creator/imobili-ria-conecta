@@ -326,6 +326,143 @@ begin
  perform pg_temp.confere(leitura='{"ok":false}','cancelamento legítimo');
 end$$;
 
+-- #4242. Inclui os documentos, não só os contadores e a revisão da ficha.
+create function pg_temp.foto_arquivos(i uuid) returns jsonb language sql as $$
+ select jsonb_build_array(pg_temp.foto(i),
+  (select jsonb_agg(d order by id) from locacao_documentos d where locacao_id=i),
+  (select jsonb_agg(a order by id) from locacao_anexos a where locacao_id=i),
+  (select jsonb_agg(m order by id) from locacao_minutas m where locacao_id=i),
+  (select jsonb_agg(t order by id) from locacao_minuta_textos t where locacao_id=i),
+  (select jsonb_agg(f order by id) from locacao_docs_finais f where locacao_id=i),
+  (select count(*) from locacao_docs_finais_envios where locacao_id=i),
+  (select count(*) from loc_ciclo.reservas where loc=i))
+$$;
+create function pg_temp.aba(n int,i uuid) returns uuid language plpgsql as $$
+declare c jsonb:=pg_temp.tenta(n,i,format('locacao_detalhe(%L)',i))->'ciclo';
+begin
+ perform pg_temp.confere((c->>'revisao')::uuid=pg_temp.rev(i),'revisão para quem opera');
+ if n in (6,7) then perform pg_temp.confere(c @> '{"arquivar":false,"reabrir":false,"excluir":false}','sem gestão'); end if;
+ return (c->>'revisao')::uuid;
+end$$;
+create function pg_temp.nega_arquivo(n int,i uuid,velha uuid,cmd text) returns void language plpgsql as $$
+declare antes jsonb:=pg_temp.foto_arquivos(i); v uuid; ator int; cod text;
+begin
+ perform pg_temp.confere(velha<>pg_temp.rev(i),'aba obsoleta');
+ foreach v in array array[velha,null::uuid] loop
+  perform ensaio.login(n,v);
+  if v is null then perform set_config('request.headers','{}',true); end if;
+  cod:=pg_temp.err('select '||cmd);
+  reset role;
+  perform pg_temp.confere(cod='42501' and antes=pg_temp.foto_arquivos(i),'aba antiga ou ausente: '||split_part(cmd,'(',1));
+ end loop;
+ -- Revisão correta não dá acesso a outro corretor, leitor, admin B ou anon.
+ foreach ator in array array[4,9,17,18] loop
+  perform pg_temp.tenta(ator,i,cmd,'42501');
+  perform pg_temp.confere(antes=pg_temp.foto_arquivos(i),'sem alteração por terceiro');
+ end loop;
+end$$;
+
+do $$declare i uuid; renda text; doc uuid; caminho text; preparar text; remover text; registrar text;
+ velha uuid; atual uuid; reserva jsonb; resposta jsonb; p3 boolean; n int; caso record; troca text; novo text;
+begin
+ update locacao_config set reprovada_volta_ao_corretor=false where organization_id=ensaio.id(101);
+ foreach p3 in array array[true,false] loop
+  i:=pg_temp.nova(3);
+  perform pg_temp.tenta(3,i,format($q$locacao_salvar_pre(%L,jsonb_set(ensaio.dados()||'{"garantia":"caucao","pre_renda_tipo":"extratos"}'::jsonb,'{candidato,renda}','"5000"'))$q$,i));
+  select locacao_pre_item_renda(l) into strict renda from locacoes l where id=i;
+  preparar:=format('locacao_documento_preparar(%L,%L,''pdf'')',i,renda);
+  caminho:=pg_temp.tenta(3,i,preparar)->>'path';
+  insert into storage.objects values('locacao-documentos',caminho,'{"mimetype":"application/pdf"}');
+  doc:=(pg_temp.tenta(3,i,format('locacao_documento_registrar(%L,%L,%L,''atual.pdf'')',i,renda,caminho))->>'id')::uuid;
+  remover:=format('locacao_documento_remover(%L)',doc);
+  perform pg_temp.confere((select locacao_pre_exige_renda(l) and locacao_pre_renda_completa(l) from locacoes l where id=i),'comprovante obrigatório');
+  velha:=pg_temp.aba(3,i);
+  if p3 then
+   caminho:=pg_temp.tenta(3,i,preparar,null,velha)->>'path';
+   perform pg_temp.tenta(3,i,format('locacao_enviar_pre(%L)',i)); perform pg_temp.rejeitar(i);
+  else
+   perform pg_temp.tenta(3,i,format('locacao_enviar_pre(%L)',i));
+   perform pg_temp.tenta(5,i,format('locacao_gestora_decidir(%L,true,null)',i));
+   velha:=pg_temp.aba(3,i); caminho:=pg_temp.tenta(3,i,preparar,null,velha)->>'path';
+  end if;
+  perform pg_temp.ciclo(5,i,'arquivar');
+  perform pg_temp.tenta(3,i,remover,case when p3 then '22023' else '42501' end,velha);
+  resposta:=pg_temp.ciclo(5,i,'reabrir');
+  perform pg_temp.confere((resposta->>'reativada')::boolean=p3,'destino da reabertura');
+  -- O arquivo preparado na aba antiga já chegou ao catálogo sintético.
+  insert into storage.objects values('locacao-documentos',caminho,'{"mimetype":"application/pdf"}');
+  registrar:=format('locacao_documento_registrar(%L,%L,%L,''tardio.pdf'')',i,renda,caminho);
+  if not p3 then update loc_ciclo.portas set acoes=false where org=ensaio.id(101); end if;
+  atual:=pg_temp.aba(3,i);
+  perform pg_temp.nega_arquivo(3,i,velha,preparar);
+  perform pg_temp.nega_arquivo(3,i,velha,registrar);
+  perform pg_temp.nega_arquivo(3,i,velha,remover);
+  perform pg_temp.confere(exists(select from locacao_documentos where id=doc and removido_em is null)
+   and (select locacao_pre_renda_completa(l) from locacoes l where id=i),'renda preservada');
+  perform pg_temp.confere(pg_temp.tenta(3,i,remover,null,atual)='true','remoção vigente');
+  perform pg_temp.confere(pg_temp.rev(i)<>atual and exists(select from locacao_documentos where id=doc and removido_em is not null)
+   and (not p3 or (select not locacao_pre_renda_completa(l) from locacoes l where id=i)),'remoção efetiva');
+  perform pg_temp.nega_arquivo(3,i,atual,registrar);
+  atual:=pg_temp.aba(3,i); caminho:=pg_temp.tenta(3,i,preparar,null,atual)->>'path';
+  reserva:=pg_temp.serv(i,'upload',atual);
+  perform pg_temp.confere((reserva->>'revisao')::uuid=pg_temp.rev(i) and atual<>pg_temp.rev(i),'sucessora atômica do upload');
+  insert into storage.objects values('locacao-documentos',caminho,'{"mimetype":"application/pdf"}');
+  registrar:=format('locacao_documento_registrar(%L,%L,%L,''novo.pdf'')',i,renda,caminho);
+  perform pg_temp.nega_arquivo(3,i,atual,registrar);
+  perform pg_temp.serv(i,'consumir',(reserva->>'reserva')::uuid);
+  resposta:=pg_temp.tenta(3,i,registrar,null,(reserva->>'revisao')::uuid);
+  perform pg_temp.serv(i,'liberar',(reserva->>'reserva')::uuid);
+  perform pg_temp.confere(exists(select from locacao_documentos where id=(resposta->>'id')::uuid and storage_path=caminho)
+   and (select locacao_pre_renda_completa(l) from locacoes l where id=i),'registro atual');
+  update loc_ciclo.portas set acoes=true where org=ensaio.id(101);
+ end loop;
+
+ for caso in select * from (values
+  ('minuta',6,'minuta','''pdf''','anexo'),
+  ('minuta',6,'minuta','''pdf''','gerada'),
+  ('minuta',3,'anexo','''apolice'',''pdf''',null),
+  ('assinatura',6,'final','''contrato_locacao''',null),
+  ('chaves',7,'final','''laudo''',null)
+ ) c(etapa,ator,tipo,args,origem) loop
+  i:=pg_temp.nova(3,true,true); n:=caso.ator;
+  update locacoes set etapa=caso.etapa where id=i;
+  perform ensaio.arquivos(i);
+  velha:=pg_temp.aba(n,i);
+  preparar:=format('locacao_%s_preparar(%L,%s)',caso.tipo,i,caso.args);
+  caminho:=pg_temp.tenta(n,i,preparar,null,velha)->>'path';
+  perform pg_temp.ciclo(5,i,'arquivar'); perform pg_temp.ciclo(5,i,'reabrir');
+  insert into storage.objects values('locacao-documentos',caminho,'{"mimetype":"application/pdf"}');
+  registrar:=case when caso.tipo='anexo' then format('locacao_anexo_registrar(%L,''apolice'',%L,''a.pdf'')',i,caminho)
+   when caso.tipo='final' then format('locacao_final_registrar(%L,%s,%L,''f.pdf'',repeat(''b'',64))',i,caso.args,caminho)
+   when caso.origem='anexo' then format('locacao_minuta_registrar(%L,%L,''m.pdf'',''anexo'')',i,caminho)
+   else format($q$locacao_texto_guardar_gerada(%L,%L,'g.pdf','seguro_porto',0,'{"v":1,"paragrafos":[{"tipo":"p","trechos":[{"t":"Teste"}]}]}','abcdef12','{}')$q$,i,caminho) end;
+  update loc_ciclo.portas set acoes=false where org=ensaio.id(101);
+  atual:=pg_temp.aba(n,i);
+  perform pg_temp.confere(pg_temp.tenta(9,i,format('locacao_detalhe(%L)',i))#>'{ciclo,revisao}'='null','leitor sem revisão');
+  perform pg_temp.nega_arquivo(n,i,velha,preparar);
+  perform pg_temp.nega_arquivo(n,i,velha,registrar);
+  novo:=pg_temp.tenta(n,i,preparar,null,atual)->>'path';
+  perform pg_temp.confere(novo<>caminho and starts_with(novo,ensaio.id(101)||'/'||i||'/'),'preparo atual');
+  insert into storage.objects values('locacao-documentos',novo,'{"mimetype":"application/pdf"}');
+  registrar:=replace(registrar,caminho,novo);
+  caminho:=novo;
+  resposta:=pg_temp.tenta(n,i,registrar,null,atual); doc:=(resposta->>'id')::uuid;
+  perform pg_temp.confere(pg_temp.rev(i)<>atual and case caso.tipo
+   when 'minuta' then exists(select from locacao_minutas where id=doc and storage_path=caminho and versao=2)
+   when 'anexo' then exists(select from locacao_anexos where id=doc and storage_path=caminho and arquivado_troca_id is null)
+   else exists(select from locacao_docs_finais where id=doc and storage_path=caminho and sha256=repeat('b',64)) end,'novo arquivo vigente');
+  if caso.tipo='anexo' then
+   -- A troca também arquiva documentos e apólices diretamente.
+   troca:=format($q$locacao_trocar_garantia(%L,'{"garantia":"loft","motivo":"troca teste","entendi":true}')$q$,i);
+   perform pg_temp.nega_arquivo(6,i,velha,troca);
+   resposta:=pg_temp.tenta(6,i,troca,null,pg_temp.aba(6,i));
+   perform pg_temp.confere(resposta->>'ok'='true' and exists(select from locacao_anexos where id=doc and arquivado_troca_id=(resposta->>'troca_id')::uuid),'troca autorizada');
+  end if;
+  update loc_ciclo.portas set acoes=true where org=ensaio.id(101);
+ end loop;
+ update locacao_config set reprovada_volta_ao_corretor=true where organization_id=ensaio.id(101);
+end$$;
+
 -- Falha injetada no fim: a tarefa e a ficha devem voltar juntas.
 create function pg_temp.falha() returns trigger language plpgsql as $$begin raise exception 'interrupção' using errcode='55000'; end$$;
 do $$declare i uuid; v uuid; o uuid:=ensaio.id(101); j int; a jsonb; b jsonb; op uuid; e text; chave uuid; arq jsonb; raiz text; token text; t timestamptz; doc uuid; cli uuid; resp jsonb; vizinha uuid; ped uuid;
@@ -475,7 +612,7 @@ begin
  perform pg_temp.ok(not exists(select from pg_class where relnamespace='loc_ciclo'::regnamespace and relkind='r' and (not relrowsecurity or has_table_privilege('authenticated',oid,'select,insert,update,delete')))
  and not exists(select from pg_proc where pronamespace='loc_ciclo'::regnamespace and (has_function_privilege('anon',oid,'execute') or has_function_privilege('authenticated',oid,'execute')))
  and not has_function_privilege('anon','locacao_arquivar(uuid,uuid,uuid)','execute') and (select reverteu from ensaio.provas),'privilegios');
- perform pg_temp.ok((select disputas=18 from ensaio.provas),'concorrencia');
+ perform pg_temp.ok((select disputas=20 from ensaio.provas),'concorrencia');
 end$$;
 -- Relatório (não mude): só nome, ok/FALHA e contagem.
 SELECT CASE WHEN ok THEN 'ok   ' ELSE 'FALHA' END || ' ' || msg FROM r;

@@ -286,9 +286,14 @@ begin
  select * into p from loc_ciclo.portas where org=l.organization_id;
  dono:=auth.uid()=l.corretor_id and loc_ciclo.corretor(l.organization_id);
  gerencia:=loc_ciclo.gestao(l.organization_id);
- -- O titular também opera convites em Documentação, mesmo sem poder arquivar.
- opera:=(l.etapa in ('pre_analise','documentacao') and auth.uid()=l.corretor_id) or public.has_any_role(auth.uid(),array['admin','super_admin']::public.app_role[])
-    or (l.etapa='aprovacao' and gerencia) or (l.etapa='conferencia' and public.locacao_tem_papel(auth.uid(),'contratos'));
+ -- Revisão para as escritas já autorizadas, mesmo sem gestão do ciclo. Não é permissão.
+ opera:=(l.etapa in ('pre_analise','documentacao','minuta') and auth.uid()=l.corretor_id)
+    or (l.etapa in ('pre_analise','documentacao') and public.has_any_role(auth.uid(),array['admin','super_admin']::public.app_role[]))
+    or (l.etapa='aprovacao' and gerencia)
+    or (l.etapa in ('conferencia','minuta','assinatura','pos_assinatura','chaves','comissao') and public.locacao_tem_papel(auth.uid(),'contratos'))
+    or (l.etapa in ('assinatura','pos_assinatura','chaves','comissao') and public.locacao_tem_papel(auth.uid(),'vistoria'))
+    or (l.etapa in ('minuta','assinatura','pos_assinatura','chaves','comissao') and l.garantia in ('seguro_fianca','loft')
+        and (auth.uid()=l.corretor_id or public.locacao_tem_papel(auth.uid(),'vistoria')));
  agir:=f.loc is not null and loc_ciclo.local_ok(l.organization_id);
  if agir and p.acoes and p.drenado and (dono or gerencia) and not loc_ciclo.ocupada(l.id) then
   if f.envio='nunca' and dono and p.limpeza and f.arquivada is null then x:=loc_ciclo.integra(l);
@@ -298,7 +303,7 @@ begin
  end if;
  return jsonb_build_object('arquivada',f.arquivada is not null,'arquivada_em',f.arquivada,
   'envio',coalesce(f.envio,'incerta'),'primeiro_envio',f.primeira,'reabrir_pre',r and retorno,
-  'revisao',case when agir and (x or a or r or (opera and l.situacao='ativa' and f.arquivada is null and l.etapa in ('pre_analise','aprovacao','documentacao','conferencia'))) then f.revisao end,
+  'revisao',case when agir and (x or a or r or (opera and l.situacao='ativa' and f.arquivada is null)) then f.revisao end,
   'excluir',x,'arquivar',a,'reabrir',r);
 end$$;
 
@@ -426,7 +431,10 @@ begin
  end if;
  if l.situacao<>'ativa' or not public.locacao_modulo_ligado(f.org) or modo is null or modo not in ('upload','download','ia','assinatura','link') or chave is distinct from f.revisao then raise insufficient_privilege; end if;
  insert into loc_ciclo.reservas(org,loc,ciclo,finalidade) values(f.org,i,f.ciclo,modo) returning reserva into b;
- update loc_ciclo.ficha set versao=versao where loc=i;
+ update loc_ciclo.ficha set versao=versao where loc=i returning revisao into f.revisao;
+ -- A própria reserva avança a revisão. F2 vincula a sucessora ao upload, sem
+ -- reler uma revisão possivelmente já substituída por outra aba antes do registro.
+ if modo='upload' then return jsonb_build_object('reserva',b,'revisao',f.revisao); end if;
  return jsonb_build_object('reserva',b);
 end$$;
 
@@ -471,6 +479,18 @@ begin
  ('pre_links_modo','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
  ('links_emitir','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
  ('links_modo','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ -- Conferir também no registro (inclusive via texto_guardar/guardar_gerada).
+ -- A remoção só resolve a ficha no corpo. A troca arquiva ou reativa anexos.
+ ('documento_preparar','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ ('documento_registrar','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ ('documento_remover','_l := public.locacao_pega(_d.locacao_id);','_l := public.locacao_pega(_d.locacao_id); perform loc_ciclo.atual(_l);'),
+ ('anexo_preparar','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ ('anexo_registrar','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ ('minuta_preparar','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ ('minuta_registrar','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ ('final_preparar','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ ('final_registrar','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ ('trocar_garantia','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
  ('enviar_pre',$q$'Pré-análise enviada à gestora');$q$,$q$'Pré-análise enviada à gestora'); perform loc_ciclo.aviso(_id,'reenvio_pre');$q$),
  ('trg_avisos','ELSIF NEW.devolvida',$q$ELSIF OLD.situacao='encerrada' and NEW.situacao='ativa' THEN RETURN NULL;
     ELSIF NEW.devolvida$q$),
