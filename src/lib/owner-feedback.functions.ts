@@ -17,8 +17,8 @@ import {
 import {
   defaultReportPeriod,
   PAID_SELECT_OWNER,
+  readAllPaid,
   summarizePaid,
-  type PaidTrafficEntry,
   type PaidTrafficSummary,
 } from "@/lib/paid-traffic";
 import { AI_TIMEOUT_MESSAGE, AI_TIMEOUT_MS, isAiTimeoutError } from "@/lib/ai-timeout";
@@ -32,7 +32,7 @@ const MAX_OUTPUT_TOKENS = 2048;
 const DataIso = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const Input = z.object({
   code: z.string().min(3).max(60),
-  /** Período do relatório (o mesmo da tela): só o tráfego pago lançado dentro dele entra (t_f3f64be0). */
+  /** Período do relatório (o mesmo da tela): só as ações de divulgação lançadas dentro dele entram (t_f3f64be0). */
   periodo: z.object({ de: DataIso, ate: DataIso }).optional(),
 });
 
@@ -41,7 +41,7 @@ const SYSTEM = [
   "Escreva SEMPRE em português do Brasil, tom humano, cordial e direto, em 2 ou 3 frases curtas e completas, terminadas com ponto, sem saudação e sem assinatura.",
   "Use apenas os números fornecidos; nunca invente números, prazos, preços ou valores.",
   "Não prometa venda nem resultado. Não cite números sem período confirmado.",
-  "Se houver tráfego pago, trate-o separado dos portais, cite só os canais informados e nunca fale de valor investido.",
+  "Se houver ações de divulgação, trate-as separadas dos portais, cite só as ações listadas e nunca fale de valor investido.",
   "Nunca sugira um valor de preço nem percentual de desconto; o preço anunciado é só contexto e não deve ser citado.",
   "Se houver média da imobiliária, compare com cuidado (acima, parecido ou abaixo da média), sem exagero.",
   "Se a exposição for baixa, sugira reforçar fotos, título e destaque; se houver muitas visualizações e poucos contatos, sugira conversar sobre preço e primeiras fotos com cuidado;",
@@ -168,7 +168,7 @@ export const suggestOwnerRecommendation = createServerFn({ method: "POST" })
       .order("collected_on", { ascending: false })
       .limit(40);
     if (error) return { ok: false as const, error: "Não foi possível ler os números." };
-    // Sem coleta dos portais ainda (ex.: só XML + tráfego pago): segue com o imóvel sem linhas de portal.
+    // Sem coleta dos portais ainda (ex.: só XML + ações de divulgação): segue com o imóvel sem linhas de portal.
     const listing: ListingFeedback = groupByListing((rows ?? []) as Snapshot[])[0] ?? {
       code: data.code,
       brokerId: null,
@@ -183,7 +183,8 @@ export const suggestOwnerRecommendation = createServerFn({ method: "POST" })
     } catch {
       console.error("[feedback-ia] contexto do imóvel indisponível");
     }
-    // Tráfego pago lançado à mão: mesma RLS do Feedback (cliente do usuário), sem o valor investido.
+    // Ações de divulgação lançadas à mão: mesma RLS do Feedback (cliente do usuário), sem valor investido e sem
+    // observação (PAID_SELECT_OWNER).
     let paid: PaidTrafficSummary | null = null;
     try {
       const periodo =
@@ -192,14 +193,14 @@ export const suggestOwnerRecommendation = createServerFn({ method: "POST" })
           [],
           new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }),
         );
-      const { data: pt } = await db
-        .from("listing_paid_traffic_entries")
-        .select(PAID_SELECT_OWNER)
-        .eq("code_key", codeKey(data.code))
-        .limit(200);
-      paid = summarizePaid((pt ?? []) as PaidTrafficEntry[], periodo);
+      const pt = await readAllPaid(db, PAID_SELECT_OWNER, data.code);
+      paid = summarizePaid(pt, periodo);
     } catch {
-      console.error("[feedback-ia] tráfego pago indisponível");
+      console.error("[feedback-ia] ações de divulgação indisponíveis");
+      return {
+        ok: false as const,
+        error: "Não foi possível ler as ações de divulgação. Tente de novo.",
+      };
     }
     if (!listing.lines.some((l) => l.confirmed) && !paid)
       return { ok: false as const, error: "Sem números confirmados para a IA analisar." };

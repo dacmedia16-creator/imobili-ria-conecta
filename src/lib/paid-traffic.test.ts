@@ -5,7 +5,7 @@ import {
   entriesForListing,
   insidePeriod,
   investedInPeriod,
-  paidOwnerLabel,
+  paidActionLines,
   paidTrafficAccess,
   parseReais,
   periodMismatch,
@@ -79,14 +79,14 @@ describe("tráfego pago: soma e período", () => {
       ],
       P,
     );
-    expect(s).toEqual({
+    expect(s).toMatchObject({
       views: 700,
       contacts: 14,
-      canais: ["meta", "google"],
       de: "2026-10-01",
       ate: "2026-10-31",
       lancamentos: 2,
     });
+    expect(s!.acoes.map((a) => a.canal)).toEqual(["meta", "google"]);
   });
 
   it("borda do período entra (início = de, fim = até) e nada dentro = null", () => {
@@ -143,33 +143,36 @@ describe("tráfego pago: soma e período", () => {
     expect(lista).toHaveLength(1);
   });
 
-  it("rótulo cita só os canais lançados (não inventa origem)", () => {
-    expect(paidOwnerLabel({ canais: ["meta"] })).toBe("Tráfego pago (Meta Ads)");
-    expect(paidOwnerLabel({ canais: ["meta", "google"] })).toBe(
-      "Tráfego pago (Meta Ads e Google Ads)",
-    );
-    expect(paidOwnerLabel({ canais: ["outro"] })).toBe("Tráfego pago (outros canais)");
+  it("linhas citam só as ações lançadas (não inventa origem)", () => {
+    const s = summarizePaid([e({ canal: "meta" })], P)!;
+    expect(paidActionLines(s)).toEqual([
+      "Meta Ads (01/10 a 31/10): 500 visualizações, 10 contatos",
+    ]);
   });
 });
 
 describe("tráfego pago: validação igual ao banco", () => {
   const ok = {
     canal: "meta",
+    canal_descricao: "",
     inicio: "2026-10-01",
     fim: "2026-10-31",
     visualizacoes: "1.200",
     contatos: "3",
     investimento: "1.234,56",
+    observacao: "",
   };
   it("aceita e converte números brasileiros", () => {
     const r = validatePaid(ok);
     expect(r.ok && r.value).toEqual({
       canal: "meta",
+      canal_descricao: null,
       inicio: "2026-10-01",
       fim: "2026-10-31",
       visualizacoes: 1200,
       contatos: 3,
       investimento: 1234.56,
+      observacao: null,
     });
     expect(parseReais("")).toBeNull();
     expect(parseReais("350,5")).toBe(350.5);
@@ -230,11 +233,9 @@ describe("tráfego pago no relatório do proprietário", () => {
     P,
   );
 
-  it("mensagem: linha marcada 'Tráfego pago', sem total somado e sem valor investido", () => {
+  it("mensagem: uma linha por ação, sem total somado e sem valor investido", () => {
     const msg = ownerMessage({ listing, recommendation: "Rec.", brokerName: "Ana", paid });
-    expect(msg).toContain(
-      "• Tráfego pago (Meta Ads) (01/10/2026 a 31/10/2026): 500 visualizações e 10 contatos",
-    );
+    expect(msg).toContain("• Meta Ads (01/10 a 31/10): 500 visualizações, 10 contatos");
     // t_056d5a01: períodos diferentes não se somam; a linha "Total" saiu.
     expect(msg).not.toContain("Total:");
     expect(msg).not.toMatch(/987|investid|R\$/);
@@ -264,7 +265,7 @@ describe("tráfego pago no relatório do proprietário", () => {
     expect(periodMismatch({ de: "2026-01-01", ate: "2026-03-31" }, [])).toBeNull();
   });
 
-  it("diagnóstico e IA consideram o tráfego pago, sem valor e sem inventar canal", () => {
+  it("diagnóstico e IA consideram as ações de divulgação, sem valor e sem inventar canal", () => {
     // Portal com muita visualização e 0 contato: sem tráfego pago = conversa sobre preço; com contatos pagos, não.
     const fraco = groupByListing([{ ...snap, views: 400, contacts: 0 }])[0];
     expect(diagnosis(fraco)).toContain("poucos estão pedindo informações");
@@ -276,17 +277,15 @@ describe("tráfego pago no relatório do proprietário", () => {
     // Só tráfego pago (sem portal confirmado): texto próprio, sem falar de portal.
     const semPortal = { code: "630601001-12", brokerId: null, lines: [], lastCollectedOn: "" };
     expect(diagnosis(semPortal, paid)).toBe(
-      "O tráfego pago está trazendo contatos. Seguimos acompanhando os interessados.",
+      "As ações de divulgação estão trazendo contatos. Seguimos acompanhando os interessados.",
     );
     const f = aiFacts(listing, undefined, paid);
-    expect(f).toContain(
-      "Tráfego pago lançado pelo corretor (Meta Ads, 01/10/2026 a 31/10/2026): 500 visualizações, 10 contatos",
-    );
+    expect(f).toContain("- Meta Ads (01/10 a 31/10): 500 visualizações, 10 contatos");
     expect(f).not.toContain("Google");
     expect(f).not.toMatch(/987|investid/);
   });
 
-  it("PDF com a linha de tráfego pago gera sem erro e não leva o valor investido", async () => {
+  it("PDF com as ações de divulgação gera sem erro e não leva o valor investido", async () => {
     const bytes = await buildOwnerFeedbackPdf({
       listing,
       brokerName: "Ana",
@@ -301,7 +300,7 @@ describe("tráfego pago no relatório do proprietário", () => {
     expect(Buffer.from(bytes).toString("latin1")).not.toContain("987");
   });
 
-  it("PDF com os 3 canais não corta o rótulo", async () => {
+  it("PDF com 3 ações (Meta, Google, Outro antigo) gera 1 página", async () => {
     const tres = summarizePaid(
       [e({ canal: "meta" }), e({ canal: "google" }), e({ canal: "outro" })],
       P,
@@ -317,6 +316,6 @@ describe("tráfego pago no relatório do proprietário", () => {
     });
     const { PDFDocument } = await import("pdf-lib");
     expect((await PDFDocument.load(bytes)).getPageCount()).toBe(1);
-    expect(paidOwnerLabel(tres!)).toBe("Tráfego pago (Meta Ads, Google Ads e outros canais)");
+    expect(paidActionLines(tres!)).toHaveLength(3);
   });
 });

@@ -38,7 +38,7 @@ const PATH = `${CAPTURE_ID}/rg-frente.jpg`;
 /** Cliente Supabase falso: devolve um documento e um arquivo pequeno; aceita qualquer filtro. */
 function fakeSupabase(rows: unknown[] = []) {
   const q: Record<string, unknown> = {};
-  for (const m of ["select", "eq", "order", "limit"]) q[m] = () => q;
+  for (const m of ["select", "eq", "order", "limit", "range"]) q[m] = () => q;
   q.maybeSingle = async () => ({
     data: { id: "doc-1", kind: "rg", file_name: "rg.jpg" },
     error: null,
