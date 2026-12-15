@@ -121,6 +121,7 @@ export const descartarEnvioLocacao = createServerFn({ method: "POST" })
     z.object({ locacaoId: UUID, selo: z.string().min(20).max(2000) }).parse(input),
   )
   .handler(async ({ data, context }) => {
+    await assertSessaoPodeAgir(context);
     const { abrirSelo, liberar, FronteiraRecusada } =
       await import("@/lib/locacao-fronteira.server");
     const selo = await abrirSelo(data.selo, context.userId);
