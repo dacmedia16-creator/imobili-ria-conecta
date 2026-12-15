@@ -202,6 +202,7 @@ const { registrarEnvioLocacao, descartarEnvioLocacao } =
   await import("@/lib/locacao-envio.functions");
 const links = await import("@/lib/locacao-links.functions");
 const pre = await import("@/lib/locacao-pre-links.functions");
+const { enviarArquivoConvite } = await import("@/lib/locacao-convite-envio");
 type Fn<T = Record<string, unknown>> = (a: { data: unknown }) => Promise<T>;
 const preparar = fns.prepararEnvioDocumentoLocacao as unknown as Fn<{
   path: string;
@@ -338,9 +339,21 @@ describe("Locação F2 · fronteira de assinatura: rotas reais, só rede fictíc
   });
 
   it("links públicos (dois tipos): reserva antes de assinar; arquivada não assina e o uso do convite antigo é recusado", async () => {
-    for (const [mod, prep, reg, token] of [
-      [links, "prepararArquivoLinkLocacao", "registrarArquivoLinkLocacao", TOKEN_LINK],
-      [pre, "prepararArquivoLinkPreLocacao", "registrarArquivoLinkPreLocacao", TOKEN_PRE],
+    for (const [mod, prep, reg, desc, token] of [
+      [
+        links,
+        "prepararArquivoLinkLocacao",
+        "registrarArquivoLinkLocacao",
+        "descartarArquivoLinkLocacao",
+        TOKEN_LINK,
+      ],
+      [
+        pre,
+        "prepararArquivoLinkPreLocacao",
+        "registrarArquivoLinkPreLocacao",
+        "descartarArquivoLinkPreLocacao",
+        TOKEN_PRE,
+      ],
     ] as const) {
       ficha = { arquivada: false, ciclo: 1, revisao: novo(), modulo: true };
       servico = [];
@@ -368,6 +381,43 @@ describe("Locação F2 · fronteira de assinatura: rotas reais, só rede fictíc
       expect(
         await fr({ data: { token: "c".repeat(64), path: p.path, nome: "a.pdf", selo: p.selo } }),
       ).toEqual({ ok: false });
+      // Upload que falha no navegador (subcaso): o chamador real das duas rotas públicas
+      // (enviarArquivoConvite) com supabase-js real descarta pelo selo → zero reservas, ficha arquivável.
+      const fd = (mod as Record<string, unknown>)[desc] as Fn<{ ok: boolean }>;
+      const anon = createClient(URL_SB, PUB, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+      // Descarte com outro token ou caminho trocado não libera a reserva de ninguém.
+      const solto = await fp({ data: dados });
+      expect(reservas.size).toBe(1);
+      expect(
+        await fd({ data: { token: "c".repeat(64), path: solto.path, selo: solto.selo } }),
+      ).toEqual({ ok: false });
+      expect(
+        await fd({ data: { token, path: `${ORG}/${LOC}/outro.pdf`, selo: solto.selo } }),
+      ).toEqual({ ok: false });
+      expect(reservas.size).toBe(1);
+      expect(arquivar()).toBe(false); // ocupada
+      expect(await fd({ data: { token, path: solto.path, selo: solto.selo } })).toEqual({
+        ok: true,
+      });
+      expect(reservas.size).toBe(0);
+      servico = [];
+      const antesReg = registros.length;
+      await expect(
+        enviarArquivoConvite({
+          preparar: () => fp({ data: dados }),
+          subir: (path, t) =>
+            anon.storage
+              .from("locacao-documentos")
+              .uploadToSignedUrl(path, t, new Blob(["x"]), { contentType: "application/pdf" }),
+          registrar: (path, selo) => fr({ data: { token, path, nome: "a.pdf", selo } }),
+          descartar: (path, selo) => fd({ data: { token, path, selo } }),
+        }),
+      ).rejects.toThrow("Não foi possível enviar o arquivo.");
+      expect(servico.map((s) => s.modo)).toEqual(["consultar", "upload", "liberar"]);
+      expect(registros).toHaveLength(antesReg); // nada registrado
+      expect(reservas.size).toBe(0);
       // Ficha arquivada: o convite antigo não obtém URL nova nem registra.
       expect(arquivar()).toBe(true);
       servico = [];

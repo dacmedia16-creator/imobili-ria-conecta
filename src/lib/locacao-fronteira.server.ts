@@ -267,6 +267,18 @@ export async function assinarEnvioPublico(locacaoId: string, path: string, ator:
   return { token: signed.token, selo };
 }
 
+/**
+ * Convite público (dois tipos): o upload falhou no navegador. Drena a reserva do selo sem registrar nada.
+ * O selo precisa ser do mesmo token e do mesmo caminho; não exige convite vigente, porque drenar só
+ * retira autorização (nunca emite nem revalida). Selo inválido, de outro token ou vencido falha fechado.
+ */
+export async function descartarEnvioPublico(token: string, path: string, selo: string) {
+  const c = await abrirSelo(selo, await atorDoConvite(token));
+  if (c.p !== path || c.f !== "upload" || fichaDoCaminho(c.p) !== c.l)
+    throw new FronteiraRecusada();
+  await liberar(c.l, c.r);
+}
+
 /** Leitura interna: bytes pelo servidor, sem URL assinada reutilizável (inclusive arquivada). */
 export async function lerBytes(path: string, bucket = "locacao-documentos") {
   const { data, error } = await (await admin()).storage.from(bucket).download(path);

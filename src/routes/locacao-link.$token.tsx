@@ -17,6 +17,7 @@ import { ESTADOS_CIVIS, valorOk } from "@/lib/locacao-contrato";
 import { extensaoDoc, TAMANHO_MAX_DOC } from "@/lib/locacao";
 import { supabase } from "@/integrations/supabase/client";
 import {
+  descartarArquivoLinkLocacao,
   enviarLinkLocacao,
   lerLinkLocacao,
   prepararArquivoLinkLocacao,
@@ -24,6 +25,7 @@ import {
   salvarLinkLocacao,
 } from "@/lib/locacao-links.functions";
 import { mensagemErro } from "@/lib/errors";
+import { enviarArquivoConvite } from "@/lib/locacao-convite-envio";
 
 type Dados = {
   ok: boolean;
@@ -129,16 +131,19 @@ function Page() {
       const ext = extensaoDoc(arquivo.name);
       if (!ext || arquivo.size > TAMANHO_MAX_DOC)
         throw new Error("Envie PDF ou imagem de até 16 MB.");
-      const p = await prepararArquivoLinkLocacao({ data: { token, item, ext } });
-      if (!p.ok || !p.path || !p.token || !p.selo) throw new Error("Link indisponível.");
-      const { error } = await supabase.storage
-        .from("locacao-documentos")
-        .uploadToSignedUrl(p.path, p.token, arquivo, { contentType: arquivo.type || undefined });
-      if (error) throw new Error("Não foi possível enviar o arquivo.");
-      const r = await registrarArquivoLinkLocacao({
-        data: { token, path: p.path, nome: arquivo.name.slice(0, 200), selo: p.selo },
+      // F2: upload que falha descarta a reserva pelo selo (senão a ficha fica ocupada).
+      await enviarArquivoConvite({
+        preparar: () => prepararArquivoLinkLocacao({ data: { token, item, ext } }),
+        subir: (path, t) =>
+          supabase.storage
+            .from("locacao-documentos")
+            .uploadToSignedUrl(path, t, arquivo, { contentType: arquivo.type || undefined }),
+        registrar: (path, selo) =>
+          registrarArquivoLinkLocacao({
+            data: { token, path, nome: arquivo.name.slice(0, 200), selo },
+          }),
+        descartar: (path, selo) => descartarArquivoLinkLocacao({ data: { token, path, selo } }),
       });
-      if (!r.ok) throw new Error("Arquivo não registrado.");
       await atualizar();
       toast.success("Documento recebido");
     });

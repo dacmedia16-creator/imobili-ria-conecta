@@ -159,6 +159,21 @@ export const registrarArquivoLinkPreLocacao = createServerFn({ method: "POST" })
     }
   });
 
+/** Upload falhou no navegador: drena a reserva do selo (mesmo token e caminho), sem registrar. */
+export const descartarArquivoLinkPreLocacao = createServerFn({ method: "POST" })
+  .validator((input: unknown) =>
+    envelope.extend({ path: z.string().max(220), selo: z.string().min(20).max(2000) }).parse(input),
+  )
+  .handler(async ({ data }) => {
+    try {
+      const f = await import("@/lib/locacao-fronteira.server");
+      await f.descartarEnvioPublico(data.token, data.path, data.selo);
+      return { ok: true };
+    } catch {
+      return { ok: false };
+    }
+  });
+
 export const enviarLinkPreLocacao = createServerFn({ method: "POST" })
   .validator((input: unknown) => envelope.parse(input))
   .handler(async ({ data }) => publico("locacao_pre_link_enviar", data.token));
