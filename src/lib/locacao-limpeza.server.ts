@@ -73,15 +73,12 @@ function nomeSeguro(nome: unknown): nome is string {
     !nome.includes("/") &&
     nome !== "." &&
     nome !== ".." &&
-    !/[\u0000-\u001f]/.test(nome)
+    ![...nome].some((c) => c.charCodeAt(0) < 0x20)
   );
 }
 
 /** Lista recursivamente todas as páginas. Duplicatas entre páginas contam uma vez. */
-async function listarTudo(
-  admin: SupabaseClient,
-  pasta: string,
-): Promise<Map<string, Objeto>> {
+async function listarTudo(admin: SupabaseClient, pasta: string): Promise<Map<string, Objeto>> {
   const achados = new Map<string, Objeto>();
   const pendentes = [pasta];
   const vistas = new Set<string>();
@@ -196,7 +193,13 @@ export async function executarLimpezaLocacao(
     const { error: e3 } = await servico(admin, "falhou", reserva);
     // Alerta: falha que deixa arquivos de uma ficha excluída no bucket.
     console.error(
-      JSON.stringify({ operacao: "locacao_limpeza", correlacao, org: alvo.org, resultado: "alerta", codigo }),
+      JSON.stringify({
+        operacao: "locacao_limpeza",
+        correlacao,
+        org: alvo.org,
+        resultado: "alerta",
+        codigo,
+      }),
     );
     if (e3) return fim({ resultado: "perdida", removidos }, alvo.org);
     return fim({ resultado: "falhou", codigo, removidos }, alvo.org);

@@ -185,7 +185,10 @@ const VIZINHOS = [
   `${ORG}/${LOC}-x/d.pdf`,
 ];
 async function passada() {
-  return executarLimpezaLocacao(admin, { agora, correlacao: "c0000000-0000-4000-8000-000000000001" });
+  return executarLimpezaLocacao(admin, {
+    agora,
+    correlacao: "c0000000-0000-4000-8000-000000000001",
+  });
 }
 /** Ciclo completo: 1ª passada (marca), passa a janela, 2ª passada (conclui). */
 async function limparAteConcluir() {
@@ -268,14 +271,23 @@ describe("Locação F2 · limpeza privada: consumidor interno real, só rede fic
 
   it("paginação total e duplicatas entre páginas", async () => {
     duplicarPagina = true;
-    const muitos = Array.from({ length: 250 }, (_, k) => `${PASTA}/p/${String(k).padStart(4, "0")}.pdf`);
-    semear([...muitos, ...Array.from({ length: 120 }, (_, k) => `${PASTA}/r${k}.jpg`), ...VIZINHOS]);
+    const muitos = Array.from(
+      { length: 250 },
+      (_, k) => `${PASTA}/p/${String(k).padStart(4, "0")}.pdf`,
+    );
+    semear([
+      ...muitos,
+      ...Array.from({ length: 120 }, (_, k) => `${PASTA}/r${k}.jpg`),
+      ...VIZINHOS,
+    ]);
     const r1 = await passada();
     expect(r1).toEqual({ resultado: "aguardando", removidos: 370 });
     const deletes = storage.filter((s) => s.metodo === "DELETE");
     const enviados = deletes.flatMap((d) => (d.corpo as { prefixes: string[] }).prefixes);
     expect(new Set(enviados).size).toBe(enviados.length); // nenhum caminho duas vezes
-    expect(deletes.every((d) => (d.corpo as { prefixes: string[] }).prefixes.length <= 100)).toBe(true);
+    expect(deletes.every((d) => (d.corpo as { prefixes: string[] }).prefixes.length <= 100)).toBe(
+      true,
+    );
     const listas = storage.filter((s) => s.rota.includes("/object/list/"));
     expect(listas.some((l) => (l.corpo as { offset: number }).offset >= 200)).toBe(true);
     relogio += JANELA;
@@ -347,7 +359,11 @@ describe("Locação F2 · limpeza privada: consumidor interno real, só rede fic
     expect(logs.some((l) => JSON.parse(l).resultado === "alerta")).toBe(true);
     const velha = rpcs.find((c) => c.modo === "falhou")?.chave;
     // A reserva anterior não conclui.
-    const { error } = await admin.rpc("locacao_ciclo_servico", { id: null, modo: "concluida", chave: velha });
+    const { error } = await admin.rpc("locacao_ciclo_servico", {
+      id: null,
+      modo: "concluida",
+      chave: velha,
+    });
     expect(error?.code).toBe("42501");
     falharRemocaoNoLote = 0;
     expect(await limparAteConcluir()).toEqual({ resultado: "concluida", removidos: 1 });
@@ -369,10 +385,14 @@ describe("Locação F2 · limpeza privada: consumidor interno real, só rede fic
     const r1 = await passada();
     expect(r1.resultado).toBe("aguardando");
     const recibo = "b0000000-0000-4000-8000-00000000000b";
-    expect((await usuario(3).rpc("locacao_recibo", { recibo })).data).toEqual({ estado: "em_curso" });
+    expect((await usuario(3).rpc("locacao_recibo", { recibo })).data).toEqual({
+      estado: "em_curso",
+    });
     relogio += JANELA;
     expect(await passada()).toEqual({ resultado: "concluida", removidos: 1 });
-    expect((await usuario(3).rpc("locacao_recibo", { recibo })).data).toEqual({ estado: "concluida" });
+    expect((await usuario(3).rpc("locacao_recibo", { recibo })).data).toEqual({
+      estado: "concluida",
+    });
     expect((await usuario(4).rpc("locacao_recibo", { recibo })).error?.code).toBe("42501");
     expect((await usuario(18).rpc("locacao_recibo", { recibo })).error?.code).toBe("42501");
     // Zero resíduos por nova listagem recursiva independente.
@@ -381,7 +401,15 @@ describe("Locação F2 · limpeza privada: consumidor interno real, só rede fic
     expect(data).toEqual([]);
     expect(noAlvo()).toEqual([]);
     // Log: só campos de diagnóstico.
-    const permitidos = new Set(["operacao", "correlacao", "org", "resultado", "codigo", "ms", "removidos"]);
+    const permitidos = new Set([
+      "operacao",
+      "correlacao",
+      "org",
+      "resultado",
+      "codigo",
+      "ms",
+      "removidos",
+    ]);
     for (const l of logs) {
       expect(Object.keys(JSON.parse(l)).every((k) => permitidos.has(k))).toBe(true);
       expect(l).not.toMatch(/Maria|123\.456|15999|\.pdf|\.jpg|locacao-documentos|reserva/);
