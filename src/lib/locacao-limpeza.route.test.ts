@@ -52,6 +52,7 @@ let falharRemocaoNoLote = 0; // 0 = não falha; n = falha na n-ésima chamada de
 let remocoes = 0;
 let duplicarPagina = false;
 let falharConcluida = false;
+let injetarAposMarcador: string | null = null;
 
 function jwt(n: number) {
   const sub = `aa000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -137,6 +138,11 @@ const fetchFalso = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
       return json({ statusCode: "500", error: "falha" }, 500);
     const caminhos = (corpo as { prefixes: string[] }).prefixes;
     const removidos = caminhos.filter((c) => bucket.delete(c)).map((c) => ({ name: c }));
+    // Envio que termina no instante entre remover o marcador e a listagem final.
+    if (injetarAposMarcador && caminhos.some((c) => c.endsWith("/.limpeza-f2"))) {
+      semear([injetarAposMarcador]);
+      injetarAposMarcador = null;
+    }
     return json(removidos);
   }
   const UP = "/storage/v1/object/locacao-documentos/";
@@ -200,6 +206,7 @@ beforeEach(() => {
   remocoes = 0;
   duplicarPagina = false;
   falharConcluida = false;
+  injetarAposMarcador = null;
   logs = [];
   vi.spyOn(console, "info").mockImplementation((s: string) => void logs.push(s));
   vi.spyOn(console, "error").mockImplementation((s: string) => void logs.push(s));
@@ -319,7 +326,13 @@ describe("Locação F2 · limpeza privada: consumidor interno real, só rede fic
     relogio += JANELA - 1;
     expect((await passada()).resultado).toBe("aguardando");
     relogio += 1;
-    expect(await passada()).toEqual({ resultado: "concluida", removidos: 1 });
+    // Corrida: o envio termina entre a remoção do marcador e a conferência final → não conclui.
+    injetarAposMarcador = `${PASTA}/finais/tardio.pdf`;
+    expect(await passada()).toEqual({ resultado: "falhou", codigo: "residuo", removidos: 1 });
+    expect(tarefa).toMatchObject({ estado: "falhou", reserva: null });
+    expect(noAlvo()).toEqual([`${PASTA}/finais/tardio.pdf`]);
+    expect(rpcs.filter((c) => c.modo === "concluida")).toHaveLength(0);
+    expect(await limparAteConcluir()).toEqual({ resultado: "concluida", removidos: 1 });
     expect(noAlvo()).toEqual([]);
     executados++;
   });
