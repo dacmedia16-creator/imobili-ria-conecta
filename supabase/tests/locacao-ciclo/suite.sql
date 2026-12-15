@@ -116,7 +116,7 @@ begin
       and d->>'etapa'=b->>'etapa' and b?'etapa_desde' and (alvo<>fech or d->>'motivo_devolucao'='justificativa')
       and d::text !~ '(storage_path|token_hash|loc_ciclo|prefixo|submissao)' else b is null and d is null end,'lista e detalhe');
      if ve then
-      perform pg_temp.confere(d->'ciclo' ? 'revisao' and ((d#>>'{ciclo,revisao}') is not null)=(l.n in (1,2) or (l.n=5 and alvo<>pre) or l.n=dono),'revisão limitada');
+      perform pg_temp.confere(d->'ciclo' ? 'revisao' and ((d#>>'{ciclo,revisao}') is not null)=(l.n in (1,2) or (l.n=5 and alvo<>pre) or (l.n=6 and alvo=i) or l.n=dono),'revisão limitada');
       if alvo=arq then perform pg_temp.confere(d->>'eventos' like '%Ficha arquivada%' and d#>>'{ciclo,arquivada_em}' is not null,'histórico de arquivo');end if;
      end if;
      if alvo=i then hist:=d; end if;
@@ -447,7 +447,7 @@ begin
   registrar:=replace(registrar,caminho,novo);
   caminho:=novo;
   resposta:=pg_temp.tenta(n,i,registrar,null,atual); doc:=(resposta->>'id')::uuid;
-  perform pg_temp.confere(pg_temp.rev(i)<>atual and case caso.tipo
+  perform pg_temp.confere((resposta->>'revisao_ficha')::uuid=pg_temp.rev(i) and pg_temp.rev(i)<>atual and case caso.tipo
    when 'minuta' then exists(select from locacao_minutas where id=doc and storage_path=caminho and versao=2)
    when 'anexo' then exists(select from locacao_anexos where id=doc and storage_path=caminho and arquivado_troca_id is null)
    else exists(select from locacao_docs_finais where id=doc and storage_path=caminho and sha256=repeat('b',64)) end,'novo arquivo vigente');
@@ -467,6 +467,11 @@ end$$;
 -- A foto privilegiada é só oráculo, nunca fonte de cabeçalho para a próxima RPC.
 create function pg_temp.foto_cadeia(i uuid) returns jsonb language sql as $$
  select jsonb_build_array(
+  (select jsonb_agg(a order by id) from locacao_andamentos a where locacao_id=i),
+  (select jsonb_agg(p order by id) from locacao_garantia_pedidos p where locacao_id=i),
+  (select to_jsonb(p) from locacao_parceiro_pagamento p where locacao_id=i),
+  (select to_jsonb(x) from locacao_lancamentos x where locacao_id=i),
+  (select to_jsonb(m) from locacao_moradores m where locacao_id=i),
   (select to_jsonb(m) from locacao_montagem m where locacao_id=i),
   (select to_jsonb(c) from locacao_contrato_dados c where locacao_id=i),
   (select jsonb_agg(d order by documento_id) from locacao_doc_leituras d where locacao_id=i),
@@ -583,6 +588,7 @@ begin
    else format($q$locacao_texto_guardar(%L,%s,%L,'e.pdf','abcdef12','{}',true,true)$q$,i,rev,caminho) end;
   perform pg_temp.passo(6,i,v,guardar,'42501');
   r:=pg_temp.passo(6,i,(reserva->>'revisao')::uuid,guardar);
+  perform pg_temp.confere((r->>'revisao_ficha')::uuid=pg_temp.rev(i),'versão após o registro e vínculo do texto');
   perform pg_temp.serv(i,'liberar',(reserva->>'reserva')::uuid);
   perform pg_temp.confere(exists(select from locacao_minuta_textos where locacao_id=i and estado='guardado' and minuta_id=(r->>'id')::uuid),'texto guardado');
  end loop;
@@ -597,12 +603,32 @@ begin
  perform pg_temp.serv(i,'consumir',(reserva->>'reserva')::uuid);
  r:=pg_temp.gravar(3,i,(reserva->>'revisao')::uuid,format('locacao_documento_registrar(%L,%L,%L,''teste.pdf'')',i,item_atual,caminho));
  preparar:=format('locacao_leitura_preparar(%L)',r->>'id');
+ guardar:=format('locacao_leitura_gravar(%L,ensaio.id(3),''sem_leitura'',null,null)',r->>'id');
  cmd:=format($q$locacao_contrato_salvar(%L,'{"loc_nome":"Teste"}')$q$,i);
  r:=pg_temp.gravar(3,i,(r->>'revisao_ficha')::uuid,cmd);
  leitura:=pg_temp.gravar(3,i,(r->>'revisao_ficha')::uuid,preparar);
  leitura:=pg_temp.serv(i,'ia',(leitura->>'revisao_ficha')::uuid);
- perform pg_temp.serv(i,'liberar',(reserva->>'reserva')::uuid);
- perform pg_temp.serv(i,'liberar',(leitura->>'reserva')::uuid);
+ -- Usar somente as sucessoras. Liberar upload antes de registrar a leitura
+ -- muda a revisão; uma alteração intercalada encerra a cadeia mesmo após drenar.
+ perform set_config('request.headers',jsonb_build_object('x-locacao-revisao',leitura->>'revisao')::text,true);
+ r:=pg_temp.serv(i,'liberar',(reserva->>'reserva')::uuid);
+ perform pg_temp.confere((r->>'revisao_ficha')::uuid=pg_temp.rev(i),'continuação após upload');
+ perform pg_temp.serv(i,'consumir',(leitura->>'reserva')::uuid);
+ set local role service_role;
+ perform pg_temp.confere(pg_temp.err('select '||guardar)='42501','IA com versão anterior à liberação');
+ perform set_config('request.headers','{}',true);
+ perform pg_temp.confere(pg_temp.err('select '||guardar)='42501','IA sem versão');
+ perform set_config('request.headers',jsonb_build_object('x-locacao-revisao',r->>'revisao_ficha')::text,true);
+ execute 'select '||guardar into r;reset role;
+ perform pg_temp.confere(r->>'ok'='true' and (r->>'revisao_ficha')::uuid=pg_temp.rev(i)
+   and exists(select from locacao_doc_leituras where locacao_id=i and status='sem_leitura'),'conclusão IA');
+ perform set_config('request.headers',jsonb_build_object('x-locacao-revisao',r->>'revisao_ficha')::text,true);
+ r:=pg_temp.serv(i,'liberar',(leitura->>'reserva')::uuid);
+ leitura:=pg_temp.gravar(3,i,(r->>'revisao_ficha')::uuid,preparar);
+ leitura:=pg_temp.serv(i,'ia',(leitura->>'revisao_ficha')::uuid);
+ perform set_config('request.headers',jsonb_build_object('x-locacao-revisao',leitura->>'revisao')::text,true);
+ update locacoes set atualizado_em=clock_timestamp() where id=i;
+ perform pg_temp.confere(pg_temp.serv(i,'liberar',(leitura->>'reserva')::uuid)='{"ok":true}','drenar sem absorver alteração alheia');
  insert into locacao_documentos(organization_id,locacao_id,item,storage_path,nome_arquivo)
   select l.organization_id,i,t,l.organization_id||'/'||i||'/'||gen_random_uuid()||'.pdf','teste.pdf'
   from locacoes l cross join lateral unnest(locacao_docs_faltando(l)) t where l.id=i;
@@ -618,6 +644,156 @@ end$$;
 
 -- Falha injetada no fim: a tarefa e a ficha devem voltar juntas.
 create function pg_temp.falha() returns trigger language plpgsql as $$begin raise exception 'interrupção' using errcode='55000'; end$$;
+-- Registrar isoladamente não pode fabricar histórico posterior em uma Pré sem pacote.
+do $$declare i uuid:=pg_temp.nova(3,true,true); v uuid;
+begin
+ update locacoes set imovel_tipo='condominio' where id=i;
+ perform pg_temp.rejeitar(i);perform pg_temp.ciclo(5,i,'arquivar');v:=pg_temp.rev(i);
+ perform pg_temp.tenta(3,i,format('locacao_pacote_registrar(%L)',i),'22023');
+ perform pg_temp.confere(v=pg_temp.rev(i) and not exists(select from locacao_pacote_downloads where locacao_id=i),'sem pacote fictício');
+ perform pg_temp.ciclo(5,i,'reabrir');
+end$$;
+
+-- Erro na última escrita da consulta: nunca confirmar nem deixar meia trilha.
+create function pg_temp.omitir_evento() returns trigger language plpgsql as $$begin return null; end$$;
+do $$declare i uuid:=pg_temp.nova(3,true,true); e int; v uuid;
+begin
+ update locacoes set imovel_tipo='condominio',etapa='documentacao' where id=i;
+ perform ensaio.arquivos(i);perform pg_temp.ciclo(5,i,'arquivar');v:=pg_temp.rev(i);
+ select count(*) into e from locacao_eventos where locacao_id=i;
+ perform ensaio.login(3);reset role;
+ perform pg_temp.confere(pg_temp.err(format('insert into locacao_pacote_downloads(organization_id,locacao_id,baixado_por) values(ensaio.id(101),%L,auth.uid())',i))='42501'
+  and pg_temp.err(format($q$insert into locacao_eventos(organization_id,locacao_id,etapa,papel,descricao,ator_id)
+   values(ensaio.id(101),%L,'documentacao','corretor','Pacote para a administradora baixado',auth.uid())$q$,i))='42501','sem exceção por descrição ou ator');
+ create trigger zz_sem_evento before insert on locacao_eventos for each row execute function pg_temp.omitir_evento();
+ perform pg_temp.tenta(3,i,format('locacao_pacote_registrar(%L)',i),'42501');
+ drop trigger zz_sem_evento on locacao_eventos;
+ perform pg_temp.confere(pg_temp.rev(i)=v and (select count(*)=e from locacao_eventos where locacao_id=i)
+  and not exists(select from locacao_pacote_downloads where locacao_id=i)
+  and not exists(select from loc_ciclo.reservas where loc=i),'auditoria atômica');
+end$$;
+
+-- #4280. Casos independentes, inclusive chamadas diretas que não passam pelo assinador.
+do $$declare i uuid; o uuid:=ensaio.id(101); cmd text; c record; v uuid; antiga uuid; ator int;
+ ped uuid; andamento uuid; r jsonb; e int; efeito boolean; doc uuid; s jsonb; res uuid; antes jsonb;
+begin
+ for c in select * from (values
+  ('acordo',3,'minuta'),('envio',6,'assinatura'),('assinar',6,'assinatura'),
+  ('vistoria',7,'pos_assinatura'),('moradores',3,'documentacao'),
+  ('andamento',6,'minuta'),('resolver',3,'assinatura'),('agendar',7,'chaves'),
+  ('protocolo',3,'comissao'),('lancar',7,'comissao'),('parceiro',11,'comissao'),
+  ('pedir',3,'conferencia'),('cancelar',3,'assinatura'),('recusar',6,'documentacao')
+ ) t(caso,n,etapa) loop
+  i:=pg_temp.nova(3,true,true);
+  update locacoes set etapa=c.etapa,imovel_tipo='condominio',garantia='caucao',pos='{"tit":{"cpfl":{}}}',
+    minuta='{"estado":"com_corretor","versao_enviada":1}',
+    assinatura=case when c.caso='assinar' then '{"adm":"pendente","loc":"pendente","vist":"pendente","vist_junto":true,"enviado_em":"2026-12-01"}'::jsonb else '{}' end where id=i;
+  if c.caso in ('acordo','envio','assinar','vistoria') then perform ensaio.arquivos(i); end if;
+  if c.caso='resolver' then
+   insert into locacao_andamentos(organization_id,locacao_id,etapa,texto,aguardando)
+    values(o,i,'assinatura','andamento teste','corretor') returning id into andamento;
+  elsif c.caso in ('cancelar','recusar') then
+   insert into locacao_garantia_pedidos(organization_id,locacao_id,de_garantia,para_garantia,motivo,pedido_por)
+    values(o,i,'caucao','fiador','pedido teste',ensaio.id(3)) returning id into ped;
+  elsif c.caso='parceiro' then
+   perform pg_temp.tenta(7,i,format($q$locacao_lancamento_salvar(%L,'{"aluguel":1200,"taxa_adm":9,"parceria":"externa","parceria_imobiliaria":"Teste","parceria_lado":"captador"}')$q$,i));
+  end if;
+  cmd:=case c.caso
+   when 'acordo' then format('locacao_corretor_minuta(%L,''de_acordo'',''1'')',i)
+   when 'envio' then format('locacao_contratos_acao(%L,''registrar_envio'',''{"vist_junto":true}'')',i)
+   when 'assinar' then format('locacao_contratos_acao(%L,''marcar_assinado'',''{"documento":"vist"}'')',i)
+   when 'vistoria' then format('locacao_pos_acao(%L,''vistoria_pedida'')',i)
+   when 'moradores' then format('locacao_moradores_salvar(%L,jsonb_build_array((ensaio.dados()->''candidato'') || jsonb_build_object(''id'',ensaio.id(333))))',i)
+   when 'andamento' then format('locacao_andamento_registrar(%L,''atualização'')',i)
+   when 'resolver' then format('to_jsonb(locacao_andamento_resolver(%L,''resolvido''))',andamento)
+   when 'agendar' then format('locacao_vistoria_agendar(%L,%L,''Teste'',true)',i,to_char(current_date+2,'YYYY-MM-DD')||'T12:00')
+   when 'protocolo' then format('locacao_protocolo(%L,''cpfl'',''teste'')',i)
+   when 'lancar' then format('locacao_lancamento_salvar(%L,''{"aluguel":1200,"taxa_adm":9}'')',i)
+   when 'parceiro' then format($q$locacao_parceiro_pag_salvar(%L,jsonb_build_object('favorecido_tipo','corretor','favorecido_nome','Teste','documento',ensaio.dados()#>>'{candidato,cpf}','pix','teste','emite_nf',false))$q$,i)
+   when 'pedir' then format('locacao_troca_pedir(%L,''{"garantia":"fiador","motivo":"pedido novo"}'')',i)
+   when 'cancelar' then format('locacao_troca_pedido_cancelar(%L)',ped)
+   when 'recusar' then format('locacao_troca_pedido_recusar(%L,''recusa válida'')',ped)
+  end;
+  antiga:=case when c.n=11 then (pg_temp.passo(11,i,null,format('locacao_parceiro_pag_ler(%L)',i))->>'revisao_ficha')::uuid else pg_temp.aba(c.n,i) end;
+  perform pg_temp.confere(antiga=pg_temp.rev(i),'versão original '||c.caso);
+  perform pg_temp.ciclo(5,i,'arquivar');
+  perform pg_temp.passo(c.n,i,antiga,cmd,'42501');
+  if c.n=11 then perform pg_temp.confere(pg_temp.passo(11,i,null,format('locacao_parceiro_pag_ler(%L)',i))->>'revisao_ficha' is null,'parceiro arquivado'); end if;
+  perform pg_temp.ciclo(5,i,'reabrir');
+  update loc_ciclo.portas set acoes=false where org=o;
+  v:=case when c.n=11 then (pg_temp.passo(11,i,null,format('locacao_parceiro_pag_ler(%L)',i))->>'revisao_ficha')::uuid else pg_temp.aba(c.n,i) end;
+  perform pg_temp.confere(v<>antiga and v=pg_temp.rev(i) and (select etapa=c.etapa from locacoes where id=i),'reaberta '||c.caso);
+  perform pg_temp.passo(c.n,i,antiga,cmd,'42501'); perform pg_temp.passo(c.n,i,null,cmd,'42501');
+  foreach ator in array array[4,10,17,18] loop perform pg_temp.passo(ator,i,v,cmd,'42501'); end loop;
+  if c.n=11 then
+   perform pg_temp.passo(11,i,null,format('locacao_detalhe(%L)',i),'42501');
+   perform pg_temp.confere(pg_temp.passo(3,i,null,format('locacao_parceiro_pag_ler(%L)',i))='{"pode":false}','sem acesso financeiro');
+  else perform pg_temp.passo(9,i,v,cmd,'42501'); end if;
+  select count(*) into e from locacao_eventos where locacao_id=i;
+  r:=pg_temp.passo(c.n,i,v,cmd);
+  select case c.caso
+   when 'acordo' then minuta->>'estado'='aprovada'
+   when 'envio' then assinatura->>'loc'='pendente' and assinatura->>'enviado_em' is not null
+   when 'assinar' then assinatura->>'vist'='assinado'
+   when 'vistoria' then pos->>'vistoria_pedida' is not null
+   when 'moradores' then exists(select from locacao_contrato_dados where locacao_id=i and valores ? 'moradores') and jsonb_array_length(r->'rgs')=1
+   when 'andamento' then exists(select from locacao_andamentos where locacao_id=i and id=(r->>'id')::uuid)
+   when 'resolver' then r='true' and exists(select from locacao_andamentos where id=andamento and resolvido_por=ensaio.id(3))
+   when 'agendar' then pos#>>'{vistoria_agenda,vistoriador}'='Teste'
+   when 'protocolo' then pos#>>'{tit,cpfl,protocolo}'='teste'
+   when 'lancar' then exists(select from locacao_lancamentos where locacao_id=i and aluguel=1200)
+   when 'parceiro' then exists(select from locacao_parceiro_pagamento where locacao_id=i and atualizado_por=ensaio.id(11))
+   when 'pedir' then exists(select from locacao_garantia_pedidos where locacao_id=i and estado='aberto')
+   else exists(select from locacao_garantia_pedidos where id=ped and estado=case c.caso when 'cancelar' then 'cancelado' else 'recusado' end)
+  end into efeito from locacoes where id=i;
+  perform pg_temp.confere(efeito and pg_temp.rev(i)<>v and (select count(*)>e from locacao_eventos where locacao_id=i)
+   and (c.caso='resolver' or (r->>'revisao_ficha')::uuid=pg_temp.rev(i)),'controle atual '||c.caso);
+  if c.caso='envio' then
+   cmd:=format('locacao_contratos_acao(%L,''marcar_assinado'',''{"documento":"vist"}'')',i);
+   perform pg_temp.passo(6,i,v,cmd,'42501');
+   perform pg_temp.passo(6,i,(r->>'revisao_ficha')::uuid,cmd);
+   perform pg_temp.confere((select assinatura->>'vist'='assinado' from locacoes where id=i),'encadeamento assinatura');
+  end if;
+  update loc_ciclo.portas set acoes=true where org=o;
+ end loop;
+
+ -- Staff: sem destino apto, só consulta. Com destino apto, a reserva é EXCLUSIVA do serviço.
+ i:=pg_temp.nova(3,true,true);update locacoes set etapa='assinatura' where id=i;perform ensaio.arquivos(i);
+ select id into strict doc from locacao_docs_finais where locacao_id=i;
+ perform pg_temp.confere(pg_temp.passo(9,i,null,format('locacao_detalhe(%L)',i))#>'{ciclo,revisao}'='null','só consulta');
+ update locacoes set ficha=ficha||jsonb_build_object('proprietario',jsonb_build_object('telefone','1'||repeat('0',10))) where id=i;
+ antiga:=pg_temp.aba(9,i);perform pg_temp.ciclo(5,i,'arquivar');
+ perform pg_temp.confere(pg_temp.passo(9,i,null,format('locacao_detalhe(%L)',i))#>'{ciclo,revisao}'='null','suspenso');
+ perform pg_temp.ciclo(5,i,'reabrir');v:=pg_temp.aba(9,i);
+ perform pg_temp.confere(pg_temp.passo(9,i,null,format('locacao_final_ver(%L)',doc))->>'ativa'='true' and
+   pg_temp.passo(12,i,null,format('locacao_detalhe(%L)',i))#>'{ciclo,revisao}'='null','destino e escopo');
+ cmd:=format('select count(*) from locacao_final_reservar(%L,''reenvio'',''proprietario'',ensaio.id(9))',doc);
+ foreach ator in array array[3,9,12,17,18] loop
+  perform ensaio.login(ator,v);perform pg_temp.confere(pg_temp.err(cmd)='42501','reserva privada');reset role;
+ end loop;
+ s:=pg_temp.serv(i,'assinatura',v);res:=(s->>'reserva')::uuid;
+ antes:=pg_temp.foto_cadeia(i);
+ foreach v in array array[antiga,null::uuid,(s->>'revisao')::uuid] loop
+  perform set_config('request.headers',case when v is null then '{}' else jsonb_build_object('x-locacao-revisao',v)::text end,true);
+  set local role service_role;
+  if v is null or v=antiga then
+   perform pg_temp.confere(pg_temp.err(cmd)='42501','reenvio obsoleto');reset role;
+   perform pg_temp.confere(antes=pg_temp.foto_cadeia(i),'sem reserva final');
+  else
+   execute cmd into e;reset role;
+   perform pg_temp.confere(e=1 and exists(select from locacao_docs_finais_envios where doc_final_id=doc and solicitado_por=ensaio.id(9) and status='enviando'),'reserva sem envio real');
+  end if;
+ end loop;
+ perform pg_temp.serv(i,'liberar',res);
+ -- Autor ainda visível, mas não responsável; só a pendência justifica a revisão.
+ i:=pg_temp.nova(3,true,true);update locacoes set etapa='documentacao' where id=i;
+ insert into locacao_garantia_pedidos(organization_id,locacao_id,de_garantia,para_garantia,motivo,pedido_por)
+  values(o,i,'seguro_fianca','fiador','pedido teste',ensaio.id(12)) returning id into ped;
+ v:=pg_temp.aba(12,i);
+ perform pg_temp.passo(12,i,v,format('locacao_troca_pedido_cancelar(%L)',ped));
+ perform pg_temp.confere(pg_temp.passo(12,i,null,format('locacao_detalhe(%L)',i))#>'{ciclo,revisao}'='null','sem pendência do autor');
+end$$;
+
 do $$declare i uuid; v uuid; o uuid:=ensaio.id(101); j int; a jsonb; b jsonb; op uuid; e text; chave uuid; arq jsonb; raiz text; token text; t timestamptz; doc uuid; cli uuid; resp jsonb; vizinha uuid; ped uuid;
 begin
  i:=pg_temp.nova(3,true); vizinha:=pg_temp.nova(4,true);
@@ -691,7 +867,8 @@ begin
    perform pg_temp.tenta(3,i,format('locacao_troca_pedir(%L,''{}'')',i),'42501');
    select id into strict doc from locacao_docs_finais where locacao_id=i;
    perform ensaio.consultas(i);
-   perform pg_temp.tenta(3,i,format('locacao_pacote_registrar(%L)',i),'42501');
+   arq:=to_jsonb(pg_temp.rev(i));perform ensaio.pacote(i);
+   perform pg_temp.confere(arq=to_jsonb(pg_temp.rev(i)) and not exists(select from loc_ciclo.reservas where loc=i),'consulta não edita');
    perform pg_temp.confere(not exists(select from locacao_final_reservar(doc,'auto','locatario',null)),'finais');
    select id into strict doc from locacao_documentos where locacao_id=i and item='Documento';
    perform pg_temp.tenta(3,i,format('locacao_leitura_preparar(%L)',doc),'42501');
@@ -765,7 +942,7 @@ begin
  perform pg_temp.ok(not exists(select from pg_class where relnamespace='loc_ciclo'::regnamespace and relkind='r' and (not relrowsecurity or has_table_privilege('authenticated',oid,'select,insert,update,delete')))
  and not exists(select from pg_proc where pronamespace='loc_ciclo'::regnamespace and (has_function_privilege('anon',oid,'execute') or has_function_privilege('authenticated',oid,'execute')))
  and not has_function_privilege('anon','locacao_arquivar(uuid,uuid,uuid)','execute') and (select reverteu from ensaio.provas),'privilegios');
- perform pg_temp.ok((select disputas=26 from ensaio.provas),'concorrencia');
+ perform pg_temp.ok((select disputas=28 from ensaio.provas),'concorrencia');
 end$$;
 -- Relatório (não mude): só nome, ok/FALHA e contagem.
 SELECT CASE WHEN ok THEN 'ok   ' ELSE 'FALHA' END || ' ' || msg FROM r;

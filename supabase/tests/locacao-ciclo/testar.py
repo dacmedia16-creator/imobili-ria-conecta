@@ -75,7 +75,11 @@ def rollback():
     legado="""begin;
     insert into locacoes(id,organization_id,corretor_id,imovel_tipo,situacao,etapa)
     values(ensaio.id(308),ensaio.id(101),ensaio.id(3),'condominio','encerrada','aprovacao');
-    select ensaio.arquivos(ensaio.id(308)); select ensaio.consultas(ensaio.id(308));
+    select ensaio.arquivos(ensaio.id(308)); select ensaio.consultas(ensaio.id(308)); select ensaio.pacote(ensaio.id(308));
+    update locacoes set etapa='assinatura' where id=ensaio.id(302);
+    select ensaio.login(6); set local request.headers='{}';
+    do $$begin if locacao_contratos_acao(ensaio.id(302),'registrar_envio','{"vist_junto":true}')
+      is distinct from '{"ok":true,"etapa":"assinatura"}'::jsonb then raise exception 'legado'; end if; end$$; reset role;
     select ensaio.fila_antiga(); select ensaio.convites_legados(); select ensaio.documento_legado(); select ensaio.cadeia_legada(); rollback;"""
     sql(legado)
     sql(MIG)
@@ -212,6 +216,24 @@ def races():
                 convites+=1
     sql("create table ensaio.sucessoras(loc uuid primary key,revisao uuid not null);")
     count+=save_races()
+    # Duas intenções válidas para a mesma etapa e revisão; as duas ordens.
+    for first,second in [('andamento','envio'),('envio','andamento')]:
+        i=f'ensaio.id({850+count})'
+        sql(f"""insert into locacoes(id,organization_id,corretor_id,imovel_tipo,etapa)
+             values({i},ensaio.id(101),ensaio.id(3),'casa','assinatura');""")
+        v=sql(f"begin;select ensaio.login(6);select (locacao_detalhe({i})#>>'{{ciclo,revisao}}')::uuid;commit;")
+        assert re.fullmatch('[0-9a-f-]{36}',v)
+        def operar(nome):
+            cmd={'andamento':f"locacao_andamento_registrar({i},'Registro de teste')",
+                 'envio':f"locacao_contratos_acao({i},'registrar_envio',jsonb_build_object('vist_junto',true))"}[nome]
+            return f"do $$begin perform ensaio.login(6,'{v}');perform {cmd};end$$;"
+        print('disputa operacional',first,second,flush=True)
+        dispute(operar(first),operar(second),'42501','postgres')
+        check(f"""(select revisao<>'{v}' from loc_ciclo.ficha where loc={i}) and
+          (select count(*)=1 from locacao_eventos where locacao_id={i}) and
+          (select count(*)={int(first=='andamento')} from locacao_andamentos where locacao_id={i}) and
+          (select (assinatura->>'enviado_em' is not null)={first=='envio'} from locacoes where id={i})""")
+        count+=1
     # Pós-commit em outras conexões. Recibo não é chave de execução.
     sql("""set role service_role;do $$declare a jsonb;begin a:=locacao_ciclo_servico(null,'limpar',null);
     if a->>'prefixo' is distinct from 'locacao-documentos/'||ensaio.id(101)||'/'||ensaio.id(500)||'/' then raise exception 'prefixo'; end if;

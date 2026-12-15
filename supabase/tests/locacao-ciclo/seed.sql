@@ -76,6 +76,33 @@ begin
  end loop;
 end$$;
 
+-- O handler só entrega depois das duas escritas de auditoria. Rodar inclusive
+-- na base anterior a F1, sem cabeçalho e sem efeito de rede.
+create function ensaio.pacote(i uuid) returns void language plpgsql as $$
+declare n int; d int; e int; ok boolean; r jsonb;
+begin
+ foreach n in array array[3,5,6,9,4,7,10,11,12,17,18,19] loop
+  select count(*) into d from locacao_pacote_downloads where locacao_id=i;
+  select count(*) into e from locacao_eventos where locacao_id=i;
+  ok:=n in (3,5,6,9);
+  perform ensaio.login(n); perform set_config('request.headers','{}',true);
+  begin
+   r:=locacao_pacote_preparar(i);
+   if not ok or r#>>'{moradores,0,nome}' is distinct from 'Morador' then raise exception 'preparar pacote %',n; end if;
+  exception when insufficient_privilege then if ok then raise; end if; end;
+  begin
+   r:=locacao_pacote_registrar(i);
+   if not ok or r is distinct from '{"ok":true}'::jsonb then raise exception 'registrar pacote %',n; end if;
+  exception when insufficient_privilege then if ok then raise; end if; end;
+  reset role;
+  if (select count(*) from locacao_pacote_downloads where locacao_id=i)<>d+ok::int
+     or (select count(*) from locacao_eventos where locacao_id=i)<>e+ok::int
+     or (ok and (not exists(select from locacao_pacote_downloads where locacao_id=i and baixado_por=ensaio.id(n))
+       or not exists(select from locacao_eventos where locacao_id=i and ator_id=ensaio.id(n) and descricao='Pacote para a administradora baixado')))
+  then raise exception 'trilha pacote %',n; end if;
+ end loop;
+end$$;
+
 -- Mesmo registro e remoção antes/depois, sem cabeçalho, em ficha sem ciclo.
 create function ensaio.documento_legado() returns void language plpgsql as $$
 declare i uuid:=ensaio.id(303); item_teste text; caminho text; doc uuid;

@@ -233,7 +233,24 @@ begin
  select * into l from public.locacoes where id=i and organization_id=o for update;
  if not found then raise insufficient_privilege; end if;
  select * into f from loc_ciclo.ficha where loc=i and org=o for update;
- if not found or f.arquivada is not null then raise insufficient_privilege using message='Ficha indisponível.'; end if;
+ if not found then raise insufficient_privilege; end if;
+ -- Uma consulta autorizada reserva internamente apenas estes dois INSERTs,
+ -- no mesmo ciclo, transação e identidade. Não é uma edição da ficha.
+ if tg_op='INSERT' and tg_table_name in ('locacao_pacote_downloads','locacao_eventos') then
+  if tg_table_name='locacao_pacote_downloads' then
+   if new.baixado_por=auth.uid() then
+    update loc_ciclo.reservas set finalidade='evento:'||auth.uid()||':'||pg_current_xact_id()
+     where org=o and loc=i and ciclo=f.ciclo and finalidade='pacote:'||auth.uid()||':'||pg_current_xact_id();
+    if found then return new; end if;
+   end if;
+  elsif new.ator_id=auth.uid() and new.papel='corretor' and new.etapa=l.etapa
+      and new.descricao='Pacote para a administradora baixado' then
+   delete from loc_ciclo.reservas where org=o and loc=i and ciclo=f.ciclo
+     and finalidade='evento:'||auth.uid()||':'||pg_current_xact_id();
+   if found then return new; end if;
+  end if;
+ end if;
+ if f.arquivada is not null then raise insufficient_privilege using message='Ficha indisponível.'; end if;
  if tg_table_name='locacao_eventos' then
   if tg_op<>'INSERT' then raise insufficient_privilege; end if;
   posterior:=new.etapa<>'pre_analise' or new.descricao ~* '(gestora|aprovad|reprovad|devolvid|encerrad)';
@@ -287,13 +304,26 @@ begin
  dono:=auth.uid()=l.corretor_id and loc_ciclo.corretor(l.organization_id);
  gerencia:=loc_ciclo.gestao(l.organization_id);
  -- Revisão para as escritas já autorizadas, mesmo sem gestão do ciclo. Não é permissão.
- opera:=(l.etapa in ('pre_analise','documentacao','minuta') and auth.uid()=l.corretor_id)
+ opera:=(auth.uid()=l.corretor_id and (l.etapa in ('pre_analise','documentacao','conferencia','minuta','pos_assinatura','chaves','comissao')
+        or (l.etapa='assinatura' and l.assinatura->>'enviado_em' is null)))
     or (l.etapa in ('pre_analise','documentacao') and public.has_any_role(auth.uid(),array['admin','super_admin']::public.app_role[]))
     or (l.etapa='aprovacao' and gerencia)
     or (l.etapa in ('conferencia','minuta','assinatura','pos_assinatura','chaves','comissao') and public.locacao_tem_papel(auth.uid(),'contratos'))
     or (l.etapa in ('assinatura','pos_assinatura','chaves','comissao') and public.locacao_tem_papel(auth.uid(),'vistoria'))
     or (l.etapa in ('minuta','assinatura','pos_assinatura','chaves','comissao') and l.garantia in ('seguro_fianca','loft')
-        and (auth.uid()=l.corretor_id or public.locacao_tem_papel(auth.uid(),'vistoria')));
+        and (auth.uid()=l.corretor_id or public.locacao_tem_papel(auth.uid(),'vistoria')))
+    -- Pedido aberto: o autor ainda visível pode cancelar mesmo após troca de responsável.
+    or exists(select from public.locacao_garantia_pedidos q where q.organization_id=l.organization_id and q.locacao_id=l.id
+       and q.estado='aberto' and (q.pedido_por=auth.uid() or public.locacao_tem_papel(auth.uid(),'contratos')))
+    or exists(select from public.locacao_andamentos n where n.organization_id=l.organization_id and n.locacao_id=l.id
+       and n.resolvido_em is null and n.aguardando is not null and (public.locacao_tem_papel(auth.uid(),'contratos')
+         or (n.aguardando='corretor' and l.corretor_id=auth.uid())))
+    -- Reenvio existente: final ativo, destino do tipo e telefone apto; a trava de
+    -- canal, sessão, reserva e limites continuam obrigatórios no serviço.
+    or (l.etapa in ('assinatura','pos_assinatura','chaves','comissao') and public.locacao_finais_pode_ver(l)
+      and exists(select from public.locacao_docs_finais d cross join lateral unnest(public.locacao_final_destinos(d.tipo)) dest
+        where d.organization_id=l.organization_id and d.locacao_id=l.id
+          and public.locacao_final_tel_ok(public.locacao_final_telefone(l,dest))));
  agir:=f.loc is not null and loc_ciclo.local_ok(l.organization_id);
  if agir and p.acoes and p.drenado and (dono or gerencia) and not loc_ciclo.ocupada(l.id) then
   if f.envio='nunca' and dono and p.limpeza and f.arquivada is null then x:=loc_ciclo.integra(l);
@@ -422,7 +452,12 @@ begin
  elsif modo='liberar' then
   delete from loc_ciclo.reservas where loc=i and reserva=chave;
   if not found then raise insufficient_privilege; end if;
+  -- Drenar mesmo quando outra aba venceu. Só continuar a cadeia (p.ex.
+  -- leitura em lote) se o chamador ainda tem a versão exata antes da liberação.
   update loc_ciclo.ficha set versao=versao where loc=i;
+  if nullif(current_setting('request.headers',true),'')::jsonb->>'x-locacao-revisao'=f.revisao::text then
+   return '{"ok":true}'::jsonb || loc_ciclo.sucessora(l);
+  end if;
   return '{"ok":true}';
  elsif modo='retomar' then
   update public.locacao_avisos a set status='pendente',erro=null where id=chave and status='falhou' and evento in ('correcao_pre','reenvio_pre') and loc_ciclo.valido(a) and criado_em>=now()-interval '24 hours';
@@ -434,7 +469,7 @@ begin
  update loc_ciclo.ficha set versao=versao where loc=i returning revisao into f.revisao;
  -- A própria reserva avança a revisão. F2 vincula a sucessora ao upload, sem
  -- reler uma revisão possivelmente já substituída por outra aba antes do registro.
- if modo='upload' then return jsonb_build_object('reserva',b,'revisao',f.revisao); end if;
+ if modo in ('upload','ia','assinatura') then return jsonb_build_object('reserva',b,'revisao',f.revisao); end if;
  return jsonb_build_object('reserva',b);
 end$$;
 
@@ -482,6 +517,32 @@ begin
  ('pega','RETURN _l;', 'perform loc_ciclo.exigir(_l.id); RETURN _l;'),
  ('gestora_decidir','IF _aprovar IS NULL','perform loc_ciclo.atual(_l); IF _aprovar IS NULL'),
  ('gestora_decidir',$q$'Pré-análise REPROVADA e locação encerrada: ' || _m);$q$,$q$'Pré-análise REPROVADA e locação encerrada: ' || _m); perform loc_ciclo.decidiu(_id);$q$),
+ -- Escritas operacionais. O carregador da ficha já tomou as duas travas.
+ ('corretor_minuta','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ ('contratos_acao','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ ('pos_acao','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ ('moradores_salvar','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ ('vistoria_agendar','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ ('protocolo','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ ('lancamento_salvar','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ ('andamento_registrar','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ ('andamento_resolver','_l := public.locacao_pega(_n.locacao_id);',$q$_l := public.locacao_pega(_n.locacao_id);
+  perform loc_ciclo.atual(_l);
+  SELECT * INTO STRICT _n FROM public.locacao_andamentos WHERE id=_andamento AND organization_id=_org AND locacao_id=_l.id FOR UPDATE;$q$),
+ ('troca_pedir','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
+ -- Ponto comum a cancelar e recusar. Trava do pedido sempre depois da ficha.
+ ('troca_pedido_pega','SELECT * INTO _p FROM public.locacao_garantia_pedidos','perform loc_ciclo.atual(_l); SELECT * INTO _p FROM public.locacao_garantia_pedidos'),
+ -- Cadastro associado ao lançamento, não baixa financeira. A porta de leitura
+ -- do Financeiro independe de poder abrir a ficha. Não alterar o JSON sem parceria.
+ ('parceiro_pag_ler',$q$RETURN jsonb_build_object('pode', true,$q$,$q$RETURN coalesce((
+    select jsonb_build_object('revisao_ficha',f.revisao) from loc_ciclo.ficha f
+    join public.locacoes l on l.organization_id=f.org and l.id=f.loc
+    where f.org=_org and f.loc=_id and f.arquivada is null and l.situacao='ativa'
+      and _x.organization_id=_org and _x.parceria<>'nenhuma' and loc_ciclo.local_ok(_org)
+      and (f.ciclo>0 or exists(select from loc_ciclo.portas where org=_org and acoes))
+  ),'{}'::jsonb) || jsonb_build_object('pode', true,$q$),
+ ('parceiro_pag_salvar','SELECT * INTO _x FROM public.locacao_lancamentos',
+   'perform loc_ciclo.exigir(_l.id); perform loc_ciclo.atual(_l); SELECT * INTO _x FROM public.locacao_lancamentos'),
  ('salvar_pre','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
  ('imovel_tipo_definir','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
  -- montagem_pega também inicializa _l via locacao_pega.
@@ -501,6 +562,25 @@ begin
  ('documento_registrar','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
  ('contrato_salvar','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
  ('leitura_preparar','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
+ -- Resposta da última gravação da intenção, não da gravação delegada.
+ ('corretor_minuta','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
+ ('contratos_acao','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
+ ('pos_acao','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
+ ('moradores_salvar','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
+ ('vistoria_agendar','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
+ ('protocolo','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
+ ('lancamento_salvar','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
+ ('andamento_registrar','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
+ ('troca_pedir','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
+ ('troca_pedido_cancelar','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
+ ('troca_pedido_recusar','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
+ ('parceiro_pag_salvar','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
+ ('final_registrar','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
+ ('anexo_registrar','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
+ ('minuta_registrar','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
+ ('texto_guardar','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
+ ('leitura_gravar','RETURN jsonb_build_object(', 'RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('),
+ ('texto_guardar_gerada','RETURN _reg || jsonb_build_object(', 'RETURN _reg || loc_ciclo.sucessora(_l) || jsonb_build_object('),
  ('enviar_pre','BEGIN','BEGIN perform loc_ciclo.atual(_l);'),
  -- O inicializador de _l já travou a locação e a ficha via locacao_pega.
  -- Conferir a revisão da aba antes de substituir ou cancelar qualquer convite.
@@ -532,9 +612,30 @@ begin
  ('vistoria_lembretes_gerar',$q$_a := _r.pos$q$,$q$if loc_ciclo.aberta(_r.id) is not true then continue; end if; _a := _r.pos$q$),
  ('final_reservar','BEGIN','BEGIN if loc_ciclo.aberta((select locacao_id from public.locacao_docs_finais where id=_doc)) is not true then return; end if;'),
  ('leitura_gravar','BEGIN','BEGIN perform loc_ciclo.exigir((select locacao_id from public.locacao_documentos where id=_doc));'),
- ('parceiro_pag_salvar','BEGIN','BEGIN perform loc_ciclo.exigir(_id);'),
+ ('leitura_gravar','WHERE id = _d.locacao_id FOR UPDATE;', 'WHERE id = _d.locacao_id FOR UPDATE; perform loc_ciclo.atual(_l);'),
+ ('final_reservar',$q$IF _l.id IS NULL OR _l.situacao <> 'ativa' THEN RETURN; END IF;$q$,
+   $q$IF _l.id IS NULL OR _l.situacao <> 'ativa' THEN RETURN; END IF; perform loc_ciclo.atual(_l);$q$),
  -- Consultas internas (*_ver e pacote_preparar) conservam as permissões originais.
- ('pacote_registrar','BEGIN','BEGIN perform loc_ciclo.exigir(_id);'),
+ -- A autorização e o condomínio continuam sendo os da própria RPC. Nunca
+ -- aceitar confirmação sem o download E seu evento, nem em caso de falha silenciosa.
+ ('pacote_registrar','public.locacao_ctx();','public.locacao_ctx() FOR UPDATE;'),
+ ('pacote_registrar','INSERT INTO public.locacao_pacote_downloads',$q$
+  PERFORM 1 FROM loc_ciclo.ficha WHERE org=_l.organization_id AND loc=_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+  -- Revalidar a disponibilidade após a montagem, sem liberar registro avulso
+  -- em Pré sem moradores (histórico posterior impediria a reativação).
+  PERFORM public.locacao_pacote_preparar(_id);
+  INSERT INTO loc_ciclo.reservas(org,loc,ciclo,finalidade)
+    SELECT org,loc,ciclo,'pacote:'||auth.uid()||':'||pg_current_xact_id()
+    FROM loc_ciclo.ficha WHERE loc=_id AND org=_l.organization_id;
+  INSERT INTO public.locacao_pacote_downloads$q$),
+ ('pacote_registrar',$q$PERFORM public.locacao_evento(_l, 'corretor', 'Pacote para a administradora baixado');$q$,$q$
+  IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+  INSERT INTO public.locacao_eventos(organization_id,locacao_id,etapa,papel,descricao,ator_id)
+    VALUES (_l.organization_id,_id,_l.etapa,'corretor','Pacote para a administradora baixado',auth.uid());
+  IF NOT FOUND OR EXISTS (SELECT FROM loc_ciclo.reservas WHERE org=_l.organization_id AND loc=_id
+    AND finalidade IN ('pacote:'||auth.uid()||':'||pg_current_xact_id(),'evento:'||auth.uid()||':'||pg_current_xact_id()))
+  THEN RAISE insufficient_privilege; END IF;$q$),
  ('link_validar','IF _escrita AND _l.id IS NOT NULL THEN','if loc_ciclo.aberta(_l.id) is not true then return null; end if; IF _l.id IS NOT NULL THEN'),
  ('link_validar','PERFORM 1 FROM public.locacoes WHERE id = _l.id FOR UPDATE;', 'SELECT * INTO _l FROM public.locacoes WHERE id = _k.locacao_id FOR UPDATE;'),
  ('pre_link_validar','IF _escrita AND _l.id IS NOT NULL THEN','if loc_ciclo.aberta(_l.id) is not true then return null; end if; IF _l.id IS NOT NULL THEN'),
