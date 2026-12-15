@@ -80,6 +80,20 @@ export function codigoResultado(r: ResultadoEnvio): {
 
 type Rpc = Promise<{ data: unknown; error: { code?: string } | null }>;
 
+/** 6238 F2: resposta do transporte para a conciliação da primeira de Reativação (sem conteúdo nem destino). */
+export type RespostaReativo = "recusado" | "sem_id" | "incerto" | "aceito";
+export function respostaReativo(r: ResultadoEnvio): RespostaReativo {
+  if (r.status === "enviada") return r.id ? "aceito" : "sem_id";
+  if (r.status === "falhou" && /^http_[0-9]{3}$/.test(r.erro)) return "recusado";
+  // timeout, rede ou qualquer coisa sem resposta do provedor: pode ter saído. Fica comprometida, nunca repete.
+  return "incerto";
+}
+
+/** Log estruturado do executor: só ids internos e códigos (nunca telefone, texto ou corpo do provedor). */
+function logReativo(op: string, id: string, org: string | null, resultado: string, inicio: number) {
+  console.info(JSON.stringify({ operacao: op, id, org, resultado, ms: Date.now() - inicio }));
+}
+
 export type DepsAquecer = {
   env: Record<string, string | undefined>;
   fetchFn?: typeof fetch;
@@ -91,6 +105,21 @@ export type DepsAquecer = {
   pendentes?: (chip: string) => Rpc;
   /** Envia as mensagens pendentes de um lead pelo canal do chip dele. */
   enviarPendentesLead?: (leadId: string, canal: CanalIa, chip: string) => Promise<number>;
+  /**
+   * 6238 F2: lead_reativo_saida(_envio). Autorização atômica e única, IMEDIATAMENTE antes de cada envio real.
+   * {exige:false} = não é primeira de Reativação da Única (segue igual). {exige:true, ok:false} = zero transporte.
+   * Sem esta dependência, nenhum envio real sai (falha fechada).
+   */
+  saida?: (envioId: string) => Rpc;
+  /** 6238 F2: lead_reativo_conciliar(_envio, _resposta, _provedor_id, _em). Nunca libera reenvio. */
+  conciliar?: (
+    envioId: string,
+    resposta: RespostaReativo,
+    provedorId: string | null,
+    em: string | null,
+  ) => Rpc;
+  /** 6238 F2: lead_reativo_preparo_falhou(_codigo), em transação própria, após erro do preparo (inclusive 57014). */
+  preparoFalhou?: (codigo: "57014" | "preparo") => Rpc;
 };
 
 export type ResultadoRodada = {
@@ -122,6 +151,22 @@ export async function aquecerUmaRodada(deps: DepsAquecer): Promise<ResultadoRoda
   const { data, error } = await deps.preparar(chips.size ? [...chips.keys()] : null);
   if (error) {
     console.error("leads aquecer: preparar falhou", error.code ?? "sem_codigo");
+    // 6238 F2: o preparo foi desfeito no banco (sem débito). Registra o impedimento em transação própria;
+    // a rota do agendador pode ter respondido 200, mas isto não é sucesso. Nenhum envio nesta rodada.
+    if (deps.preparoFalhou) {
+      const inicio = Date.now();
+      const codigo = error.code === "57014" ? "57014" : "preparo";
+      const g = await deps
+        .preparoFalhou(codigo)
+        .catch(() => ({ data: null, error: { code: "rede" } }));
+      logReativo(
+        "preparo_falhou",
+        "-",
+        null,
+        g.error ? `erro_${g.error.code ?? "sem_codigo"}` : codigo,
+        inicio,
+      );
+    }
     return { r: "erro" };
   }
   const lista =
@@ -137,11 +182,71 @@ export async function aquecerUmaRodada(deps: DepsAquecer): Promise<ResultadoRoda
     out.preparados!++;
     // Envio real só quando o BANCO marcou como real e o chip marcado tem chave no servidor (nunca outro chip).
     const canal = e.modo_real && e.chip_numero ? chips.get(e.chip_numero) : undefined;
+    // 6238 F2: autorização única imediatamente antes do transporte real. Sem resposta positiva do banco
+    // (inclusive sem a dependência ou com erro), zero chamada ao provedor e sem substituto.
+    let reativo = false;
+    if (canal) {
+      const inicio = Date.now();
+      const a = deps.saida
+        ? await deps.saida(e.envio_id).catch(() => ({ data: null, error: { code: "rede" } }))
+        : { data: null, error: { code: "sem_contrato" } };
+      const v = (a.data ?? {}) as {
+        exige?: boolean;
+        ok?: boolean;
+        motivo?: string | null;
+        org?: string | null;
+      };
+      const liberado = !a.error && (v.exige === false || (v.exige === true && v.ok === true));
+      reativo = !a.error && v.exige === true;
+      logReativo(
+        "executor_saida",
+        e.envio_id,
+        v.org ?? null,
+        a.error
+          ? `erro_${a.error.code ?? "sem_codigo"}`
+          : !reativo
+            ? "nao_exige"
+            : liberado
+              ? "ok"
+              : (v.motivo ?? "negado"),
+        inicio,
+      );
+      if (!liberado) {
+        out.falhas!++;
+        const g = await deps.resultado(e.envio_id, "falhou", "reativo_bloqueado");
+        if (g.error) console.error("leads aquecer: resultado falhou", g.error.code ?? "sem_codigo");
+        continue;
+      }
+    }
     const r: ResultadoEnvio = canal
       ? await canal.enviar(e.telefone, e.texto)
       : e.modo_real
         ? { status: "falhou", erro: "chip_sem_chave", repetir: false }
         : { status: "teste" };
+    if (reativo) {
+      // Conciliação: 201 sem id ≠ aceite; recusa após reserva continua debitada; sem resposta = incerto.
+      const inicio = Date.now();
+      const resposta = respostaReativo(r);
+      const id = r.status === "enviada" ? (r.id ?? null) : null;
+      const em = r.status === "enviada" ? (r.em ?? (id ? new Date().toISOString() : null)) : null;
+      const k = deps.conciliar
+        ? await deps
+            .conciliar(e.envio_id, resposta, id, em)
+            .catch(() => ({ data: null, error: { code: "rede" } }))
+        : { data: null, error: { code: "sem_contrato" } };
+      logReativo(
+        "executor_conciliar",
+        e.envio_id,
+        null,
+        k.error ? `erro_${k.error.code ?? "sem_codigo"}` : resposta,
+        inicio,
+      );
+      if (resposta === "incerto") {
+        // Pode ter saído: fica comprometida e em "enviando" (nunca falhou/reenviou); só a conciliação resolve.
+        out.falhas!++;
+        continue;
+      }
+    }
     const c = codigoResultado(r);
     if (c.status === "enviada") out.enviados!++;
     else if (c.status === "teste") out.teste!++;
