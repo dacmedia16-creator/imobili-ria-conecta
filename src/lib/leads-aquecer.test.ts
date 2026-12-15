@@ -46,6 +46,8 @@ function deps(lista: Array<Record<string, unknown>>, extra: Partial<DepsAquecer>
     fetchFn: zion as unknown as typeof fetch,
     preparar,
     resultado,
+    // 6238 F2: contrato do executor. Lead comum = não exige autorização de Reativação (segue igual).
+    saida: vi.fn(async () => ({ data: { exige: false, ok: false }, error: null })),
     ...extra,
   };
   return { d, preparar, resultado, zion };
@@ -288,13 +290,18 @@ describe("vários chips (t_879234c7)", () => {
   });
 
   it("migration: tabela de chips fechada ao navegador, chip 1 migrado com o mesmo link e rollback completo", () => {
-    const M = readFileSync("supabase/migrations/20261127120000_leads_aquecer_multichip.sql", "utf8");
+    const M = readFileSync(
+      "supabase/migrations/20261127120000_leads_aquecer_multichip.sql",
+      "utf8",
+    );
     const R = readFileSync(
       "docs/sql/rollback/20261127120000_leads_aquecer_multichip.rollback.sql",
       "utf8",
     );
     expect(M).toMatch(/REVOKE ALL ON public\.lead_aquecer_chips FROM PUBLIC, anon, authenticated/);
-    expect(M).toMatch(/SELECT c\.organization_id, c\.aquecer_chip_numero, c\.aquecer_retorno_token_hash/);
+    expect(M).toMatch(
+      /SELECT c\.organization_id, c\.aquecer_chip_numero, c\.aquecer_retorno_token_hash/,
+    );
     expect(M).not.toMatch(/DROP COLUMN/);
     expect(R).toMatch(/DROP TABLE IF EXISTS public\.lead_aquecer_chips/);
     const novas = [

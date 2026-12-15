@@ -14,7 +14,8 @@ export const ENV_FLAG = "LEADS_IA_ENVIO_REAL";
 
 export type ResultadoEnvio =
   | { status: "teste" } // modo teste: não enviado
-  | { status: "enviada" }
+  // 6238 F2: id/em só quando o provedor devolve a correlação. 201 sem id NÃO é aceite comprovado.
+  | { status: "enviada"; id?: string; em?: string }
   | { status: "falhou"; erro: string; repetir: boolean };
 
 export interface CanalIa {
@@ -44,7 +45,8 @@ export function canalZionTalk(apiKey: string, fetchFn: typeof fetch = fetch): Ca
       const fone = telefoneE164(telefone);
       if (!fone) return { status: "falhou", erro: "telefone_invalido", repetir: false };
       const msg = texto.trim();
-      if (!msg || msg.length > 2000) return { status: "falhou", erro: "texto_invalido", repetir: false };
+      if (!msg || msg.length > 2000)
+        return { status: "falhou", erro: "texto_invalido", repetir: false };
       try {
         const r = await fetchFn(ZIONTALK_SEND_URL, {
           method: "POST",
@@ -55,11 +57,32 @@ export function canalZionTalk(apiKey: string, fetchFn: typeof fetch = fetch): Ca
           body: new URLSearchParams({ msg, mobile_phone: fone }).toString(),
           signal: AbortSignal.timeout(ZIONTALK_TIMEOUT_MS),
         });
-        if (r.status === 201) return { status: "enviada" };
+        if (r.status === 201) {
+          // 6238 F2: correlação só se o provedor devolver um id curto e seguro; sem id = "201 sem ID" (não é aceite).
+          // O corpo nunca é registrado nem devolvido.
+          const corpo = (await r.json().catch(() => null)) as {
+            id?: unknown;
+            message_id?: unknown;
+          } | null;
+          const id = [corpo?.id, corpo?.message_id].find(
+            (v): v is string => typeof v === "string" && /^[A-Za-z0-9_.:-]{1,120}$/.test(v),
+          );
+          return id
+            ? { status: "enviada", id, em: new Date().toISOString() }
+            : { status: "enviada" };
+        }
         // A ZionTalk pode responder texto simples: não presumir JSON e não registrar o corpo (pode ter dado pessoal).
-        return { status: "falhou", erro: `http_${r.status}`, repetir: r.status >= 500 || r.status === 429 };
+        return {
+          status: "falhou",
+          erro: `http_${r.status}`,
+          repetir: r.status >= 500 || r.status === 429,
+        };
       } catch (e) {
-        return { status: "falhou", erro: (e as Error)?.name === "TimeoutError" ? "timeout" : "rede", repetir: true };
+        return {
+          status: "falhou",
+          erro: (e as Error)?.name === "TimeoutError" ? "timeout" : "rede",
+          repetir: true,
+        };
       }
     },
   };
@@ -69,7 +92,10 @@ export function canalZionTalk(apiKey: string, fetchFn: typeof fetch = fetch): Ca
  * Escolhe o canal pelo ambiente do servidor. Falha FECHADA: qualquer coisa diferente de
  * flag "on" + chave própria = canal de teste.
  */
-export function escolherCanal(env: Record<string, string | undefined>, fetchFn: typeof fetch = fetch): CanalIa {
+export function escolherCanal(
+  env: Record<string, string | undefined>,
+  fetchFn: typeof fetch = fetch,
+): CanalIa {
   const chave = env[ENV_CHAVE]?.trim();
   if (env[ENV_FLAG] !== "on" || !chave) return canalTeste;
   return canalZionTalk(chave, fetchFn);
@@ -86,14 +112,19 @@ export function cabePrimeiraHoje(enviadasHoje: number, limiteDia: number): boole
 }
 
 /** Espera aleatória (em ms) entre dois envios, dentro de [min, max] segundos. */
-export function intervaloAleatorioMs(minS: number, maxS: number, rand: () => number = Math.random): number {
+export function intervaloAleatorioMs(
+  minS: number,
+  maxS: number,
+  rand: () => number = Math.random,
+): number {
   const lo = Math.max(30, Math.min(minS, maxS));
   const hi = Math.max(lo, maxS);
   return Math.round((lo + rand() * (hi - lo)) * 1000);
 }
 
 /** Detecta link/endereço (a 1ª mensagem não pode ter nenhum). Mesma regra do CHECK no banco. */
-export const LINK_RE = /(https?:\/\/|www\.|[a-z0-9-]+\.(com|net|org|br|me|ly|io|app|site|link)(\b|\/))/i;
+export const LINK_RE =
+  /(https?:\/\/|www\.|[a-z0-9-]+\.(com|net|org|br|me|ly|io|app|site|link)(\b|\/))/i;
 export function temLink(texto: string | null | undefined): boolean {
   return LINK_RE.test(texto ?? "");
 }
@@ -105,7 +136,10 @@ export function temLink(texto: string | null | undefined): boolean {
  * "palavra.palavra", não só a lista de domínios conhecidos): ".xyz", ".co", "t.co" também bloqueiam.
  */
 const LINK_GENERICO_RE = /(https?:|www\.|[a-z0-9-]\.[a-z]{2,}|@)/i;
-export function primeiraComLinkProibido(texto: string | null | undefined, linkAnuncio?: string | null): boolean {
+export function primeiraComLinkProibido(
+  texto: string | null | undefined,
+  linkAnuncio?: string | null,
+): boolean {
   let t = texto ?? "";
   const link = (linkAnuncio ?? "").trim();
   if (link && /^https:\/\/[^\s]{1,292}$/.test(link)) {
@@ -126,11 +160,17 @@ type DbLeitura = {
  * imobiliária, já validado pelo banco (lead_ia_ficha_xml -> link). Qualquer falha = null (nenhum link sai).
  */
 export async function linkAnuncioDoLead(db: DbLeitura, leadId: string): Promise<string | null> {
-  const { data: l, error } = await db.from("leads").select("organization_id,anuncio_codigo").eq("id", leadId).maybeSingle();
+  const { data: l, error } = await db
+    .from("leads")
+    .select("organization_id,anuncio_codigo")
+    .eq("id", leadId)
+    .maybeSingle();
   const lead = l as { organization_id: string | null; anuncio_codigo: string | null } | null;
   if (error || !lead?.organization_id || !lead.anuncio_codigo?.trim()) return null;
-  const { data: f, error: e2 } = await db.rpc("lead_ia_ficha_xml", { _org: lead.organization_id, _codigo: lead.anuncio_codigo });
+  const { data: f, error: e2 } = await db.rpc("lead_ia_ficha_xml", {
+    _org: lead.organization_id,
+    _codigo: lead.anuncio_codigo,
+  });
   const link = !e2 && f && typeof f === "object" ? (f as { link?: unknown }).link : null;
   return typeof link === "string" && link ? link : null;
 }
-
