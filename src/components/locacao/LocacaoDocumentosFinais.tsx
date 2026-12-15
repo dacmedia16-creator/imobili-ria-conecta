@@ -4,12 +4,7 @@ import { FileUp, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { LocacaoArquivoAcoes } from "@/components/locacao/LocacaoArquivoAcoes";
-import { supabase } from "@/integrations/supabase/client";
-import {
-  enviarFinalLocacao,
-  prepararFinalLocacao,
-  registrarFinalLocacao,
-} from "@/lib/locacao-finais.functions";
+import { guardarFinal, reenviarFinal } from "@/lib/locacao-db";
 import { errorMessage } from "@/lib/errors";
 import { dataBr, type LocacaoDetalhe } from "@/lib/locacao";
 
@@ -49,19 +44,7 @@ export function LocacaoDocumentosFinais({
     }
     setOcupado(true);
     try {
-      const { path, token } = await prepararFinalLocacao({ data: { locacaoId: d.id, tipo } });
-      const { error } = await supabase.storage
-        .from("locacao-documentos")
-        .uploadToSignedUrl(path, token, arquivo, { contentType: "application/pdf" });
-      if (error) throw error;
-      const reg = await registrarFinalLocacao({
-        data: {
-          locacaoId: d.id,
-          tipo,
-          path,
-          nome: arquivo.name.slice(0, 200),
-        },
-      });
+      const reg = await guardarFinal(d.id, tipo, arquivo);
       toast.success(
         reg.repetido
           ? "Este arquivo já estava guardado; não será enviado de novo."
@@ -84,9 +67,7 @@ export function LocacaoDocumentosFinais({
   ) => {
     setOcupado(true);
     try {
-      const res = await enviarFinalLocacao({
-        data: { documentoId: doc.id, origem: "reenvio", destinatario },
-      });
+      const res = await reenviarFinal(d.id, doc.id, destinatario);
       if (res.desligado)
         toast.info("O envio de documentos está desligado até o teste e liberação.");
       else if (res.enviados) toast.success("Envio solicitado e registrado.");

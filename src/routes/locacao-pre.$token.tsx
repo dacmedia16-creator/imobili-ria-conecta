@@ -174,13 +174,13 @@ function Page() {
       if (!ext || arquivo.size > TAMANHO_MAX_DOC)
         throw new Error("Envie PDF ou imagem de até 16 MB.");
       const p = await prepararArquivoLinkPreLocacao({ data: { token, ext } });
-      if (!p.ok || !p.path || !p.token) throw new Error("Link indisponível.");
+      if (!p.ok || !p.path || !p.token || !p.selo) throw new Error("Link indisponível.");
       const { error } = await supabase.storage
         .from("locacao-documentos")
         .uploadToSignedUrl(p.path, p.token, arquivo, { contentType: arquivo.type || undefined });
       if (error) throw new Error("Não foi possível enviar o arquivo.");
       const r = await registrarArquivoLinkPreLocacao({
-        data: { token, path: p.path, nome: arquivo.name.slice(0, 200) },
+        data: { token, path: p.path, nome: arquivo.name.slice(0, 200), selo: p.selo },
       });
       if (!r.ok) throw new Error("Arquivo não registrado.");
       await atualizar();

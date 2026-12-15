@@ -61,13 +61,22 @@ async function publico(
 export const emitirLinkPreLocacao = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) =>
-    z.object({ locacaoId: z.string().uuid(), parte: z.enum(["locatario", "fiador"]) }).parse(input),
+    z
+      .object({
+        locacaoId: z.string().uuid(),
+        parte: z.enum(["locatario", "fiador"]),
+        revisao: z.string().uuid().nullable().optional(),
+      })
+      .parse(input),
   )
   .handler(async ({ data, context }) => {
-    const { data: r, error } = await (context.supabase as unknown as SupabaseClient).rpc(
-      "locacao_pre_links_emitir",
-      { _id: data.locacaoId, _parte: data.parte },
-    );
+    // Revisão da aba por requisição (#4239); nunca relida no servidor nem repetida após 42501.
+    let q = (context.supabase as unknown as SupabaseClient).rpc("locacao_pre_links_emitir", {
+      _id: data.locacaoId,
+      _parte: data.parte,
+    });
+    if (data.revisao) q = q.setHeader("x-locacao-revisao", data.revisao);
+    const { data: r, error } = await q;
     if (error) throw new Error(error.message);
     const convite = r as { token?: string; expira_em?: string } | null;
     if (!convite?.token || !tokenSchema.safeParse(convite.token).success || !convite.expira_em)
@@ -106,22 +115,49 @@ export const prepararArquivoLinkPreLocacao = createServerFn({ method: "POST" })
       )
     )
       return { ok: false };
-    const { data: signed, error } = await (
-      await admin()
-    ).storage
-      .from(bucket)
-      .createSignedUploadUrl(prep.path);
-    if (error || !signed?.token) return { ok: false };
-    return { ok: true, path: prep.path, token: signed.token };
+    // F2: o preparo já passou por pre_link_validar (ficha aberta); reservar antes de assinar.
+    try {
+      const f = await import("@/lib/locacao-fronteira.server");
+      const s = await f.assinarEnvioPublico(
+        f.fichaDoCaminho(prep.path),
+        prep.path,
+        await f.atorDoConvite(data.token),
+      );
+      return { ok: true, path: prep.path, token: s.token, selo: s.selo };
+    } catch {
+      return { ok: false };
+    }
   });
 
+/** Registro: o caminho vem do selo; consumir (ficha ativa, mesmo ciclo) → registrar → liberar sempre. */
 export const registrarArquivoLinkPreLocacao = createServerFn({ method: "POST" })
   .validator((input: unknown) =>
-    envelope.extend({ path: z.string().max(220), nome: z.string().min(1).max(200) }).parse(input),
+    envelope
+      .extend({
+        path: z.string().max(220),
+        nome: z.string().min(1).max(200),
+        selo: z.string().min(20).max(2000),
+      })
+      .parse(input),
   )
-  .handler(async ({ data }) =>
-    publico("locacao_pre_link_registrar", data.token, { _path: data.path, _nome: data.nome }),
-  );
+  .handler(async ({ data }) => {
+    try {
+      const f = await import("@/lib/locacao-fronteira.server");
+      const selo = await f.abrirSelo(data.selo, await f.atorDoConvite(data.token));
+      if (selo.p !== data.path || selo.f !== "upload") return { ok: false };
+      const { dados } = await f.concluirEnvioComReserva(selo, async () => {
+        const r = await publico("locacao_pre_link_registrar", data.token, {
+          _path: selo.p,
+          _nome: data.nome,
+        });
+        if (!r.ok) throw new f.FronteiraRecusada();
+        return r;
+      });
+      return dados;
+    } catch {
+      return { ok: false };
+    }
+  });
 
 export const enviarLinkPreLocacao = createServerFn({ method: "POST" })
   .validator((input: unknown) => envelope.parse(input))

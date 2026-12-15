@@ -44,6 +44,7 @@ const entrada = z.discriminatedUnion("tipo", [
     dados: z.record(z.string(), z.string().max(2000)),
   }),
 ]);
+export type RegistroEnvio = z.infer<typeof entrada>;
 const pasta: Record<z.infer<typeof entrada>["tipo"], RegExp> = {
   documento: /^[0-9a-f-]{36}\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.[a-z]+$/,
   anexo: /^[0-9a-f-]{36}\/[0-9a-f-]{36}\/anexos\/[0-9a-f-]{36}\.[a-z]+$/,

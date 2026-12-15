@@ -351,7 +351,7 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
     try {
       // O que o corretor digitou vai antes para o banco: a IA nunca sobrescreve campo preenchido.
       await salvar(true);
-      const r = await lerDocumentoIa(docId);
+      const r = await lerDocumentoIa(docId, d.id);
       if (r.status === "ok")
         toast.success(
           r.preenchidos
@@ -492,7 +492,7 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
                             aria-label={`Remover ${a.nomeArquivo}`}
                             className="text-destructive"
                             onClick={() =>
-                              void rodar(() => removerDocumento(a.id), "Documento removido")
+                              void rodar(() => removerDocumento(a.id, d.id), "Documento removido")
                             }
                           >
                             <Trash2 className="h-3 w-3" />

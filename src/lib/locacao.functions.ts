@@ -6,15 +6,39 @@ import { assertSessaoPodeAgir } from "@/lib/impersonation-guard";
 
 /**
  * Arquivos da locação (t_74426f94). O bucket "locacao-documentos" é privado e não tem política para o navegador:
- * 1) o banco confere quem pode (RPC com o login de quem clicou) e devolve o caminho;
- * 2) só então o servidor (service_role) gera a URL assinada de envio ou de leitura (curta).
- * Assim um corretor não grava nem lê arquivo de outra locação, mesmo montando o caminho na mão.
+ * 1) o banco confere quem pode (RPC com o login de quem clicou e a revisão da aba) e devolve o caminho;
+ * 2) F2: o servidor RESERVA o efeito (locacao_ciclo_servico) antes de assinar o envio; a reserva segue num selo
+ *    opaco e o registro (locacao-envio.functions.ts) consome e libera;
+ * 3) leitura interna autorizada devolve os bytes pelo servidor, sem URL assinada reutilizável.
+ * Assim um corretor não grava nem lê arquivo de outra locação, e ficha arquivada/excluída não emite acesso novo.
  */
 const BUCKET = "locacao-documentos";
+const revisao = z.string().uuid().nullable().optional();
 
 async function admin(): Promise<SupabaseClient> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   return supabaseAdmin as unknown as SupabaseClient;
+}
+
+async function preparar(
+  context: { supabase: unknown; userId: string },
+  rpc: string,
+  args: Record<string, unknown>,
+  locacaoId: string,
+  rev: string | null | undefined,
+  falha: string,
+) {
+  const { prepararEnvioComReserva } = await import("@/lib/locacao-fronteira.server");
+  const r = await prepararEnvioComReserva({
+    user: context.supabase as unknown as SupabaseClient,
+    rpc,
+    args,
+    locacaoId,
+    revisao: rev ?? null,
+    ator: context.userId,
+    falha,
+  });
+  return { path: r.path, token: r.token, selo: r.selo };
 }
 
 export const prepararEnvioDocumentoLocacao = createServerFn({ method: "POST" })
@@ -25,58 +49,60 @@ export const prepararEnvioDocumentoLocacao = createServerFn({ method: "POST" })
         locacaoId: z.string().uuid(),
         item: z.string().min(1).max(200),
         ext: z.enum(["pdf", "jpg", "jpeg", "png", "webp"]),
+        revisao,
       })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
     await assertSessaoPodeAgir(context);
-    const user = context.supabase as unknown as SupabaseClient;
-    const { data: prep, error } = await user.rpc("locacao_documento_preparar", {
-      _id: data.locacaoId,
-      _item: data.item,
-      _ext: data.ext,
-    });
-    if (error) throw new Error(error.message);
-    const path = (prep as { path?: unknown } | null)?.path;
-    if (typeof path !== "string" || !path) throw new Error("Não foi possível preparar o envio.");
-    const { data: signed, error: e2 } = await (
-      await admin()
-    ).storage
-      .from(BUCKET)
-      .createSignedUploadUrl(path);
-    if (e2 || !signed?.token) throw new Error("Não foi possível preparar o envio.");
-    return { path, token: signed.token };
+    return preparar(
+      context,
+      "locacao_documento_preparar",
+      { _id: data.locacaoId, _item: data.item, _ext: data.ext },
+      data.locacaoId,
+      data.revisao,
+      "Não foi possível preparar o envio.",
+    );
   });
 
 /** Minuta (t_f8f83f9f): só o setor de contratos prepara; o banco devolve o caminho na pasta minutas/ da locação. */
 export const prepararEnvioMinutaLocacao = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) =>
-    z.object({ locacaoId: z.string().uuid(), ext: z.enum(["pdf", "doc", "docx"]) }).parse(input),
+    z
+      .object({ locacaoId: z.string().uuid(), ext: z.enum(["pdf", "doc", "docx"]), revisao })
+      .parse(input),
   )
   .handler(async ({ data, context }) => {
     await assertSessaoPodeAgir(context);
-    const user = context.supabase as unknown as SupabaseClient;
-    const { data: prep, error } = await user.rpc("locacao_minuta_preparar", {
-      _id: data.locacaoId,
-      _ext: data.ext,
-    });
-    if (error) throw new Error(error.message);
-    const path = (prep as { path?: unknown } | null)?.path;
-    if (typeof path !== "string" || !path) throw new Error("Não foi possível preparar o envio.");
-    const { data: signed, error: e2 } = await (
-      await admin()
-    ).storage
-      .from(BUCKET)
-      .createSignedUploadUrl(path);
-    if (e2 || !signed?.token) throw new Error("Não foi possível preparar o envio.");
-    return { path, token: signed.token };
+    return preparar(
+      context,
+      "locacao_minuta_preparar",
+      { _id: data.locacaoId, _ext: data.ext },
+      data.locacaoId,
+      data.revisao,
+      "Não foi possível preparar o envio.",
+    );
   });
 
-/**
- * Link de uma versão da minuta: o banco confere quem vê a locação; URL assinada de 5 min.
- * Padrão: responde como anexo, com o nome do arquivo (baixar). `baixar: false` é para o olho e o imprimir.
- */
+const limparNome = (nome: unknown, padrao: string) =>
+  typeof nome === "string"
+    ? nome
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^\w .()-]/g, "_") || padrao
+    : padrao;
+
+/** Leitura interna: o banco confere quem vê (inclusive arquivada); o servidor devolve os bytes, sem URL. */
+async function bytesDe(path: unknown, falha: string) {
+  if (typeof path !== "string" || !path) throw new Error(falha);
+  const { lerBytes } = await import("@/lib/locacao-fronteira.server");
+  const r = await lerBytes(path, BUCKET);
+  if (!r) throw new Error(falha);
+  return r;
+}
+
+/** Versão da minuta: bytes + nome limpo (o Storage codifica duas vezes nomes com acento). */
 export const linkMinutaLocacao = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) =>
@@ -87,22 +113,8 @@ export const linkMinutaLocacao = createServerFn({ method: "POST" })
     const { data: m, error } = await user.rpc("locacao_minuta_ver", { _minuta: data.minutaId });
     if (error) throw new Error(error.message);
     const { path, nome } = (m ?? {}) as { path?: unknown; nome?: unknown };
-    if (typeof path !== "string" || !path) throw new Error("Minuta indisponível.");
-    // O Storage codifica duas vezes nomes com acento ("fian%C3%A7a"): baixa com o nome sem acento.
-    const limpo =
-      typeof nome === "string"
-        ? nome
-            .normalize("NFD")
-            .replace(/[\u0300-\u036f]/g, "")
-            .replace(/[^\w .()-]/g, "_")
-        : "";
-    const { data: signed, error: e2 } = await (
-      await admin()
-    ).storage
-      .from(BUCKET)
-      .createSignedUrl(path, 300, data.baixar === false ? undefined : { download: limpo || true });
-    if (e2 || !signed?.signedUrl) throw new Error("Minuta indisponível.");
-    return { url: signed.signedUrl };
+    const r = await bytesDe(path, "Minuta indisponível.");
+    return { ...r, nome: limparNome(nome, "minuta") };
   });
 
 export const prepararEnvioAnexoLocacao = createServerFn({ method: "POST" })
@@ -113,27 +125,20 @@ export const prepararEnvioAnexoLocacao = createServerFn({ method: "POST" })
         locacaoId: z.string().uuid(),
         tipo: z.enum(["apolice", "loft_termos"]),
         ext: z.enum(["pdf", "jpg", "jpeg", "png", "webp"]),
+        revisao,
       })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
     await assertSessaoPodeAgir(context);
-    const user = context.supabase as unknown as SupabaseClient;
-    const { data: prep, error } = await user.rpc("locacao_anexo_preparar", {
-      _id: data.locacaoId,
-      _tipo: data.tipo,
-      _ext: data.ext,
-    });
-    if (error) throw new Error(error.message);
-    const path = (prep as { path?: unknown } | null)?.path;
-    if (typeof path !== "string" || !path) throw new Error("Não foi possível preparar o anexo.");
-    const { data: signed, error: e2 } = await (
-      await admin()
-    ).storage
-      .from(BUCKET)
-      .createSignedUploadUrl(path);
-    if (e2 || !signed?.token) throw new Error("Não foi possível preparar o anexo.");
-    return { path, token: signed.token };
+    return preparar(
+      context,
+      "locacao_anexo_preparar",
+      { _id: data.locacaoId, _tipo: data.tipo, _ext: data.ext },
+      data.locacaoId,
+      data.revisao,
+      "Não foi possível preparar o anexo.",
+    );
   });
 
 export const linkAnexoLocacao = createServerFn({ method: "POST" })
@@ -143,15 +148,7 @@ export const linkAnexoLocacao = createServerFn({ method: "POST" })
     const user = context.supabase as unknown as SupabaseClient;
     const { data: anexo, error } = await user.rpc("locacao_anexo_ver", { _anexo: data.anexoId });
     if (error) throw new Error(error.message);
-    const path = (anexo as { path?: unknown } | null)?.path;
-    if (typeof path !== "string" || !path) throw new Error("Anexo indisponível.");
-    const { data: signed, error: e2 } = await (
-      await admin()
-    ).storage
-      .from(BUCKET)
-      .createSignedUrl(path, 300);
-    if (e2 || !signed?.signedUrl) throw new Error("Anexo indisponível.");
-    return { url: signed.signedUrl };
+    return bytesDe((anexo as { path?: unknown } | null)?.path, "Anexo indisponível.");
   });
 
 export const linkDocumentoLocacao = createServerFn({ method: "POST" })
@@ -163,19 +160,11 @@ export const linkDocumentoLocacao = createServerFn({ method: "POST" })
       _doc: data.documentoId,
     });
     if (error) throw new Error(error.message);
-    const path = (doc as { path?: unknown } | null)?.path;
-    if (typeof path !== "string" || !path) throw new Error("Documento indisponível.");
-    const { data: signed, error: e2 } = await (
-      await admin()
-    ).storage
-      .from(BUCKET)
-      .createSignedUrl(path, 300);
-    if (e2 || !signed?.signedUrl) throw new Error("Documento indisponível.");
-    return { url: signed.signedUrl };
+    return bytesDe((doc as { path?: unknown } | null)?.path, "Documento indisponível.");
   });
 
 /**
- * Pacote para a administradora do condomínio (t_40cff7e4): 1) o banco confere quem pode (corretor da locação, gerência
+ * Pacote para a administradora (t_40cff7e4): 1) o banco confere quem pode (corretor da locação, gerência
  * ou gestora), ficha e RGs completos e devolve os dados; 2) o servidor lê os RGs do bucket privado e monta um único PDF;
  * 3) o banco registra quem baixou e quando. Nada é enviado por e-mail: o PDF volta só para quem clicou.
  */

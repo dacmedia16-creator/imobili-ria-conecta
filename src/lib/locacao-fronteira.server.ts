@@ -241,6 +241,32 @@ export async function concluirEnvioComReserva<T>(
   }
 }
 
+/** Identidade opaca do convite público para o selo (hash do token; o token em claro não entra no selo). */
+export async function atorDoConvite(token: string): Promise<string> {
+  const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`convite:${token}`));
+  return `convite:${b64u(new Uint8Array(b))}`;
+}
+
+/**
+ * Convite público (dois tipos): o preparo já passou por link_validar (ficha aberta). Reserva upload com a
+ * revisão interna (não há aba), assina e sela para o token. Sem reserva nada é assinado; falha libera.
+ */
+export async function assinarEnvioPublico(locacaoId: string, path: string, ator: string) {
+  if (fichaDoCaminho(path) !== locacaoId) throw new FronteiraRecusada();
+  const r = await reservar(locacaoId, "upload", await revisaoInterna(locacaoId));
+  const { data: signed, error } = await (
+    await admin()
+  ).storage
+    .from("locacao-documentos")
+    .createSignedUploadUrl(path);
+  if (error || !signed?.token) {
+    await liberar(locacaoId, r.reserva);
+    throw new FronteiraRecusada();
+  }
+  const selo = await selar({ r: r.reserva, l: locacaoId, u: ator, p: path, f: "upload", v: null });
+  return { token: signed.token, selo };
+}
+
 /** Leitura interna: bytes pelo servidor, sem URL assinada reutilizável (inclusive arquivada). */
 export async function lerBytes(path: string, bucket = "locacao-documentos") {
   const { data, error } = await (await admin()).storage.from(bucket).download(path);
