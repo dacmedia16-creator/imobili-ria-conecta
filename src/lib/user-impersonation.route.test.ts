@@ -644,6 +644,12 @@ describe("F3 — rota real, TOTAL=33", () => {
         ...lista("leads-ia-envio.functions.ts", ["enviarMensagemIa"], AGIR),
         ...lista("leads-ia.functions.ts", ["responderComoCliente"], AGIR),
         ...lista("locacao-avisos.functions.ts", ["enviarAvisosLocacao"], AGIR),
+        ...lista("locacao-envio.functions.ts", ["registrarEnvioLocacao"], AGIR),
+        ...lista(
+          "locacao-envio.functions.ts",
+          ["descartarEnvioLocacao"],
+          "só drena a reserva do próprio selo (upload que falhou); não registra, não lê nem emite acesso",
+        ),
         ...lista(
           "locacao-finais.functions.ts",
           ["prepararFinalLocacao", "registrarFinalLocacao", "enviarFinalLocacao"],

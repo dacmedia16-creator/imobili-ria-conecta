@@ -125,10 +125,7 @@ export async function guardarFinal(
     const { path, token, selo } = await prepararFinalLocacao({
       data: { locacaoId, tipo, revisao },
     });
-    const { error } = await supabase.storage
-      .from("locacao-documentos")
-      .uploadToSignedUrl(path, token, arquivo, { contentType: "application/pdf" });
-    if (error) throw new Error(error.message);
+    await subirOuDescartar(locacaoId, path, token, selo, arquivo, "application/pdf");
     return registrarFinalLocacao({
       data: { locacaoId, tipo, selo, nome: arquivo.name.slice(0, 200) },
     });
@@ -391,12 +388,27 @@ async function enviarComSelo(
   const { registrarEnvioLocacao } = await import("@/lib/locacao-envio.functions");
   return viaServidor(locacaoId, async (revisao) => {
     const { path, token, selo } = await preparar(revisao);
-    const { error } = await supabase.storage
-      .from("locacao-documentos")
-      .uploadToSignedUrl(path, token, arquivo, { contentType });
-    if (error) throw new Error(error.message);
+    await subirOuDescartar(locacaoId, path, token, selo, arquivo, contentType);
     return registrarEnvioLocacao({ data: { locacaoId, selo, registro } });
   });
+}
+
+/** Upload direto; se falhar, drena a reserva pelo selo (senão a ficha ficaria ocupada). */
+async function subirOuDescartar(
+  locacaoId: string,
+  path: string,
+  token: string,
+  selo: string,
+  arquivo: Blob,
+  contentType: string | undefined,
+) {
+  const { error } = await supabase.storage
+    .from("locacao-documentos")
+    .uploadToSignedUrl(path, token, arquivo, { contentType });
+  if (!error) return;
+  const { descartarEnvioLocacao } = await import("@/lib/locacao-envio.functions");
+  await descartarEnvioLocacao({ data: { locacaoId, selo } }).catch(() => undefined);
+  throw new Error(error.message);
 }
 
 const MIME_MINUTA: Record<string, string> = {

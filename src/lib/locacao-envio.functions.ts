@@ -111,6 +111,24 @@ function chamada(
   }
 }
 
+/**
+ * Envio abandonado (upload falhou no navegador): drena a reserva do selo, sem registrar nada.
+ * Selo de outra pessoa, vencido ou adulterado falha fechado; a reserva já drenada não muda nada.
+ */
+export const descartarEnvioLocacao = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((input: unknown) =>
+    z.object({ locacaoId: UUID, selo: z.string().min(20).max(2000) }).parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const { abrirSelo, liberar, FronteiraRecusada } =
+      await import("@/lib/locacao-fronteira.server");
+    const selo = await abrirSelo(data.selo, context.userId);
+    if (selo.l !== data.locacaoId) throw new FronteiraRecusada();
+    await liberar(selo.l, selo.r);
+    return { ok: true };
+  });
+
 export const registrarEnvioLocacao = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((input: unknown) =>
