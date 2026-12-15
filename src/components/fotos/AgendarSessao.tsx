@@ -1,3 +1,4 @@
+import { PedirFotos, type OpcoesPedido } from "./PedirFotos";
 import { useEffect, useMemo, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
@@ -56,13 +57,29 @@ const diaPorExtenso = (dia: string) =>
     year: "numeric",
   });
 
+export function AgendarSessao({
+  automatico,
+  ...props
+}: {
+  automatico?: Omit<OpcoesPedido, "captacao">;
+  resumo: ResumoFotos;
+  captacao?: string;
+  onFeito: () => void;
+}) {
+  return automatico ? (
+    <PedirFotos {...automatico} captacao={props.captacao} />
+  ) : (
+    <AgendarAnterior {...props} />
+  );
+}
+
 /**
  * Aba "Agendar" no mesmo layout da Reserva de salas (t_9b79f000): cartão "Escolha a data"
  * com calendário colorido e, ao lado/abaixo, a agenda do dia com os blocos de 2 h livres
  * (verde) e os reservados (azul). Tocar num horário livre abre o pedido (imóvel + voucher).
  * As regras continuam nas RPCs photo_* (nada mudou no banco).
  */
-export function AgendarSessao({
+function AgendarAnterior({
   resumo,
   captacao,
   onFeito,

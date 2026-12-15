@@ -16,7 +16,7 @@ const periodo = {
   inicio: z.iso.datetime({ offset: true }),
   fim: z.iso.datetime({ offset: true }),
 };
-const sessao = z
+export const sessao = z
   .object({
     ...periodo,
     status: z.enum(["aguardando", "confirmada", "feita", "recusada", "cancelada"]),
