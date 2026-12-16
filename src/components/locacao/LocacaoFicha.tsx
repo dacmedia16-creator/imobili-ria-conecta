@@ -959,7 +959,10 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
               }, "Enviada à gestora de locação")
             }
           >
-            <Send className="mr-1 h-4 w-4" /> Enviar para {gestora ?? "a gestora"}
+            <Send className="mr-1 h-4 w-4" />{" "}
+            {d.ciclo?.envio === "enviada" && d.devolvida
+              ? `Reenviar para ${gestora ?? "a gestora"}`
+              : `Enviar para ${gestora ?? "a gestora"}`}
           </Button>
         </div>
       )}

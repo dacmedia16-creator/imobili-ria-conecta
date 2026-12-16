@@ -85,11 +85,14 @@ export function LocacaoTrocarGarantia({
   ctx,
   onTrocada,
   api = API_PADRAO,
+  somenteLeitura = false,
 }: {
   d: DetalheTroca;
   ctx: Quem;
   onTrocada: () => Promise<void> | void;
   api?: ApiTroca;
+  /** F4 (t_d346878e): ficha arquivada mostra o resumo da troca (coluna T), sem pedir, trocar, recusar ou cancelar. */
+  somenteLeitura?: boolean;
 }) {
   const [estado, setEstado] = useState<EstadoTrocas | null>(null);
   const [aberto, setAberto] = useState<"troca" | "pedido" | "recusa" | null>(null);
@@ -112,9 +115,12 @@ export function LocacaoTrocarGarantia({
     situacao: d.situacao,
     envioRegistrado: !!d.assinatura.enviadoEm,
   };
-  const troca = podeTrocar(situacao, ctx);
-  const pedido = podePedirTroca(situacao, { souCorretorDaLocacao: d.corretorId === ctx.usuarioId });
-  const ehContratos = ctx.admin || ctx.papeis.includes("contratos");
+  const soConsulta = { ok: false as const, motivo: "Ficha arquivada: só consulta." };
+  const troca = somenteLeitura ? soConsulta : podeTrocar(situacao, ctx);
+  const pedido = somenteLeitura
+    ? soConsulta
+    : podePedirTroca(situacao, { souCorretorDaLocacao: d.corretorId === ctx.usuarioId });
+  const ehContratos = !somenteLeitura && (ctx.admin || ctx.papeis.includes("contratos"));
   const bloqueioAssinatura =
     ehContratos && d.etapa === "assinatura" && !troca.ok && d.situacao === "ativa";
   const pa = estado?.pedidoAberto ?? null;
@@ -186,7 +192,7 @@ export function LocacaoTrocarGarantia({
           </div>
         </div>
       )}
-      {pa && pa.meu && (
+      {pa && pa.meu && !somenteLeitura && (
         <div
           className="flex flex-wrap items-center gap-2 rounded-md border p-2 text-sm"
           data-testid="meu-pedido"

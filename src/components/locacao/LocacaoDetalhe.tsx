@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { ArrowLeft, FileUp, KeyRound, Paperclip, Send, Trash2 } from "lucide-react";
@@ -58,6 +58,7 @@ import {
   type LocacaoDetalhe as Detalhe,
 } from "@/lib/locacao";
 import { LocacaoArquivoAcoes } from "@/components/locacao/LocacaoArquivoAcoes";
+import { LocacaoCicloAcoes, LocacaoExcluida } from "@/components/locacao/LocacaoCicloAcoes";
 import { LocacaoDocumentosFinais } from "@/components/locacao/LocacaoDocumentosFinais";
 import { VistoriaAgendaItem } from "@/components/locacao/LocacaoVistoriaAgenda";
 import {
@@ -107,14 +108,20 @@ export function LocacaoDetalhe({ id }: { id: string }) {
   const [erro, setErro] = useState<string | null>(null);
   const [vendo, setVendo] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const [excluida, setExcluida] = useState<{ codigo: string; recibo: string } | null>(null);
+  // F4: só a leitura mais recente vale (foco/volta à aba e ação concluída disparam leituras concorrentes).
+  const leitura = useRef(0);
 
   const carregar = useCallback(async () => {
+    const minha = ++leitura.current;
     try {
       const [det, c] = await Promise.all([detalheLocacao(id), contextoLocacao()]);
+      if (minha !== leitura.current) return;
       setD(lerDetalhe(det));
       setCtx(lerContexto(c));
       setErro(null);
     } catch (e) {
+      if (minha !== leitura.current) return;
       setErro(errorMessage(e, "Não foi possível abrir a locação."));
     }
   }, [id]);
@@ -122,8 +129,24 @@ export function LocacaoDetalhe({ id }: { id: string }) {
   useEffect(() => {
     setD(null);
     setVendo(null);
+    setExcluida(null);
     void carregar();
   }, [carregar]);
+
+  // F4: atualiza a ficha ao voltar para a aba, sem recarga manual (outra sessão pode ter arquivado/reaberto).
+  useEffect(() => {
+    const voltar = () => {
+      if (document.visibilityState === "visible" && !excluida) void carregar();
+    };
+    window.addEventListener("focus", voltar);
+    document.addEventListener("visibilitychange", voltar);
+    return () => {
+      window.removeEventListener("focus", voltar);
+      document.removeEventListener("visibilitychange", voltar);
+    };
+  }, [carregar, excluida]);
+
+  if (excluida) return <LocacaoExcluida codigo={excluida.codigo} recibo={excluida.recibo} />;
 
   if (erro) {
     return (
@@ -147,7 +170,13 @@ export function LocacaoDetalhe({ id }: { id: string }) {
     avisar();
   };
 
+  // F4/P2: arquivada é só consulta. Nenhum controle de edição, link ou envio aparece (o banco também recusa).
+  const arquivada = !!d.ciclo?.arquivada;
   const rodar = async (fn: () => Promise<unknown>, ok: string) => {
+    if (arquivada) {
+      toast.error("Ficha arquivada: edição, links e envios estão suspensos.");
+      return;
+    }
     setBusy(true);
     try {
       await fn();
@@ -164,8 +193,8 @@ export function LocacaoDetalhe({ id }: { id: string }) {
 
   const atual = etapaIndex(d.etapa);
   const ver = vendo ?? atual;
-  const souCorretor = d.corretorId === ctx.usuarioId || ctx.admin;
-  const tenho = (p: "gestora" | "contratos" | "vistoria") => ctx.papeis.includes(p);
+  const souCorretor = !arquivada && (d.corretorId === ctx.usuarioId || ctx.admin);
+  const tenho = (p: "gestora" | "contratos" | "vistoria") => !arquivada && ctx.papeis.includes(p);
   const dias = diasParado(d.etapaDesde);
   const props = { d, ctx, busy, rodar };
 
@@ -215,7 +244,7 @@ export function LocacaoDetalhe({ id }: { id: string }) {
     const quem = e === "aprovacao" ? "a gestora de locação" : "o setor de contratos";
     corpo =
       ver === atual ? (
-        podeDecidirEtapa(e, ctx.papeis) ? (
+        !arquivada && podeDecidirEtapa(e, ctx.papeis) ? (
           <DecisaoGestora {...props} />
         ) : (
           <Aviso tom="blue">
@@ -285,7 +314,7 @@ export function LocacaoDetalhe({ id }: { id: string }) {
           vistoria={ver === atual && tenho("vistoria")}
           souCorretor={souCorretor && ver === atual}
         />
-        {(tenho("vistoria") || ctx.gerencia || ctx.veComissao) && (
+        {!arquivada && (tenho("vistoria") || ctx.gerencia || ctx.veComissao) && (
           <LocacaoLancamento id={d.id} onSalvo={() => void carregar()} />
         )}
       </div>
@@ -294,7 +323,7 @@ export function LocacaoDetalhe({ id }: { id: string }) {
     corpo = (
       <div className="space-y-3">
         <ComissaoResumo d={d} ctx={ctx} souCorretor={souCorretor} busy={busy} rodar={rodar} />
-        {(tenho("vistoria") || ctx.gerencia || ctx.veComissao) && (
+        {!arquivada && (tenho("vistoria") || ctx.gerencia || ctx.veComissao) && (
           <LocacaoLancamento id={d.id} onSalvo={() => void carregar()} />
         )}
       </div>
@@ -339,11 +368,23 @@ export function LocacaoDetalhe({ id }: { id: string }) {
           </>
         )}
       </p>
+      <LocacaoCicloAcoes
+        d={d}
+        souResponsavel={d.corretorId === ctx.usuarioId}
+        atualizar={carregar}
+        aoExcluir={(recibo) => setExcluida({ codigo: d.codigoInterno, recibo })}
+      />
       <Card>
         <CardContent className="space-y-4 pt-4">
           {/* t_4110c949: trocar garantia/modelo (contratos) e pedir troca (corretor); o componente decide o que mostra. */}
           {atual >= etapaIndex("documentacao") && (
-            <LocacaoTrocarGarantia d={d} ctx={ctx} onTrocada={recarregarEAvisar} />
+            // Arquivada: o resumo da troca continua legível (coluna T), sem pedir/trocar/recusar.
+            <LocacaoTrocarGarantia
+              d={d}
+              ctx={ctx}
+              somenteLeitura={arquivada}
+              onTrocada={recarregarEAvisar}
+            />
           )}
           {atual >= etapaIndex("minuta") && (
             <LocacaoAnexosGarantia

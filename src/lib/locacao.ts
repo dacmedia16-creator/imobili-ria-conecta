@@ -160,11 +160,20 @@ export type EquipeGravada = {
   gravadaEm: string | null;
 };
 
-/** Projeção `ciclo` da F1 lida só para consulta (F3). Ações e revisão ficam para a F4. */
+/**
+ * Projeção `ciclo` da F1 (lista/detalhe). F3 lê arquivo/envio; F4 (t_d346878e) lê também a revisão opaca e as
+ * ações que o BANCO calculou para quem está na tela. A tela nunca deduz permissão: sem `true` não há botão.
+ */
 export type CicloLocacao = {
   arquivada: boolean;
   arquivadaEm: string | null;
   envio: "nunca" | "enviada" | "incerta";
+  primeiroEnvio: string | null;
+  revisao: string | null;
+  excluir: boolean;
+  arquivar: boolean;
+  reabrir: boolean;
+  reabrirPre: boolean;
 };
 
 export type Locacao = {
@@ -535,10 +544,25 @@ export function lerPartes(raw: unknown): ParteChecklist[] {
 function lerCiclo(raw: unknown): CicloLocacao | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const c = raw as Record<string, unknown>;
+  const envio = c.envio === "nunca" || c.envio === "enviada" ? c.envio : "incerta";
+  const revisao =
+    typeof c.revisao === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(c.revisao)
+      ? c.revisao
+      : null;
+  const arquivada = c.arquivada === true;
+  // Ação só com `true` estrito, revisão válida e coerente com o estado: dado incerto nunca vira botão.
+  const pode = (k: string) => c[k] === true && revisao !== null;
   return {
-    arquivada: c.arquivada === true,
+    arquivada,
     arquivadaEm: sn(c.arquivada_em),
-    envio: c.envio === "nunca" || c.envio === "enviada" ? c.envio : "incerta",
+    envio,
+    primeiroEnvio: sn(c.primeiro_envio),
+    revisao,
+    excluir: pode("excluir") && envio === "nunca" && !arquivada,
+    arquivar: pode("arquivar") && envio === "enviada" && !arquivada,
+    reabrir: pode("reabrir") && envio === "enviada" && arquivada,
+    reabrirPre: pode("reabrir") && pode("reabrir_pre") && envio === "enviada" && arquivada,
   };
 }
 
