@@ -10,6 +10,9 @@ BEGIN;
 
 DROP TRIGGER IF EXISTS lead_c2s_sem_dono_limpar ON public.leads;
 DROP FUNCTION IF EXISTS public.lead_c2s_sem_dono_limpar();
+-- Sem o gatilho, a CHECK ficaria órfã e travaria qualquer dono novo num lead que estava no bolsão. Sai junto; a marca
+-- c2s_sem_dono dos leads continua gravada (só informativa) até a PARTE 2.
+ALTER TABLE public.leads DROP CONSTRAINT IF EXISTS leads_c2s_sem_dono_check;
 DROP FUNCTION IF EXISTS public.lead_c2s_acompanhar_configurar(boolean);
 
 ALTER POLICY leads_read ON public.leads

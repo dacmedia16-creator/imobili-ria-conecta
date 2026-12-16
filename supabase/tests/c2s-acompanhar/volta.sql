@@ -14,3 +14,21 @@ INSERT INTO ensaio SELECT 'rollback: funções novas removidas e ACL das antigas
 INSERT INTO ensaio SELECT 'rollback: parte 1 não apaga colunas nem tabelas',
   EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'leads' AND column_name = 'c2s_sem_dono')
   AND to_regclass('public.lead_c2s_formato') IS NOT NULL AND to_regclass('public.lead_c2s_acompanhar_log') IS NOT NULL;
+-- Devolução do revisor: lead que ficou no bolsão antes do rollback consegue ganhar dono depois dele (sem 23514 órfão),
+-- Depois o fixture é apagado para não entrar na suíte.
+DO $d$
+BEGIN
+  UPDATE public.leads SET responsavel_id = 'c2c2c2c2-0000-4000-8000-000000000002' WHERE id = 'c2c2c2c2-0000-4000-8000-000000000003';
+  INSERT INTO ensaio VALUES ('rollback: lead que estava no bolsão aceita dono depois dele (sem CHECK órfã)',
+    NOT EXISTS (SELECT FROM pg_constraint WHERE conname = 'leads_c2s_sem_dono_check' AND conrelid = 'public.leads'::regclass)
+    AND (SELECT responsavel_id IS NOT NULL FROM public.leads WHERE id = 'c2c2c2c2-0000-4000-8000-000000000003'));
+EXCEPTION WHEN check_violation THEN
+  INSERT INTO ensaio VALUES ('rollback: lead que estava no bolsão aceita dono depois dele (sem CHECK órfã)', false);
+END $d$;
+SET LOCAL session_replication_role = replica;
+DELETE FROM public.leads WHERE id = 'c2c2c2c2-0000-4000-8000-000000000003';
+DELETE FROM public.organization_members WHERE user_id = 'c2c2c2c2-0000-4000-8000-000000000002';
+DELETE FROM public.profiles WHERE id = 'c2c2c2c2-0000-4000-8000-000000000002';
+DELETE FROM auth.users WHERE id = 'c2c2c2c2-0000-4000-8000-000000000002';
+DELETE FROM public.organizations WHERE id = 'c2c2c2c2-0000-4000-8000-000000000001';
+SET LOCAL session_replication_role = origin;

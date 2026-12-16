@@ -1,10 +1,11 @@
-# t_0602913e — C2S acompanhar F1. TOTAL=73 = 4 ensaio do rollback + 13 chave/painel/permissões + 6 chave desligada igual à
+# t_0602913e — C2S acompanhar F1. TOTAL=74 = 5 ensaio do rollback + 13 chave/painel/permissões + 6 chave desligada igual à
 # produção + 4 lead desconhecido com chave ligada + 29 lead existente (dono, bolsão, arquivo, ganho, ordem, formato,
 # LGPD, respostas) + 1 fixture da matriz + 16 matriz vê/não vê (8 papéis × 2).
 rollback: corpos de produção de volta (md5)
 rollback: política leads_read de volta
 rollback: funções novas removidas e ACL das antigas igual
 rollback: parte 1 não apaga colunas nem tabelas
+rollback: lead que estava no bolsão aceita dono depois dele (sem CHECK órfã)
 liga: gestor recebe 42501
 liga: team leader recebe 42501
 liga: corretor recebe 42501

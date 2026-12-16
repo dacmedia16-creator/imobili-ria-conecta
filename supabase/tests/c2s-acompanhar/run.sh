@@ -2,7 +2,7 @@
 # t_0602913e — C2S acompanhar F1. Roda a suíte pelo runner-sql.sh do kit da fábrica (COMO ESTÁ), num Postgres
 # Supabase descartável SEM REDE, 1 GB, com o rótulo do cartão, removido ao sair.
 # O banco é um clone de ESTRUTURA do public (pg_restore --schema-only do backup de 14/12/2026): nenhum dado é lido.
-# Ordem: antes.sql (confere o corpo de produção) → migration → rollback → volta.sql (ensaio) → migration → suíte.
+# Ordem: antes.sql (confere o corpo de produção) → migration → marcado.sql (lead no bolsão) → rollback → volta.sql (ensaio) → migration → suíte.
 # Uso (na raiz do repo):  HERMES_KANBAN_TASK=t_0602913e DUMP=<backup .dump> bash supabase/tests/c2s-acompanhar/run.sh
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -36,4 +36,4 @@ done
 pg_restore -n public --schema-only --exit-on-error -f - "$DUMP" | "${sa[@]}" -1 -f - >/dev/null
 grep -E '^CREATE (CONSTRAINT )?TRIGGER' "$prep" | "${sa[@]}"
 export PSQL="docker exec -i $c psql -U postgres -d postgres"
-bash "$kit/runner-sql.sh" "$t/suite.sql" 73 "$t/catalogo.txt" "$t/antes.sql" "$m" "$rb" "$t/volta.sql" "$m"
+bash "$kit/runner-sql.sh" "$t/suite.sql" 74 "$t/catalogo.txt" "$t/antes.sql" "$m" "$t/marcado.sql" "$rb" "$t/volta.sql" "$m"
