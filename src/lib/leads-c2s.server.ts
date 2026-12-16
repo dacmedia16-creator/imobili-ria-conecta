@@ -114,6 +114,8 @@ export async function receberLeadC2s(
   token: string,
   rpc: RpcC2s,
   buscar?: BuscarLeadC2s,
+  /** t_15752e22: escolhe a chave pela imobiliária dona do token, só quando o corpo traz apenas o id. */
+  resolverBusca?: () => Promise<BuscarLeadC2s | undefined>,
 ): Promise<Response> {
   if (request.method !== "POST") return resposta(405, "metodo");
   if (!GRUPO_OLX_TOKEN_RE.test(token)) return resposta(401, "token");
@@ -130,8 +132,10 @@ export async function receberLeadC2s(
   // Só o id (sem atributos): busca o lead completo no C2S.
   if (!ehObj(lead.attributes)) {
     const id = idDoLead(lead);
-    if (!id || !buscar) return resposta(400, "invalido");
-    const completo = await buscar(id).catch(() => null);
+    const busca =
+      buscar ?? (id && resolverBusca ? await resolverBusca().catch(() => undefined) : undefined);
+    if (!id || !busca) return resposta(400, "invalido");
+    const completo = await busca(id).catch(() => null);
     const l = extrairLead(completo);
     if (!l || !ehObj(l.attributes)) {
       console.error("leads c2s: lead não encontrado no C2S");
