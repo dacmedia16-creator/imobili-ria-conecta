@@ -37,6 +37,7 @@ import { NovoLeadDialog } from "@/components/leads/NovoLeadDialog";
 import { SimuladorLeadsDialog } from "@/components/leads/SimuladorLeadsDialog";
 import {
   aguardandoMeuAceite,
+  seloC2sSemDono,
   CONFIG_PADRAO,
   contarPorEtapa,
   duracaoTxt,
@@ -505,6 +506,9 @@ export function LeadsPagina({ modo }: { modo: "meus" | "painel" }) {
                             <Pill tom="blue">Sua vez: aceitar</Pill>
                           )}
                           {reativados.has(l.id) && <Pill tom="violet">{ETIQUETA_REATIVACAO}</Pill>}
+                          {seloC2sSemDono(l, gestor) && (
+                            <Pill tom="amber">{seloC2sSemDono(l, gestor)}</Pill>
+                          )}
                         </div>
                         <div className="truncate text-xs text-muted-foreground">
                           {ORIGEM_LABEL[l.origem]}

@@ -111,6 +111,8 @@ export type Lead = {
   portal_transacao?: "venda" | "aluguel" | null;
   // C2S (migration 20270102120000, t_32f5458d): fica com o corretor até ser arquivado, sem prazo.
   sem_prazo?: boolean;
+  // C2S acompanhar (t_0602913e): lead sem corretor porque o C2S o deixou no bolsão / com corretor sem cadastro no Hub.
+  c2s_sem_dono?: "bolsao" | "sem_cadastro" | null;
   imovel_interesse?: string | null;
   // CRM (migration 20261029100000, t_188fb282). Opcionais: sem o CRM a tela de leads segue igual.
   funil?: "venda" | "captacao" | "locacao";
@@ -547,6 +549,8 @@ export type LeadConfig = {
   form_token: string | null;
   /** Quando o link do Grupo ZAP foi gerado (null = desligado). O token em si não é legível. */
   grupo_olx_token_em: string | null;
+  /** t_0602913e: a imobiliária acompanha as mudanças que vêm do C2S (chave ligada pelo admin). */
+  c2s_acompanhar?: boolean;
 };
 
 export const CONFIG_PADRAO: LeadConfig = {
@@ -557,6 +561,7 @@ export const CONFIG_PADRAO: LeadConfig = {
   form_publico_ativo: false,
   form_token: null,
   grupo_olx_token_em: null,
+  c2s_acompanhar: false,
 };
 
 export const DISTRIBUICAO_LABEL: Record<LeadConfig["distribuicao"], string> = {
@@ -776,4 +781,27 @@ export function mensagemErroLead(msg: string): string {
   if (m.includes("lead no banco nao pode ser arquivado"))
     return "Lead no banco da imobiliária não pode ser arquivado.";
   return "Não foi possível concluir. Tente de novo.";
+}
+
+/** t_f5201c46: selo do lead que o C2S deixou sem corretor. Só gestor/admin vê (o banco já esconde do corretor). */
+export const SELO_C2S_SEM_DONO = {
+  bolsao: "No bolsão (C2S) — sem corretor",
+  sem_cadastro: "Corretor do C2S sem cadastro no Hub",
+} as const;
+
+export function seloC2sSemDono(l: Pick<Lead, "c2s_sem_dono">, gestor: boolean): string | null {
+  if (!gestor) return null;
+  const v = l.c2s_sem_dono;
+  return v === "bolsao" || v === "sem_cadastro" ? SELO_C2S_SEM_DONO[v] : null;
+}
+
+/** Aviso (sem travar) ao trocar o dono de lead C2S, só com a chave c2s_acompanhar ligada. */
+export const AVISO_TROCA_DONO_C2S =
+  "Este lead é do C2S. O C2S manda na distribuição: a próxima alteração no C2S pode trocar o corretor de novo. Para valer de vez, transfira também no C2S.";
+
+export function avisarTrocaDonoC2s(
+  l: Pick<Lead, "origem">,
+  c: Pick<LeadConfig, "c2s_acompanhar">,
+): boolean {
+  return l.origem === "c2s" && c.c2s_acompanhar === true;
 }
