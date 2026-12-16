@@ -38,6 +38,12 @@ export async function configurarAvisoPortal(ativo: boolean): Promise<boolean> {
   return data === true;
 }
 
+export async function configurarC2sAcompanhar(ativo: boolean): Promise<boolean> {
+  const { data, error } = await db.rpc("lead_c2s_acompanhar_configurar", { _ativo: ativo });
+  if (error) falha(error);
+  return data === true;
+}
+
 export async function lerProntidao(): Promise<Prontidao> {
   const { data, error } = await db.rpc("lead_portal_prontidao");
   if (error) falha(error);

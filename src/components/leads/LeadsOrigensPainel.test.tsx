@@ -8,6 +8,7 @@ const st = vi.hoisted(() => ({
   painel: null as unknown,
   prontidao: { aptos: 13, sem_celular: 0 } as unknown,
   falhar: false,
+  c2sErro: null as string | null,
   chamadas: [] as string[],
 }));
 
@@ -33,6 +34,15 @@ vi.mock("@/lib/leads-origens-db", async () => {
       }
       return null;
     }),
+    configurarC2sAcompanhar: vi.fn(async (v: boolean) => {
+      st.chamadas.push(`c2s:${v}`);
+      if (st.c2sErro) throw new Error(st.c2sErro);
+      const p = st.painel as Record<string, unknown>;
+      p.c2s_acompanhar = v;
+      p.c2s_acompanhar_por = "Ana Admin";
+      p.c2s_acompanhar_em = "2026-12-16T15:30:00Z";
+      return v;
+    }),
     configurarAvisoPortal: vi.fn(async (v: boolean) => {
       st.chamadas.push(`aviso:${v}`);
       return v;
@@ -55,6 +65,7 @@ const desligado = () => ({
 beforeEach(() => {
   st.painel = desligado();
   st.falhar = false;
+  st.c2sErro = null;
   st.chamadas = [];
   Object.assign(navigator, { clipboard: { writeText: vi.fn(async () => undefined) } });
 });
@@ -214,6 +225,105 @@ describe("LeadsOrigensPainel", () => {
     expect(await screen.findByText("Ligar o aviso no WhatsApp?")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Ligar" }));
     await waitFor(() => expect(st.chamadas).toContain("aviso:true"));
+  });
+
+  const TITULO = "Acompanhar mudanças do C2S (troca de corretor, bolsão e arquivamento)";
+
+  it("C2S acompanhar desligado: só o interruptor e a ajuda, sem instrução nem 'ligado por'", async () => {
+    render(React.createElement(LeadsOrigensPainel, { open: true }));
+    const c2s = await screen.findByTestId("origem-c2s");
+    const chave = within(c2s).getByRole("switch", { name: TITULO });
+    expect(chave.getAttribute("aria-checked")).toBe("false");
+    expect(within(c2s).queryByTestId("c2s-acompanhar-instrucao")).toBeNull();
+    expect(within(c2s).queryByTestId("c2s-acompanhar-quem")).toBeNull();
+    expect(c2s.textContent).not.toMatch(/on_update_lead/);
+    // só a seção C2S tem a chave
+    expect(screen.getAllByRole("switch", { name: TITULO })).toHaveLength(1);
+  });
+
+  it("C2S acompanhar: texto de ajuda traz o desligado, o bolsão e as duas atenções", async () => {
+    render(React.createElement(LeadsOrigensPainel, { open: true }));
+    const ajuda = (await screen.findByTestId("c2s-acompanhar-ajuda")).textContent ?? "";
+    expect(ajuda).toMatch(/só entra lead novo\. Desligar não apaga nada/);
+    expect(ajuda).toMatch(
+      /No bolsão \(C2S\) — sem corretor.*só para gestor e administrador, sem WhatsApp/,
+    );
+    expect(ajuda).toMatch(
+      /Atenção 1:.*o Hub também arquiva.*lead arquivado vira da imobiliária.*Reativação \(Victoria\)/,
+    );
+    expect(ajuda).toMatch(
+      /Atenção 2:.*sobrescrita pela próxima alteração que vier do C2S.*O C2S manda na distribuição/,
+    );
+  });
+
+  it("admin liga: confirma, chama a RPC, mostra instrução (on_update_lead, on_close_lead) e 'Ligado por … em …'", async () => {
+    render(React.createElement(LeadsOrigensPainel, { open: true }));
+    fireEvent.click(await screen.findByRole("switch", { name: TITULO }));
+    expect(await screen.findByText("Ligar o acompanhamento do C2S?")).toBeTruthy();
+    expect(st.chamadas).not.toContain("c2s:true");
+    fireEvent.click(screen.getByRole("button", { name: "Ligar" }));
+    await waitFor(() => expect(st.chamadas).toContain("c2s:true"));
+    const instr = (await screen.findByTestId("c2s-acompanhar-instrucao")).textContent ?? "";
+    expect(instr).toMatch(/on_update_lead/);
+    expect(instr).toMatch(/on_close_lead/);
+    expect(instr).toMatch(/MESMO link/);
+    expect(instr).toMatch(/uma assinatura por ação.*mesmo hook_url/);
+    expect(screen.getByTestId("c2s-acompanhar-quem").textContent).toMatch(
+      /^Ligado por Ana Admin em /,
+    );
+    // nenhum campo de token foi inventado
+    expect(screen.queryByLabelText(/token/i)).toBeNull();
+  });
+
+  it("admin desliga: chama a RPC, a instrução some e aparece 'Desligado por …'", async () => {
+    st.painel = {
+      ...(desligado() as object),
+      c2s_acompanhar: true,
+      c2s_acompanhar_por: "Ana Admin",
+      c2s_acompanhar_em: "2026-12-15T12:00:00Z",
+    };
+    render(React.createElement(LeadsOrigensPainel, { open: true }));
+    expect((await screen.findByRole("switch", { name: TITULO })).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+    expect(screen.getByTestId("c2s-acompanhar-instrucao")).toBeTruthy();
+    fireEvent.click(screen.getByRole("switch", { name: TITULO }));
+    expect(await screen.findByText("Desligar o acompanhamento do C2S?")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Desligar" }));
+    await waitFor(() => expect(st.chamadas).toContain("c2s:false"));
+    await waitFor(() => expect(screen.queryByTestId("c2s-acompanhar-instrucao")).toBeNull());
+    expect(screen.getByTestId("c2s-acompanhar-quem").textContent).toMatch(
+      /^Desligado por Ana Admin em /,
+    );
+  });
+
+  it("cancelar a confirmação não chama a RPC", async () => {
+    render(React.createElement(LeadsOrigensPainel, { open: true }));
+    fireEvent.click(await screen.findByRole("switch", { name: TITULO }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancelar" }));
+    expect(st.chamadas.filter((c) => c.startsWith("c2s:"))).toEqual([]);
+  });
+
+  it("banco recusa a gravação (42501): erro em português e a chave continua como estava", async () => {
+    const { toast } = await import("sonner");
+    st.c2sErro = "Só o administrador pode fazer isso.";
+    render(React.createElement(LeadsOrigensPainel, { open: true }));
+    fireEvent.click(await screen.findByRole("switch", { name: TITULO }));
+    fireEvent.click(await screen.findByRole("button", { name: "Ligar" }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("Só o administrador pode fazer isso."),
+    );
+    expect(screen.getByRole("switch", { name: TITULO }).getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByTestId("c2s-acompanhar-instrucao")).toBeNull();
+  });
+
+  it("gestor e corretor: o banco recusa a leitura do painel, então nem a chave aparece (nada para alterar)", async () => {
+    st.falhar = true;
+    render(React.createElement(LeadsOrigensPainel, { open: true }));
+    await waitFor(() => expect(st.chamadas).toContain("painel"));
+    expect(screen.queryByRole("switch", { name: TITULO })).toBeNull();
+    expect(screen.queryByTestId("c2s-acompanhar")).toBeNull();
+    expect(st.chamadas.filter((c) => c.startsWith("c2s:"))).toEqual([]);
   });
 
   it("sem permissão (banco recusa): a seção não aparece", async () => {
