@@ -2,7 +2,7 @@
 # t_15752e22 — C2S chave por imobiliária F4a. Roda a suíte pelo runner-sql.sh do kit da fábrica (COMO ESTÁ), num Postgres
 # Supabase descartável SEM REDE, 1 GB, com o rótulo do cartão, removido ao sair.
 # O banco é um clone de ESTRUTURA do public (pg_restore --schema-only do backup de 14/12/2026): nenhum dado é lido.
-# Ordem: antes.sql → F1 (20270504120000) → F4a → rollback → volta.sql (fixtures) → F4a → suíte.
+# Ordem: antes.sql → F1 (20270430130000) → F4a → rollback → volta.sql (fixtures) → F4a → suíte.
 # Uso (na raiz do repo):  HERMES_KANBAN_TASK=t_15752e22 DUMP=<backup .dump> bash supabase/tests/c2s-chave-org/run.sh
 # Com LAB=1 o banco fica de pé (para depurar) e o nome do contêiner é impresso; remova com limpar-bancos-teste.py.
 set -euo pipefail
@@ -11,9 +11,9 @@ cd "$(dirname "$0")/../../.."
 [[ $HERMES_KANBAN_TASK =~ ^t_[a-f0-9]{8}$ ]]
 kit=/data/hermes-workspaces/max-tecnologia/fabrica/kit-testes
 t=supabase/tests/c2s-chave-org
-f1=supabase/migrations/20270504120000_leads_c2s_acompanhar.sql
-m=supabase/migrations/20270505120000_leads_c2s_chave_org.sql
-rb=docs/sql/rollback/20270505120000_leads_c2s_chave_org.rollback.sql
+f1=supabase/migrations/20270430130000_leads_c2s_acompanhar.sql
+m=supabase/migrations/20270430140000_leads_c2s_chave_org.sql
+rb=docs/sql/rollback/20270430140000_leads_c2s_chave_org.rollback.sql
 total=$(grep -c . "$t/catalogo.txt")
 c=$(docker run --pull never -d --name "c2schave-$HERMES_KANBAN_TASK-$$" --memory 1g --label "max.cartao=$HERMES_KANBAN_TASK" \
   --network none -e POSTGRES_HOST_AUTH_METHOD=trust public.ecr.aws/supabase/postgres:17.6.1.165)
