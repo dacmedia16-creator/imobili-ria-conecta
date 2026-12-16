@@ -13,6 +13,10 @@ import {
   C2S_ACOMPANHAR_ATENCAO_2,
   C2S_ACOMPANHAR_INSTRUCAO,
   C2S_ACOMPANHAR_TITULO,
+  C2S_ACAO_TEXTO,
+  C2S_ASSINAR_AVISO_LINK,
+  C2S_CHAVE_AJUDA,
+  C2S_CHAVE_TITULO,
   CHAVESNAMAO_EMAIL_ATENDIMENTO,
   CLIQUEIMUDEI_EMAIL_ATIVACAO,
   ESTADO_CARTAO_TEXTO,
@@ -32,6 +36,10 @@ import {
 import {
   configurarAvisoPortal,
   configurarC2sAcompanhar,
+  gerarLinkEAssinarC2sApi,
+  gravarChaveC2sApi,
+  removerChaveC2sApi,
+  type ResultadoAssinatura,
   lerPainelOrigens,
   lerProntidao,
   tokenOrigem,
@@ -50,6 +58,8 @@ type Confirmar =
   | { tipo: "desligar"; origem: OrigemPainel }
   | { tipo: "aviso"; ativo: boolean }
   | { tipo: "c2s"; ativo: boolean }
+  | { tipo: "chave_remover" }
+  | { tipo: "assinar" }
   | null;
 
 /**
@@ -64,6 +74,9 @@ export function LeadsOrigensPainel({ open }: { open: boolean }) {
   // URL com o token novo: só na memória desta tela, logo depois de gerar.
   const [url, setUrl] = useState<{ origem: OrigemPainel; url: string } | null>(null);
   const [confirmar, setConfirmar] = useState<Confirmar>(null);
+  // F4b: a chave colada vive só neste estado, até salvar. Nunca é lida de volta nem guardada fora da tela.
+  const [chave, setChave] = useState("");
+  const [assin, setAssin] = useState<ResultadoAssinatura | null>(null);
 
   const carregar = useCallback(async () => {
     const [painel, pront] = await Promise.all([
@@ -78,6 +91,8 @@ export function LeadsOrigensPainel({ open }: { open: boolean }) {
     if (!open) {
       setUrl(null);
       setConfirmar(null);
+      setChave("");
+      setAssin(null);
       return;
     }
     void carregar();
@@ -142,6 +157,67 @@ export function LeadsOrigensPainel({ open }: { open: boolean }) {
     }
   };
 
+  // Mensagem de erro sem eco: se, por qualquer motivo, o texto trouxer o valor colado, cai no texto padrão.
+  const erroSemChave = (e: unknown, fallback: string, valor: string) => {
+    const m = errorMessage(e, fallback);
+    return valor && m.includes(valor) ? fallback : m;
+  };
+
+  const salvarChave = async () => {
+    const valor = chave.trim();
+    if (valor.length < 16 || valor.length > 512 || /\s/.test(valor)) {
+      toast.error("A chave do C2S parece incompleta. Copie de novo, sem espaços.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await gravarChaveC2sApi(valor);
+      setChave("");
+      toast.success("Chave do C2S guardada.");
+      await carregar();
+    } catch (e) {
+      toast.error(erroSemChave(e, "Não foi possível guardar a chave. Tente de novo.", valor));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removerChave = async () => {
+    setBusy(true);
+    try {
+      await removerChaveC2sApi();
+      setChave("");
+      setAssin(null);
+      toast.success("Chave do C2S removida.");
+      await carregar();
+    } catch (e) {
+      toast.error(errorMessage(e, "Não foi possível remover a chave. Tente de novo."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const assinar = async (rotacionar: boolean) => {
+    setBusy(true);
+    try {
+      const r = await gerarLinkEAssinarC2sApi({
+        acompanhar: p.c2s_acompanhar,
+        confirmarRotacao: rotacionar,
+      });
+      setAssin(r);
+      toast[r.faltaram.length ? "error" : "success"](
+        r.faltaram.length
+          ? "Link gerado, mas faltou assinar algum evento. Veja abaixo."
+          : "Link gerado e eventos assinados no C2S.",
+      );
+      await carregar();
+    } catch (e) {
+      toast.error(errorMessage(e, "Não foi possível assinar os eventos no C2S."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const copiar = async () => {
     if (!url) return;
     try {
@@ -159,6 +235,8 @@ export function LeadsOrigensPainel({ open }: { open: boolean }) {
     if (c.tipo === "gerar") void gerar(c.origem);
     else if (c.tipo === "desligar") void desligar(c.origem);
     else if (c.tipo === "c2s") void c2sAcompanhar(c.ativo);
+    else if (c.tipo === "chave_remover") void removerChave();
+    else if (c.tipo === "assinar") void assinar(true);
     else void aviso(c.ativo);
   };
 
@@ -329,7 +407,116 @@ export function LeadsOrigensPainel({ open }: { open: boolean }) {
                   <p className="text-amber-700">{C2S_ACOMPANHAR_ATENCAO_1}</p>
                   <p className="text-amber-700">{C2S_ACOMPANHAR_ATENCAO_2}</p>
                 </div>
-                {p.c2s_acompanhar && (
+                <div className="space-y-2 rounded-md bg-muted/30 p-2" data-testid="c2s-chave">
+                  <Label htmlFor="c2s-chave-valor" className="font-medium">
+                    {C2S_CHAVE_TITULO}
+                  </Label>
+                  <p className="text-xs" data-testid="c2s-chave-estado">
+                    {p.c2s_chave_configurada
+                      ? `Configurada${p.c2s_chave_em ? ` em ${dataHora(p.c2s_chave_em)}` : ""}${p.c2s_chave_por ? ` por ${p.c2s_chave_por}` : ""}.`
+                      : "Não configurada."}
+                  </p>
+                  {p.c2s_chave_configurada && p.c2s_chave_invalida && (
+                    <p
+                      className="text-xs text-red-700"
+                      role="alert"
+                      data-testid="c2s-chave-invalida"
+                    >
+                      O C2S recusou esta chave. Cole uma chave nova.
+                    </p>
+                  )}
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <Input
+                      id="c2s-chave-valor"
+                      type="password"
+                      autoComplete="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      name="c2s-chave-nao-salvar"
+                      placeholder={
+                        p.c2s_chave_configurada ? "Cole a chave nova" : "Cole a chave aqui"
+                      }
+                      value={chave}
+                      disabled={busy}
+                      onChange={(e) => setChave(e.target.value)}
+                    />
+                    <Button
+                      size="sm"
+                      disabled={busy || !chave.trim()}
+                      onClick={() => void salvarChave()}
+                    >
+                      {p.c2s_chave_configurada ? "Trocar chave" : "Salvar chave"}
+                    </Button>
+                    {p.c2s_chave_configurada && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => setConfirmar({ tipo: "chave_remover" })}
+                      >
+                        Remover chave
+                      </Button>
+                    )}
+                  </div>
+                  <div
+                    className="space-y-1 text-xs text-muted-foreground"
+                    data-testid="c2s-chave-ajuda"
+                  >
+                    {C2S_CHAVE_AJUDA.map((t) => (
+                      <p key={t}>{t}</p>
+                    ))}
+                  </div>
+                  {p.c2s_chave_configurada && (
+                    <div className="space-y-2" data-testid="c2s-assinar">
+                      <p className="text-xs">
+                        Eventos que serão assinados: {C2S_ACAO_TEXTO.on_create_lead}
+                        {p.c2s_acompanhar
+                          ? `, ${C2S_ACAO_TEXTO.on_update_lead} e ${C2S_ACAO_TEXTO.on_close_lead}`
+                          : ". Para assinar também alteração e encerramento, ligue o acompanhamento acima."}
+                      </p>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() =>
+                          o.ligado ? setConfirmar({ tipo: "assinar" }) : void assinar(false)
+                        }
+                      >
+                        Gerar link e assinar eventos no C2S
+                      </Button>
+                      {assin && (
+                        <div className="space-y-1" data-testid="c2s-assinatura-resultado">
+                          <Label htmlFor="c2s-assinatura-link">Link novo (guarde agora)</Label>
+                          <Input
+                            id="c2s-assinatura-link"
+                            readOnly
+                            value={assin.link}
+                            onFocus={(e) => e.currentTarget.select()}
+                          />
+                          <p className="text-xs text-amber-700">{C2S_ASSINAR_AVISO_LINK}</p>
+                          <ul className="text-xs">
+                            {assin.assinadas.map((a) => (
+                              <li key={a} data-testid={`c2s-evento-ok-${a}`}>
+                                ✓ {C2S_ACAO_TEXTO[a] ?? a}: assinado.
+                              </li>
+                            ))}
+                            {assin.faltaram.map((a) => (
+                              <li
+                                key={a}
+                                className="text-red-700"
+                                data-testid={`c2s-evento-falta-${a}`}
+                              >
+                                ✗ {C2S_ACAO_TEXTO[a] ?? a}: não foi assinado. Gere o link e assine
+                                de novo.
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+                {p.c2s_acompanhar && !p.c2s_chave_configurada && (
                   <p
                     className="rounded-md bg-muted/50 p-2 text-xs"
                     data-testid="c2s-acompanhar-instrucao"
@@ -349,39 +536,51 @@ export function LeadsOrigensPainel({ open }: { open: boolean }) {
         title={
           confirmar?.tipo === "gerar"
             ? "Gerar um link novo?"
-            : confirmar?.tipo === "desligar"
-              ? "Desligar o recebimento?"
-              : confirmar?.tipo === "c2s"
-                ? confirmar.ativo
-                  ? "Ligar o acompanhamento do C2S?"
-                  : "Desligar o acompanhamento do C2S?"
-                : confirmar?.tipo === "aviso" && confirmar.ativo
-                  ? "Ligar o aviso no WhatsApp?"
-                  : "Desligar o aviso no WhatsApp?"
+            : confirmar?.tipo === "chave_remover"
+              ? "Remover a chave do C2S?"
+              : confirmar?.tipo === "assinar"
+                ? "Gerar link novo e assinar no C2S?"
+                : confirmar?.tipo === "desligar"
+                  ? "Desligar o recebimento?"
+                  : confirmar?.tipo === "c2s"
+                    ? confirmar.ativo
+                      ? "Ligar o acompanhamento do C2S?"
+                      : "Desligar o acompanhamento do C2S?"
+                    : confirmar?.tipo === "aviso" && confirmar.ativo
+                      ? "Ligar o aviso no WhatsApp?"
+                      : "Desligar o aviso no WhatsApp?"
         }
         description={
-          confirmar?.tipo === "gerar"
-            ? "O link atual para de funcionar na hora. Você vai precisar colar o link novo no portal."
-            : confirmar?.tipo === "desligar"
-              ? "O portal deixa de conseguir entregar leads aqui."
-              : confirmar?.tipo === "c2s"
-                ? confirmar.ativo
-                  ? "O Hub passa a seguir o C2S: troca de corretor, bolsão e arquivamento. Depois, marque no webhook do C2S os eventos de alteração e de encerramento."
-                  : "Volta ao comportamento de hoje: só lead novo entra. Nada do que já foi feito é apagado."
-                : confirmar?.tipo === "aviso" && confirmar.ativo
-                  ? "Cada lead novo de portal avisa o corretor da vez no WhatsApp, pelo número da Única."
-                  : "Os corretores deixam de receber o aviso no WhatsApp. O sino do sistema continua."
+          confirmar?.tipo === "chave_remover"
+            ? "O Hub deixa de assinar eventos e de buscar dados no C2S por esta imobiliária. Para voltar, cole a chave de novo."
+            : confirmar?.tipo === "assinar"
+              ? "O link antigo para de valer na hora; o C2S passa a usar o link novo."
+              : confirmar?.tipo === "gerar"
+                ? "O link atual para de funcionar na hora. Você vai precisar colar o link novo no portal."
+                : confirmar?.tipo === "desligar"
+                  ? "O portal deixa de conseguir entregar leads aqui."
+                  : confirmar?.tipo === "c2s"
+                    ? confirmar.ativo
+                      ? "O Hub passa a seguir o C2S: troca de corretor, bolsão e arquivamento. Depois, marque no webhook do C2S os eventos de alteração e de encerramento."
+                      : "Volta ao comportamento de hoje: só lead novo entra. Nada do que já foi feito é apagado."
+                    : confirmar?.tipo === "aviso" && confirmar.ativo
+                      ? "Cada lead novo de portal avisa o corretor da vez no WhatsApp, pelo número da Única."
+                      : "Os corretores deixam de receber o aviso no WhatsApp. O sino do sistema continua."
         }
         confirmLabel={
           confirmar?.tipo === "gerar"
             ? "Gerar link novo"
-            : confirmar?.tipo === "desligar"
-              ? "Desligar"
-              : (confirmar?.tipo === "aviso" || confirmar?.tipo === "c2s") && confirmar.ativo
-                ? "Ligar"
-                : "Desligar"
+            : confirmar?.tipo === "chave_remover"
+              ? "Remover"
+              : confirmar?.tipo === "assinar"
+                ? "Gerar e assinar"
+                : confirmar?.tipo === "desligar"
+                  ? "Desligar"
+                  : (confirmar?.tipo === "aviso" || confirmar?.tipo === "c2s") && confirmar.ativo
+                    ? "Ligar"
+                    : "Desligar"
         }
-        destructive={confirmar?.tipo === "desligar"}
+        destructive={confirmar?.tipo === "desligar" || confirmar?.tipo === "chave_remover"}
         onConfirm={confirmarAcao}
       />
     </section>
