@@ -1,0 +1,328 @@
+L: Administrador
+D: Administrador
+H: Administrador
+M: Administrador
+F: Administrador
+T: Administrador
+X: Administrador
+Q: Administrador
+C: Administrador
+I: Administrador
+J: Administrador
+R: Administrador
+K: Administrador
+Excluir: Administrador
+Arquivar: Administrador
+Reabrir: Administrador
+L: Administrador principal
+D: Administrador principal
+H: Administrador principal
+M: Administrador principal
+F: Administrador principal
+T: Administrador principal
+X: Administrador principal
+Q: Administrador principal
+C: Administrador principal
+I: Administrador principal
+J: Administrador principal
+R: Administrador principal
+K: Administrador principal
+Excluir: Administrador principal
+Arquivar: Administrador principal
+Reabrir: Administrador principal
+L: Corretor responsável
+D: Corretor responsável
+H: Corretor responsável
+M: Corretor responsável
+F: Corretor responsável
+T: Corretor responsável
+X: Corretor responsável
+Q: Corretor responsável
+C: Corretor responsável
+I: Corretor responsável
+J: Corretor responsável
+R: Corretor responsável
+K: Corretor responsável
+Excluir: Corretor responsável
+Arquivar: Corretor responsável
+Reabrir: Corretor responsável
+L: Outro corretor
+D: Outro corretor
+H: Outro corretor
+M: Outro corretor
+F: Outro corretor
+T: Outro corretor
+X: Outro corretor
+Q: Outro corretor
+C: Outro corretor
+I: Outro corretor
+J: Outro corretor
+R: Outro corretor
+K: Outro corretor
+Excluir: Outro corretor
+Arquivar: Outro corretor
+Reabrir: Outro corretor
+L: Gestora (só Locação)
+D: Gestora (só Locação)
+H: Gestora (só Locação)
+M: Gestora (só Locação)
+F: Gestora (só Locação)
+T: Gestora (só Locação)
+X: Gestora (só Locação)
+Q: Gestora (só Locação)
+C: Gestora (só Locação)
+I: Gestora (só Locação)
+J: Gestora (só Locação)
+R: Gestora (só Locação)
+K: Gestora (só Locação)
+Excluir: Gestora (só Locação)
+Arquivar: Gestora (só Locação)
+Reabrir: Gestora (só Locação)
+L: Contratos (só Locação)
+D: Contratos (só Locação)
+H: Contratos (só Locação)
+M: Contratos (só Locação)
+F: Contratos (só Locação)
+T: Contratos (só Locação)
+X: Contratos (só Locação)
+Q: Contratos (só Locação)
+C: Contratos (só Locação)
+I: Contratos (só Locação)
+J: Contratos (só Locação)
+R: Contratos (só Locação)
+K: Contratos (só Locação)
+Excluir: Contratos (só Locação)
+Arquivar: Contratos (só Locação)
+Reabrir: Contratos (só Locação)
+L: Vistoria (só Locação)
+D: Vistoria (só Locação)
+H: Vistoria (só Locação)
+M: Vistoria (só Locação)
+F: Vistoria (só Locação)
+T: Vistoria (só Locação)
+X: Vistoria (só Locação)
+Q: Vistoria (só Locação)
+C: Vistoria (só Locação)
+I: Vistoria (só Locação)
+J: Vistoria (só Locação)
+R: Vistoria (só Locação)
+K: Vistoria (só Locação)
+Excluir: Vistoria (só Locação)
+Arquivar: Vistoria (só Locação)
+Reabrir: Vistoria (só Locação)
+L: Quem pediu (corretor da ficha)
+D: Quem pediu (corretor da ficha)
+H: Quem pediu (corretor da ficha)
+M: Quem pediu (corretor da ficha)
+F: Quem pediu (corretor da ficha)
+T: Quem pediu (corretor da ficha)
+X: Quem pediu (corretor da ficha)
+Q: Quem pediu (corretor da ficha)
+C: Quem pediu (corretor da ficha)
+I: Quem pediu (corretor da ficha)
+J: Quem pediu (corretor da ficha)
+R: Quem pediu (corretor da ficha)
+K: Quem pediu (corretor da ficha)
+Excluir: Quem pediu (corretor da ficha)
+Arquivar: Quem pediu (corretor da ficha)
+Reabrir: Quem pediu (corretor da ficha)
+L: Staff
+D: Staff
+H: Staff
+M: Staff
+F: Staff
+T: Staff
+X: Staff
+Q: Staff
+C: Staff
+I: Staff
+J: Staff
+R: Staff
+K: Staff
+Excluir: Staff
+Arquivar: Staff
+Reabrir: Staff
+L: Financeiro global
+D: Financeiro global
+H: Financeiro global
+M: Financeiro global
+F: Financeiro global
+T: Financeiro global
+X: Financeiro global
+Q: Financeiro global
+C: Financeiro global
+I: Financeiro global
+J: Financeiro global
+R: Financeiro global
+K: Financeiro global
+Excluir: Financeiro global
+Arquivar: Financeiro global
+Reabrir: Financeiro global
+L: Financeiro só Locação, não dono
+D: Financeiro só Locação, não dono
+H: Financeiro só Locação, não dono
+M: Financeiro só Locação, não dono
+F: Financeiro só Locação, não dono
+T: Financeiro só Locação, não dono
+X: Financeiro só Locação, não dono
+Q: Financeiro só Locação, não dono
+C: Financeiro só Locação, não dono
+I: Financeiro só Locação, não dono
+J: Financeiro só Locação, não dono
+R: Financeiro só Locação, não dono
+K: Financeiro só Locação, não dono
+Excluir: Financeiro só Locação, não dono
+Arquivar: Financeiro só Locação, não dono
+Reabrir: Financeiro só Locação, não dono
+L: Gestor líder
+D: Gestor líder
+H: Gestor líder
+M: Gestor líder
+F: Gestor líder
+T: Gestor líder
+X: Gestor líder
+Q: Gestor líder
+C: Gestor líder
+I: Gestor líder
+J: Gestor líder
+R: Gestor líder
+K: Gestor líder
+Excluir: Gestor líder
+Arquivar: Gestor líder
+Reabrir: Gestor líder
+L: Team Leader líder
+D: Team Leader líder
+H: Team Leader líder
+M: Team Leader líder
+F: Team Leader líder
+T: Team Leader líder
+X: Team Leader líder
+Q: Team Leader líder
+C: Team Leader líder
+I: Team Leader líder
+J: Team Leader líder
+R: Team Leader líder
+K: Team Leader líder
+Excluir: Team Leader líder
+Arquivar: Team Leader líder
+Reabrir: Team Leader líder
+L: Gestor não líder
+D: Gestor não líder
+H: Gestor não líder
+M: Gestor não líder
+F: Gestor não líder
+T: Gestor não líder
+X: Gestor não líder
+Q: Gestor não líder
+C: Gestor não líder
+I: Gestor não líder
+J: Gestor não líder
+R: Gestor não líder
+K: Gestor não líder
+Excluir: Gestor não líder
+Arquivar: Gestor não líder
+Reabrir: Gestor não líder
+L: TL não líder
+D: TL não líder
+H: TL não líder
+M: TL não líder
+F: TL não líder
+T: TL não líder
+X: TL não líder
+Q: TL não líder
+C: TL não líder
+I: TL não líder
+J: TL não líder
+R: TL não líder
+K: TL não líder
+Excluir: TL não líder
+Arquivar: TL não líder
+Reabrir: TL não líder
+L: Jurídico
+D: Jurídico
+H: Jurídico
+M: Jurídico
+F: Jurídico
+T: Jurídico
+X: Jurídico
+Q: Jurídico
+C: Jurídico
+I: Jurídico
+J: Jurídico
+R: Jurídico
+K: Jurídico
+Excluir: Jurídico
+Arquivar: Jurídico
+Reabrir: Jurídico
+L: Administrador de B contra A
+D: Administrador de B contra A
+H: Administrador de B contra A
+M: Administrador de B contra A
+F: Administrador de B contra A
+T: Administrador de B contra A
+X: Administrador de B contra A
+Q: Administrador de B contra A
+C: Administrador de B contra A
+I: Administrador de B contra A
+J: Administrador de B contra A
+R: Administrador de B contra A
+K: Administrador de B contra A
+Excluir: Administrador de B contra A
+Arquivar: Administrador de B contra A
+Reabrir: Administrador de B contra A
+L: Sem login (anon)
+D: Sem login (anon)
+H: Sem login (anon)
+M: Sem login (anon)
+F: Sem login (anon)
+T: Sem login (anon)
+X: Sem login (anon)
+Q: Sem login (anon)
+C: Sem login (anon)
+I: Sem login (anon)
+J: Sem login (anon)
+R: Sem login (anon)
+K: Sem login (anon)
+Excluir: Sem login (anon)
+Arquivar: Sem login (anon)
+Reabrir: Sem login (anon)
+L: Inativo
+D: Inativo
+H: Inativo
+M: Inativo
+F: Inativo
+T: Inativo
+X: Inativo
+Q: Inativo
+C: Inativo
+I: Inativo
+J: Inativo
+R: Inativo
+K: Inativo
+Excluir: Inativo
+Arquivar: Inativo
+Reabrir: Inativo
+L: Módulo desligado
+D: Módulo desligado
+H: Módulo desligado
+M: Módulo desligado
+F: Módulo desligado
+T: Módulo desligado
+X: Módulo desligado
+Q: Módulo desligado
+C: Módulo desligado
+I: Módulo desligado
+J: Módulo desligado
+R: Módulo desligado
+K: Módulo desligado
+Excluir: Módulo desligado
+Arquivar: Módulo desligado
+Reabrir: Módulo desligado
+legado
+rascunhos
+proibicoes
+jornada
+dependencias
+pausa
+concorrencia
+privilegios

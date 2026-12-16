@@ -24,10 +24,36 @@ vi.mock("@tanstack/react-start", () => ({
 vi.mock("@/integrations/supabase/auth-middleware", () => ({ requireSupabaseAuth: {} }));
 
 const adminRpc = vi.fn();
+// F2: o serviço de reserva (locacao_ciclo_servico) responde como o contrato F1, fora de adminRpc,
+// para os testes do transporte continuarem vendo só final_reservar/final_concluir.
+const servicos = vi.hoisted(() => [] as string[]);
 const PDF = new Blob([new Uint8Array([37, 80, 68, 70, 45, 49])], { type: "application/pdf" });
 vi.mock("@/integrations/supabase/client.server", () => ({
   supabaseAdmin: {
-    rpc: (...a: unknown[]) => adminRpc(...a),
+    rpc: (fn: string, args: Record<string, unknown>) => {
+      if (fn !== "locacao_ciclo_servico")
+        return Object.assign(Promise.resolve(adminRpc(fn, args)), {
+          setHeader(this: unknown) {
+            return this;
+          },
+        });
+      servicos.push(String(args.modo));
+      const r =
+        args.modo === "consultar"
+          ? { revisao: "88888888-8888-4888-8888-888888888888" }
+          : args.modo === "assinatura"
+            ? {
+                reserva: "99999999-9999-4999-8999-999999999999",
+                revisao: "77777777-7777-4777-8777-777777777777",
+              }
+            : { ok: true };
+      // Mesmo formato do supabase-js: o builder aceita setHeader e é aguardável.
+      const q = {
+        setHeader: () => q,
+        then: (ok: (v: unknown) => unknown) => ok({ data: r, error: null }),
+      };
+      return q;
+    },
     storage: { from: () => ({ download: async () => ({ data: PDF, error: null }) }) },
   },
 }));
@@ -121,7 +147,15 @@ describe("migration e rollback", () => {
 
 describe("envio pelo WhatsApp (ZionTalk falso)", () => {
   const fetchMock = vi.fn();
-  const user = { rpc: vi.fn(async () => ({ data: { path: "x" }, error: null })) };
+  // Caminho sintético <org>/<locação>/finais/<arquivo> (a fronteira F2 tira a ficha do caminho autorizado).
+  const user = {
+    rpc: vi.fn(async () => ({
+      data: {
+        path: "0a000000-0000-4000-8000-00000000000a/10000000-0000-4000-8000-000000000001/finais/20000000-0000-4000-8000-000000000002.pdf",
+      },
+      error: null,
+    })),
+  };
   const ctx = { supabase: user, userId: "22222222-2222-4222-8222-222222222222" };
   const chamar = () =>
     enviarFinalLocacao({

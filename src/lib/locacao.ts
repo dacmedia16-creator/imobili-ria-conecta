@@ -160,6 +160,22 @@ export type EquipeGravada = {
   gravadaEm: string | null;
 };
 
+/**
+ * Projeção `ciclo` da F1 (lista/detalhe). F3 lê arquivo/envio; F4 (t_d346878e) lê também a revisão opaca e as
+ * ações que o BANCO calculou para quem está na tela. A tela nunca deduz permissão: sem `true` não há botão.
+ */
+export type CicloLocacao = {
+  arquivada: boolean;
+  arquivadaEm: string | null;
+  envio: "nunca" | "enviada" | "incerta";
+  primeiroEnvio: string | null;
+  revisao: string | null;
+  excluir: boolean;
+  arquivar: boolean;
+  reabrir: boolean;
+  reabrirPre: boolean;
+};
+
 export type Locacao = {
   id: string;
   /** Nome mostrado: ID do imóvel, ou LOC-0000 quando o ID está vazio (codigoDaLocacao). */
@@ -175,6 +191,8 @@ export type Locacao = {
   complemento: string | null;
   etapa: EtapaLocacao;
   situacao: "ativa" | "encerrada";
+  /** F1/F3 (t_d4831387): dimensão de arquivo da lista/detalhe; sem `ciclo` no JSON fica undefined. */
+  ciclo?: CicloLocacao;
   devolvida: boolean;
   motivoDevolucao: string | null;
   etapaDesde: string;
@@ -523,6 +541,31 @@ export function lerPartes(raw: unknown): ParteChecklist[] {
   });
 }
 
+function lerCiclo(raw: unknown): CicloLocacao | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const c = raw as Record<string, unknown>;
+  const envio = c.envio === "nunca" || c.envio === "enviada" ? c.envio : "incerta";
+  const revisao =
+    typeof c.revisao === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(c.revisao)
+      ? c.revisao
+      : null;
+  const arquivada = c.arquivada === true;
+  // Ação só com `true` estrito, revisão válida e coerente com o estado: dado incerto nunca vira botão.
+  const pode = (k: string) => c[k] === true && revisao !== null;
+  return {
+    arquivada,
+    arquivadaEm: sn(c.arquivada_em),
+    envio,
+    primeiroEnvio: sn(c.primeiro_envio),
+    revisao,
+    excluir: pode("excluir") && envio === "nunca" && !arquivada,
+    arquivar: pode("arquivar") && envio === "enviada" && !arquivada,
+    reabrir: pode("reabrir") && envio === "enviada" && arquivada,
+    reabrirPre: pode("reabrir") && pode("reabrir_pre") && envio === "enviada" && arquivada,
+  };
+}
+
 export function lerLocacao(raw: unknown): Locacao {
   const o = obj(raw);
   const c = obj(o.candidato);
@@ -560,6 +603,7 @@ export function lerLocacao(raw: unknown): Locacao {
     complemento: sn(o.complemento) ?? (sn(obj(o.ficha).complemento) || null),
     etapa: ETAPA_KEYS.has(etapa) ? etapa : "pre_analise",
     situacao: o.situacao === "encerrada" ? "encerrada" : "ativa",
+    ciclo: lerCiclo(o.ciclo),
     devolvida: b(o.devolvida),
     motivoDevolucao: sn(o.motivo_devolucao),
     etapaDesde: s(o.etapa_desde),

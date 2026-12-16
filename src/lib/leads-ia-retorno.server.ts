@@ -45,7 +45,7 @@ import {
 } from "./leads-ia";
 import { montarExtrator, type EscolhaModelo, type UsoModelo } from "./leads-ia-modelo";
 import { textoToque15 } from "./leads-ia-toque15";
-import { lembretesVistoriaRodada } from "./locacao-avisos.server";
+import { avisosVezRodada, lembretesVistoriaRodada } from "./locacao-avisos.server";
 import {
   AVISO_SEM_RESPOSTA,
   falasSemResposta,
@@ -751,6 +751,8 @@ export type DepsReengajar = Pick<
   /** t_c3ea1b18: lembretes da vistoria da Locação (véspera e ~2 h antes). Sem ele (ou com a trava
    * LOCACAO_AVISOS_WHATSAPP desligada / migration ausente), não roda. Erro nele não muda a resposta. */
   locacaoVistoria?: () => Promise<unknown>;
+  /** F2A (t_cb2d39b9): avisos de mudança de vez da Locação (correção P3 e reenvio). Mesma trava e rodada. */
+  locacaoAvisosVez?: () => Promise<unknown>;
 };
 
 // --- Lembrete rápido de 15 min (t_b3f753a5) ------------------------------------------------------------------
@@ -986,6 +988,10 @@ export async function receberReengajar(request: Request, deps: DepsReengajar): P
       r: "erro" as const,
     }));
   if (deps.locacaoVistoria) await deps.locacaoVistoria().catch(() => null);
+  if (deps.locacaoAvisosVez)
+    await deps.locacaoAvisosVez().catch(() => {
+      console.error(JSON.stringify({ operacao: "locacao_avisos_vez.rodada", resultado: "erro" }));
+    });
   return json(r.r === "erro" ? 503 : 200, r.r);
 }
 
@@ -1099,6 +1105,8 @@ export async function depsReengajarReais(request: Request): Promise<DepsReengaja
     // t_c3ea1b18: mesma rodada do pg_cron, sem agendador novo. Usa a trava e a chave dos avisos da Locação.
     locacaoVistoria: () =>
       lembretesVistoriaRodada({ rpc: (fn, args) => db.rpc(fn, args), env: base.env }),
+    // F2A (t_cb2d39b9): consumidor interno dos avisos de vez, pelo contrato F1 (fila só service_role).
+    locacaoAvisosVez: () => avisosVezRodada({ rpc: (fn, args) => db.rpc(fn, args), env: base.env }),
   };
 }
 

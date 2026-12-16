@@ -15,7 +15,7 @@ import {
   type Garantia,
   type RendaTipo,
 } from "@/lib/locacao";
-import { emitirLinkPreLocacao } from "@/lib/locacao-pre-links.functions";
+import { emitirConvite, modoConvite } from "@/lib/locacao-db";
 import { Opcao, PILL, dataHora } from "@/components/locacao/LocacaoLinks";
 
 export type PartePre = "locatario" | "fiador";
@@ -108,11 +108,7 @@ export function LocacaoPreLinks({
     )
       return;
     void agir(async () => {
-      const { error } = await supabase.rpc(
-        "locacao_pre_links_modo" as never,
-        { _id: id, _modo: m } as never,
-      );
-      if (error) throw error;
+      await modoConvite(id, "pre", m);
       setLinks({});
       await ler();
       toast.success(
@@ -122,7 +118,7 @@ export function LocacaoPreLinks({
   };
   const emitir = (p: PartePre) =>
     void agir(async () => {
-      const r = await emitirLinkPreLocacao({ data: { locacaoId: id, parte: p } });
+      const r = await emitirConvite(id, "pre", p);
       const url = `${window.location.origin}/locacao-pre/${r.token}`;
       setLinks((v) => ({ ...v, [p]: url }));
       await ler();

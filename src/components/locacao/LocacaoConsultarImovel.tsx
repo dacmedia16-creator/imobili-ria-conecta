@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,24 +24,45 @@ export function LocacaoConsultarImovel() {
   const [resultado, setResultado] = useState<ImovelConsultado[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
 
+  // F3 (t_d4831387): só a resposta da consulta mais recente vale; a última busca é refeita ao voltar à janela.
+  const pedido = useRef(0);
+  const ultimo = useRef<string | null>(null);
+  const consultar = useCallback(async (t: string) => {
+    const meu = ++pedido.current;
+    ultimo.current = t;
+    setBuscando(true);
+    setErro(null);
+    try {
+      const r = lerConsulta(await consultarImovelLocacao(t));
+      if (meu === pedido.current) setResultado(r);
+    } catch (err) {
+      if (meu !== pedido.current) return;
+      setResultado(null);
+      setErro(errorMessage(err, "Não foi possível consultar o imóvel."));
+    } finally {
+      if (meu === pedido.current) setBuscando(false);
+    }
+  }, []);
+  useEffect(() => {
+    const voltar = () => {
+      if (document.visibilityState === "visible" && ultimo.current) void consultar(ultimo.current);
+    };
+    window.addEventListener("focus", voltar);
+    return () => window.removeEventListener("focus", voltar);
+  }, [consultar]);
+
   const buscar = async (e: FormEvent) => {
     e.preventDefault();
     const t = termoValido(termo);
     if (!t) {
+      pedido.current++;
+      ultimo.current = null;
       setErro(`Digite pelo menos ${TERMO_MINIMO} letras ou números do código ou do endereço.`);
       setResultado(null);
+      setBuscando(false);
       return;
     }
-    setBuscando(true);
-    setErro(null);
-    try {
-      setResultado(lerConsulta(await consultarImovelLocacao(t)));
-    } catch (err) {
-      setResultado(null);
-      setErro(errorMessage(err, "Não foi possível consultar o imóvel."));
-    } finally {
-      setBuscando(false);
-    }
+    await consultar(t);
   };
 
   return (
@@ -100,6 +121,13 @@ export function LocacaoConsultarImovel() {
                     </div>
                   )}
                   {i.endereco && <div className="text-muted-foreground">{i.endereco}</div>}
+                  {i.arquivadas > 0 && (
+                    <div className="text-muted-foreground" data-testid="consulta-arquivadas">
+                      {i.arquivadas === 1
+                        ? "1 processo arquivado (não conta como ativo)"
+                        : `${i.arquivadas} processos arquivados (não contam como ativos)`}
+                    </div>
+                  )}
                   {i.corretor && (
                     <div>
                       Corretor responsável: <span className="font-medium">{i.corretor}</span>

@@ -47,6 +47,15 @@ export type PainelOrigens = {
   aviso_whats: boolean;
   juntar_horas: number;
   origens: OrigemEstado[];
+  /** C2S acompanhar (F1): chave que faz o Hub seguir troca de corretor, bolsão e arquivamento do C2S. */
+  c2s_acompanhar: boolean;
+  c2s_acompanhar_por: string | null;
+  c2s_acompanhar_em: string | null;
+  /** F4a/F4b: só o STATUS da chave do C2S desta imobiliária. O valor nunca chega ao navegador. */
+  c2s_chave_configurada: boolean;
+  c2s_chave_em: string | null;
+  c2s_chave_por: string | null;
+  c2s_chave_invalida: boolean;
 };
 
 export type Prontidao = { aptos: number; sem_celular: number };
@@ -173,6 +182,13 @@ export function normalizarPainel(raw: unknown): PainelOrigens {
   return {
     aviso_whats: r.aviso_whats === true,
     juntar_horas: typeof r.juntar_horas === "number" ? r.juntar_horas : 24,
+    c2s_acompanhar: r.c2s_acompanhar === true,
+    c2s_acompanhar_por: typeof r.c2s_acompanhar_por === "string" ? r.c2s_acompanhar_por : null,
+    c2s_acompanhar_em: typeof r.c2s_acompanhar_em === "string" ? r.c2s_acompanhar_em : null,
+    c2s_chave_configurada: r.c2s_chave_configurada === true,
+    c2s_chave_em: typeof r.c2s_chave_em === "string" ? r.c2s_chave_em : null,
+    c2s_chave_por: typeof r.c2s_chave_por === "string" ? r.c2s_chave_por : null,
+    c2s_chave_invalida: r.c2s_chave_invalida === true,
     origens: ORIGENS_PAINEL.map((origem) => {
       const o = por.get(origem) ?? {};
       return {
@@ -188,3 +204,31 @@ export function normalizarPainel(raw: unknown): PainelOrigens {
     }),
   };
 }
+
+/** Textos do interruptor "Acompanhar mudanças do C2S" (decisão de Denis, 16/12). */
+export const C2S_ACOMPANHAR_TITULO =
+  "Acompanhar mudanças do C2S (troca de corretor, bolsão e arquivamento)";
+export const C2S_ACOMPANHAR_AJUDA = [
+  "Desligado, tudo segue como hoje: só entra lead novo. Desligar não apaga nada.",
+  'Ligado, o lead que vai para o bolsão do C2S sai do corretor e fica "No bolsão (C2S) — sem corretor", visível só para gestor e administrador, sem WhatsApp.',
+] as const;
+export const C2S_ACOMPANHAR_ATENCAO_1 =
+  'Atenção 1: com a chave ligada, quando o lead é arquivado no C2S, o Hub também arquiva. Isso pode interferir na regra "lead arquivado vira da imobiliária" e na Reativação (Victoria).';
+export const C2S_ACOMPANHAR_ATENCAO_2 =
+  "Atenção 2: uma troca de corretor feita no Hub é sobrescrita pela próxima alteração que vier do C2S. O C2S manda na distribuição.";
+export const C2S_ACOMPANHAR_INSTRUCAO =
+  "No webhook do C2S, marque também os eventos de alteração (on_update_lead) e de encerramento (on_close_lead), no MESMO link que já está em uso. Se for assinar pela API do C2S, crie uma assinatura por ação, todas com o mesmo hook_url.";
+
+/** F4b: textos do bloco "Chave de API do C2S desta imobiliária". Nenhum deles carrega o valor da chave. */
+export const C2S_CHAVE_TITULO = "Chave de API do C2S desta imobiliária";
+export const C2S_CHAVE_AJUDA = [
+  "No C2S, abra Configurações > Integrações (API) e copie o token de API da sua conta. Cole aqui.",
+  "Ela fica guardada criptografada; ninguém consegue ler depois, só trocar ou remover.",
+];
+export const C2S_ACAO_TEXTO: Record<string, string> = {
+  on_create_lead: "Lead novo (criação)",
+  on_update_lead: "Alteração do lead",
+  on_close_lead: "Encerramento do lead",
+};
+export const C2S_ASSINAR_AVISO_LINK =
+  "Este link aparece só agora. Se já existia um link, o antigo para de valer.";

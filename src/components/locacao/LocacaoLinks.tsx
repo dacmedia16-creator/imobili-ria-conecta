@@ -9,7 +9,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { CAMPOS_CONTRATO } from "@/lib/locacao-contrato";
 import { GARANTIA_LABEL, type Garantia } from "@/lib/locacao";
 import { partesParaLink, type ParteLink } from "@/lib/locacao-links";
-import { emitirLinkLocacao } from "@/lib/locacao-links.functions";
+import { emitirConvite, modoConvite } from "@/lib/locacao-db";
 
 export type StatusLink = {
   modo: "cliente" | "corretor";
@@ -131,11 +131,7 @@ export function LocacaoLinks({
     )
       return;
     void agir(async () => {
-      const { error } = await supabase.rpc(
-        "locacao_links_modo" as never,
-        { _id: id, _modo: m } as never,
-      );
-      if (error) throw error;
+      await modoConvite(id, "links", m);
       setLinks({});
       await ler();
       toast.success(
@@ -147,7 +143,7 @@ export function LocacaoLinks({
   };
   const emitir = (p: ParteLink) =>
     void agir(async () => {
-      const r = await emitirLinkLocacao({ data: { locacaoId: id, parte: p } });
+      const r = await emitirConvite(id, "links", p);
       const url = `${window.location.origin}/locacao-link/${r.token}`;
       setLinks((v) => ({ ...v, [p]: url }));
       await ler();
