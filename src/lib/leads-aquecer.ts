@@ -118,8 +118,10 @@ export type DepsAquecer = {
     provedorId: string | null,
     em: string | null,
   ) => Rpc;
-  /** 6238 F2: lead_reativo_preparo_falhou(_codigo), em transação própria, após erro do preparo (inclusive 57014). */
-  preparoFalhou?: (codigo: "57014" | "preparo") => Rpc;
+  /** 6238 F3a: lead_reativo_preparo_falhou(_codigo,_chips), em transação própria, após erro do preparo (inclusive 57014). Os chips provam a imobiliária; sem prova o banco não grava em nenhuma. */
+  preparoFalhou?: (codigo: "57014" | "preparo", chips: string[] | null) => Rpc;
+  /** 6238 F3a: lead_reativo_preparo_ok(_chips): preparo saudável limpa o erro de preparo das imobiliárias donas dos chips. */
+  preparoOk?: (chips: string[]) => Rpc;
 };
 
 export type ResultadoRodada = {
@@ -157,7 +159,7 @@ export async function aquecerUmaRodada(deps: DepsAquecer): Promise<ResultadoRoda
       const inicio = Date.now();
       const codigo = error.code === "57014" ? "57014" : "preparo";
       const g = await deps
-        .preparoFalhou(codigo)
+        .preparoFalhou(codigo, chips.size ? [...chips.keys()] : null)
         .catch(() => ({ data: null, error: { code: "rede" } }));
       logReativo(
         "preparo_falhou",
@@ -168,6 +170,21 @@ export async function aquecerUmaRodada(deps: DepsAquecer): Promise<ResultadoRoda
       );
     }
     return { r: "erro" };
+  }
+  // 6238 F3a: preparo concluído = nova tentativa saudável; limpa o erro de preparo das imobiliárias donas dos chips.
+  // Só o erro de preparo; o banco nunca limpa quando há outro motivo de bloqueio. Falha aqui não impede a rodada.
+  if (deps.preparoOk && chips.size) {
+    const inicio = Date.now();
+    const g = await deps
+      .preparoOk([...chips.keys()])
+      .catch(() => ({ data: null, error: { code: "rede" } }));
+    logReativo(
+      "preparo_ok",
+      "-",
+      null,
+      g.error ? `erro_${g.error.code ?? "sem_codigo"}` : "ok",
+      inicio,
+    );
   }
   const lista =
     (data as Array<{
