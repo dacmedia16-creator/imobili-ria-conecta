@@ -115,6 +115,7 @@ let chamadas: { rpc: string; servico: boolean }[];
 let leiturasDiretas: { quem: string; status: number }[];
 let externas = 0;
 let executados = 0;
+let filaFora = false;
 const agora = () => Date.now();
 const H24 = 24 * 3600 * 1000;
 
@@ -202,7 +203,11 @@ function reenviar() {
   Object.assign(st, { etapa: "aprovacao", devolvida: false, submissao: st.submissao + 1 });
   if (st.reativada) gerar("reenvio_pre");
 }
-function legado(evento: string) {
+/** Devolução comum pela gestora (F1): volta à Pré-análise; o reenvio_pre ainda pendente fica obsoleto. */
+function devolverPelaGestora() {
+  Object.assign(st, { etapa: "pre_analise", devolvida: true });
+}
+function legado(evento: string, texto = "Pendencia: conferir documento.") {
   avisos.push({
     id: crypto.randomUUID(),
     evento,
@@ -211,7 +216,7 @@ function legado(evento: string) {
     status: "pendente",
     criado: agora(),
     reservado: null,
-    texto: "Pendencia: conferir documento.",
+    texto,
     erro: null,
     tentativas: 0,
   });
@@ -220,6 +225,7 @@ function legado(evento: string) {
 function rpcServico(nome: string, corpo: Record<string, unknown>) {
   if (nome === "locacao_ciclo_servico") {
     if (corpo.modo === "fila") {
+      if (filaFora) return json({ code: "57014", message: "fora" }, 503);
       const ok = avisos.some(
         (a) =>
           ["correcao_pre", "reenvio_pre"].includes(a.evento) &&
@@ -417,6 +423,7 @@ beforeEach(() => {
   chamadas = [];
   leiturasDiretas = [];
   externas = 0;
+  filaFora = false;
   contextoAtual = null;
   vi.stubEnv("LOCACAO_AVISOS_WHATSAPP", "on");
   vi.spyOn(console, "info").mockImplementation(() => undefined);
@@ -514,6 +521,29 @@ describe("Locação F2A · avisos de mudança de vez: entradas reais, transporte
     // Repetir a rodada não reenvia a ninguém.
     await rodada();
     expect(enviados).toHaveLength(2);
+    // Subcaso B (devolução 1 do revisor): reenvio e devolução pela gestora ANTES da rodada. O reenvio_pre
+    // pendente fica obsoleto (fora da fila F1) e não pode travar o aviso comum "devolvida" ao corretor.
+    avisos = [];
+    enviados = [];
+    st = { ...st, situacao: "ativa", etapa: "aprovacao", devolvida: false, reativada: false };
+    ateReativar();
+    await rodada(); // correção sai ao titular
+    reenviar();
+    devolverPelaGestora();
+    legado("devolvida", "Devolvida: confira o que mudar.");
+    const obsoletos = vez("reenvio_pre");
+    expect(obsoletos).toHaveLength(2);
+    expect(obsoletos.some(valido)).toBe(false);
+    enviados = [];
+    loginComo(3);
+    await aba({ data: { locacaoId: LOC } });
+    expect(enviados.map((e) => e.para)).toEqual([3]); // o aviso antigo sai exatamente 1 vez pela aba
+    expect(avisos.find((a) => a.evento === "devolvida")?.status).toBe("enviado");
+    // O aviso de vez obsoleto não teve transporte nem reserva.
+    expect(obsoletos.every((a) => a.status === "pendente" && a.tentativas === 0)).toBe(true);
+    await rodada();
+    await aba({ data: { locacaoId: LOC } });
+    expect(enviados).toHaveLength(1);
     expect(externas).toBe(0);
     executados++;
   });
@@ -569,6 +599,29 @@ describe("Locação F2A · avisos de mudança de vez: entradas reais, transporte
     // Controle positivo: tudo ligado → sai uma vez.
     await rodada();
     expect(enviados.map((e) => e.para)).toEqual([3]);
+    // Subcaso A (devolução 1 do revisor): trava global ligada e porta `avisos` do F1 DESLIGADA (cenário normal
+    // antes de ligar a porta). A correção pendente é inválida para o F1 e não pode travar o aviso comum da ficha.
+    avisos = [];
+    enviados = [];
+    st = { ...st, situacao: "ativa", etapa: "aprovacao", devolvida: false, reativada: false };
+    ateReativar();
+    st.porta = false;
+    legado("pendencia");
+    loginComo(3);
+    // Falha fechada: sem conseguir ler a fila F1, a aba não reserva nada (nem o comum) e tenta depois.
+    filaFora = true;
+    chamadas = [];
+    expect((await aba({ data: { locacaoId: LOC } })).enviados).toBe(0);
+    expect(chamadas.some((c) => c.rpc === "locacao_avisos_reservar")).toBe(false);
+    filaFora = false;
+    const r = await aba({ data: { locacaoId: LOC } });
+    expect(r.enviados).toBe(1);
+    expect(enviados.map((e) => e.para)).toEqual([3]); // o aviso antigo sai exatamente 1 vez
+    expect(enviados[0].msg).not.toContain("Corrigir a pre-analise");
+    expect(vez("correcao_pre")[0]).toMatchObject({ status: "pendente", tentativas: 0 });
+    await rodada();
+    await aba({ data: { locacaoId: LOC } });
+    expect(enviados).toHaveLength(1);
     expect(externas).toBe(0);
     executados++;
   });
