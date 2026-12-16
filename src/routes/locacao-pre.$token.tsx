@@ -25,6 +25,7 @@ import {
 } from "@/lib/locacao";
 import { supabase } from "@/integrations/supabase/client";
 import {
+  descartarArquivoLinkPreLocacao,
   enviarLinkPreLocacao,
   lerLinkPreLocacao,
   prepararArquivoLinkPreLocacao,
@@ -33,6 +34,7 @@ import {
   type PreLinkResult,
 } from "@/lib/locacao-pre-links.functions";
 import { mensagemErro } from "@/lib/errors";
+import { enviarArquivoConvite } from "@/lib/locacao-convite-envio";
 
 type Campo = { k: string; label: string; tipo?: "date" | "email" | "tel" | "reais" | "cpf" };
 const CAMPOS: Record<"locatario" | "fiador", Campo[]> = {
@@ -173,16 +175,19 @@ function Page() {
       const ext = extensaoDoc(arquivo.name);
       if (!ext || arquivo.size > TAMANHO_MAX_DOC)
         throw new Error("Envie PDF ou imagem de até 16 MB.");
-      const p = await prepararArquivoLinkPreLocacao({ data: { token, ext } });
-      if (!p.ok || !p.path || !p.token) throw new Error("Link indisponível.");
-      const { error } = await supabase.storage
-        .from("locacao-documentos")
-        .uploadToSignedUrl(p.path, p.token, arquivo, { contentType: arquivo.type || undefined });
-      if (error) throw new Error("Não foi possível enviar o arquivo.");
-      const r = await registrarArquivoLinkPreLocacao({
-        data: { token, path: p.path, nome: arquivo.name.slice(0, 200) },
+      // F2: upload que falha descarta a reserva pelo selo (senão a ficha fica ocupada).
+      await enviarArquivoConvite({
+        preparar: () => prepararArquivoLinkPreLocacao({ data: { token, ext } }),
+        subir: (path, t) =>
+          supabase.storage
+            .from("locacao-documentos")
+            .uploadToSignedUrl(path, t, arquivo, { contentType: arquivo.type || undefined }),
+        registrar: (path, selo) =>
+          registrarArquivoLinkPreLocacao({
+            data: { token, path, nome: arquivo.name.slice(0, 200), selo },
+          }),
+        descartar: (path, selo) => descartarArquivoLinkPreLocacao({ data: { token, path, selo } }),
       });
-      if (!r.ok) throw new Error("Arquivo não registrado.");
       await atualizar();
       toast.success(parte === "fiador" ? "Matrícula recebida" : "Arquivo recebido");
     });

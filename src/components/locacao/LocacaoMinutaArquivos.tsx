@@ -197,7 +197,9 @@ export function MinutaAndamentos({
             variant="ghost"
             className="h-7"
             disabled={busy}
-            onClick={() => void rodar(() => resolverAndamento(a.id), "Marcado como resolvido")}
+            onClick={() =>
+              void rodar(() => resolverAndamento(a.id, null, d.id), "Marcado como resolvido")
+            }
           >
             marcar resolvido
           </Button>

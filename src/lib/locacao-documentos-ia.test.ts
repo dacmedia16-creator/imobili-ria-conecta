@@ -25,11 +25,22 @@ const st = vi.hoisted(() => ({
   gravados: [] as Array<Record<string, unknown>>,
   alertas: [] as Array<Record<string, unknown>>,
   download: true,
+  // F2: ordem dos efeitos (reserva antes do download/IA; liberar no fim).
+  ordem: [] as string[],
 }));
+const RESERVA = "99999999-9999-4999-8999-999999999999";
+const REV = "88888888-8888-4888-8888-888888888888";
 vi.mock("@/integrations/supabase/client.server", () => ({
   supabaseAdmin: {
     rpc: async (nome: string, args: Record<string, unknown>) => {
+      if (nome === "locacao_ciclo_servico") {
+        st.ordem.push(`servico:${String(args.modo)}`);
+        if (args.modo === "consultar") return { data: { revisao: REV }, error: null };
+        if (args.modo === "ia") return { data: { reserva: RESERVA, revisao: REV }, error: null };
+        return { data: { ok: true }, error: null };
+      }
       if (nome !== "locacao_leitura_gravar") throw new Error(`rpc inesperada ${nome}`);
+      st.ordem.push("gravar");
       st.gravados.push(args);
       return {
         data: { ok: true, preenchidos: Object.keys(args._sugestoes as object).length },
@@ -39,7 +50,7 @@ vi.mock("@/integrations/supabase/client.server", () => ({
     storage: {
       from: () => ({
         download: async () =>
-          st.download
+          (st.ordem.push("download"), st.download)
             ? { data: new Blob([new Uint8Array([37, 80, 68, 70])]), error: null }
             : { data: null, error: { message: "x" } },
       }),
@@ -404,10 +415,12 @@ describe("sugestões da IA → campos do contrato", () => {
 
 describe("leitura no servidor (mesma IA da venda, sem rede)", () => {
   const DOC = "11111111-1111-4111-8111-111111111111";
+  // Caminho sintético <org>/<locação>/<arquivo>: a fronteira F2 recusa caminho fora do formato.
+  const CAMINHO = "0a000000-0000-4000-8000-00000000000a/10000000-0000-4000-8000-000000000001/a.pdf";
   const prep = (item: string, grupo = "fiador") => ({
     rpc: async (nome: string) => {
       expect(nome).toBe("locacao_leitura_preparar");
-      return { data: { path: "org/loc/a.pdf", item, grupo, valores: {} }, error: null };
+      return { data: { path: CAMINHO, item, grupo, valores: {} }, error: null };
     },
   });
   type Fn = (a: { data: unknown; context: unknown }) => Promise<Record<string, unknown>>;
@@ -420,6 +433,7 @@ describe("leitura no servidor (mesma IA da venda, sem rede)", () => {
   beforeEach(() => {
     st.gravados.length = 0;
     st.alertas.length = 0;
+    st.ordem.length = 0;
     st.download = true;
     logs.length = 0;
     vi.stubEnv("GEMINI_API_KEY", "chave-ficticia");
@@ -451,6 +465,15 @@ describe("leitura no servidor (mesma IA da venda, sem rede)", () => {
     vi.stubGlobal("fetch", f);
     const r = await ler("RG/CNH do fiador");
     expect(r).toEqual({ ok: true, status: "ok", preenchidos: 3 });
+    // F2: reserva `ia` antes do download e da IA; consome no uso; libera depois de gravar.
+    expect(st.ordem).toEqual([
+      "servico:consultar",
+      "servico:ia",
+      "servico:consumir",
+      "download",
+      "gravar",
+      "servico:liberar",
+    ]);
     const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toContain("gemini-flash-latest:generateContent");
     expect(url).not.toContain("key=");

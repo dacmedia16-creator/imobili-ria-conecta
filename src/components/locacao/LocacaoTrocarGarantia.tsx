@@ -49,8 +49,8 @@ export type ApiTroca = {
   previa: (id: string, dados: Record<string, unknown>) => Promise<unknown>;
   trocar: (id: string, dados: Record<string, unknown>, pedidoId: string | null) => Promise<unknown>;
   pedir: (id: string, dados: Record<string, unknown>) => Promise<unknown>;
-  cancelar: (pedidoId: string) => Promise<unknown>;
-  recusar: (pedidoId: string, motivo: string) => Promise<unknown>;
+  cancelar: (pedidoId: string, fichaId?: string) => Promise<unknown>;
+  recusar: (pedidoId: string, motivo: string, fichaId?: string) => Promise<unknown>;
 };
 const API_PADRAO: ApiTroca = {
   ler: lerTrocasGarantia,
@@ -198,7 +198,7 @@ export function LocacaoTrocarGarantia({
             size="sm"
             variant="outline"
             disabled={busy}
-            onClick={() => void rodar(() => api.cancelar(pa.id), "Pedido de troca cancelado")}
+            onClick={() => void rodar(() => api.cancelar(pa.id, d.id), "Pedido de troca cancelado")}
           >
             Cancelar pedido
           </Button>
@@ -251,7 +251,7 @@ export function LocacaoTrocarGarantia({
         <DialogoRecusa
           busy={busy}
           onCancelar={() => setAberto(null)}
-          onRecusar={(m) => rodar(() => api.recusar(pa.id, m), "Pedido de troca recusado")}
+          onRecusar={(m) => rodar(() => api.recusar(pa.id, m, d.id), "Pedido de troca recusado")}
         />
       )}
 

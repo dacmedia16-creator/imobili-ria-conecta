@@ -82,27 +82,43 @@ function mimeDe(path: string): string {
   return "image/jpeg";
 }
 
-export type ResultadoLeitura =
+export type ResultadoLeitura = (
   | { ok: true; status: "ok"; preenchidos: number }
   | { ok: true; status: "sem_leitura" }
-  | { ok: false; status: "falhou"; erro: ErroLeitura };
+  | { ok: false; status: "falhou"; erro: ErroLeitura }
+) & {
+  /** F2: só a revisão confirmada pelo banco; null = a aba recarrega antes da próxima escrita. */
+  revisaoFicha?: string | null;
+};
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const uuidOu = (v: unknown) => (typeof v === "string" && UUID_RE.test(v) ? v : null);
 
 export const lerDocumentoLocacao = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((input: unknown) => z.object({ documentoId: z.string().uuid() }).parse(input))
+  .validator((input: unknown) =>
+    z
+      .object({ documentoId: z.string().uuid(), revisao: z.string().uuid().nullable().optional() })
+      .parse(input),
+  )
   .handler(async ({ data, context }): Promise<ResultadoLeitura> => {
     await assertSessaoPodeAgir(context);
     const user = context.supabase as unknown as SupabaseClient;
-    const { data: prep, error } = await user.rpc("locacao_leitura_preparar", {
-      _doc: data.documentoId,
-    });
+    const intencao = data.revisao ?? null;
+    let qp = user.rpc("locacao_leitura_preparar", { _doc: data.documentoId });
+    if (intencao) qp = qp.setHeader("x-locacao-revisao", intencao);
+    const { data: prep, error } = await qp;
     if (error) throw new Error(error.message);
     const p = (prep ?? {}) as {
       path?: unknown;
       item?: unknown;
       grupo?: unknown;
       valores?: unknown;
+      revisao_ficha?: unknown;
     };
+    // Cadeia: preparar → (reserva IA) → gravar → liberar. Só a sucessora devolvida, nunca relida.
+    let cabecalho: string | null = intencao ? uuidOu(p.revisao_ficha) : null;
+    if (intencao && !cabecalho) throw new Error("Atualize a ficha antes de continuar.");
     const path = typeof p.path === "string" ? p.path : "";
     const item = typeof p.item === "string" ? p.item : "";
     const grupo: GrupoDoc = GRUPOS.has(p.grupo as GrupoDoc) ? (p.grupo as GrupoDoc) : "outro";
@@ -118,108 +134,139 @@ export const lerDocumentoLocacao = createServerFn({ method: "POST" })
       erro: ErroLeitura | null,
       sug = {},
     ) => {
-      const { data: g, error: e } = await sb.rpc("locacao_leitura_gravar", {
+      let q = sb.rpc("locacao_leitura_gravar", {
         _doc: data.documentoId,
         _uid: context.userId,
         _status: status,
         _erro: erro,
         _sugestoes: sug,
       });
+      if (cabecalho) q = q.setHeader("x-locacao-revisao", cabecalho);
+      const { data: g, error: e } = await q;
       if (e) throw new Error("Não foi possível registrar a leitura.");
-      return Number((g as { preenchidos?: unknown } | null)?.preenchidos ?? 0) || 0;
+      const r = (g ?? {}) as { preenchidos?: unknown; revisao_ficha?: unknown };
+      cabecalho = cabecalho ? uuidOu(r.revisao_ficha) : null;
+      return Number(r.preenchidos ?? 0) || 0;
     };
+    // Legado (sem intenção): o JSON de retorno não muda.
+    const fim = (r: ResultadoLeitura): ResultadoLeitura =>
+      intencao ? { ...r, revisaoFicha: cabecalho } : r;
 
     const tipo = tipoDoItem(item);
     if (tipo === "outro") {
       await gravar("sem_leitura", null);
-      return { ok: true, status: "sem_leitura" };
+      return fim({ ok: true, status: "sem_leitura" });
     }
 
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey: string = process.env.GEMINI_API_KEY ?? "";
     if (!apiKey) {
       await gravar("falhou", "NAO_CONFIGURADA");
-      return { ok: false, status: "falhou", erro: "NAO_CONFIGURADA" };
+      return fim({ ok: false, status: "falhou", erro: "NAO_CONFIGURADA" });
     }
 
-    const { data: blob, error: dlErr } = await sb.storage.from(BUCKET).download(path);
-    if (dlErr || !blob) {
-      await gravar("falhou", "FALHA");
-      return { ok: false, status: "falhou", erro: "FALHA" };
-    }
-    const b64 = Buffer.from(await blob.arrayBuffer()).toString("base64");
-    const prompt = promptDoDocumento(tipo, grupo, item);
-
-    const chamar = async (): Promise<Record<string, unknown>> => {
-      const t0 = Date.now();
-      const res = await fetch(GEMINI_URL, {
-        method: "POST",
-        signal: AbortSignal.timeout(AI_TIMEOUT_MS),
-        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: SISTEMA_IA }] },
-          contents: [
-            {
-              role: "user",
-              parts: [{ text: prompt }, { inline_data: { mime_type: mimeDe(path), data: b64 } }],
-            },
-          ],
-          generationConfig: { responseMimeType: "application/json", maxOutputTokens: 4096 },
-        }),
-      });
-      if (!res.ok) {
-        // Só o status: o corpo da resposta do Google não vai para log nem para o banco.
-        const err = geminiHttpError(res.status);
-        throw Object.assign(err, { retry: err.retryable });
-      }
-      const json = (await res.json()) as GeminiResponse;
-      // Só números para medir custo (modelo resolvido, tokens, tempo); nenhum dado do documento.
-      const u = json.usageMetadata ?? {};
-      console.info(
-        `leitura IA locação: tipo=${tipo} modelo=${String(json.modelVersion ?? "?").slice(0, 60)} ` +
-          `entrada=${n(u.promptTokenCount)} saida=${n(u.candidatesTokenCount)} ` +
-          `raciocinio=${n(u.thoughtsTokenCount)} total=${n(u.totalTokenCount)} ms=${Date.now() - t0}`,
-      );
-      const parsed = lerJson(json.candidates?.[0]?.content?.parts?.[0]?.text ?? "");
-      if (!parsed) throw Object.assign(new Error("Resposta inválida da IA"), { retry: true });
-      return parsed;
-    };
-
-    let raw: Record<string, unknown>;
+    // F2: reservar `ia` ANTES do download e da IA externa; consumir no uso; liberar também nas falhas.
+    const fronteira = await import("@/lib/locacao-fronteira.server");
+    const { fichaDoCaminho } = fronteira;
+    const locacaoId = fichaDoCaminho(path);
+    const reserva = await fronteira.reservar(
+      locacaoId,
+      "ia",
+      cabecalho ?? (await fronteira.revisaoInterna(locacaoId)),
+    );
+    if (cabecalho) cabecalho = reserva.revisao;
+    let resultado: ResultadoLeitura;
     try {
-      try {
-        raw = await chamar();
-      } catch (err) {
-        // Tempo esgotado e 402/429 não repetem na hora.
-        if (!(err as { retry?: boolean }).retry) throw err;
-        raw = await chamar();
-      }
-    } catch (err) {
-      let erro: ErroLeitura = "FALHA";
-      if (isAiTimeoutError(err)) erro = "TEMPO";
-      else if (isAiUnavailableError(err)) {
-        erro = err.aiUnavailable;
-        const { data: doc } = await sb
-          .from("locacao_documentos")
-          .select("organization_id")
-          .eq("id", data.documentoId)
-          .maybeSingle();
-        const org = (doc as { organization_id?: string } | null)?.organization_id;
-        if (org)
-          await reportAiUnavailableSafe({
-            orgId: org,
-            userId: context.userId,
-            origem: "locacao_documento",
-            code: err.aiUnavailable,
-            httpStatus: err.httpStatus,
-            documentId: data.documentoId,
-          });
-      }
-      console.error(`leitura IA da locação falhou (doc ${data.documentoId}): ${erro}`);
-      await gravar("falhou", erro);
-      return { ok: false, status: "falhou", erro };
+      resultado = await usarIa();
+    } catch (e) {
+      await fronteira.liberar(locacaoId, reserva.reserva);
+      throw e;
     }
+    const sucessora = await fronteira.liberar(locacaoId, reserva.reserva, cabecalho);
+    cabecalho = cabecalho ? sucessora : null;
+    return fim(resultado);
 
-    const sug = sugestoesDoDocumento(tipo, grupo, raw, atuais);
-    const preenchidos = await gravar("ok", null, sug);
-    return { ok: true, status: "ok", preenchidos };
+    async function usarIa(): Promise<ResultadoLeitura> {
+      await fronteira.consumir(locacaoId, reserva.reserva);
+      const { data: blob, error: dlErr } = await sb.storage.from(BUCKET).download(path);
+      if (dlErr || !blob) {
+        await gravar("falhou", "FALHA");
+        return { ok: false, status: "falhou", erro: "FALHA" };
+      }
+      const b64 = Buffer.from(await blob.arrayBuffer()).toString("base64");
+      const prompt = promptDoDocumento(tipo, grupo, item);
+
+      const chamar = async (): Promise<Record<string, unknown>> => {
+        const t0 = Date.now();
+        const res = await fetch(GEMINI_URL, {
+          method: "POST",
+          signal: AbortSignal.timeout(AI_TIMEOUT_MS),
+          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: SISTEMA_IA }] },
+            contents: [
+              {
+                role: "user",
+                parts: [{ text: prompt }, { inline_data: { mime_type: mimeDe(path), data: b64 } }],
+              },
+            ],
+            generationConfig: { responseMimeType: "application/json", maxOutputTokens: 4096 },
+          }),
+        });
+        if (!res.ok) {
+          // Só o status: o corpo da resposta do Google não vai para log nem para o banco.
+          const err = geminiHttpError(res.status);
+          throw Object.assign(err, { retry: err.retryable });
+        }
+        const json = (await res.json()) as GeminiResponse;
+        // Só números para medir custo (modelo resolvido, tokens, tempo); nenhum dado do documento.
+        const u = json.usageMetadata ?? {};
+        console.info(
+          `leitura IA locação: tipo=${tipo} modelo=${String(json.modelVersion ?? "?").slice(0, 60)} ` +
+            `entrada=${n(u.promptTokenCount)} saida=${n(u.candidatesTokenCount)} ` +
+            `raciocinio=${n(u.thoughtsTokenCount)} total=${n(u.totalTokenCount)} ms=${Date.now() - t0}`,
+        );
+        const parsed = lerJson(json.candidates?.[0]?.content?.parts?.[0]?.text ?? "");
+        if (!parsed) throw Object.assign(new Error("Resposta inválida da IA"), { retry: true });
+        return parsed;
+      };
+
+      let raw: Record<string, unknown>;
+      try {
+        try {
+          raw = await chamar();
+        } catch (err) {
+          // Tempo esgotado e 402/429 não repetem na hora.
+          if (!(err as { retry?: boolean }).retry) throw err;
+          raw = await chamar();
+        }
+      } catch (err) {
+        let erro: ErroLeitura = "FALHA";
+        if (isAiTimeoutError(err)) erro = "TEMPO";
+        else if (isAiUnavailableError(err)) {
+          erro = err.aiUnavailable;
+          const { data: doc } = await sb
+            .from("locacao_documentos")
+            .select("organization_id")
+            .eq("id", data.documentoId)
+            .maybeSingle();
+          const org = (doc as { organization_id?: string } | null)?.organization_id;
+          if (org)
+            await reportAiUnavailableSafe({
+              orgId: org,
+              userId: context.userId,
+              origem: "locacao_documento",
+              code: err.aiUnavailable,
+              httpStatus: err.httpStatus,
+              documentId: data.documentoId,
+            });
+        }
+        console.error(`leitura IA da locação falhou (doc ${data.documentoId}): ${erro}`);
+        await gravar("falhou", erro);
+        return { ok: false, status: "falhou", erro };
+      }
+
+      const sug = sugestoesDoDocumento(tipo, grupo, raw, atuais);
+      const preenchidos = await gravar("ok", null, sug);
+      return { ok: true, status: "ok", preenchidos };
+    }
   });

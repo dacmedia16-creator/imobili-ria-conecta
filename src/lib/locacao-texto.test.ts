@@ -373,7 +373,15 @@ describe("editar não escreve no modelo (item 20)", () => {
         Promise.resolve({
           path: "org/loc/minutas/00000000-0000-4000-8000-000000000000.pdf",
           token: "t",
+          selo: "selo-opaco",
         }),
+    }));
+    // F2: o registro vai pelo servidor (selo da reserva). Aqui registra o nome da RPC que ele chamaria.
+    vi.doMock("@/lib/locacao-envio.functions", () => ({
+      registrarEnvioLocacao: ({ data }: { data: { registro: { tipo: string } } }) => {
+        chamadas.push(`locacao_${data.registro.tipo}`);
+        return Promise.resolve({ id: null, versao: 1, revisao: 1, revisaoFicha: null });
+      },
     }));
     const db = await import("./locacao-db");
     const d = doc("Texto.");
@@ -410,6 +418,7 @@ describe("editar não escreve no modelo (item 20)", () => {
     expect(chamadas.some((c) => /modelo_(salvar|restaurar)/.test(c))).toBe(false);
     vi.doUnmock("@/integrations/supabase/client");
     vi.doUnmock("@/lib/locacao.functions");
+    vi.doUnmock("@/lib/locacao-envio.functions");
   });
   it("a migration não grava em locacao_modelos", () => {
     expect(MIG).not.toMatch(/(INSERT INTO|UPDATE|DELETE FROM)\s+public\.locacao_modelos/i);
