@@ -8,6 +8,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { Pill } from "@/components/visual/base";
 import { ArquivarVendaDialog } from "./ArquivarVendaDialog";
@@ -16,13 +17,16 @@ import { LeadTarefas } from "@/components/leads/LeadTarefas";
 import { AjudaInfo } from "@/components/visual/AjudaInfo";
 import { errorMessage } from "@/lib/errors";
 import {
+  AVISO_TROCA_DONO_C2S,
   aguardandoMeuAceite,
+  avisarTrocaDonoC2s,
   ETAPA_LABEL,
   ETAPA_TOM,
   ORIGEM_LABEL,
   prazoDoLead,
   proximasEtapas,
   resumoPortal,
+  seloC2sSemDono,
   textoEvento,
   textoPrazo,
   type CapturaOpcao,
@@ -113,11 +117,13 @@ export function LeadDetalhe({
   const [resp, setResp] = useState("");
   const [busy, setBusy] = useState(false);
   const [versao, setVersao] = useState(0);
+  const [avisoC2sAberto, setAvisoC2sAberto] = useState(false);
   const [arqAberto, setArqAberto] = useState(false);
   const [arqMotivo, setArqMotivo] = useState("");
   const [arqObs, setArqObs] = useState("");
 
   useEffect(() => {
+    setAvisoC2sAberto(false);
     setArqAberto(false);
     setArqMotivo("");
     setArqObs("");
@@ -163,6 +169,8 @@ export function LeadDetalhe({
       ? []
       : proximasEtapas(lead.etapa, gestor).filter((e) => !venda || e !== "perdido");
   const prazo = textoPrazo(prazoDoLead(lead, config));
+  const seloC2s = seloC2sSemDono(lead, gestor);
+  const avisoTrocaC2s = avisarTrocaDonoC2s(lead, config);
   const podeAtender = !precisaAceitar && (gestor || lead.responsavel_id === userId);
 
   const run = async (fn: () => Promise<void>, ok: string) => {
@@ -284,7 +292,14 @@ export function LeadDetalhe({
               Responsável
               <AjudaInfo texto="O corretor que cuida deste lead." />
             </dt>
-            <dd>{lead.responsavel_id ? nomeDe(lead.responsavel_id) : "Sem responsável"}</dd>
+            <dd>
+              {lead.responsavel_id ? nomeDe(lead.responsavel_id) : "Sem responsável"}
+              {seloC2s && (
+                <span className="mt-1 block">
+                  <Pill tom="amber">{seloC2s}</Pill>
+                </span>
+              )}
+            </dd>
             <dt className="text-muted-foreground">Imóvel</dt>
             <dd className="min-w-0 break-words">
               {/* t_4ee24958 (D5): texto livre primeiro (link se começar com http(s)://), depois a captação vinculada. */}
@@ -413,10 +428,25 @@ export function LeadDetalhe({
                 size="sm"
                 variant="outline"
                 disabled={busy || !resp || resp === lead.responsavel_id}
-                onClick={() => run(() => atribuirLead(lead.id, resp), "Responsável atualizado.")}
+                onClick={() =>
+                  avisoTrocaC2s
+                    ? setAvisoC2sAberto(true)
+                    : run(() => atribuirLead(lead.id, resp), "Responsável atualizado.")
+                }
               >
                 Atribuir
               </Button>
+              {/* t_f5201c46: lead C2S com a chave ligada: avisa, sem travar (confirmar atribui igual). */}
+              <ConfirmDialog
+                open={avisoC2sAberto}
+                onOpenChange={setAvisoC2sAberto}
+                title="Trocar o corretor deste lead?"
+                description={<p data-testid="aviso-troca-c2s">{AVISO_TROCA_DONO_C2S}</p>}
+                confirmLabel="Atribuir mesmo assim"
+                onConfirm={() =>
+                  void run(() => atribuirLead(lead.id, resp), "Responsável atualizado.")
+                }
+              />
             </section>
           )}
 
