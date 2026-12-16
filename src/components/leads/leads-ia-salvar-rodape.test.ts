@@ -35,7 +35,11 @@ vi.mock("@/lib/leads-db", () => ({
   },
   configurarFormulario: vi.fn(),
   tokenGrupoOlx: vi.fn(),
-  lerIaRetornoConfig: async () => ({ ia_retorno_token_em: null, ia_modelo_provedor: "gemini", ia_modelo: null }),
+  lerIaRetornoConfig: async () => ({
+    ia_retorno_token_em: null,
+    ia_modelo_provedor: "gemini",
+    ia_modelo: null,
+  }),
   tokenRetornoIa: vi.fn(),
   salvarModeloIa: vi.fn(),
 }));
@@ -58,7 +62,9 @@ function abrir(onOpenChange = vi.fn()) {
 }
 
 async function digitarNome(nome: string) {
-  const campo = (await screen.findByLabelText("Nome com que a IA se apresenta")) as HTMLInputElement;
+  const campo = (await screen.findByLabelText(
+    "Nome com que a IA se apresenta",
+  )) as HTMLInputElement;
   expect(campo.value).toBe("Emanuella");
   fireEvent.change(campo, { target: { value: nome } });
 }
@@ -77,7 +83,11 @@ describe("Configuração dos leads — nome da IA não se perde (t_71832765)", (
     expect(screen.getByText("Alterações da IA ainda não salvas.")).toBeTruthy();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Salvar prazos" })));
     await waitFor(() => expect(fechar).toHaveBeenCalledWith(false));
-    expect(chamadas).toEqual(["lead_ia_config_salvar", "lead_ia_roteiro_salvar", "lead_config_salvar"]);
+    expect(chamadas).toEqual([
+      "lead_ia_config_salvar",
+      "lead_ia_roteiro_salvar",
+      "lead_config_salvar",
+    ]);
     expect(iaGravada.nome).toBe("Nicole");
   });
 

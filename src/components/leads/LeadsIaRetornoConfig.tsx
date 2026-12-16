@@ -44,7 +44,9 @@ export function LeadsIaRetornoConfig({ open, admin }: { open: boolean; admin: bo
   const salvarModelo = async () => {
     const m = modelo.trim().toLowerCase();
     if (c.ia_modelo_provedor === "openrouter" && !MODELO_RE.test(m))
-      return void toast.error('Escreva o modelo no formato "empresa/modelo", ex.: anthropic/claude-haiku-5.5.');
+      return void toast.error(
+        'Escreva o modelo no formato "empresa/modelo", ex.: anthropic/claude-haiku-5.5.',
+      );
     setBusy(true);
     try {
       await salvarModeloIa(c.ia_modelo_provedor, c.ia_modelo_provedor === "openrouter" ? m : null);
@@ -60,7 +62,9 @@ export function LeadsIaRetornoConfig({ open, admin }: { open: boolean; admin: bo
   const gerar = async () => {
     if (
       c.ia_retorno_token_em &&
-      !window.confirm("Gerar um link novo desliga o link atual na hora. Você vai precisar colar o novo no painel da ZionTalk. Continuar?")
+      !window.confirm(
+        "Gerar um link novo desliga o link atual na hora. Você vai precisar colar o novo no painel da ZionTalk. Continuar?",
+      )
     )
       return;
     setBusy(true);
@@ -78,7 +82,12 @@ export function LeadsIaRetornoConfig({ open, admin }: { open: boolean; admin: bo
   };
 
   const desligar = async () => {
-    if (!window.confirm("Desligar o retorno? A IA deixa de responder pelo WhatsApp até gerar outro link.")) return;
+    if (
+      !window.confirm(
+        "Desligar o retorno? A IA deixa de responder pelo WhatsApp até gerar outro link.",
+      )
+    )
+      return;
     setBusy(true);
     try {
       await tokenRetornoIa("desligar");
@@ -110,7 +119,12 @@ export function LeadsIaRetornoConfig({ open, admin }: { open: boolean; admin: bo
           id="cfg-ia-provedor"
           className={SELECT}
           value={c.ia_modelo_provedor}
-          onChange={(e) => setC({ ...c, ia_modelo_provedor: e.target.value as IaRetornoConfig["ia_modelo_provedor"] })}
+          onChange={(e) =>
+            setC({
+              ...c,
+              ia_modelo_provedor: e.target.value as IaRetornoConfig["ia_modelo_provedor"],
+            })
+          }
         >
           <option value="gemini">Gemini (padrão)</option>
           <option value="openrouter">OpenRouter (escolher modelo)</option>
@@ -133,8 +147,9 @@ export function LeadsIaRetornoConfig({ open, admin }: { open: boolean; admin: bo
           </>
         )}
         <p className="text-xs text-muted-foreground">
-          O modelo só interpreta as respostas do cliente. As mensagens enviadas são sempre os textos fixos da IA. Se o
-          OpenRouter não estiver configurado ou falhar, a IA usa o Gemini e, depois, as regras simples.
+          O modelo só interpreta as respostas do cliente. As mensagens enviadas são sempre os textos
+          fixos da IA. Se o OpenRouter não estiver configurado ou falhar, a IA usa o Gemini e,
+          depois, as regras simples.
         </p>
         <Button size="sm" variant="outline" disabled={busy} onClick={() => void salvarModelo()}>
           Salvar modelo
@@ -144,8 +159,9 @@ export function LeadsIaRetornoConfig({ open, admin }: { open: boolean; admin: bo
       {admin && (
         <div className="grid gap-1 border-t pt-2">
           <p className="text-xs text-muted-foreground">
-            Para a IA responder no WhatsApp, cole este link no painel da ZionTalk: Canais → canal da IA → Webhook de
-            mensagens recebidas. A IA só responde aos números liberados pela plataforma.
+            Para a IA responder no WhatsApp, cole este link no painel da ZionTalk: Canais → canal da
+            IA → Webhook de mensagens recebidas. A IA só responde aos números liberados pela
+            plataforma.
           </p>
           <p className="text-xs">
             {c.ia_retorno_token_em
@@ -156,13 +172,19 @@ export function LeadsIaRetornoConfig({ open, admin }: { open: boolean; admin: bo
             <div className="grid gap-1">
               <Label htmlFor="cfg-ia-retorno">Link para a ZionTalk</Label>
               <div className="flex gap-2">
-                <Input id="cfg-ia-retorno" readOnly value={url} onFocus={(e) => e.currentTarget.select()} />
+                <Input
+                  id="cfg-ia-retorno"
+                  readOnly
+                  value={url}
+                  onFocus={(e) => e.currentTarget.select()}
+                />
                 <Button size="sm" variant="outline" onClick={() => void copiar()}>
                   Copiar
                 </Button>
               </div>
               <p className="text-xs text-amber-700">
-                Guarde só no painel da ZionTalk: por segurança, este link aparece só agora. Se perder, gere outro.
+                Guarde só no painel da ZionTalk: por segurança, este link aparece só agora. Se
+                perder, gere outro.
               </p>
             </div>
           )}

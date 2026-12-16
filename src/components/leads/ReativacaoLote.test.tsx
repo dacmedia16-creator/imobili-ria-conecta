@@ -315,3 +315,111 @@ describe("jornada 5: espera × falha × encerrado e impedimentos", () => {
     await waitFor(() => expect(btn("lote-iniciar").disabled).toBe(false));
   });
 });
+
+describe("correções da 1ª devolução (F3b)", () => {
+  it("exclusão após marcar A e B: Iniciar desabilitado, nome explicado, toque deixa só A e habilita", async () => {
+    const chamadasAntes = () => st.chamadas.filter((c) => c[0] === "previa").length;
+    st.previas = [
+      async () => sel([]),
+      async () => sel(["A"]),
+      async () => ({
+        ...sel(["A", "B"]),
+        opcoes: OPCOES.filter((o) => o.id !== "B"),
+        selecionados: sel(["A"]).selecionados,
+        impedimento: "exclusao",
+        revisao: null,
+      }),
+      async (ids) => sel(ids),
+    ];
+    st.iniciar = async () => COM_LOTE;
+    render(<Tela />);
+    await abrir();
+    fireEvent.click(caixa("Cliente A"));
+    await screen.findByText(/1 cliente selecionado/);
+    fireEvent.click(caixa("Cliente B"));
+    const saiu = await screen.findByTestId("lote-saiu");
+    expect(saiu.textContent).toContain("Cliente B");
+    expect(saiu.textContent).not.toContain("Cliente A");
+    expect(btn("lote-iniciar").disabled).toBe(true);
+    expect(chamadasAntes()).toBe(3);
+    fireEvent.click(screen.getByTestId("lote-saida"));
+    await waitFor(() => expect(btn("lote-iniciar").disabled).toBe(false));
+    const ultima = st.chamadas.filter((c) => c[0] === "previa").at(-1)!;
+    expect(ultima[1]).toEqual(["A"]);
+    expect(screen.queryByTestId("lote-saiu")).toBeNull();
+    expect(screen.getAllByTestId("lote-destinatario")).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("lote-iniciar"));
+    fireEvent.click(screen.getByTestId("lote-confirmar-ok"));
+    await screen.findByTestId("lote-contagens");
+    expect(st.chamadas.filter((c) => c[0] === "iniciar")).toHaveLength(1);
+  });
+
+  it("51 opções: a 51ª não é marcada, nenhuma chamada passa de 50 ids e o painel continua", async () => {
+    const muitas = Array.from({ length: 51 }, (_, i) => ({
+      id: `L${i + 1}`,
+      nome: `Cliente L${i + 1}`,
+      data_arquivo: "2027-05-07T12:00:00Z",
+    }));
+    const prev = (ids: string[]) => ({
+      opcoes: muitas,
+      exclusoes: {},
+      selecionados: ids.map((id) => ({
+        id,
+        nome: `Cliente ${id}`,
+        primeira: "Olá",
+        lembrete: "Oi",
+      })),
+      saldo: 50,
+      impedimento: ids.length ? null : "vazio",
+      revisao: ids.length ? `rev-${ids.length}` : null,
+    });
+    st.previas = Array.from({ length: 60 }, () => async (ids: string[]) => prev(ids));
+    render(<Tela />);
+    await abrir();
+    for (let i = 1; i <= 50; i++) {
+      fireEvent.click(caixa(`Cliente L${i}`));
+      await waitFor(() =>
+        expect(st.chamadas.filter((c) => c[0] === "previa").at(-1)![1]).toHaveLength(i),
+      );
+    }
+    await screen.findByTestId("lote-limite");
+    expect(screen.getByTestId("lote-limite").textContent).toContain("Cabem só 50");
+    const c51 = caixa("Cliente L51") as HTMLButtonElement;
+    expect(c51.disabled || c51.getAttribute("data-disabled") !== null).toBe(true);
+    fireEvent.click(c51);
+    await new Promise((r) => setTimeout(r, 30));
+    const tamanhos = st.chamadas
+      .filter((c) => c[0] === "previa")
+      .map((c) => (c[1] as string[]).length);
+    expect(Math.max(...tamanhos)).toBe(50);
+    expect(screen.getByTestId("lote-painel")).toBeTruthy();
+    expect(screen.queryByTestId("lote-sem-acesso")).toBeNull();
+  });
+
+  it("saldo menor que 50 limita a marcação ao saldo e mostra o motivo", async () => {
+    st.previas = [
+      async () => ({ ...sel([]), saldo: 1 }),
+      async (ids) => ({ ...sel(ids), saldo: 1 }),
+      async (ids) => ({ ...sel(ids), saldo: 1 }),
+    ];
+    render(<Tela />);
+    await abrir();
+    fireEvent.click(caixa("Cliente A"));
+    await screen.findByText(/1 cliente selecionado/);
+    expect(screen.getByTestId("lote-limite").textContent).toContain("Cabem só 1 cliente");
+    fireEvent.click(caixa("Cliente B"));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(st.chamadas.filter((c) => c[0] === "previa")).toHaveLength(2);
+  });
+
+  it("chave desligada no formato real do banco (estado completo, lote nulo): motivo e botões bloqueados", async () => {
+    st.estado = { ...SEM_LOTE, estado: "desligado" };
+    render(<Tela />);
+    await screen.findByTestId("lote-atual");
+    expect(btn("lote-selecionar").disabled).toBe(true);
+    expect(btn("lote-iniciar-header").disabled).toBe(true);
+    expect(screen.getByTestId("lote-motivo-header").textContent).toContain("desligados");
+    expect(screen.getByTestId("lote-impedimento").textContent).toContain("desligados");
+    expect(screen.queryByTestId("lote-contagens")).toBeNull();
+  });
+});

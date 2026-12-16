@@ -13,7 +13,13 @@ import {
   validarIaConfig,
   type IaConfig,
 } from "@/lib/leads-ia";
-import { lerIaConfig, nomeImobiliaria, salvarIaConfig, salvarRoteiroIa, salvarToque15Ia } from "@/lib/leads-db";
+import {
+  lerIaConfig,
+  nomeImobiliaria,
+  salvarIaConfig,
+  salvarRoteiroIa,
+  salvarToque15Ia,
+} from "@/lib/leads-db";
 
 /** Salva a IA se houver alteração pendente. false = não salvou (erro já avisado na tela). */
 export type SalvarIaPendente = () => Promise<boolean>;
@@ -65,9 +71,12 @@ export function LeadsIaConfig({
     try {
       await salvarIaConfig(c);
       await salvarRoteiroIa(c);
-      if ((c.ia_toque15 === true) !== (salvo?.ia_toque15 === true)) await salvarToque15Ia(c.ia_toque15 === true);
+      if ((c.ia_toque15 === true) !== (salvo?.ia_toque15 === true))
+        await salvarToque15Ia(c.ia_toque15 === true);
       setSalvo(c);
-      toast.success(c.ia_ativa ? "IA de atendimento ligada." : "IA de atendimento salva (desligada).");
+      toast.success(
+        c.ia_ativa ? "IA de atendimento ligada." : "IA de atendimento salva (desligada).",
+      );
       return true;
     } catch (e) {
       toast.error(errorMessage(e, "Não foi possível salvar a IA."));
@@ -98,10 +107,11 @@ export function LeadsIaConfig({
         </div>
       </div>
       <p className="text-xs text-muted-foreground">
-        Ligada, a IA manda a 1ª mensagem de todo lead novo, responde as dúvidas com os dados da captação e faz no
-        máximo 3 perguntas (comprar ou alugar, faixa de valor e forma de pagamento). Quando um dado não está na
-        captação, ela avisa que vai confirmar com o corretor: nunca estima preço nem condição. Visita é sempre
-        pré-agendamento, confirmado pelo corretor. Proprietário, parceiro ou fornecedor vai direto para a equipe.{" "}
+        Ligada, a IA manda a 1ª mensagem de todo lead novo, responde as dúvidas com os dados da
+        captação e faz no máximo 3 perguntas (comprar ou alugar, faixa de valor e forma de
+        pagamento). Quando um dado não está na captação, ela avisa que vai confirmar com o corretor:
+        nunca estima preço nem condição. Visita é sempre pré-agendamento, confirmado pelo corretor.
+        Proprietário, parceiro ou fornecedor vai direto para a equipe.{" "}
         {c.ia_canal === "teste"
           ? "Modo teste: nenhuma mensagem é enviada ao cliente. Teste a conversa no detalhe do lead."
           : "Canal WhatsApp (ZionTalk) ligado pela plataforma."}
@@ -116,7 +126,10 @@ export function LeadsIaConfig({
         />
       </div>
       <div className="grid gap-1">
-        <Label htmlFor="cfg-ia-primeira">1ª mensagem (uma só, terminando com pergunta; só o link do anúncio, pelo marcador {"{link}"})</Label>
+        <Label htmlFor="cfg-ia-primeira">
+          1ª mensagem (uma só, terminando com pergunta; só o link do anúncio, pelo marcador{" "}
+          {"{link}"})
+        </Label>
         <Textarea
           id="cfg-ia-primeira"
           maxLength={400}
@@ -125,9 +138,10 @@ export function LeadsIaConfig({
           onChange={(e) => setC({ ...c, ia_primeira_msg: e.target.value })}
         />
         <p className="text-[11px] text-muted-foreground">
-          Deixe vazio para usar o texto padrão. Use {"{nome}"} (cliente), {"{assistente}"} (nome da IA),{" "}
-          {"{imobiliaria}"}, {"{imovel}"} (tipo, quartos, bairro, cidade e valor do anúncio no XML, ou da captação) e{" "}
-          {"{link}"} (link do anúncio no site da imobiliária, quando o XML trouxer; nenhum outro link é aceito).
+          Deixe vazio para usar o texto padrão. Use {"{nome}"} (cliente), {"{assistente}"} (nome da
+          IA), {"{imobiliaria}"}, {"{imovel}"} (tipo, quartos, bairro, cidade e valor do anúncio no
+          XML, ou da captação) e {"{link}"} (link do anúncio no site da imobiliária, quando o XML
+          trouxer; nenhum outro link é aceito).
         </p>
       </div>
       <p className="rounded-md bg-muted/50 p-2 text-xs">
@@ -146,9 +160,9 @@ export function LeadsIaConfig({
             Lembrete para quem não respondeu
           </Label>
           <p className="text-[11px] text-muted-foreground">
-            2 lembretes: depois de ~24 h, citando o imóvel; depois de ~72 h, com 1 imóvel parecido. Para quando o
-            cliente responde, recusa ou pede SAIR. Respeita o limite diário e o intervalo do chip. Só funciona com o
-            WhatsApp ligado pela plataforma.
+            2 lembretes: depois de ~24 h, citando o imóvel; depois de ~72 h, com 1 imóvel parecido.
+            Para quando o cliente responde, recusa ou pede SAIR. Respeita o limite diário e o
+            intervalo do chip. Só funciona com o WhatsApp ligado pela plataforma.
           </p>
         </div>
         <Switch
@@ -163,10 +177,11 @@ export function LeadsIaConfig({
             Lembrete rápido (15 min) quando o cliente para de responder
           </Label>
           <p className="text-[11px] text-muted-foreground">
-            1 mensagem curta, só 1 vez por conversa, para quem já respondeu e parou no meio. Retoma o assunto (ex.:
-            mandar mais opções ou ver a visita), sem link nem valor. Fora do horário comercial espera a abertura e nunca
-            sai junto com o lembrete de ~24 h (que, se ligado, continua valendo depois). Para quando o cliente responde,
-            recusa, pede SAIR ou o corretor assume.
+            1 mensagem curta, só 1 vez por conversa, para quem já respondeu e parou no meio. Retoma
+            o assunto (ex.: mandar mais opções ou ver a visita), sem link nem valor. Fora do horário
+            comercial espera a abertura e nunca sai junto com o lembrete de ~24 h (que, se ligado,
+            continua valendo depois). Para quando o cliente responde, recusa, pede SAIR ou o
+            corretor assume.
           </p>
         </div>
         <Switch

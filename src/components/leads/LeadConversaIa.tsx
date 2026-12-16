@@ -151,8 +151,8 @@ export function LeadConversaIa({
               {m.texto}
             </div>
             <div className="text-[11px] text-muted-foreground">
-              {m.autor === "cliente" ? "Cliente" : m.autor === "ia" ? "IA" : "Sistema"} · {hora(m.created_at)} ·{" "}
-              {STATUS_MSG_LABEL[m.status]}
+              {m.autor === "cliente" ? "Cliente" : m.autor === "ia" ? "IA" : "Sistema"} ·{" "}
+              {hora(m.created_at)} · {STATUS_MSG_LABEL[m.status]}
             </div>
           </li>
         ))}

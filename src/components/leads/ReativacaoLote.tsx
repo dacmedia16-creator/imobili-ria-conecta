@@ -126,8 +126,14 @@ export function LoteAtual({ c }: { c: ControleLote }) {
   }
   const e = c.estado;
   if (e === null) return null;
-  if (!ehEstado(e)) {
-    const imp = descreverImpedimento(e.impedimento);
+  // Formato real do banco com a chave desligada: estado completo, estado:'desligado' e lote nulo.
+  const impedido = !ehEstado(e)
+    ? e.impedimento
+    : e.estado === DESLIGADO && !e.lote
+      ? DESLIGADO
+      : null;
+  if (impedido) {
+    const imp = descreverImpedimento(impedido);
     return (
       <section
         className="space-y-2 rounded-xl border bg-card p-4"
@@ -284,7 +290,7 @@ export function LotePainel({ c }: { c: ControleLote }) {
                         id={idCb}
                         checked={marcado}
                         onCheckedChange={() => c.alternar(o.id)}
-                        disabled={c.iniciando}
+                        disabled={c.iniciando || (!marcado && c.noLimite)}
                         className="h-6 w-6"
                         aria-label={`Selecionar ${o.nome}`}
                       />
@@ -306,6 +312,18 @@ export function LotePainel({ c }: { c: ControleLote }) {
             </ul>
           )}
 
+          {c.noLimite && c.opcoes !== null && c.opcoes.length > 0 && (
+            <p
+              role="status"
+              className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100"
+              data-testid="lote-limite"
+            >
+              {c.limiteMarcar === 0
+                ? "O lote não tem mais saldo: não dá para marcar mais clientes."
+                : `Cabem só ${c.limiteMarcar} ${c.limiteMarcar === 1 ? "cliente" : "clientes"} neste lote. Desmarque um para trocar.`}
+            </p>
+          )}
+
           {c.erroPrevia && c.opcoes !== null && (
             <ErrorState onRetry={c.conferirNovamente}>
               Não foi possível conferir a seleção. Nada foi enviado.
@@ -319,15 +337,26 @@ export function LotePainel({ c }: { c: ControleLote }) {
               data-testid="lote-impedimento"
             >
               <p>{mostrarImp.motivo}</p>
+              {c.saiu.length > 0 && (
+                <ul className="list-disc pl-5" data-testid="lote-saiu">
+                  {c.saiu.map((x) => (
+                    <li key={x.id}>
+                      {x.nome}: voltou a ser atendido, foi tratado ou saiu dos arquivados da C2S.
+                      Não dá para enviar para esse cliente.
+                    </li>
+                  ))}
+                </ul>
+              )}
               <Button
                 type="button"
                 variant="outline"
                 className="min-h-11 text-foreground"
-                onClick={c.conferirNovamente}
+                data-testid="lote-saida"
+                onClick={
+                  mostrarImp.saida === "Tirar da seleção" ? c.tirarSaidos : c.conferirNovamente
+                }
               >
-                {mostrarImp.saida === "Conferir novamente"
-                  ? "Conferir novamente"
-                  : mostrarImp.saida}
+                {mostrarImp.saida}
               </Button>
               {mostrarImp.saida !== "Conferir novamente" && (
                 <Button

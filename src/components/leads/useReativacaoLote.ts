@@ -8,6 +8,8 @@ import {
   ehEstado,
   ehPrevia,
   ErroLote,
+  LIMITE_LOTE,
+  mesmoConjunto,
   motivoParaIniciar,
   type EstadoLote,
   type OpcaoLote,
@@ -36,6 +38,7 @@ export function useReativacaoLote() {
   const [confirmando, setConfirmando] = useState(false);
   const [iniciando, setIniciando] = useState(false);
   const [erroInicio, setErroInicio] = useState<string | null>(null);
+  const nomes = useRef<Map<string, string>>(new Map());
   const seq = useRef(criarSequencia());
   const emInicio = useRef(false);
   const seqEstado = useRef(criarSequencia());
@@ -94,6 +97,7 @@ export function useReativacaoLote() {
         const r = await previaLote(ids);
         if (!seq.current.vale(n)) return;
         if (ehPrevia(r)) {
+          for (const o of r.opcoes) nomes.current.set(o.id, o.nome);
           setOpcoes(r.opcoes);
           setPrevia(r);
         } else {
@@ -138,8 +142,14 @@ export function useReativacaoLote() {
     setAberto(false);
   };
 
+  // Só cabe o que o banco disse que cabe (saldo da última prévia) e nunca mais de 50: acima disso o
+  // banco recusa a chamada. Antes da 1ª prévia vale o teto do lote.
+  const limiteMarcar = Math.max(0, Math.min(LIMITE_LOTE, previa ? previa.saldo : LIMITE_LOTE));
+  const noLimite = marcados.length >= limiteMarcar;
+
   const alternar = (id: string) => {
     if (emInicio.current) return;
+    if (!marcados.includes(id) && noLimite) return;
     const novos = marcados.includes(id) ? marcados.filter((x) => x !== id) : [...marcados, id];
     setMarcados(novos);
     setErroInicio(null);
@@ -148,6 +158,26 @@ export function useReativacaoLote() {
   const conferirNovamente = () => {
     void carregarEstado();
     void consultar(marcados);
+  };
+
+  // Marcados que o banco tirou da prévia (reabriram ou deixaram de valer): não voltam em `selecionados`.
+  const exclusaoAtiva =
+    !consultando && (recusa === "exclusao" || previa?.impedimento === "exclusao");
+  const saiu: { id: string; nome: string }[] =
+    exclusaoAtiva && previa && mesmoConjunto(marcados, idsPrevia)
+      ? marcados
+          .filter((id) => !previa.selecionados.some((x) => x.id === id))
+          .map((id) => ({ id, nome: nomes.current.get(id) ?? "Cliente" }))
+      : [];
+  /** Tira de verdade da seleção quem saiu e refaz a prévia com o que sobrou. */
+  const tirarSaidos = () => {
+    if (emInicio.current) return;
+    if (saiu.length === 0) return conferirNovamente();
+    const fora = new Set(saiu.map((x) => x.id));
+    const novos = marcados.filter((id) => !fora.has(id));
+    setMarcados(novos);
+    setErroInicio(null);
+    void consultar(novos);
   };
 
   const loteIniciado = estado !== null && ehEstado(estado) && !!estado.lote;
@@ -254,6 +284,10 @@ export function useReativacaoLote() {
     abrir,
     fechar,
     alternar,
+    limiteMarcar,
+    noLimite,
+    saiu,
+    tirarSaidos,
     conferirNovamente,
     carregarEstado,
     pedirConfirmacao,

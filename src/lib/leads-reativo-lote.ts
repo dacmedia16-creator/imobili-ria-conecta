@@ -300,7 +300,12 @@ export function situacaoLote(e: EstadoLote, agora: Date = new Date()): SituacaoL
         tom: "slate",
       };
     default:
-      return { texto: "Envios parados", dica: descreverImpedimento(e.estado).motivo, tom: "red" };
+      return {
+        texto: "Envios parados",
+        dica: descreverImpedimento(e.estado).motivo,
+        // Preparo ainda não pronto é espera, não falha.
+        tom: e.estado === "preparo" ? "amber" : "red",
+      };
   }
 }
 
