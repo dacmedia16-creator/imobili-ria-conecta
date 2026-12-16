@@ -9,7 +9,7 @@ const MIG = readFileSync("supabase/migrations/20261211130000_locacao_consultar_i
 const RB = readFileSync("supabase/rollback/20261211130000_locacao_consultar_imovel.sql", "utf8");
 
 describe("lerConsulta", () => {
-  it("lê só os 7 campos (6 + códigos LOC, t_2e01a599) e descarta qualquer outro (LGPD)", () => {
+  it("lê só os 8 campos (6 + códigos LOC, t_2e01a599 + arquivadas F1/F3) e descarta qualquer outro (LGPD)", () => {
     const [i] = lerConsulta([
       {
         imovel_id: "IM-1",
@@ -29,9 +29,20 @@ describe("lerConsulta", () => {
       etapa: "aprovacao",
       corretor: "Fulano",
       processosAtivos: 2,
+      arquivadas: 0,
       codigos: [],
     });
     expect(JSON.stringify(i)).not.toMatch(/Secreto|3000|cpf/);
+    // F3: só contagem inteira positiva; texto, negativo ou fração viram 0.
+    for (const [v, esperado] of [
+      [2, 2],
+      ["1", 1],
+      [-1, 0],
+      [1.5, 0],
+      ["x", 0],
+      [null, 0],
+    ] as const)
+      expect(lerConsulta([{ status: "contrato", arquivadas: v }])[0].arquivadas).toBe(esperado);
   });
   it("livre nunca mostra corretor nem etapa; status desconhecido vira livre", () => {
     const [a, b] = lerConsulta([

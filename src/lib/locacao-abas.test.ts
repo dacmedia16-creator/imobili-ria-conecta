@@ -104,6 +104,8 @@ describe("Esteira primeira e em destaque na barra de abas", () => {
       "comissao",
       "financeiro",
       "visao",
+      "arquivadas",
+      "encerradas",
       "regras",
       "modelos",
     ]);

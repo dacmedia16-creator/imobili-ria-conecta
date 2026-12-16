@@ -160,6 +160,13 @@ export type EquipeGravada = {
   gravadaEm: string | null;
 };
 
+/** Projeção `ciclo` da F1 lida só para consulta (F3). Ações e revisão ficam para a F4. */
+export type CicloLocacao = {
+  arquivada: boolean;
+  arquivadaEm: string | null;
+  envio: "nunca" | "enviada" | "incerta";
+};
+
 export type Locacao = {
   id: string;
   /** Nome mostrado: ID do imóvel, ou LOC-0000 quando o ID está vazio (codigoDaLocacao). */
@@ -175,6 +182,8 @@ export type Locacao = {
   complemento: string | null;
   etapa: EtapaLocacao;
   situacao: "ativa" | "encerrada";
+  /** F1/F3 (t_d4831387): dimensão de arquivo da lista/detalhe; sem `ciclo` no JSON fica undefined. */
+  ciclo?: CicloLocacao;
   devolvida: boolean;
   motivoDevolucao: string | null;
   etapaDesde: string;
@@ -523,6 +532,16 @@ export function lerPartes(raw: unknown): ParteChecklist[] {
   });
 }
 
+function lerCiclo(raw: unknown): CicloLocacao | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const c = raw as Record<string, unknown>;
+  return {
+    arquivada: c.arquivada === true,
+    arquivadaEm: sn(c.arquivada_em),
+    envio: c.envio === "nunca" || c.envio === "enviada" ? c.envio : "incerta",
+  };
+}
+
 export function lerLocacao(raw: unknown): Locacao {
   const o = obj(raw);
   const c = obj(o.candidato);
@@ -560,6 +579,7 @@ export function lerLocacao(raw: unknown): Locacao {
     complemento: sn(o.complemento) ?? (sn(obj(o.ficha).complemento) || null),
     etapa: ETAPA_KEYS.has(etapa) ? etapa : "pre_analise",
     situacao: o.situacao === "encerrada" ? "encerrada" : "ativa",
+    ciclo: lerCiclo(o.ciclo),
     devolvida: b(o.devolvida),
     motivoDevolucao: sn(o.motivo_devolucao),
     etapaDesde: s(o.etapa_desde),
