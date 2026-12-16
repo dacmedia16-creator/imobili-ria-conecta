@@ -1,7 +1,7 @@
 // 6238 F2 · rota real do executor: aquecerUmaRodada → lead_aquecer_preparar_chips → [lead_reativo_saida] →
 // adaptador ZionTalk → [lead_reativo_conciliar] → lead_aquecer_resultado. Cliente supabase-js REAL e RPCs reais
 // (depsAquecerRpc); só o fetch é fictício (banco PostgREST simulado + provedor simulado, sem rede externa).
-// Total: 104 = 20 atores × 5 células (contrato só do executor) + 4 cenários do executor.
+// Total: 106 = 20 atores × 5 células (contrato só do executor) + 4 cenários do executor + 2 da F3a (preparo_ok).
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import {
@@ -23,7 +23,7 @@ let total = 0;
 afterAll(() => {
   vi.unstubAllGlobals();
   expect(externo).not.toHaveBeenCalled();
-  expect(total).toBe(104);
+  expect(total).toBe(106);
 });
 
 type Resp = { status: number; body: unknown };
@@ -157,6 +157,7 @@ function rodada(
     }),
     lead_reativo_conciliar: () => ({ status: 200, body: { ok: true, resultado: "ok" } }),
     lead_reativo_preparo_falhou: () => ({ status: 200, body: 1 }),
+    lead_reativo_preparo_ok: () => ({ status: 200, body: 0 }),
     lead_aquecer_resultado: () => ({ status: 200, body: { ok: true, freio: null } }),
   });
   const envios: string[] = [];
@@ -193,6 +194,7 @@ describe("executor F2 (cenários)", () => {
     expect(r).toMatchObject({ r: "ok", preparados: 3, enviados: 3, falhas: 0 });
     expect(rpcs(x.b)).toEqual([
       "lead_aquecer_preparar_chips",
+      "lead_reativo_preparo_ok",
       "lead_reativo_saida",
       "lead_aquecer_resultado",
       "lead_reativo_saida",
@@ -261,7 +263,7 @@ describe("executor F2 (cenários)", () => {
     );
     expect(await p.run).toEqual({ r: "erro" });
     expect(rpcs(p.b)).toEqual(["lead_aquecer_preparar_chips", "lead_reativo_preparo_falhou"]);
-    expect(p.b.chamadas[1].corpo).toEqual({ _codigo: "57014" });
+    expect(p.b.chamadas[1].corpo).toEqual({ _codigo: "57014", _chips: [CHIP] });
     expect(p.transporte).not.toHaveBeenCalled();
     // A rota do agendador responde 200 (resultado do reengajamento), mas isso não é sucesso do preparo.
     const q = banco({
@@ -271,6 +273,7 @@ describe("executor F2 (cenários)", () => {
         body: { code: "57014", message: "timeout" },
       }),
       lead_reativo_preparo_falhou: () => ({ status: 200, body: 1 }),
+      lead_reativo_preparo_ok: () => ({ status: 200, body: 0 }),
     });
     const rota = await receberReengajar(
       new Request("https://adm.teste.invalid/api/leads/reengajar", {
@@ -350,6 +353,47 @@ describe("executor F2 (cenários)", () => {
     expect(y.transporte).not.toHaveBeenCalled();
     semPessoal(x.log);
     semPessoal(x.err);
+    total++;
+  });
+
+  it("5 preparo saudável chama preparo_ok com os chips; falha do preparo_ok não impede a rodada", async () => {
+    const x = rodada(
+      [item("com", "comum")],
+      {},
+      () => new Response(JSON.stringify({ id: "p" }), { status: 201 }),
+    );
+    expect(await x.run).toMatchObject({ r: "ok", enviados: 1, falhas: 0 });
+    const ok = x.b.chamadas.find((c) => c.rpc === "lead_reativo_preparo_ok")!;
+    expect(ok.corpo).toEqual({ _chips: [CHIP] });
+    expect(rpcs(x.b).indexOf("lead_reativo_preparo_ok")).toBeLessThan(
+      rpcs(x.b).indexOf("lead_aquecer_resultado"),
+    );
+    // preparo_ok indisponível (sem a RPC / erro): não bloqueia nem libera nada; envio comum segue.
+    const b = banco({
+      lead_aquecer_preparar_chips: () => ({ status: 200, body: [item("com", "comum")] }),
+      lead_reativo_saida: () => ({ status: 200, body: { exige: false, ok: false } }),
+      lead_aquecer_resultado: () => ({ status: 200, body: { ok: true, freio: null } }),
+    });
+    const t = vi.fn(async () => new Response(JSON.stringify({ id: "p" }), { status: 201 }));
+    const r = await aquecerUmaRodada({
+      env: ENV,
+      fetchFn: t as unknown as typeof fetch,
+      ...depsAquecerRpc(b.db),
+    });
+    expect(r).toMatchObject({ r: "ok", enviados: 1 });
+    semPessoal(x.log);
+    total++;
+  });
+
+  it("6 preparo com erro não chama preparo_ok (nunca limpa erro por falha)", async () => {
+    const p = rodada(
+      { status: 500, body: { code: "57014", message: "timeout" } },
+      {},
+      () => new Response("{}", { status: 201 }),
+    );
+    expect(await p.run).toEqual({ r: "erro" });
+    expect(rpcs(p.b)).not.toContain("lead_reativo_preparo_ok");
+    expect(p.transporte).not.toHaveBeenCalled();
     total++;
   });
 });

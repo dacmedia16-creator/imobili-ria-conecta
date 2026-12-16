@@ -212,9 +212,9 @@ BEGIN
   PERFORM pg_temp.limpar(); PERFORM pg_temp.selar(array[uid(1007)]);
   antes:=reativo_lote.consumo(uid(-1));
   SET LOCAL ROLE service_role;
-  z:=lead_reativo_preparo_falhou('57014')=1 AND lead_reativo_preparo_falhou('preparo')=0;
+  z:=lead_reativo_preparo_falhou('57014',array['11900000001'])=1 AND lead_reativo_preparo_falhou('preparo',array['11900000001'])=0;
   RESET ROLE;
-  z:=z AND (SELECT erro='57014' FROM reativo_lote.rodada) AND reativo_lote.impedimento(uid(-1),now())='preparo'
+  z:=z AND (SELECT erro='57014' FROM reativo_lote.rodada) AND lead_reativo_preparo_falhou('57014')=0 AND reativo_lote.impedimento(uid(-1),now())='preparo'
     AND pg_temp.err($q$select lead_reativo_preparo_falhou('99999')$q$)='22023'
     AND pg_temp.prep('2026-12-14 12:00-03')=0 AND reativo_lote.consumo(uid(-1))=antes AND antes=0
     AND NOT EXISTS(SELECT FROM lead_aquecer);

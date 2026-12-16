@@ -1045,7 +1045,7 @@ export function depsAquecerRpc(
   db: SupabaseClient,
 ): Pick<
   DepsAquecer,
-  "preparar" | "resultado" | "pendentes" | "saida" | "conciliar" | "preparoFalhou"
+  "preparar" | "resultado" | "pendentes" | "saida" | "conciliar" | "preparoFalhou" | "preparoOk"
 > {
   return {
     preparar: async (chips) => await db.rpc("lead_aquecer_preparar_chips", { _chips: chips }),
@@ -1060,8 +1060,9 @@ export function depsAquecerRpc(
         _provedor_id: provedorId,
         _em: em,
       }),
-    preparoFalhou: async (codigo) =>
-      await db.rpc("lead_reativo_preparo_falhou", { _codigo: codigo }),
+    preparoFalhou: async (codigo, chips) =>
+      await db.rpc("lead_reativo_preparo_falhou", { _codigo: codigo, _chips: chips }),
+    preparoOk: async (chips) => await db.rpc("lead_reativo_preparo_ok", { _chips: chips }),
   };
 }
 
