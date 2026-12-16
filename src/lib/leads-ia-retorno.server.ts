@@ -537,9 +537,7 @@ export async function responderEEnviar(banco: RespostaBanco, msg: MensagemZion, 
       ? await deps.permutaFluxo(banco.organization_id!).catch(() => false)
       : false;
     // Leitura única da chave; sem coluna/migration ou erro, tudo segue como antes (inclusive ZZ).
-    const modoEquipe = deps.modoEquipe
-      ? await deps.modoEquipe(banco.organization_id!).catch(() => false)
-      : false;
+    const modoEquipe = deps.modoEquipe ? await deps.modoEquipe(banco.organization_id!).catch(() => false) : false;
     const ctx: ContextoIa = { ...c, dados: c.dados ?? {}, permuta_fluxo: permutaFluxo };
     const escolha: EscolhaModelo = {
       provedor: banco.ia_modelo_provedor === "openrouter" ? "openrouter" : "gemini",
@@ -550,8 +548,7 @@ export async function responderEEnviar(banco: RespostaBanco, msg: MensagemZion, 
     const seguro = (r: ResultadoParecidos | null, negocio: "venda" | "locacao") =>
       modoEquipe && r ? { ...r, itens: imoveisSegurosPiloto(r.itens, negocio) } : r;
     const buscarParecidos = deps.buscarParecidos
-      ? async (f: FiltroParecido) =>
-          seguro(await deps.buscarParecidos!(c.conversa_id, f), f.negocio)
+      ? async (f: FiltroParecido) => seguro(await deps.buscarParecidos!(c.conversa_id, f), f.negocio)
       : undefined;
     // t_37cf21e3: histórico lido 1 vez; as falas do cliente que chegaram juntas (sem resposta) dizem de qual busca ele fala.
     const historico =
@@ -576,14 +573,10 @@ export async function responderEEnviar(banco: RespostaBanco, msg: MensagemZion, 
               buscarCaracteristica: deps.buscarCaracteristica
                 ? async (f) => {
                     const r = await deps.buscarCaracteristica!(c.conversa_id, f);
-                    return modoEquipe && r
-                      ? {
-                          itens: imoveisSegurosPiloto(r.itens, f.negocio),
-                          proximo: r.proximo
-                            ? (imoveisSegurosPiloto([r.proximo], f.negocio)[0] ?? null)
-                            : null,
-                        }
-                      : r;
+                    return modoEquipe && r ? {
+                      itens: imoveisSegurosPiloto(r.itens, f.negocio),
+                      proximo: r.proximo ? imoveisSegurosPiloto([r.proximo], f.negocio)[0] ?? null : null,
+                    } : r;
                   }
                 : undefined,
               falasAntes: falasSemResposta(historico, msg.texto),
