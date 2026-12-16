@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   AlertTriangle,
@@ -42,6 +42,14 @@ import {
   veAbaRegrasLocacao,
 } from "@/lib/locacao-abas";
 import { errorMessage } from "@/lib/errors";
+import {
+  LOTE_CONSULTA,
+  buscaConsulta,
+  grupoLista,
+  itensComissao,
+  lerListaCiclo,
+  soFinanceiroLocacao,
+} from "@/lib/locacao-lista";
 import { DESCRICAO_TELA_LOCACAO } from "@/lib/locacao-textos";
 import {
   ETAPAS,
@@ -60,7 +68,6 @@ import {
   diasParado,
   etapaLabel,
   lerContexto,
-  lerLista,
   responsavelAtual,
   resumoPorEtapa,
   textoParado,
@@ -103,17 +110,37 @@ function LocacoesPage() {
   // t_8f09d406 item 5: filtro por equipe gravada na abertura ("" = todas).
   const [equipeFiltro, setEquipeFiltro] = useState("");
 
+  // F3 (t_d4831387): só a resposta da leitura mais recente vale; uma resposta antiga (foco, volta, ação)
+  // que chegar depois é descartada, sem sobrescrever lista, contadores nem contexto.
+  const leitura = useRef(0);
   const carregar = useCallback(async () => {
+    const minha = ++leitura.current;
     try {
       const [l, c] = await Promise.all([listarLocacoes(), contextoLocacao()]);
-      setLista(lerLista(l));
-      setCtx(lerContexto(c));
+      const lidas = lerListaCiclo(l);
+      const contexto = lerContexto(c);
+      if (minha !== leitura.current) return;
+      setLista(lidas);
+      setCtx(contexto);
       setErro(null);
     } catch (e) {
+      if (minha !== leitura.current) return;
       setErro(errorMessage(e, "Não foi possível carregar as locações."));
     }
   }, []);
   useEffect(() => void carregar(), [carregar]);
+  // Voltar à aba/janela recarrega lista e contadores (outra pessoa pode ter arquivado ou reaberto).
+  useEffect(() => {
+    const voltar = () => {
+      if (document.visibilityState === "visible") void carregar();
+    };
+    window.addEventListener("focus", voltar);
+    document.addEventListener("visibilitychange", voltar);
+    return () => {
+      window.removeEventListener("focus", voltar);
+      document.removeEventListener("visibilitychange", voltar);
+    };
+  }, [carregar]);
   // Ajuda MAX 2/2 (t_365484dc): atalho para "Sugestões e erros" só com a chave ligada (o banco confere).
   const [ajudaMax, setAjudaMax] = useState(false);
   useEffect(() => {
@@ -149,17 +176,22 @@ function LocacoesPage() {
   const equipes = [
     ...new Set(lista.map((l) => l.equipe.nome).filter((x): x is string => !!x)),
   ].sort((a, b) => a.localeCompare(b, "pt-BR"));
-  const ativas = lista
-    .filter((l) => l.situacao === "ativa")
-    .filter((l) => !equipeFiltro || l.equipe.nome === equipeFiltro);
+  // F3: Ativas, Arquivadas e Encerradas são exclusivas (arquivada prevalece). Minhas, Esteira, filas,
+  // Visão geral, paradas e totais usam só as ativas não arquivadas.
+  const daEquipe = lista.filter((l) => !equipeFiltro || l.equipe.nome === equipeFiltro);
+  const ativas = daEquipe.filter((l) => grupoLista(l) === "ativas");
+  const arquivadas = daEquipe.filter((l) => grupoLista(l) === "arquivadas");
+  const encerradas = daEquipe.filter((l) => grupoLista(l) === "encerradas");
   const minhas = ativas.filter((l) => l.corretorId === ctx.usuarioId);
   const naEtapa = (...e: EtapaLocacao[]) => ativas.filter((l) => e.includes(l.etapa));
   const vePapel = (p: "gestora" | "contratos" | "vistoria") =>
     ctx.papeis.includes(p) || ctx.gerencia;
   // Fase 2: quem só tem o papel Financeiro da locação vê apenas a aba Financeiro (o banco não lhe mostra a esteira).
   const veFinanceiro = ctx.papeis.includes("financeiro");
-  const soFinanceiro =
-    veFinanceiro && ctx.papeis.length === 1 && !ctx.gerencia && minhas.length === 0;
+  // F3: calculado pela lista inteira (não pela carteira ativa filtrada): o dono com papel financeiro
+  // reencontra a última ficha própria mesmo arquivada ou encerrada.
+  const soFinanceiro = soFinanceiroLocacao(lista, ctx);
+  const irPara = (a: AbaLocacao) => void navigate({ to: ".", search: { aba: a }, replace: true });
   // t_5cf46658: a tela abre na Esteira (só Financeiro abre em Financeiro, pois não vê a Esteira).
   // t_a130c38d: ?aba= só abre aba que a pessoa vê na barra; senão, aba inicial.
   const atual = abaAtualLocacao(aba, { ...ctx, soFinanceiro });
@@ -270,6 +302,16 @@ function LocacoesPage() {
           {ctx.veComissao && <TabsTrigger value="comissao">Comissão</TabsTrigger>}
           {veFinanceiro && <TabsTrigger value="financeiro">Financeiro</TabsTrigger>}
           {!soFinanceiro && <TabsTrigger value="visao">Visão geral</TabsTrigger>}
+          {!soFinanceiro && (
+            <TabsTrigger value="arquivadas" data-testid="locacao-aba-arquivadas">
+              Arquivadas ({arquivadas.length})
+            </TabsTrigger>
+          )}
+          {!soFinanceiro && (
+            <TabsTrigger value="encerradas" data-testid="locacao-aba-encerradas">
+              Encerradas ({encerradas.length})
+            </TabsTrigger>
+          )}
           {veAbaRegrasLocacao(ctx) && <TabsTrigger value="regras">Regras e papéis</TabsTrigger>}
           {veAbaModelosLocacao(ctx) && (
             <TabsTrigger value="modelos">Modelos de contrato</TabsTrigger>
@@ -299,7 +341,8 @@ function LocacoesPage() {
           />
         </TabsContent>
         <TabsContent value="comissao">
-          <Comissao itens={ativas.filter((l) => l.etapa === "comissao" && l.chaveEm)} ctx={ctx} />
+          {/* F3: demonstrativo por chave entregue, independente da lista ativa; arquivada leva selo. */}
+          <Comissao itens={itensComissao(daEquipe)} ctx={ctx} />
         </TabsContent>
         <TabsContent value="financeiro">{veFinanceiro && <LocacaoFinanceiro />}</TabsContent>
         {/* t_6e44104e: Esteira = acompanhamento de tudo o que o banco devolve; as abas por papel são a fila de trabalho. */}
@@ -308,6 +351,30 @@ function LocacoesPage() {
         </TabsContent>
         <TabsContent value="visao">
           <Visao itens={ativas} ctx={ctx} />
+        </TabsContent>
+        <TabsContent value="arquivadas">
+          {!soFinanceiro && (
+            <Consulta
+              tipo="arquivadas"
+              itens={arquivadas}
+              ctx={ctx}
+              equipeFiltro={equipeFiltro}
+              limparEquipe={() => setEquipeFiltro("")}
+              voltar={() => irPara("esteira")}
+            />
+          )}
+        </TabsContent>
+        <TabsContent value="encerradas">
+          {!soFinanceiro && (
+            <Consulta
+              tipo="encerradas"
+              itens={encerradas}
+              ctx={ctx}
+              equipeFiltro={equipeFiltro}
+              limparEquipe={() => setEquipeFiltro("")}
+              voltar={() => irPara("esteira")}
+            />
+          )}
         </TabsContent>
         <TabsContent value="regras">
           {veAbaRegrasLocacao(ctx) && (
@@ -570,6 +637,11 @@ function Comissao({ itens, ctx }: { itens: Locacao[]; ctx: ContextoLocacao }) {
                       <td className="py-2">
                         <b>{l.codigo}</b>
                         <SubCodigo l={l} />
+                        {l.ciclo?.arquivada && (
+                          <span className="block" data-testid="comissao-selo-arquivada">
+                            <Pill tom="slate">Arquivada</Pill>
+                          </span>
+                        )}
                         <div className="text-xs text-muted-foreground">{l.candidato.nome}</div>
                       </td>
                       <td className="text-xs">
@@ -690,6 +762,146 @@ function Comissao({ itens, ctx }: { itens: Locacao[]; ctx: ContextoLocacao }) {
             </p>
           </CardContent>
         </Card>
+      )}
+    </div>
+  );
+}
+
+const TEXTO_CONSULTA = {
+  arquivadas: {
+    titulo: "Arquivadas",
+    nota: "Só consulta: edição, links e envios estão suspensos. O financeiro e a situação do imóvel não mudaram.",
+    vazio: "Nenhuma locação arquivada.",
+  },
+  encerradas: {
+    titulo: "Encerradas",
+    nota: "Encerradas ainda não arquivadas, só para consulta.",
+    vazio: "Nenhuma locação encerrada.",
+  },
+} as const;
+
+/**
+ * F3 (t_d4831387): consulta de Arquivadas ou Encerradas. Só leitura: abrir a ficha leva à rota de detalhe
+ * (o banco decide o que mostra). A busca percorre a lista inteira; o lote só limita quantas linhas aparecem.
+ */
+function Consulta({
+  tipo,
+  itens,
+  ctx,
+  equipeFiltro,
+  limparEquipe,
+  voltar,
+}: {
+  tipo: "arquivadas" | "encerradas";
+  itens: Locacao[];
+  ctx: ContextoLocacao;
+  equipeFiltro: string;
+  limparEquipe: () => void;
+  voltar: () => void;
+}) {
+  const [busca, setBusca] = useState("");
+  const [mostrar, setMostrar] = useState(LOTE_CONSULTA);
+  const t = TEXTO_CONSULTA[tipo];
+  const achadas = itens
+    .filter((l) => buscaConsulta(l, busca))
+    .sort((a, b) =>
+      (b.ciclo?.arquivadaEm ?? b.etapaDesde).localeCompare(a.ciclo?.arquivadaEm ?? a.etapaDesde),
+    );
+  const visiveis = achadas.slice(0, mostrar);
+  const filtrando = !!busca.trim() || !!equipeFiltro;
+  return (
+    <div className="space-y-3" data-testid={`locacao-consulta-${tipo}`}>
+      <p className="text-base">
+        <b>
+          {t.titulo}: {itens.length}
+        </b>
+        <span className="block text-sm text-muted-foreground">{t.nota}</span>
+      </p>
+      <Input
+        aria-label={`Buscar em ${t.titulo}`}
+        placeholder="Código, LOC, candidato, imóvel ou corretor"
+        value={busca}
+        onChange={(e) => {
+          setBusca(e.target.value);
+          setMostrar(LOTE_CONSULTA);
+        }}
+        className="min-h-11 text-base sm:max-w-sm md:text-base"
+        data-testid={`locacao-busca-${tipo}`}
+      />
+      {!achadas.length ? (
+        <div className="space-y-3" data-testid={`locacao-vazio-${tipo}`}>
+          <p className="text-base text-muted-foreground">
+            {filtrando ? "Nenhuma locação com esses filtros." : t.vazio}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {filtrando && (
+              <Button
+                variant="outline"
+                className="min-h-11"
+                onClick={() => {
+                  setBusca("");
+                  limparEquipe();
+                }}
+              >
+                Limpar filtros
+              </Button>
+            )}
+            <Button variant="outline" className="min-h-11" onClick={voltar}>
+              Voltar às ativas
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <ul className="divide-y rounded-md border" data-testid={`locacao-lista-${tipo}`}>
+          {visiveis.map((l) => (
+            <li
+              key={l.id}
+              className="flex flex-wrap items-center justify-between gap-2 p-3 text-base"
+            >
+              <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                <b>{l.codigo}</b>
+                <SubCodigo l={l} />
+                <div className="text-sm text-muted-foreground">
+                  {enderecoCompleto(l.endereco, l.complemento) || "imóvel não informado"}
+                </div>
+                <div className="text-sm">
+                  {l.candidato.nome || "(sem candidato)"} · {l.corretorNome}
+                </div>
+                <div className="mt-1 flex flex-wrap gap-1 text-sm">
+                  <EtapaPill l={l} />
+                  {tipo === "arquivadas" ? (
+                    <Pill tom="slate">
+                      Arquivada{l.ciclo?.arquivadaEm ? ` em ${dataBr(l.ciclo.arquivadaEm)}` : ""}
+                      {l.situacao === "encerrada" ? " · encerrada" : ""}
+                    </Pill>
+                  ) : (
+                    <Pill tom="red">Encerrada</Pill>
+                  )}
+                  <span className="text-muted-foreground">{responsavelAtual(l, ctx.pessoas)}</span>
+                </div>
+              </div>
+              <Button asChild variant="outline" className="min-h-11 min-w-11">
+                <Link
+                  to="/locacoes/$id"
+                  params={{ id: l.id }}
+                  aria-label={`Abrir ${l.codigoInterno || l.codigo}`}
+                >
+                  Abrir
+                </Link>
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {achadas.length > visiveis.length && (
+        <Button
+          variant="outline"
+          className="min-h-11 w-full sm:w-auto"
+          onClick={() => setMostrar((m) => m + LOTE_CONSULTA)}
+          data-testid={`locacao-mais-${tipo}`}
+        >
+          Mostrar mais ({achadas.length - visiveis.length})
+        </Button>
       )}
     </div>
   );
