@@ -31,6 +31,8 @@ import {
   PageHeader,
   Pill,
 } from "@/components/visual/base";
+import { LoteAcoes, LoteAtual, LotePainel } from "@/components/leads/ReativacaoLote";
+import { useReativacaoLote } from "@/components/leads/useReativacaoLote";
 import { errorMessage } from "@/lib/errors";
 import type { MotivoPerda, Pessoa } from "@/lib/leads";
 import { carregarOpcoes, lerIaConfig, listarMotivos } from "@/lib/leads-db";
@@ -73,6 +75,7 @@ const PASSO_LISTA = 20;
  * etiqueta "Reativação" e aviso no WhatsApp.
  */
 export function ReativacaoPagina() {
+  const lote = useReativacaoLote();
   const [itens, setItens] = useState<ItemReativacao[] | null>(null);
   const [placar, setPlacar] = useState<PlacarReativo | null>(null);
   const [erro, setErro] = useState(false);
@@ -178,7 +181,11 @@ export function ReativacaoPagina() {
         icon={RotateCcw}
         title="Reativação"
         description="Clientes antigos da C2S que a assistente está chamando de volta. Só você vê esta página."
+        actions={<LoteAcoes c={lote} />}
       />
+
+      <LoteAtual c={lote} />
+      <LotePainel c={lote} />
 
       {placar && (
         <dl

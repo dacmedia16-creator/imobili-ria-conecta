@@ -1,0 +1,44 @@
+-- Apenas em PostgreSQL descartável vazio. Recorte sintético; funções de negócio
+-- extraídas das migrations por laboratorio.py, sem transporte ou contatos reais.
+create role authenticated;
+create role anon;
+create role service_role;
+create schema auth;
+create function auth.jwt() returns jsonb language sql stable as $$select current_setting('request.jwt.claims',true)::jsonb$$;
+create function auth.uid() returns uuid language sql stable as $$select (auth.jwt()->>'sub')::uuid$$;
+create function public.uid(n int) returns uuid language sql immutable as $$select md5(n::text)::uuid$$;
+create table auth.sessions(id uuid primary key,user_id uuid,not_after timestamptz);
+create table organizations(id uuid primary key,legacy_default bool,status text default 'ativa');
+create table organization_members(user_id uuid,organization_id uuid,ativo bool default true);
+create table organization_modules(organization_id uuid,module text,enabled bool);
+create table profiles(id uuid primary key,ativo bool default true);
+create table platform_admins(user_id uuid);
+create table operational_impersonation_sessions(auth_session_id uuid);
+create table platform_org_context_sessions(auth_session_id uuid,ended_at timestamptz);
+create table user_roles(user_id uuid,role text,organization_id uuid);
+create table locacao_papeis(user_id uuid,papel text,organization_id uuid);
+create function public.current_org_id() returns uuid stable language sql as $$select (auth.jwt()->>'org')::uuid$$;
+create function public.eh_so_locacao(uuid) returns bool stable language sql as $$select exists(select from public.user_roles where user_id=$1 and role='locacao')$$;
+create function public.eh_so_fotografo(uuid) returns bool stable language sql as $$select exists(select from public.user_roles where user_id=$1 and role='fotografo')$$;
+create function public.lead_ia_org_nome(uuid) returns text language sql stable as $$select 'Imobiliária Teste'::text$$;
+create table lead_config(organization_id uuid primary key,reativo_dono_id uuid,aquecer_ativo bool default true,ia_ativa bool default true,ia_nome text default 'Victoria',ia_domingo bool default false,aquecer_reativacao bool default true, aquecer_pausado_em timestamptz,aquecer_proximo_em timestamptz,aquecer_dias int default 30,aquecer_frio_dias int default 3,aquecer_lembrete_horas int default 2,aquecer_intervalo_min_s int default 300,aquecer_intervalo_max_s int default 540,aquecer_limite_dia int default 15,aquecer_rampa_inicio int default 5,aquecer_rampa_passo int default 2,aquecer_rampa_desde date,ia_envio_modo text default 'todos',ia_envio_allowlist text[]);
+create table leads(id uuid primary key,organization_id uuid,telefone text,nome text,externo_id text,origem text default 'outro',reativacao bool generated always as (coalesce(origem='outro' and externo_id like 'c2s-reativ:%',false)) stored,reativo_distribuido_em timestamptz,email text,responsavel_id uuid,funil text default 'venda',etapa text default 'novo',simulado bool default false,sale_id uuid,arquivado_em timestamptz,proximo_contato_em timestamptz,created_at timestamptz default now()-interval '100 days',ultima_interacao_em timestamptz default now()-interval '90 days',aceito_em timestamptz);
+create function public.lead_aquecer_frase(leads) returns text language sql stable as $$select null::text$$;
+create table lead_aquecer_chips(id uuid primary key default gen_random_uuid(),organization_id uuid,numero text unique,pausado_em timestamptz,proximo_em timestamptz,rampa_desde date,updated_at timestamptz);
+create table lead_aquecer(id uuid primary key default gen_random_uuid(),organization_id uuid,lead_id uuid,conversa_id uuid,estado text,modo_real bool,chip_numero text,created_at timestamptz default now(),enviado_em timestamptz,lembrete_em timestamptz,respondeu_em timestamptz,finalizado_em timestamptz,updated_at timestamptz);
+create table lead_aquecer_envios(id uuid primary key default gen_random_uuid(),organization_id uuid,aquecer_id uuid,tipo text,texto text,modo_real bool,chip_numero text,created_at timestamptz default now(),status text default 'enviando');
+create table lead_ia_optouts(organization_id uuid,contato text);
+create table lead_conversas(id uuid primary key default gen_random_uuid(),organization_id uuid,lead_id uuid,canal text,estado text,passo text,encerrada_em timestamptz,resumo text,primeira_enviada_em timestamptz,updated_at timestamptz);
+create table lead_mensagens(conversa_id uuid,created_at timestamptz);
+create table lead_eventos(organization_id uuid,lead_id uuid,tipo text,autor_id uuid,created_at timestamptz,para text,nota text);
+insert into organizations values(uid(-1),true),(uid(-2),false);
+insert into organization_modules select id,'leads',true from organizations;
+insert into lead_config(organization_id,reativo_dono_id) values(uid(-1),uid(1));
+insert into lead_aquecer_chips(organization_id,numero) select uid(-1),'1190000000'||i from generate_series(1,3)i;
+insert into profiles select uid(i) from generate_series(1,19)i;
+insert into organization_members select id,uid(-1) from profiles;
+insert into organization_members values(uid(1),uid(-2));
+insert into auth.sessions select uid(i+100),uid(i),null from generate_series(1,19)i;
+insert into leads(id,organization_id,telefone,nome,externo_id) select uid(i),uid(-1),'159'||(10000000+i),'Ana Teste '||i,'c2s-reativ:'||i from generate_series(1001,1301)i;
+create function login(i int,org int default -1,sid int default null) returns void language sql as $$
+ select set_config('request.jwt.claims',jsonb_build_object('role','authenticated','sub',uid(i),'org',uid(org),'session_id',uid(coalesce(sid,i+100)))::text,false)$$;

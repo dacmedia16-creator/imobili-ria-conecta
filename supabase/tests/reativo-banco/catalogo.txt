@@ -1,0 +1,20 @@
+chave nasce desligada
+chave desligada da impedimento especifico
+chave desligada nao sela nem inicia
+chave ligada nao impede
+nunca abordado segue barrado
+1a pela fila antiga sem resposta liberada
+1a enviada pela fila antiga por mensagem liberada
+so pendente nao conta como enviada
+fila comum segue barrada para quem nunca recebeu a 1a
+fila comum libera o envio de quem ja recebeu a 1a
+57014 de outra imobiliaria nao grava erro na Unica
+57014 da propria imobiliaria grava o erro
+preparo ok de outra imobiliaria nao limpa
+preparo ok limpa o erro da propria imobiliaria
+limpar_erro destrava a mao
+limpar_erro sem erro nao faz nada
+limpar_erro de org sem rodada nao inventa
+limpar_erro nao limpa com outro motivo de bloqueio
+limpar_erro e preparo negados a authenticated e anon
+funcoes internas sem acesso de cliente
