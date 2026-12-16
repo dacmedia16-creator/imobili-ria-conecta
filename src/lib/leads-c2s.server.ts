@@ -14,7 +14,21 @@ export const C2S_API_BASE = "https://api.contact2sale.com/integration";
 export const ENV_C2S_TOKEN = "C2S_API_TOKEN";
 
 export type ResultadoC2s =
-  "ok" | "duplicado" | "antigo" | "sem_contato" | "sem_corretor" | "token" | "modulo" | "invalido";
+  | "ok"
+  | "duplicado"
+  | "antigo"
+  | "sem_contato"
+  | "sem_corretor"
+  | "atualizado"
+  | "repetido"
+  | "bolsao"
+  | "arquivado"
+  | "ganho"
+  | "reaberto"
+  | "sem_mudanca"
+  | "token"
+  | "modulo"
+  | "invalido";
 
 export const STATUS_C2S: Record<ResultadoC2s, number> = {
   ok: 200,
@@ -23,6 +37,15 @@ export const STATUS_C2S: Record<ResultadoC2s, number> = {
   sem_contato: 200, // sem telefone nem e-mail: não adianta reenviar
   // corretor do C2S sem cadastro ativo no ADM: não importa (Denis 01/12, t_01675911); 200 para o C2S não reenviar
   sem_corretor: 200,
+  // t_0602913e: chave lead_config.c2s_acompanhar ligada + lead já conhecido (on_update_lead / on_close_lead).
+  // Todas 200: resposta desconhecida vira 503 e o C2S reenviaria em massa.
+  atualizado: 200, // trocou o corretor (o aviso "transferencia" sai pela mesma rota, logo depois)
+  repetido: 200, // evento igual ou mais antigo que o último aplicado: nada muda
+  bolsao: 200, // seller vazio (bolsão) ou corretor sem cadastro: lead sem dono, só gestor/admin veem
+  arquivado: 200,
+  ganho: 200,
+  reaberto: 200,
+  sem_mudanca: 200,
   token: 401,
   modulo: 404,
   invalido: 400,

@@ -1,0 +1,76 @@
+# t_0602913e — C2S acompanhar F1. TOTAL=73 = 4 ensaio do rollback + 13 chave/painel/permissões + 6 chave desligada igual à
+# produção + 4 lead desconhecido com chave ligada + 29 lead existente (dono, bolsão, arquivo, ganho, ordem, formato,
+# LGPD, respostas) + 1 fixture da matriz + 16 matriz vê/não vê (8 papéis × 2).
+rollback: corpos de produção de volta (md5)
+rollback: política leads_read de volta
+rollback: funções novas removidas e ACL das antigas igual
+rollback: parte 1 não apaga colunas nem tabelas
+liga: gestor recebe 42501
+liga: team leader recebe 42501
+liga: corretor recebe 42501
+liga: sem login (anon) recebe 42501
+liga: negados não mudam nada nem auditam
+liga: admin de outra imobiliária só mexe na dela
+liga: admin da imobiliária liga
+painel: devolve chave, nome de quem e quando
+painel: gestor continua sem acesso
+liga: auditoria guarda quem, quando e valor de cada mudança
+liga: auditoria e formato recusam leitura direta do admin (42501)
+formato e auditoria: RLS ligada e só service_role
+funções internas só para o servidor
+desligada: lead novo igual à produção
+desligada: lead existente = duplicado igual à produção (troca, arquivo, ganho ignorados)
+desligada: corretor sem cadastro = sem_corretor igual à produção
+desligada: seller vazio = sem_corretor igual à produção
+desligada: antigo, inválido e sem contato iguais à produção
+desligada: nada novo gravado (formato, marca, ordem)
+ligada, lead novo: seller casou entra como hoje
+ligada, lead novo: seller vazio entra no bolsão sem aviso
+ligada, lead novo: corretor sem cadastro entra marcado e é contado
+ligada, lead novo: antes de c2s_desde continua antigo
+repetido: mesmo updated_at não muda nada
+mesmo dono: só avança c2s_atualizado_em
+sem updated_at válido: não muda o dono
+troca de dono: sem prazo, aceito, evento, notificação e aviso transferência
+fora de ordem: evento mais antigo não regride o dono
+troca de dono: aviso que está saindo (enviando) não é reaberto
+troca de dono: sem c2s_aviso_whats não enfileira WhatsApp
+bolsão: seller vazio tira o dono, sem prazo, sem notificação e sem WhatsApp
+bolsão: seller ausente de novo não duplica evento
+bolsão: rotina de prazos não leva ao banco nem ao rodízio
+pega do bolsão: corretor pega no C2S, sai do bolsão com aviso
+recepcionista atribui: bolsão → dono pelo C2S, com notificação e aviso
+sem cadastro: novo dono sem cadastro fica sem dono, marcado e contado
+sem cadastro → dono válido: marca sai e segue a troca
+Hub: admin atribui lead do bolsão
+Hub: marca do C2S sai quando o lead ganha dono
+arquivado: arquiva com motivo do C2S, sem autor e sem mexer no dono
+arquivado: alias lost também arquiva e o motivo é reaproveitado
+arquivado: respeita leads_arquivado_tem_motivo
+reaberto: C2S reabre o que ele mesmo arquivou
+reaberto: arquivo feito por pessoa no Hub não é desfeito
+ganho: negócio fechado leva a ganho com evento (e sai do arquivo)
+ganho: alias converted também, sem criar venda
+arquivado: lead ganho no Hub não arquiva
+desligar: não apaga nada e volta ao duplicado de hoje
+formato: só org, dia, forma e n, com as etiquetas esperadas
+formato: hook_action só contado, nunca usado; Única sem contagem
+LGPD: eventos e contagem sem dado do cliente
+respostas: só códigos do mapa 200 da rota, os 7 novos exercitados
+matriz: fixture com 2 leads marcados
+ver bolsão/sem cadastro: admin da imobiliária
+ver sem dono comum e controle: admin da imobiliária
+ver bolsão/sem cadastro: gestor da imobiliária
+ver sem dono comum e controle: gestor da imobiliária
+ver bolsão/sem cadastro: team leader
+ver sem dono comum e controle: team leader
+ver bolsão/sem cadastro: corretor
+ver sem dono comum e controle: corretor
+ver bolsão/sem cadastro: outro corretor
+ver sem dono comum e controle: outro corretor
+ver bolsão/sem cadastro: admin de outra imobiliária
+ver sem dono comum e controle: admin de outra imobiliária
+ver bolsão/sem cadastro: gestor de outra imobiliária
+ver sem dono comum e controle: gestor de outra imobiliária
+ver bolsão/sem cadastro: sem login
+ver sem dono comum e controle: sem login
