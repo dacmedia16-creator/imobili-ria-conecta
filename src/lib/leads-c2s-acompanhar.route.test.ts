@@ -15,7 +15,10 @@ const ZION = "https://app.ziontalk.com/api/send_message/";
 type Chamada = { url: string; corpo: unknown };
 let chamadas: Chamada[] = [];
 let zion = 0;
-let respostaRpc: () => { status: number; body: unknown } = () => ({ status: 200, body: { r: "ok" } });
+let respostaRpc: () => { status: number; body: unknown } = () => ({
+  status: 200,
+  body: { r: "ok" },
+});
 let avisosNaFila: Array<{ aviso_id: string; telefone: string; texto: string }> = [];
 
 const fetchFalso = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -108,7 +111,11 @@ const NEGATIVOS: Array<[string, () => { status: number; body: unknown }, number]
   ["banco responde token desconhecido", () => ({ status: 200, body: { r: "token" } }), 401],
   ["banco responde módulo desligado", () => ({ status: 200, body: { r: "modulo" } }), 404],
   ["banco responde inválido", () => ({ status: 200, body: { r: "invalido" } }), 400],
-  ["erro do banco", () => ({ status: 500, body: { code: "XX000", message: "falha simulada" } }), 503],
+  [
+    "erro do banco",
+    () => ({ status: 500, body: { code: "XX000", message: "falha simulada" } }),
+    503,
+  ],
   ["resposta desconhecida", () => ({ status: 200, body: { r: "inventada" } }), 503],
 ];
 const TOTAL_ESPERADO = NOVAS.length + LEGADO_200.length + NEGATIVOS.length + 5;
@@ -155,7 +162,9 @@ describe("rota real /api/leads/c2s/$token — respostas novas do acompanhar", ()
   it("atualizado (troca de dono): o aviso 'transferencia' da fila sai pela rota e o resultado é gravado", async () => {
     executados++;
     respostaRpc = () => ({ status: 200, body: { r: "atualizado" } });
-    avisosNaFila = [{ aviso_id: "aviso-transf-1", telefone: "15999990000", texto: "Lead transferido" }];
+    avisosNaFila = [
+      { aviso_id: "aviso-transf-1", telefone: "15999990000", texto: "Lead transferido" },
+    ];
     const res = await post();
     expect(res.status).toBe(200);
     await vi.waitFor(() => expect(zion).toBe(1));
