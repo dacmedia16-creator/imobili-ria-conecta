@@ -1,0 +1,55 @@
+rollback: painel de volta ao corpo da F1 (md5)
+rollback: funções novas removidas
+rollback: parte 1 não apaga colunas nem auditoria
+migração: só quem já buscava com a chave do servidor é marcado
+gravar: admin grava e fica configurada
+gravar: valor decifrado no Vault confere
+gravar: valor nunca aparece em texto aberto na tabela lead_config
+trocar: mesmo segredo atualizado, sem duplicar no Vault
+gravar: gestor como ator recebe 42501
+gravar: team leader como ator recebe 42501
+gravar: corretor como ator recebe 42501
+gravar: admin de outra imobiliária não grava na A
+gravar: sem ator recebe 42501
+gravar: valor curto ou com espaço é recusado (22023)
+gravar: negados não mudam a chave nem auditam
+gravar: org B guarda a própria chave, em segredo separado
+status: devolve configurada, quando e quem (nome)
+status: nunca traz o valor nem o id do segredo
+status: org sem chave própria aparece como não configurada
+painel: admin vê status da chave, sem o valor
+painel: admin da B vê só a chave da B (outra imobiliária)
+painel: sem login não abre
+obter: token da A devolve a chave da A
+obter: token da B devolve a chave da B, nunca a da A
+obter: org que já usava a chave do servidor, sem chave própria → fonte servidor (Única inalterada)
+obter: token desconhecido ou malformado → nenhuma
+remover: admin de outra imobiliária não remove a chave da B
+remover: gestor como ator recebe 42501
+remover: negado não apagou nada
+remover: apaga do Vault, zera colunas, repetir é inofensivo
+obter: org sem chave própria e sem marca do servidor → nenhuma (nunca a global nem a da A)
+obter: admin autenticado recebe 42501 (só service_role)
+gravar: admin autenticado não chama a RPC direto (42501)
+status: authenticated recebe 42501
+chave_da_org: authenticated recebe 42501
+tabela: authenticated não lê o id do segredo (42501)
+auditoria: authenticated não lê (42501)
+vault: authenticated não lê segredos decifrados
+obter: sem login (anon) recebe 42501
+gravar: sem login (anon) recebe 42501
+link: gestor como ator recebe 42501
+assinatura: ação desconhecida recusada (22023)
+link: grava só o hash novo e as ações assinadas
+assinatura: chave recusada pelo C2S marca chave_invalida
+auditoria: grava quem, quando e o quê (gravada/trocada/removida)
+auditoria: nunca guarda a chave nem o link
+auditoria: RLS ligada e só service_role
+acesso: nenhuma RPC da chave (fora autorizar) executável por authenticated/anon
+Única: segue com busca pela API e a chave do servidor, sem chave própria
+autorizar: admin recebe a própria imobiliária
+autorizar: gestor recebe 42501
+autorizar: team leader recebe 42501
+autorizar: corretor recebe 42501
+autorizar: admin de outra imobiliária (B) recebe a própria imobiliária
+autorizar: sem login recebe 42501

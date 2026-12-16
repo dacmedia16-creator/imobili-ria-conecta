@@ -589,6 +589,11 @@ describe("F3 — rota real, TOTAL=33", () => {
           ["encerrarEntradasInterrompidas"],
           "F3c: sem JWT por desenho (aba recarregada já é o líder); só consome provas one-shot dos cookies __Host- da própria origem + Origin; não emite link nem token",
         ),
+        ...lista(
+          "leads-c2s-chave.functions.ts",
+          ["gravarChaveC2sFn", "removerChaveC2sFn", "gerarLinkEAssinarC2sFn"],
+          G,
+        ),
         ...lista("leads-form.functions.ts", ["lerFormularioLead", "enviarFormularioLead"], PUBLICO),
         ...lista("link-acompanhamento.functions.ts", ["lerAcompanhamento"], PUBLICO),
         ...lista(

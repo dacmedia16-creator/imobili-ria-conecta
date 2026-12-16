@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { buscarLeadC2sReal, receberLeadC2s, rpcC2sReal } from "@/lib/leads-c2s.server";
+import { receberLeadC2s, rpcC2sReal } from "@/lib/leads-c2s.server";
+import { obterChaveC2sReal, resolverBuscaC2s } from "@/lib/leads-c2s-chave.server";
 import { depsReais, enviarAvisosCorretor } from "@/lib/leads-ia-retorno.server";
 
 // Webhook do C2S (on_create_lead): URL https://<app>/api/leads/c2s/<token>. Card t_32f5458d.
@@ -14,7 +15,8 @@ export const Route = createFileRoute("/api/leads/c2s/$token")({
           request,
           params.token,
           await rpcC2sReal(),
-          buscarLeadC2sReal(env),
+          undefined,
+          async () => resolverBuscaC2s(params.token, env, await obterChaveC2sReal()),
         );
         if (res.status === 200) {
           const deps = await depsReais(request).catch(() => null);
