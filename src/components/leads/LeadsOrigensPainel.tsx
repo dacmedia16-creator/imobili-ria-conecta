@@ -8,6 +8,11 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { errorMessage } from "@/lib/errors";
 import {
   ALERTA_DUPLICADO,
+  C2S_ACOMPANHAR_AJUDA,
+  C2S_ACOMPANHAR_ATENCAO_1,
+  C2S_ACOMPANHAR_ATENCAO_2,
+  C2S_ACOMPANHAR_INSTRUCAO,
+  C2S_ACOMPANHAR_TITULO,
   CHAVESNAMAO_EMAIL_ATENDIMENTO,
   CLIQUEIMUDEI_EMAIL_ATIVACAO,
   ESTADO_CARTAO_TEXTO,
@@ -26,6 +31,7 @@ import {
 } from "@/lib/leads-origens";
 import {
   configurarAvisoPortal,
+  configurarC2sAcompanhar,
   lerPainelOrigens,
   lerProntidao,
   tokenOrigem,
@@ -43,6 +49,7 @@ type Confirmar =
   | { tipo: "gerar"; origem: OrigemPainel }
   | { tipo: "desligar"; origem: OrigemPainel }
   | { tipo: "aviso"; ativo: boolean }
+  | { tipo: "c2s"; ativo: boolean }
   | null;
 
 /**
@@ -120,6 +127,21 @@ export function LeadsOrigensPainel({ open }: { open: boolean }) {
     }
   };
 
+  // C2S acompanhar (F1/F2): só o administrador chega aqui (o painel inteiro some para os outros papéis) e o banco
+  // ainda barra com 42501; a mensagem em português sai do mesmo mapa das outras chaves.
+  const c2sAcompanhar = async (ativo: boolean) => {
+    setBusy(true);
+    try {
+      await configurarC2sAcompanhar(ativo);
+      toast.success(ativo ? "Acompanhamento do C2S ligado." : "Acompanhamento do C2S desligado.");
+      await carregar();
+    } catch (e) {
+      toast.error(errorMessage(e, "Não foi possível alterar o acompanhamento do C2S."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const copiar = async () => {
     if (!url) return;
     try {
@@ -136,6 +158,7 @@ export function LeadsOrigensPainel({ open }: { open: boolean }) {
     if (!c) return;
     if (c.tipo === "gerar") void gerar(c.origem);
     else if (c.tipo === "desligar") void desligar(c.origem);
+    else if (c.tipo === "c2s") void c2sAcompanhar(c.ativo);
     else void aviso(c.ativo);
   };
 
@@ -273,6 +296,49 @@ export function LeadsOrigensPainel({ open }: { open: boolean }) {
               </>
             )}
             <p className="text-xs text-muted-foreground">{ORIGEM_PASSO[o.origem]}</p>
+            {o.origem === "c2s" && (
+              <div
+                className="space-y-2 rounded-md border border-dashed p-2"
+                data-testid="c2s-acompanhar"
+              >
+                <div className="flex items-start gap-3">
+                  <Label htmlFor="c2s-acompanhar-chave" className="flex-1 font-medium leading-snug">
+                    {C2S_ACOMPANHAR_TITULO}
+                  </Label>
+                  <Switch
+                    id="c2s-acompanhar-chave"
+                    checked={p.c2s_acompanhar}
+                    disabled={busy}
+                    onCheckedChange={(v) => setConfirmar({ tipo: "c2s", ativo: v })}
+                  />
+                </div>
+                {p.c2s_acompanhar_em && (
+                  <p className="text-xs text-muted-foreground" data-testid="c2s-acompanhar-quem">
+                    {p.c2s_acompanhar ? "Ligado" : "Desligado"}
+                    {p.c2s_acompanhar_por ? ` por ${p.c2s_acompanhar_por}` : ""} em{" "}
+                    {dataHora(p.c2s_acompanhar_em)}.
+                  </p>
+                )}
+                <div
+                  className="space-y-1 text-xs text-muted-foreground"
+                  data-testid="c2s-acompanhar-ajuda"
+                >
+                  {C2S_ACOMPANHAR_AJUDA.map((t) => (
+                    <p key={t}>{t}</p>
+                  ))}
+                  <p className="text-amber-700">{C2S_ACOMPANHAR_ATENCAO_1}</p>
+                  <p className="text-amber-700">{C2S_ACOMPANHAR_ATENCAO_2}</p>
+                </div>
+                {p.c2s_acompanhar && (
+                  <p
+                    className="rounded-md bg-muted/50 p-2 text-xs"
+                    data-testid="c2s-acompanhar-instrucao"
+                  >
+                    {C2S_ACOMPANHAR_INSTRUCAO}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
         );
       })}
@@ -285,25 +351,33 @@ export function LeadsOrigensPainel({ open }: { open: boolean }) {
             ? "Gerar um link novo?"
             : confirmar?.tipo === "desligar"
               ? "Desligar o recebimento?"
-              : confirmar?.tipo === "aviso" && confirmar.ativo
-                ? "Ligar o aviso no WhatsApp?"
-                : "Desligar o aviso no WhatsApp?"
+              : confirmar?.tipo === "c2s"
+                ? confirmar.ativo
+                  ? "Ligar o acompanhamento do C2S?"
+                  : "Desligar o acompanhamento do C2S?"
+                : confirmar?.tipo === "aviso" && confirmar.ativo
+                  ? "Ligar o aviso no WhatsApp?"
+                  : "Desligar o aviso no WhatsApp?"
         }
         description={
           confirmar?.tipo === "gerar"
             ? "O link atual para de funcionar na hora. Você vai precisar colar o link novo no portal."
             : confirmar?.tipo === "desligar"
               ? "O portal deixa de conseguir entregar leads aqui."
-              : confirmar?.tipo === "aviso" && confirmar.ativo
-                ? "Cada lead novo de portal avisa o corretor da vez no WhatsApp, pelo número da Única."
-                : "Os corretores deixam de receber o aviso no WhatsApp. O sino do sistema continua."
+              : confirmar?.tipo === "c2s"
+                ? confirmar.ativo
+                  ? "O Hub passa a seguir o C2S: troca de corretor, bolsão e arquivamento. Depois, marque no webhook do C2S os eventos de alteração e de encerramento."
+                  : "Volta ao comportamento de hoje: só lead novo entra. Nada do que já foi feito é apagado."
+                : confirmar?.tipo === "aviso" && confirmar.ativo
+                  ? "Cada lead novo de portal avisa o corretor da vez no WhatsApp, pelo número da Única."
+                  : "Os corretores deixam de receber o aviso no WhatsApp. O sino do sistema continua."
         }
         confirmLabel={
           confirmar?.tipo === "gerar"
             ? "Gerar link novo"
             : confirmar?.tipo === "desligar"
               ? "Desligar"
-              : confirmar?.tipo === "aviso" && confirmar.ativo
+              : (confirmar?.tipo === "aviso" || confirmar?.tipo === "c2s") && confirmar.ativo
                 ? "Ligar"
                 : "Desligar"
         }
