@@ -45,7 +45,7 @@ import {
 } from "./leads-ia";
 import { montarExtrator, type EscolhaModelo, type UsoModelo } from "./leads-ia-modelo";
 import { textoToque15 } from "./leads-ia-toque15";
-import { lembretesVistoriaRodada } from "./locacao-avisos.server";
+import { avisosVezRodada, lembretesVistoriaRodada } from "./locacao-avisos.server";
 import {
   AVISO_SEM_RESPOSTA,
   falasSemResposta,
@@ -537,7 +537,9 @@ export async function responderEEnviar(banco: RespostaBanco, msg: MensagemZion, 
       ? await deps.permutaFluxo(banco.organization_id!).catch(() => false)
       : false;
     // Leitura única da chave; sem coluna/migration ou erro, tudo segue como antes (inclusive ZZ).
-    const modoEquipe = deps.modoEquipe ? await deps.modoEquipe(banco.organization_id!).catch(() => false) : false;
+    const modoEquipe = deps.modoEquipe
+      ? await deps.modoEquipe(banco.organization_id!).catch(() => false)
+      : false;
     const ctx: ContextoIa = { ...c, dados: c.dados ?? {}, permuta_fluxo: permutaFluxo };
     const escolha: EscolhaModelo = {
       provedor: banco.ia_modelo_provedor === "openrouter" ? "openrouter" : "gemini",
@@ -548,7 +550,8 @@ export async function responderEEnviar(banco: RespostaBanco, msg: MensagemZion, 
     const seguro = (r: ResultadoParecidos | null, negocio: "venda" | "locacao") =>
       modoEquipe && r ? { ...r, itens: imoveisSegurosPiloto(r.itens, negocio) } : r;
     const buscarParecidos = deps.buscarParecidos
-      ? async (f: FiltroParecido) => seguro(await deps.buscarParecidos!(c.conversa_id, f), f.negocio)
+      ? async (f: FiltroParecido) =>
+          seguro(await deps.buscarParecidos!(c.conversa_id, f), f.negocio)
       : undefined;
     // t_37cf21e3: histórico lido 1 vez; as falas do cliente que chegaram juntas (sem resposta) dizem de qual busca ele fala.
     const historico =
@@ -573,10 +576,14 @@ export async function responderEEnviar(banco: RespostaBanco, msg: MensagemZion, 
               buscarCaracteristica: deps.buscarCaracteristica
                 ? async (f) => {
                     const r = await deps.buscarCaracteristica!(c.conversa_id, f);
-                    return modoEquipe && r ? {
-                      itens: imoveisSegurosPiloto(r.itens, f.negocio),
-                      proximo: r.proximo ? imoveisSegurosPiloto([r.proximo], f.negocio)[0] ?? null : null,
-                    } : r;
+                    return modoEquipe && r
+                      ? {
+                          itens: imoveisSegurosPiloto(r.itens, f.negocio),
+                          proximo: r.proximo
+                            ? (imoveisSegurosPiloto([r.proximo], f.negocio)[0] ?? null)
+                            : null,
+                        }
+                      : r;
                   }
                 : undefined,
               falasAntes: falasSemResposta(historico, msg.texto),
@@ -744,6 +751,8 @@ export type DepsReengajar = Pick<
   /** t_c3ea1b18: lembretes da vistoria da Locação (véspera e ~2 h antes). Sem ele (ou com a trava
    * LOCACAO_AVISOS_WHATSAPP desligada / migration ausente), não roda. Erro nele não muda a resposta. */
   locacaoVistoria?: () => Promise<unknown>;
+  /** F2A (t_cb2d39b9): avisos de mudança de vez da Locação (correção P3 e reenvio). Mesma trava e rodada. */
+  locacaoAvisosVez?: () => Promise<unknown>;
 };
 
 // --- Lembrete rápido de 15 min (t_b3f753a5) ------------------------------------------------------------------
@@ -979,6 +988,10 @@ export async function receberReengajar(request: Request, deps: DepsReengajar): P
       r: "erro" as const,
     }));
   if (deps.locacaoVistoria) await deps.locacaoVistoria().catch(() => null);
+  if (deps.locacaoAvisosVez)
+    await deps.locacaoAvisosVez().catch(() => {
+      console.error(JSON.stringify({ operacao: "locacao_avisos_vez.rodada", resultado: "erro" }));
+    });
   return json(r.r === "erro" ? 503 : 200, r.r);
 }
 
@@ -1066,6 +1079,8 @@ export async function depsReengajarReais(request: Request): Promise<DepsReengaja
     // t_c3ea1b18: mesma rodada do pg_cron, sem agendador novo. Usa a trava e a chave dos avisos da Locação.
     locacaoVistoria: () =>
       lembretesVistoriaRodada({ rpc: (fn, args) => db.rpc(fn, args), env: base.env }),
+    // F2A (t_cb2d39b9): consumidor interno dos avisos de vez, pelo contrato F1 (fila só service_role).
+    locacaoAvisosVez: () => avisosVezRodada({ rpc: (fn, args) => db.rpc(fn, args), env: base.env }),
   };
 }
 

@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { avisosSuprimidosNoContexto } from "@/lib/sale-notifications.functions";
-import { avisosLocacaoLigados } from "@/lib/locacao-avisos";
+import { EVENTOS_VEZ_LOCACAO, avisosLocacaoLigados } from "@/lib/locacao-avisos";
 import { enviarFilaLocacao } from "@/lib/locacao-avisos.server";
 import { assertSessaoPodeAgir } from "@/lib/impersonation-guard";
 
@@ -36,8 +36,27 @@ export const enviarAvisosLocacao = createServerFn({ method: "POST" })
 
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const admin = supabaseAdmin as unknown as SupabaseClient;
-    return await enviarFilaLocacao(data.locacaoId, {
-      rpc: (fn, args) => admin.rpc(fn, args),
+    // F2A (t_cb2d39b9): a aba não consome avisos de mudança de vez (correcao_pre/reenvio_pre); eles saem só
+    // na rodada interna (avisosVezRodada). Havendo um pendente nesta ficha, a aba não reserva nada.
+    const deps = {
+      rpc: (fn: string, args: Record<string, unknown>) => admin.rpc(fn, args),
       env: process.env as Record<string, string | undefined>,
-    });
+    };
+    const opcoes = {
+      adiarVez: true,
+      pendenteVez: async (id: string) => {
+        const { data: linhas, error: e } = await admin
+          .from("locacao_avisos")
+          .select("id")
+          .eq("locacao_id", id)
+          .in("evento", [...EVENTOS_VEZ_LOCACAO])
+          // Só o que ainda pode sair (24 h do F1); falha definitiva ou antiga não trava a aba.
+          .in("status", ["pendente", "enviando"])
+          .gte("criado_em", new Date(Date.now() - 24 * 3600 * 1000).toISOString())
+          .limit(1);
+        if (e) throw new Error("leitura");
+        return (linhas ?? []).length > 0;
+      },
+    };
+    return await enviarFilaLocacao(data.locacaoId, deps, opcoes);
   });
