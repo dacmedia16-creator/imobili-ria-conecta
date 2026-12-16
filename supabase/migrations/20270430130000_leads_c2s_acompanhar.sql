@@ -4,7 +4,7 @@
 -- ROLLBACK OPERACIONAL (o primeiro passo, sem SQL): DESLIGAR A CHAVE na imobiliária (painel Origens → C2S, ou
 --   SELECT public.lead_c2s_acompanhar_configurar(false) como administrador). Com a chave desligada o recebimento volta
 --   a ser o de hoje, byte a byte (lead existente = "duplicado"; corretor sem cadastro = "sem_corretor"). Nada é apagado.
--- Rollback de banco: docs/sql/rollback/20270504120000_leads_c2s_acompanhar.rollback.sql (corpos de produção literais).
+-- Rollback de banco: docs/sql/rollback/20270430130000_leads_c2s_acompanhar.rollback.sql (corpos de produção literais).
 --
 -- O que muda (aditivo):
 --  1) lead_config.c2s_acompanhar/_por/_em + auditoria de cada liga/desliga (lead_c2s_acompanhar_log, só service_role).
