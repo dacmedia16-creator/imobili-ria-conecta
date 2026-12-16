@@ -30,6 +30,27 @@ export const TITULO_AVISO_LOCACAO: Record<EventoAvisoLocacao, string> = {
 };
 
 /**
+ * F2A (t_cb2d39b9): avisos de mudança de VEZ do ciclo P3, gerados pelo banco (F1 `loc_ciclo.aviso`) com texto
+ * fixo, sem motivo livre. `correcao_pre` vai ao titular ativo da LOC após a reativação; `reenvio_pre` às gestoras
+ * habilitadas, só depois do reenvio confirmado. Só o consumidor interno (rodada do pg_cron) os transporta: a aba
+ * aberta nunca os consome.
+ */
+export const EVENTOS_VEZ_LOCACAO = ["correcao_pre", "reenvio_pre"] as const;
+export type EventoVezLocacao = (typeof EVENTOS_VEZ_LOCACAO)[number];
+export const TITULO_VEZ_LOCACAO: Record<EventoVezLocacao, string> = {
+  correcao_pre: "Corrigir a pre-analise",
+  reenvio_pre: "Pre-analise reenviada",
+};
+/** Mesmo texto fixo gravado pelo F1 (`loc_ciclo.aviso`). Nunca leva o motivo da reprovação. */
+export const TEXTO_VEZ_LOCACAO: Record<EventoVezLocacao, string> = {
+  correcao_pre: "Reaberta na Pré-análise. Corrija os dados e reenvie à gestora.",
+  reenvio_pre: "Pré-análise reenviada. Confira para decidir.",
+};
+export function eventoDeVez(evento: unknown): evento is EventoVezLocacao {
+  return (EVENTOS_VEZ_LOCACAO as readonly unknown[]).includes(evento);
+}
+
+/**
  * Trava do envio (t_3194d2d4): os avisos de locação só saem com a variável do Worker
  * `LOCACAO_AVISOS_WHATSAPP` igual a "on". Ausente ou qualquer outro valor = DESLIGADO:
  * os avisos ficam "pendente" na fila e nada é enviado. Não mexe nos avisos de vendas.
@@ -44,7 +65,7 @@ export const MAX_AVISOS_POR_CHAMADA = 5;
 
 export type AvisoReservado = {
   aviso_id: string;
-  evento: EventoAvisoLocacao;
+  evento: EventoAvisoLocacao | EventoVezLocacao;
   texto: string;
   codigo: string;
   endereco: string | null;
@@ -55,7 +76,10 @@ export type AvisoReservado = {
 };
 
 export function textoAvisoLocacao(a: AvisoReservado, link: string): string {
-  const titulo = TITULO_AVISO_LOCACAO[a.evento] ?? "Atualizacao na locacao";
+  const titulo =
+    (eventoDeVez(a.evento)
+      ? TITULO_VEZ_LOCACAO[a.evento]
+      : TITULO_AVISO_LOCACAO[a.evento as EventoAvisoLocacao]) ?? "Atualizacao na locacao";
   const linhas = [
     `*${titulo}*`,
     "",
