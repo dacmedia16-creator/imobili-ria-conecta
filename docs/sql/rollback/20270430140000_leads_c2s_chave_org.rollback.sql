@@ -1,4 +1,4 @@
--- Rollback de 20270505120000_leads_c2s_chave_org (t_15752e22, F4a).
+-- Rollback de 20270430140000_leads_c2s_chave_org (t_15752e22, F4a).
 -- ANTES DE TUDO (rollback operacional, sem SQL): remover a chave da imobiliária pela server function removerChaveC2sFn.
 -- Isso apaga o segredo do Vault e o GET /leads/:id volta ao caminho da chave do servidor (só quem já usava) ou a não buscar.
 -- Este arquivo é para remover as funções de vez, DEPOIS de tirar a server function do ar.

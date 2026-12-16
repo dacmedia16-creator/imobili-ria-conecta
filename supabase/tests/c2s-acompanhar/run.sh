@@ -10,8 +10,8 @@ cd "$(dirname "$0")/../../.."
 [[ $HERMES_KANBAN_TASK =~ ^t_[a-f0-9]{8}$ ]]
 kit=/data/hermes-workspaces/max-tecnologia/fabrica/kit-testes
 t=supabase/tests/c2s-acompanhar
-m=supabase/migrations/20270504120000_leads_c2s_acompanhar.sql
-rb=docs/sql/rollback/20270504120000_leads_c2s_acompanhar.rollback.sql
+m=supabase/migrations/20270430130000_leads_c2s_acompanhar.sql
+rb=docs/sql/rollback/20270430130000_leads_c2s_acompanhar.rollback.sql
 c=$(docker run --pull never -d --name "c2sacomp-$HERMES_KANBAN_TASK-$$" --memory 1g --label "max.cartao=$HERMES_KANBAN_TASK" \
   --network none -e POSTGRES_HOST_AUTH_METHOD=trust public.ecr.aws/supabase/postgres:17.6.1.165)
 limpar() {

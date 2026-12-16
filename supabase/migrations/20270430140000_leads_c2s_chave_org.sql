@@ -1,6 +1,6 @@
 -- t_15752e22 (F4a C2S chave por imobiliária): cofre da chave de API do C2S por imobiliária (Supabase Vault).
--- Empilhada sobre a F1 (20270504120000, PR #648): usa o corpo de lead_origens_painel() que a F1 deixou.
--- Rollback: docs/sql/rollback/20270505120000_leads_c2s_chave_org.rollback.sql
+-- Empilhada sobre a F1 (20270430130000, PR #648): usa o corpo de lead_origens_painel() que a F1 deixou.
+-- Rollback: docs/sql/rollback/20270430140000_leads_c2s_chave_org.rollback.sql
 --   Rollback operacional (sem SQL): remover a chave da imobiliária (server function) — volta ao caminho da chave do
 --   servidor (só quem tinha c2s_busca_api antes) ou a "não busca" (400, como hoje sem token).
 --
@@ -19,7 +19,7 @@ BEGIN;
 DO $c$
 BEGIN
   IF md5(pg_get_functiondef('public.lead_origens_painel()'::regprocedure)) <> '6cbb36f7e43145641bdd969fdb6df1cd' THEN
-    RAISE EXCEPTION 'Base diferente da F1 (t_0602913e) em lead_origens_painel: aplique antes a migration 20270504120000';
+    RAISE EXCEPTION 'Base diferente da F1 (t_0602913e) em lead_origens_painel: aplique antes a migration 20270430130000';
   END IF;
   IF to_regprocedure('vault.create_secret(text,text,text,uuid)') IS NULL THEN
     RAISE EXCEPTION 'Supabase Vault indisponível';

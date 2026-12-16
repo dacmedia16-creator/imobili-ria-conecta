@@ -551,7 +551,9 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
                       className="h-7 w-7"
                       aria-label="Remover arquivo do comprovante de renda"
                       disabled={busy}
-                      onClick={() => void rodar(() => removerDocumento(a.id), "Arquivo removido")}
+                      onClick={() =>
+                        void rodar(() => removerDocumento(a.id, d.id), "Arquivo removido")
+                      }
                     >
                       <Trash2 className="h-4 w-4" />
                     </Button>
@@ -664,7 +666,9 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
                       className="h-7 w-7"
                       aria-label="Remover matrícula"
                       disabled={busy}
-                      onClick={() => void rodar(() => removerDocumento(a.id), "Matrícula removida")}
+                      onClick={() =>
+                        void rodar(() => removerDocumento(a.id, d.id), "Matrícula removida")
+                      }
                     >
                       <Trash2 className="h-4 w-4" />
                     </Button>
@@ -955,7 +959,10 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
               }, "Enviada à gestora de locação")
             }
           >
-            <Send className="mr-1 h-4 w-4" /> Enviar para {gestora ?? "a gestora"}
+            <Send className="mr-1 h-4 w-4" />{" "}
+            {d.ciclo?.envio === "enviada" && d.devolvida
+              ? `Reenviar para ${gestora ?? "a gestora"}`
+              : `Enviar para ${gestora ?? "a gestora"}`}
           </Button>
         </div>
       )}

@@ -36,8 +36,25 @@ export const enviarAvisosLocacao = createServerFn({ method: "POST" })
 
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const admin = supabaseAdmin as unknown as SupabaseClient;
-    return await enviarFilaLocacao(data.locacaoId, {
-      rpc: (fn, args) => admin.rpc(fn, args),
+    // F2A (t_cb2d39b9): a aba não consome avisos de mudança de vez (correcao_pre/reenvio_pre); eles saem só
+    // na rodada interna (avisosVezRodada). A aba só espera quando ESTA ficha está na fila do consumidor, com o
+    // mesmo predicado do F1 (locacao_ciclo_servico modo `fila` = pendente, 24 h e loc_ciclo.valido). Aviso de
+    // vez obsoleto (porta desligada, vez já mudada, arquivo) não entra na fila e não trava os avisos comuns.
+    const deps = {
+      rpc: (fn: string, args: Record<string, unknown>) => admin.rpc(fn, args),
       env: process.env as Record<string, string | undefined>,
-    });
+    };
+    const opcoes = {
+      adiarVez: true,
+      pendenteVez: async (id: string) => {
+        const { data: fila, error: e } = await admin.rpc("locacao_ciclo_servico", {
+          id: null,
+          modo: "fila",
+          chave: null,
+        });
+        if (e || !Array.isArray(fila)) throw new Error("leitura");
+        return (fila as unknown[]).includes(id);
+      },
+    };
+    return await enviarFilaLocacao(data.locacaoId, deps, opcoes);
   });

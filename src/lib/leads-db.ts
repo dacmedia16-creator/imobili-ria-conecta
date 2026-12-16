@@ -27,15 +27,18 @@ import {
 import type { ConversaIa, IaConfig, MensagemIa } from "@/lib/leads-ia";
 import { semColunaArquivo } from "@/lib/leads-arquivo";
 import { semColunaDistribuicao } from "@/lib/leads-distribuicao";
+import { semColunaC2s } from "@/lib/leads-c2s-aviso";
 
 // Tabelas/RPCs da migração 20261025120000_leads_piloto (ainda fora de types.ts).
 const db = supabase as unknown as SupabaseClient;
 
 const LEAD_COLS =
-  "id,nome,funil,origem,mensagem,etapa,etapa_em,responsavel_id,atribuido_em,capture_id,captador_id,motivo_perda_id,motivo_perda_obs,created_at,updated_at,aceito_em,ultima_interacao_em,no_banco_desde,simulado,anuncio_codigo,anuncio_portal_id,portal_tipo,portal_temperatura,portal_transacao,sem_prazo,imovel_interesse,arquivado_em,arquivado_por,arquivado_motivo_id,arquivado_obs,prazo_aceite_ate,distribuir_apos";
+  "id,nome,funil,origem,mensagem,etapa,etapa_em,responsavel_id,atribuido_em,capture_id,captador_id,motivo_perda_id,motivo_perda_obs,created_at,updated_at,aceito_em,ultima_interacao_em,no_banco_desde,simulado,anuncio_codigo,anuncio_portal_id,portal_tipo,portal_temperatura,portal_transacao,sem_prazo,imovel_interesse,arquivado_em,arquivado_por,arquivado_motivo_id,arquivado_obs,prazo_aceite_ate,distribuir_apos,c2s_sem_dono";
 // t_8be64394: as mesmas sem as colunas do "Arquivar" (banco ainda sem a migration 20270121120000).
 const LEAD_COLS_BASE = LEAD_COLS.replace(/,arquivado_\w+/g, "");
 // t_737ad55e: as mesmas sem as colunas da distribuição (banco ainda sem a migration 20270224120000).
+// t_f5201c46: sem a coluna do C2S acompanhar (banco ainda sem a migration 20270504120000).
+const SEM_C2S = (cols: string) => cols.replace(/,c2s_sem_dono/g, "");
 const SEM_DIST = (cols: string) => cols.replace(/,(prazo_aceite_ate|distribuir_apos)/g, "");
 
 function falha(error: { message?: string } | null): never {
@@ -87,13 +90,17 @@ export async function listarLeads(
   const pagina = (ordem: string, de: number) =>
     consulta(cols, comArquivo, ordem, de, Math.min(de + PAGINA_PG, LIMITE_LISTA_LEADS) - 1);
   let { data, error } = await pagina("created_at", 0);
+  if (error && semColunaC2s(error)) {
+    cols = SEM_C2S(cols);
+    ({ data, error } = await pagina("created_at", 0));
+  }
   if (error && semColunaDistribuicao(error)) {
-    cols = SEM_DIST(LEAD_COLS);
+    cols = SEM_C2S(SEM_DIST(LEAD_COLS));
     ({ data, error } = await pagina("created_at", 0));
   }
   if (error && semColunaArquivo(error)) {
     if (opts.arquivados) return [];
-    cols = SEM_DIST(LEAD_COLS_BASE);
+    cols = SEM_C2S(SEM_DIST(LEAD_COLS_BASE));
     comArquivo = false;
     ({ data, error } = await pagina("created_at", 0));
   }
@@ -334,12 +341,15 @@ export async function simularLeads(n: number, origem: OrigemSimulador, comCaptac
 
 /** Configuração da imobiliária (a RLS só entrega a da própria). Sem linha = padrão. */
 export async function lerConfig(): Promise<LeadConfig> {
-  const { data, error } = await db
+  const colunas =
+    "prazo_aceite_min,prazo_primeira_interacao_dias,prazo_sem_interacao_dias,distribuicao,form_publico_ativo,form_token,grupo_olx_token_em";
+  let { data, error } = await db
     .from("lead_config")
-    .select(
-      "prazo_aceite_min,prazo_primeira_interacao_dias,prazo_sem_interacao_dias,distribuicao,form_publico_ativo,form_token,grupo_olx_token_em",
-    )
+    .select(colunas + ",c2s_acompanhar")
     .maybeSingle();
+  // Banco ainda sem a migration do C2S acompanhar: chave desligada, nada muda.
+  if (error && semColunaC2s(error))
+    ({ data, error } = await db.from("lead_config").select(colunas).maybeSingle());
   if (error) falha(error);
   return { ...CONFIG_PADRAO, ...((data ?? {}) as Partial<LeadConfig>) };
 }

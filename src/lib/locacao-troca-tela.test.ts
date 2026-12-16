@@ -326,7 +326,8 @@ describe("40) pedido do corretor, faixa para contratos e recusa", () => {
     });
     fireEvent.click(confirmar);
     await waitFor(() =>
-      expect(a.recusar).toHaveBeenCalledWith("p1", "proprietário não aceita fiador"),
+      // F2: a ficha vai junto para o cabeçalho de revisão da aba.
+      expect(a.recusar).toHaveBeenCalledWith("p1", "proprietário não aceita fiador", "loc-1"),
     );
   });
   it("corretor com pedido aberto vê o aviso e pode cancelar (sem novo botão de pedido)", async () => {
@@ -338,6 +339,6 @@ describe("40) pedido do corretor, faixa para contratos e recusa", () => {
     expect(screen.queryByText("Pedir troca de garantia/modelo")).toBeNull();
     expect(screen.queryByTestId("faixa-pedido")).toBeNull();
     fireEvent.click(screen.getByText("Cancelar pedido"));
-    await waitFor(() => expect(a.cancelar).toHaveBeenCalledWith("p1"));
+    await waitFor(() => expect(a.cancelar).toHaveBeenCalledWith("p1", "loc-1"));
   });
 });

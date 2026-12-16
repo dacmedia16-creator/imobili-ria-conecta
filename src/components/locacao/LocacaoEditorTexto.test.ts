@@ -285,7 +285,10 @@ describe("guardar como minuta (item 28)", () => {
   it("a gravação usa a RPC que registra a minuta com origem 'editada'", async () => {
     const { readFileSync } = await import("node:fs");
     const db = readFileSync("src/lib/locacao-db.ts", "utf8");
-    expect(db).toContain('"locacao_texto_guardar"');
+    // F2: o registro passou ao servidor (selo da reserva); o cliente pede tipo "texto_guardar".
+    expect(db).toContain('tipo: "texto_guardar"');
+    const envio = readFileSync("src/lib/locacao-envio.functions.ts", "utf8");
+    expect(envio).toContain('"locacao_texto_guardar"');
     const mig = readFileSync(
       "supabase/migrations/20270211120000_locacao_texto_contrato.sql",
       "utf8",

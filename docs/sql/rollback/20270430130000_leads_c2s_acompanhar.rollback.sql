@@ -1,4 +1,4 @@
--- Rollback de 20270504120000_leads_c2s_acompanhar (t_0602913e).
+-- Rollback de 20270430130000_leads_c2s_acompanhar (t_0602913e).
 -- ANTES DE TUDO (rollback operacional, sem SQL): desligar a chave c2s_acompanhar na imobiliária. Isso já devolve o
 -- recebimento ao comportamento de hoje. Este arquivo é para remover a função de vez, DEPOIS de voltar o front (F2/F3).
 --
