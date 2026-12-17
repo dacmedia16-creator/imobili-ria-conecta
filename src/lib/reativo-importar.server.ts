@@ -11,11 +11,14 @@ import { C2S_API_BASE } from "@/lib/leads-c2s.server";
 // t_25f59705: a C2S ficou lenta e oscilante (timeouts de 60–120 s mesmo com 1 item; 200 em 17,8 s). Página menor
 // (20) = menos para a C2S montar por chamada; UMA tentativa por página aqui, e quem insiste (5 s, 15 s, 30 s…, até
 // ~5 min) é a tela, chamando o passo de novo: cada página salva continua salva e a mesma página reenviada não duplica.
-// Limite de tempo do Worker por requisição usado como referência: 60 s. Pior caso de um passo =
-// ORCAMENTO_PADRAO_MS (20 s: só se começa outra página antes disso) + TIMEOUT_PAGINA_MS (25 s) + gravar ≈ 46 s < 60 s.
+// Limite do Worker: requisição HTTP recebida NÃO tem limite de wall time enquanto o cliente (a tela) estiver
+// conectado; o limite é de CPU e esperar o fetch não conta (Cloudflare, developers.cloudflare.com/workers/platform/limits,
+// "Wall time limits by invocation type"). Por isso o timeout é dimensionado pela latência real da C2S (medida: 1 item
+// em 86,6 s; baixa_delta.py esperava 150 s e funcionava): 150 s por página. ORCAMENTO_PADRAO_MS segue limitando só
+// quando COMEÇAR outra página no mesmo passo (20 s).
 export const POR_PAGINA = 20;
 export const ORCAMENTO_PADRAO_MS = 20_000;
-export const TIMEOUT_PAGINA_MS = 25_000;
+export const TIMEOUT_PAGINA_MS = 150_000;
 export const TENTATIVAS = 1;
 
 type Rpc = (

@@ -131,12 +131,15 @@ export function ReativacaoImportarEnviar({
           return;
         }
         id = r.ok.importacao;
+        if (r.ok.baixados > lidos) falhas = 0; // a C2S lenta mas avançando não esgota os ~5 min
         lidos = r.ok.baixados;
         if (r.ok.lenta) {
           falhas++; // a C2S travou no meio do passo; o progresso salvo já veio na resposta
           const e = esperaDaTentativa(falhas - 1);
           if (e === null) {
-            setErro("A C2S não respondeu agora. O que já foi baixado está salvo.");
+            setErro(
+              `A C2S não respondeu agora. ${lidos} baixados até agora; o que já foi baixado está salvo.`,
+            );
             return;
           }
           setProgresso(`C2S lenta, tentando de novo… ${lidos} baixados até agora`);
