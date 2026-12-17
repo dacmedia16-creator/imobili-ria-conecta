@@ -225,6 +225,50 @@ export function mensagemSegura(m: unknown, token?: string): string {
     .slice(0, 200);
 }
 
+// t_4efb8cf0 (regra de Denis, 17/12): o botão pega 300 aptos dos arquivados mais recentes e PARA, como o processo manual.
+// Fluxo: (1) varre TODOS os abertos (status novo e em negociação, ~1,2 mil: alimentam corretor_cuidando_na_c2s) com 50 por
+// página; (2) lê os arquivados do mais novo para o mais antigo (20 por página). A cada página do passo 2 o banco aplica as
+// MESMAS regras do gravar e, com os aptos que faltam para 300, deixa a importação "pronta" (resumo.parada = antecipada).
+// As fases ficam marcadas no resumo do banco (sinal_fluxo / sinal_fim_novo / sinal_fim_neg) para retomar de onde parou.
+export const POR_PAGINA_ABERTOS = 50;
+type Fase = {
+  nome: "novo" | "neg" | "arq" | "legado";
+  pagC2s: number;
+  perpage: number;
+  status?: string;
+};
+type Marcas = { fluxo: boolean; fimNovo?: number; fimNeg?: number };
+
+function marcasDe(resumo: Obj): Marcas {
+  const n = (v: unknown) => (typeof v === "number" ? v : undefined);
+  return {
+    fluxo: n(resumo.fluxo) !== undefined,
+    fimNovo: n(resumo.fim_novo),
+    fimNeg: n(resumo.fim_neg),
+  };
+}
+
+/** Qual consulta à C2S vem depois da página `pagina` já salva (as páginas do banco são uma fila única). */
+export function faseDe(pagina: number, m: Marcas): Fase {
+  // Importação começada antes deste fluxo (sem a marca): segue como antes, sem o status e com 20 por página.
+  if (pagina > 0 && !m.fluxo) return { nome: "legado", pagC2s: pagina + 1, perpage: POR_PAGINA };
+  if (m.fimNeg !== undefined)
+    return {
+      nome: "arq",
+      pagC2s: pagina - m.fimNeg + 1,
+      perpage: POR_PAGINA,
+      status: "arquivado",
+    };
+  if (m.fimNovo !== undefined)
+    return {
+      nome: "neg",
+      pagC2s: pagina - m.fimNovo + 1,
+      perpage: POR_PAGINA_ABERTOS,
+      status: "em_negociacao",
+    };
+  return { nome: "novo", pagC2s: pagina + 1, perpage: POR_PAGINA_ABERTOS, status: "novo" };
+}
+
 // ----------------------------------------------------------------------------------- C2S + banco
 const dorme = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -233,10 +277,12 @@ async function paginaC2s(
   pagina: number,
   desde: string,
   t0: number,
+  filtro: { status?: string; perpage: number } = { perpage: POR_PAGINA },
 ): Promise<unknown[]> {
   if (!d.token)
     throw new ErroImportar("A chave da C2S não está configurada no servidor.", "sem_chave");
-  const url = `${C2S_API_BASE}/leads?perpage=${POR_PAGINA}&page=${pagina}&sort=-updated_at&updated_gte=${encodeURIComponent(desde)}`;
+  const st = filtro.status ? `&status=${filtro.status}` : "";
+  const url = `${C2S_API_BASE}/leads?perpage=${filtro.perpage}&page=${pagina}&sort=-updated_at&updated_gte=${encodeURIComponent(desde)}${st}`;
   for (let t = 1; t <= TENTATIVAS; t++) {
     try {
       // Chamada SOLTA de propósito: `d.fetchFn(...)` passa `this` = d e o fetch do Workers recusa com
@@ -325,7 +371,8 @@ function log(d: DepsImportar, operacao: string, resultado: string, t0: number, e
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
 function somar(a: Record<string, number>, b: Record<string, number>) {
-  for (const [k, v] of Object.entries(b)) if (k !== "total") a[k] = (a[k] ?? 0) + v;
+  for (const [k, v] of Object.entries(b))
+    if (k !== "total" && !k.startsWith("sinal_")) a[k] = (a[k] ?? 0) + v;
 }
 
 /**
@@ -376,11 +423,16 @@ export async function importarPasso(
     const desde = desdeISO(agora());
     let concluido = false;
     const paginaInicial = pagina;
+    const marcas = marcasDe(obj(imp.resumo));
     do {
       const proxima = pagina + 1;
+      const fase = faseDe(pagina, marcas);
       let leads: unknown[];
       try {
-        leads = await paginaC2s(d, proxima, desde, t0);
+        leads = await paginaC2s(d, fase.pagC2s, desde, t0, {
+          status: fase.status,
+          perpage: fase.perpage,
+        });
       } catch (e) {
         // Já salvou páginas neste passo: devolve o progresso real (a tela espera e retoma) em vez de perdê-lo.
         if (e instanceof ErroImportar && e.codigo === "c2s_falhou" && pagina > paginaInicial) {
@@ -399,12 +451,27 @@ export async function importarPasso(
         throw e;
       }
       const { registros, contagens } = prepararPagina(leads);
-      const ultima = leads.length < POR_PAGINA;
+      const fimDaFase = leads.length < fase.perpage;
+      // Só a fase dos arquivados (ou a legada) termina a importação; as dos abertos passam para a seguinte.
+      const ultima = fase.nome !== "novo" && fase.nome !== "neg" && fimDaFase;
+      const envio: Record<string, number> = { ...contagens };
+      if (proxima === 1) {
+        envio.sinal_fluxo = 1;
+        marcas.fluxo = true;
+      }
+      if (fase.nome === "novo" && fimDaFase) {
+        envio.sinal_fim_novo = 1;
+        marcas.fimNovo = proxima;
+      }
+      if (fase.nome === "neg" && fimDaFase) {
+        envio.sinal_fim_neg = 1;
+        marcas.fimNeg = proxima;
+      }
       const r = await rpc(d, "lead_reativo_importar_pagina", {
         _importacao: id,
         _pagina: proxima,
         _registros: registros,
-        _contagens: contagens,
+        _contagens: envio,
         _ultima: ultima,
       });
       const salvo = obj(r.importacao);
@@ -412,6 +479,8 @@ export async function importarPasso(
       baixados = num(salvo.baixados);
       somar(descartes, contagens);
       concluido = ultima || salvo.estado === "pronta";
+      if (concluido && obj(salvo.resumo).parada === "antecipada")
+        log(d, "passo", "parada_antecipada", t0, { pagina, aptos: num(obj(salvo.resumo).aptos) });
     } while (!concluido && agora() - t0 < orcamento);
     log(d, "passo", concluido ? "pronta" : "continua", t0, { pagina, baixados });
     return { concluido, completo: false, importacao: id, pagina, baixados, pendentes, descartes };
