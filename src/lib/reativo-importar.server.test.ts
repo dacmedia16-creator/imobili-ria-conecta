@@ -10,7 +10,9 @@ import {
   importarGravar,
   importarPasso,
   normalizarTelefone,
+  POR_PAGINA,
   prepararPagina,
+  TIMEOUT_PAGINA_MS,
   type DepsImportar,
 } from "@/lib/reativo-importar.server";
 import { lerEnviar, linhasDescarte } from "@/lib/leads-reativo-enviar";
@@ -212,7 +214,7 @@ function montar(opts: {
                 id: ID,
                 estado: args._ultima ? "pronta" : "baixando",
                 pagina: salvas,
-                baixados: salvas * 50,
+                baixados: salvas * POR_PAGINA,
               },
             },
             error: null,
@@ -224,7 +226,7 @@ function montar(opts: {
   };
   return { deps, chamadas, urls, headers };
 }
-const cheia = (p: number) => Array.from({ length: 50 }, (_, i) => lead(`p${p}-${i}`));
+const cheia = (p: number) => Array.from({ length: POR_PAGINA }, (_, i) => lead(`p${p}-${i}`));
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -240,10 +242,10 @@ describe("importarPasso", () => {
       [2, false],
       [3, true],
     ]);
-    expect((pags[0].args._registros as unknown[]).length).toBe(50);
-    expect(pags[0].args._contagens).toEqual({ total: 50 });
+    expect((pags[0].args._registros as unknown[]).length).toBe(POR_PAGINA);
+    expect(pags[0].args._contagens).toEqual({ total: POR_PAGINA });
     expect(m.headers.every((h) => h === "Bearer token-ficticio")).toBe(true);
-    expect(m.urls[0]).toContain("perpage=50&page=1&sort=updated_at&updated_gte=");
+    expect(m.urls[0]).toContain("perpage=20&page=1&sort=updated_at&updated_gte=");
     expect(new URL(m.urls[0]).searchParams.get("updated_gte")).toMatch(
       /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/,
     );
@@ -309,12 +311,57 @@ describe("importarPasso", () => {
     await expect(importarPasso(m.deps)).rejects.toMatchObject({ codigo: "sem_permissao" });
     expect(m.urls.length).toBe(0);
   });
-  it("C2S fora do ar: tenta 3 vezes e devolve erro, sem gravar página", async () => {
+  it("C2S fora do ar: uma tentativa por passo (a tela insiste), erro c2s_falhou, sem gravar página", async () => {
     vi.spyOn(console, "info").mockImplementation(() => {});
     const m = montar({ paginas: [], paginaErro: () => new Response("x", { status: 502 }) });
     await expect(importarPasso(m.deps)).rejects.toMatchObject({ codigo: "c2s_falhou" });
-    expect(m.urls.length).toBe(3);
+    expect(m.urls.length).toBe(1);
     expect(m.chamadas.some((c) => c.fn === "lead_reativo_importar_pagina")).toBe(false);
+  });
+  it("C2S lenta (t_25f59705): timeouts nas primeiras chamadas e depois sucesso — retoma a importação travada em 'baixando' página 0 sem duplicar", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    let tentativas = 0;
+    const m = montar({
+      paginas: [cheia(1), [lead("fim")]],
+      // importação travada: 'baixando', página 0 (criada antes), reaproveitada pelo banco, sem recomeçar
+      iniciar: { importacao: { id: ID, estado: "baixando", pagina: 0, baixados: 0 }, pendentes: 0 },
+      paginaErro: () => (++tentativas <= 3 ? new Response("timeout", { status: 504 }) : null),
+    });
+    const falhas: string[] = [];
+    let r;
+    for (let passo = 0; passo < 10 && !r?.concluido; passo++) {
+      try {
+        r = await importarPasso(m.deps);
+      } catch (e) {
+        falhas.push((e as ErroImportar).codigo);
+      }
+    }
+    expect(falhas).toEqual(["c2s_falhou", "c2s_falhou", "c2s_falhou"]);
+    expect(r).toMatchObject({ concluido: true, importacao: ID, pagina: 2 });
+    const pags = m.chamadas.filter((c) => c.fn === "lead_reativo_importar_pagina");
+    // nenhuma página gravada durante os timeouts; depois, páginas 1 e 2 uma única vez cada
+    expect(pags.map((c) => c.args._pagina)).toEqual([1, 2]);
+    expect(new Set(pags.map((c) => c.args._importacao))).toEqual(new Set([ID]));
+    // nunca pediu para recomeçar (o que apagaria o que já foi baixado)
+    expect(
+      m.chamadas
+        .filter((c) => c.fn === "lead_reativo_importar_iniciar")
+        .every((c) => c.args._recomecar === false),
+    ).toBe(true);
+  });
+  it("timeout de verdade (AbortSignal) na 2ª página: devolve o progresso salvo com lenta=true", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const m = montar({
+      paginas: [cheia(1), cheia(2)],
+      paginaErro: (n) => (n === 2 ? new Response("x", { status: 504 }) : null),
+    });
+    const r = await importarPasso(m.deps);
+    expect(r).toMatchObject({ concluido: false, lenta: true, pagina: 1, baixados: POR_PAGINA });
+  });
+  it("limites do Worker: pior caso de um passo cabe com folga em 60 s", async () => {
+    const { ORCAMENTO_PADRAO_MS } = await import("@/lib/reativo-importar.server");
+    expect(POR_PAGINA).toBe(20);
+    expect(ORCAMENTO_PADRAO_MS + TIMEOUT_PAGINA_MS).toBeLessThanOrEqual(50_000);
   });
   it("C2S recusa a chave (401): não insiste", async () => {
     vi.spyOn(console, "info").mockImplementation(() => {});

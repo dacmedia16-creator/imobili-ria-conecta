@@ -26,13 +26,34 @@ import type { ResumoGravar } from "@/lib/reativo-importar.server";
 
 type Resp<T> = { ok: T } | { erro: string; codigo: string };
 
-export function ReativacaoImportarEnviar({ onMudou }: { onMudou?: () => void }) {
+// t_25f59705: C2S lenta. Timeout/5xx/queda de rede no passo = espera crescente e tenta de novo sozinho, até ~5 min
+// de espera somados; só então mostra o erro. 401/403 (codigo "sem_chave") e erros do banco param na hora.
+export const ESPERAS_MS = [5_000, 15_000, 30_000];
+export const ESPERA_TOTAL_MS = 300_000;
+/** Espera da n-ésima nova tentativa seguida (0 = primeira); null = estourou o total e deve mostrar o erro. */
+export function esperaDaTentativa(n: number): number | null {
+  let gasto = 0;
+  for (let i = 0; i < n; i++) gasto += ESPERAS_MS[Math.min(i, ESPERAS_MS.length - 1)];
+  const e = ESPERAS_MS[Math.min(n, ESPERAS_MS.length - 1)];
+  return gasto + e > ESPERA_TOTAL_MS ? null : e;
+}
+const dormir = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+export function ReativacaoImportarEnviar({
+  onMudou,
+  espera = dormir,
+}: {
+  onMudou?: () => void;
+  /** Só para teste: troca a espera real. */
+  espera?: (ms: number) => Promise<void>;
+}) {
   const passo = useServerFn(importarPassoFn) as unknown as (a: {
     data: { recomecar?: boolean };
   }) => Promise<
     Resp<{
       concluido: boolean;
       completo: boolean;
+      lenta?: boolean;
       importacao: string | null;
       baixados: number;
       pagina: number;
@@ -74,19 +95,56 @@ export function ReativacaoImportarEnviar({ onMudou }: { onMudou?: () => void }) 
     setResumo(null);
     try {
       let id: string | null = null;
+      let falhas = 0; // falhas seguidas por C2S lenta; zera a cada passo que dá certo
+      let lidos = 0;
       // O servidor baixa um trecho por chamada (limite de tempo do Worker); repete até terminar.
-      for (let volta = 0; volta < 200; volta++) {
-        const r = await passo({ data: {} });
-        if ("erro" in r) {
-          setErro(r.erro);
+      for (let volta = 0; volta < 1000; volta++) {
+        let r: Awaited<ReturnType<typeof passo>> | null = null;
+        let rede = false;
+        try {
+          r = await passo({ data: {} });
+        } catch {
+          rede = true; // timeout do próprio Worker / rede caiu: tenta de novo como a C2S lenta
+        }
+        if (r && "erro" in r && r.codigo !== "c2s_falhou") {
+          setErro(r.erro); // chave recusada (401/403), permissão, banco: para na hora
           return;
         }
+        if (rede || (r && "erro" in r)) {
+          const e = esperaDaTentativa(falhas);
+          if (e === null) {
+            setErro(
+              r && "erro" in r
+                ? r.erro
+                : "Não foi possível importar agora. O que já foi baixado está salvo; toque de novo.",
+            );
+            return;
+          }
+          falhas++;
+          setProgresso(`C2S lenta, tentando de novo… ${lidos} baixados até agora`);
+          await espera(e);
+          continue;
+        }
+        if (!r || "erro" in r) return;
         if (r.ok.completo) {
           setErro("Já há 300 clientes esperando envio. Envie antes de importar mais.");
           return;
         }
         id = r.ok.importacao;
-        setProgresso(`Baixando da C2S… ${r.ok.baixados} lidos`);
+        lidos = r.ok.baixados;
+        if (r.ok.lenta) {
+          falhas++; // a C2S travou no meio do passo; o progresso salvo já veio na resposta
+          const e = esperaDaTentativa(falhas - 1);
+          if (e === null) {
+            setErro("A C2S não respondeu agora. O que já foi baixado está salvo.");
+            return;
+          }
+          setProgresso(`C2S lenta, tentando de novo… ${lidos} baixados até agora`);
+          await espera(e);
+          continue;
+        }
+        falhas = 0;
+        setProgresso(`Baixando da C2S… ${lidos} lidos`);
         if (r.ok.concluido) break;
       }
       if (!id) return;
