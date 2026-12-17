@@ -3,12 +3,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   arquivadoEm,
+  ateISO,
   classificarLead,
   desdeISO,
   ErroImportar,
   importarDesfazer,
   importarGravar,
   importarPasso,
+  mensagemSegura,
   normalizarTelefone,
   POR_PAGINA,
   prepararPagina,
@@ -245,7 +247,7 @@ describe("importarPasso", () => {
     expect((pags[0].args._registros as unknown[]).length).toBe(POR_PAGINA);
     expect(pags[0].args._contagens).toEqual({ total: POR_PAGINA });
     expect(m.headers.every((h) => h === "Bearer token-ficticio")).toBe(true);
-    expect(m.urls[0]).toContain("perpage=20&page=1&sort=updated_at&updated_gte=");
+    expect(m.urls[0]).toContain("perpage=20&page=1&sort=-updated_at&updated_gte=");
     expect(new URL(m.urls[0]).searchParams.get("updated_gte")).toMatch(
       /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/,
     );
@@ -569,5 +571,179 @@ describe("Enviar: leitura da resposta da RPC", () => {
   it("resposta desconhecida nunca vira sucesso", () => {
     expect(lerEnviar(null)).toMatchObject({ ok: false });
     expect(lerEnviar({})).toMatchObject({ ok: false });
+  });
+});
+
+// --------------------------------------------------------------------------- t_4efb8cf0: mesmo recorte do baixa_delta/lote6
+describe("recorte da consulta à C2S (t_4efb8cf0)", () => {
+  it("ateISO: 31 dias atrás, no começo do dia UTC, formato %FT%TZ, estável durante o dia", () => {
+    expect(ateISO(Date.parse("2026-12-17T09:07:00Z"))).toBe("2026-11-16T00:00:00Z");
+    expect(ateISO(Date.parse("2026-12-17T23:59:59.999Z"))).toBe("2026-11-16T00:00:00Z");
+    expect(ateISO(Date.parse("2026-12-18T00:00:00Z"))).toBe("2026-11-17T00:00:00Z");
+    expect(ateISO(Date.parse("2027-03-01T10:00:00Z"))).toBe("2027-01-29T00:00:00Z");
+  });
+
+  it("a consulta pede do mais novo para o mais antigo, com updated_gte e updated_lt (e não do mais antigo para o novo)", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const m = montar({ paginas: [[lead("fim")]] });
+    m.deps.agora = () => Date.parse("2026-12-17T09:07:00Z");
+    await importarPasso(m.deps);
+    const q = new URL(m.urls[0]).searchParams;
+    expect(q.get("sort")).toBe("-updated_at");
+    expect(q.get("updated_gte")).toBe("2026-06-01T00:00:00Z");
+    expect(q.get("updated_lt")).toBe("2026-11-16T00:00:00Z");
+    expect(q.get("perpage")).toBe("20");
+  });
+
+  // Reproduz o caso: C2S falsa com 2 meses de "lost/Compra" arquivados (updated_at = data do arquivamento) mais as
+  // atualizações recentes (últimos 31 dias, não podem receber) cheias de não-venda. A consulta antiga (ordem crescente,
+  // sem teto) gasta páginas em jun/jul e nunca chega nos elegíveis de set/out; a nova chega logo e grava.
+  function c2sFalsa() {
+    const itens: { id: string; upd: string; l: ReturnType<typeof lead> }[] = [];
+    // 60 elegíveis (Compra, celular válido) arquivados entre 20/09 e 19/10
+    for (let i = 0; i < 60; i++) {
+      const dia = new Date(Date.UTC(2026, 8, 20 + Math.floor(i / 2), 10, i % 60));
+      const upd = dia.toISOString().replace(/\.\d{3}Z$/, "Z");
+      const tel = `1599${String(1000000 + i).padStart(7, "0")}`;
+      itens.push({
+        id: `ok${i}`,
+        upd,
+        l: com(`ok${i}`, (a) => {
+          a.customer = { name: "Fulano", phone: tel };
+          a.updated_at = upd;
+          a.log = [{ body: "Lead arquivado", created_at: upd }];
+        }),
+      });
+    }
+    // 800 não-venda antigos (junho) e 800 não-venda recentes (dezembro)
+    for (let i = 0; i < 800; i++) {
+      const u1 = `2026-06-${String(2 + (i % 20)).padStart(2, "0")}T10:00:00Z`;
+      const u2 = `2026-12-${String(1 + (i % 15)).padStart(2, "0")}T10:00:00Z`;
+      for (const [k, u] of [
+        ["ve", u1],
+        ["rc", u2],
+      ] as const)
+        itens.push({
+          id: `${k}${i}`,
+          upd: u,
+          l: com(`${k}${i}`, (a) => {
+            a.product = { real_estate_detail: { negotiation_name: "Aluguel" } };
+            a.updated_at = u;
+          }),
+        });
+    }
+    return itens;
+  }
+  function pagina(itens: ReturnType<typeof c2sFalsa>, url: string): unknown[] {
+    const q = new URL(url).searchParams;
+    const gte = q.get("updated_gte") ?? "";
+    const lt = q.get("updated_lt");
+    const desc = (q.get("sort") ?? "").startsWith("-");
+    const f = itens
+      .filter((x) => x.upd >= gte && (lt === null || x.upd < lt))
+      .sort((a, b) => (desc ? b.upd.localeCompare(a.upd) : a.upd.localeCompare(b.upd)));
+    const n = Number(q.get("page"));
+    return f.slice((n - 1) * 20, n * 20).map((x) => x.l);
+  }
+
+  it("com a consulta nova, os elegíveis do recorte chegam ao banco nas primeiras páginas; com a antiga, não", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const itens = c2sFalsa();
+    const agora = () => Date.parse("2026-12-17T09:07:00Z");
+    const rodar = async (antiga: boolean, limite: number) => {
+      const gravados: string[] = [];
+      let paginas = 0;
+      const fetchFn = (async (input: RequestInfo | URL) => {
+        let url = String(input);
+        if (antiga) {
+          const u = new URL(url);
+          u.searchParams.delete("updated_lt");
+          u.searchParams.set("sort", "updated_at");
+          url = u.toString();
+        }
+        paginas++;
+        return new Response(JSON.stringify({ data: pagina(itens, url) }), { status: 200 });
+      }) as unknown as typeof fetch;
+      let pg = 0;
+      const deps: DepsImportar = {
+        token: "token-ficticio",
+        fetchFn,
+        requestId: "r",
+        espera: async () => {},
+        agora,
+        orcamentoMs: 1_000_000,
+        usuario: {
+          rpc: async (fn, args) => {
+            if (fn === "lead_reativo_importar_iniciar")
+              return {
+                data: {
+                  importacao: { id: ID, estado: "baixando", pagina: 0, baixados: 0 },
+                  pendentes: 0,
+                },
+                error: null,
+              };
+            if (fn === "lead_reativo_importar_pagina") {
+              pg = args._pagina as number;
+              for (const r of args._registros as { c2s: string; aberto: boolean }[])
+                if (!r.aberto) gravados.push(r.c2s);
+              // simulação: ambas leem o mesmo orçamento de páginas (20) e param
+              const parar = pg >= limite;
+              return {
+                data: {
+                  importacao: {
+                    id: ID,
+                    estado: args._ultima || parar ? "pronta" : "baixando",
+                    pagina: pg,
+                    baixados: pg * 20,
+                  },
+                },
+                error: null,
+              };
+            }
+            return { data: { impedimento: "x" }, error: null };
+          },
+        },
+      };
+      await importarPasso(deps);
+      return { gravados, paginas };
+    };
+    const nova = await rodar(false, 20);
+    const antiga = await rodar(true, 20);
+    // nova: os 60 elegíveis (set/out) são os mais novos da janela: ficam nas 3 primeiras páginas
+    expect(nova.gravados.filter((c) => c.startsWith("ok")).length).toBe(60);
+    expect(nova.gravados.some((c) => c.startsWith("rc"))).toBe(false); // recentes (últimos 31 dias) nem são lidos
+    expect(nova.paginas).toBe(20);
+    // antiga: 20 páginas só de junho/não-venda (800 itens = 40 páginas): nenhum elegível
+    expect(antiga.gravados.filter((c) => c.startsWith("ok")).length).toBe(0);
+  });
+
+  it("c2s_falhou deixa no log o status e a mensagem real da C2S (sem chave, URL nem número longo)", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const m = montar({
+      paginas: [[lead("fim")]],
+      paginaErro: () =>
+        new Response(
+          JSON.stringify({
+            success: false,
+            message:
+              "Too many requests for Bearer token-ficticio at https://api.x/leads?phone=5511999999999",
+          }),
+          { status: 429 },
+        ),
+    });
+    await expect(importarPasso(m.deps)).rejects.toMatchObject({ codigo: "c2s_falhou" });
+    const saida = info.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(saida).toContain('"status":429');
+    expect(saida).toContain("Too many requests");
+    expect(saida).not.toMatch(/token-ficticio|5511999999999|api\.x/);
+  });
+
+  it("mensagemSegura: limita tamanho, tira URL/chave/números longos e aceita Error", () => {
+    expect(mensagemSegura(new Error("falhou 5511999999999 em https://a.b/c?d=1"), "k")).toBe(
+      "falhou [n] em [url]",
+    );
+    expect(mensagemSegura("x".repeat(500)).length).toBe(200);
+    expect(mensagemSegura("chave segredo123 ok", "segredo123")).toBe("chave [chave] ok");
+    expect(mensagemSegura(undefined)).toBe("");
   });
 });
