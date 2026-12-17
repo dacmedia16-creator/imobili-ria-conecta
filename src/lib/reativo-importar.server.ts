@@ -208,17 +208,10 @@ export function desdeISO(agora: number): string {
 }
 
 /**
- * Fim da janela: 31 dias atrás, no começo do dia (UTC). Quem foi arquivado depois disso não pode receber (regra do
- * banco: arquivado há 31+ dias). Na C2S o `updated_at` de um lead arquivado é a data do arquivamento (300 de 300 do
- * gabarito do lote 6: diferença 0 dia), então `updated_lt` corta no servidor da C2S o que o banco descartaria.
- * Dia cheio de propósito: o valor não muda durante o dia e a paginação entre os passos não se desloca.
+ * SEM teto `updated_lt` (revisão t_4efb8cf0): os leads ABERTOS (new/under_negotiation) com atividade no último mês
+ * alimentam `corretor_cuidando_na_c2s` no gravar, como no lote5.py (abertos de TODA a cópia). A ordem decrescente
+ * traz primeiro os recentes (abertos) e depois os arquivados do mais novo ao mais antigo.
  */
-export function ateISO(agora: number): string {
-  const d = new Date(agora - 31 * 24 * 3600 * 1000);
-  d.setUTCHours(0, 0, 0, 0);
-  return d.toISOString().replace(/\.\d{3}Z$/, "Z");
-}
-
 /** Mensagem de erro para o log: sem chave, sem URL, sem telefone/número longo, no máximo 200 caracteres. */
 export function mensagemSegura(m: unknown, token?: string): string {
   let t = typeof m === "string" ? m : m instanceof Error ? m.message : "";
@@ -239,12 +232,11 @@ async function paginaC2s(
   d: DepsImportar,
   pagina: number,
   desde: string,
-  ate: string,
   t0: number,
 ): Promise<unknown[]> {
   if (!d.token)
     throw new ErroImportar("A chave da C2S não está configurada no servidor.", "sem_chave");
-  const url = `${C2S_API_BASE}/leads?perpage=${POR_PAGINA}&page=${pagina}&sort=-updated_at&updated_gte=${encodeURIComponent(desde)}&updated_lt=${encodeURIComponent(ate)}`;
+  const url = `${C2S_API_BASE}/leads?perpage=${POR_PAGINA}&page=${pagina}&sort=-updated_at&updated_gte=${encodeURIComponent(desde)}`;
   for (let t = 1; t <= TENTATIVAS; t++) {
     try {
       // Chamada SOLTA de propósito: `d.fetchFn(...)` passa `this` = d e o fetch do Workers recusa com
@@ -382,14 +374,13 @@ export async function importarPasso(
       };
     }
     const desde = desdeISO(agora());
-    const ate = ateISO(agora());
     let concluido = false;
     const paginaInicial = pagina;
     do {
       const proxima = pagina + 1;
       let leads: unknown[];
       try {
-        leads = await paginaC2s(d, proxima, desde, ate, t0);
+        leads = await paginaC2s(d, proxima, desde, t0);
       } catch (e) {
         // Já salvou páginas neste passo: devolve o progresso real (a tela espera e retoma) em vez de perdê-lo.
         if (e instanceof ErroImportar && e.codigo === "c2s_falhou" && pagina > paginaInicial) {
