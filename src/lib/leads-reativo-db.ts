@@ -115,3 +115,41 @@ export async function idsReativacao(ids: string[]): Promise<Set<string>> {
   if (error) return new Set();
   return new Set(((data ?? []) as { id: string }[]).map((r) => r.id));
 }
+
+// ---------------------------------------------------------------------------------------------
+// t_ce96f5bf (Fatia 2): "Enviar" e estado do importar (RPCs da migration 20270507120000, só o titular).
+/** 1 clique = 1 lote de até 50 (o banco confere chips e histórico). Devolve a resposta crua para lerEnviar. */
+export async function enviarReativo(n = 50): Promise<unknown> {
+  const { data, error } = await db.rpc("lead_reativo_enviar", { _n: n });
+  if (error)
+    throw new ErroLote("Não foi possível enviar agora. Nada foi enviado.", error.code ?? "");
+  return data;
+}
+
+export type EstadoImportar = {
+  pendentes: number;
+  elegiveis: number;
+  saldo: number | null;
+  ativo: boolean;
+  importacao: { id: string; estado: string; pagina: number; baixados: number } | null;
+  ultima: { id: string; estado: string } | null;
+};
+
+export async function estadoImportar(): Promise<EstadoImportar> {
+  const { data, error } = await db.rpc("lead_reativo_importar_estado");
+  if (error) throw new ErroLote("Não foi possível conferir a importação.", error.code ?? "");
+  const o = (data ?? {}) as Record<string, unknown>;
+  const n = (v: unknown) => (typeof v === "number" ? v : 0);
+  const imp = (v: unknown) =>
+    v && typeof v === "object"
+      ? (v as { id: string; estado: string; pagina: number; baixados: number })
+      : null;
+  return {
+    pendentes: n(o.pendentes),
+    elegiveis: n(o.elegiveis),
+    saldo: typeof o.saldo === "number" ? o.saldo : null,
+    ativo: o.ativo === true,
+    importacao: imp(o.importacao),
+    ultima: imp(o.ultima),
+  };
+}

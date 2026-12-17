@@ -198,6 +198,15 @@ http
         if (!cfg.titular) return send(res, 403, { code: "42501", message: "acesso negado" });
         return send(res, 200, estadoAtual());
       }
+      if (fn === "lead_reativo_importar_estado")
+        return send(res, 200, {
+          pendentes: 120,
+          elegiveis: 120,
+          saldo: 50,
+          ativo: false,
+          importacao: null,
+          ultima: null,
+        });
       if (fn === "lead_reativo_sou_dono") return send(res, 200, true);
       if (fn === "lead_reativo_placar")
         return send(res, 200, {
