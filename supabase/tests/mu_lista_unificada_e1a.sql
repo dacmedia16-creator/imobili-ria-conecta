@@ -49,7 +49,9 @@ DO $$ DECLARE k text; BEGIN
     (pg_temp.u('cor'), 'corretor', pg_temp.o('A')), (pg_temp.u('jur'), 'juridico', pg_temp.o('A')),
     (pg_temp.u('fin'), 'financeiro', pg_temp.o('A')), (pg_temp.u('one'), 'corretor', pg_temp.o('A')),
     (pg_temp.u('mu'), 'corretor', pg_temp.o('A')), (pg_temp.u('mu'), 'juridico', pg_temp.o('B')),
-    (pg_temp.u('vi'), 'corretor', pg_temp.o('A')), (pg_temp.u('vo'), 'corretor', pg_temp.o('A')), (pg_temp.u('vp'), 'corretor', pg_temp.o('A'));
+    (pg_temp.u('vi'), 'corretor', pg_temp.o('A')), (pg_temp.u('vo'), 'corretor', pg_temp.o('A')), (pg_temp.u('vp'), 'corretor', pg_temp.o('A')),
+    -- E2a: mu_orgs_visiveis exige papel na imobiliária; estes papéis mantêm o teste isolando só a condição original (vínculo inativo, imobiliária inativa, contexto de plataforma)
+    (pg_temp.u('vi'), 'corretor', pg_temp.o('C')), (pg_temp.u('vo'), 'corretor', pg_temp.o('B')), (pg_temp.u('plat'), 'corretor', pg_temp.o('B'));
 END $$;
 -- banco de teste restaurado só do schema public: auth.sessions pode não ter not_after (existe na produção); desfeito no ROLLBACK
 ALTER TABLE auth.sessions ADD COLUMN IF NOT EXISTS not_after timestamptz;

@@ -1,6 +1,6 @@
 -- Suíte da E4a (t_f3f0d643): leitura de `notifications` por imobiliária da chave única. Só dados fictícios (@example.test),
 -- nunca imprime linha de tabela. Rodar SEMPRE pelo runner-sql.sh, arquivos NESTA ordem: mu_lista_unificada_e4a_montagem.sql,
--- a migration E1a, a migration E4a e esta suíte; total 24 (catálogo mu_lista_unificada_e4a.catalogo.txt).
+-- a migration E1a, a migration E4a e esta suíte; total 21 (catálogo mu_lista_unificada_e4a.catalogo.txt).
 -- Avisos: PA/PB = de P na imobiliária A/B; QA/QB = de Q; a2A, bcB, soloA, ccC = de outras pessoas.
 CREATE TEMP TABLE r(ok bool, msg text);
 GRANT ALL ON r TO authenticated, anon;
@@ -9,7 +9,7 @@ GRANT EXECUTE ON FUNCTION pg_temp.ok(bool, text) TO authenticated, anon;
 
 -- ---------- Equivalência (chave desligada para todos): ids depois = ids antes ----------
 SELECT pg_temp.ok(
-  (SELECT count(*) FROM eq_antes) = 7
+  (SELECT count(*) FROM eq_antes) = 8
   AND NOT EXISTS (SELECT 1 FROM eq_antes a WHERE pg_temp.ids(a.k) IS DISTINCT FROM a.l),
   'equivalência: quem tem 1 imobiliária vê o mesmo conjunto de antes');
 
@@ -33,7 +33,8 @@ DELETE FROM public.user_org_last_used WHERE user_id = pg_temp.u('P');
 
 -- ---------- Liga a chave de P, Q e solo (insert direto: a E4a não depende da função de ligar) ----------
 INSERT INTO public.mu_lista_unificada (user_id, ligada, ligado_por) VALUES
-  (pg_temp.u('P'), true, pg_temp.u('P')), (pg_temp.u('Q'), true, pg_temp.u('P')), (pg_temp.u('solo'), true, pg_temp.u('P'));
+  (pg_temp.u('P'), true, pg_temp.u('P')), (pg_temp.u('Q'), true, pg_temp.u('P')), (pg_temp.u('solo'), true, pg_temp.u('P')),
+  (pg_temp.u('sp'), true, pg_temp.u('P'));
 
 SELECT pg_temp.ok('PA' = ANY (pg_temp.ids('P')), 'P ligada vê o próprio aviso em A');
 SELECT pg_temp.ok('PB' = ANY (pg_temp.ids('P')), 'P ligada vê o próprio aviso em B');
@@ -42,7 +43,8 @@ SELECT pg_temp.ok(NOT ('a2A' = ANY (pg_temp.ids('P'))) AND NOT ('bcB' = ANY (pg_
 SELECT pg_temp.ok(NOT ('ccC' = ANY (pg_temp.ids('P'))), 'P ligada não vê aviso da imobiliária C');
 SELECT pg_temp.ok(pg_temp.ids('Q') = ARRAY['QA','QB'], 'Q ligada vê só os próprios avisos, em A e em B');
 SELECT pg_temp.ok(NOT ('PA' = ANY (pg_temp.ids('Q'))) AND NOT ('PB' = ANY (pg_temp.ids('Q'))), 'Q admin em A não vê aviso de P');
-SELECT pg_temp.ok(pg_temp.ids('solo') = ARRAY['soloA'], 'chave ligada com 1 só imobiliária: só a da sessão');
+SELECT pg_temp.ok(pg_temp.ids('solo') = ARRAY['soloA'] AND pg_temp.ids('sp') = ARRAY['spA'],
+  'chave ligada com 1 só imobiliária: só a da sessão; vínculo em B sem papel em B = nada de B (spB não aparece)');
 
 -- ---------- Escrita continua só na imobiliária da sessão (P ligada, ctx A) ----------
 CREATE TEMP TABLE esc (n int, e text);
