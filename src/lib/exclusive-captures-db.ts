@@ -15,6 +15,7 @@ import { creciReal } from "./exclusive-captures-ocr";
 import type { PayloadCorrecao } from "./captacao-correcao";
 import { storageOrganizationPath } from "./storage-org";
 import { descricaoOutroErro } from "./captacao-outros-documentos";
+import { MAX_BYTES_PADRAO, prepararArquivoParaUpload } from "./upload-documento";
 
 // Tipos das novas tabelas/RPCs são gerados pelo Supabase somente após a migration.
 // Isolar o cast evita editar types.ts, que é gerado automaticamente pelo projeto.
@@ -274,26 +275,25 @@ export async function uploadCaptureDocument(
   /** Cadastro manual: o contrato assinado pode ser foto (o banco confere a marca da captação). */
   opts: { manual?: boolean } = {},
 ) {
-  const extByMime: Record<string, string> = {
-    "application/pdf": "pdf",
-    "image/jpeg": "jpg",
-    "image/png": "png",
-    "image/webp": "webp",
-  };
-  const ext = extByMime[file.type];
-  if (!ext || file.size > 16 * 1024 * 1024 || file.size === 0)
-    throw new Error("Envie PDF/JPG/PNG/WEBP de até 16 MB");
-  if ((kind === "gerado" || (kind === "assinado" && !opts.manual)) && ext !== "pdf")
-    throw new Error("Contrato deve ser PDF");
-  const path = await storageOrganizationPath(`${id}/${crypto.randomUUID()}.${ext}`);
-  const { error } = await bucket().upload(path, file, { upsert: false, contentType: file.type });
+  // Contrato gerado/assinado (não manual) é só PDF; o resto aceita foto (HEIC vira JPG, imagem grande é reduzida).
+  const soPdf = kind === "gerado" || (kind === "assinado" && !opts.manual);
+  const prep = await prepararArquivoParaUpload(file, {
+    maxBytes: MAX_BYTES_PADRAO,
+    aceitaImagem: !soPdf,
+    mensagemFormato: soPdf ? "Contrato deve ser PDF" : undefined,
+  });
+  const path = await storageOrganizationPath(`${id}/${crypto.randomUUID()}.${prep.ext}`);
+  const { error } = await bucket().upload(path, prep.file, {
+    upsert: false,
+    contentType: prep.contentType,
+  });
   check(error);
   const { error: registerError } = await db.rpc("exclusive_register_document", {
     _id: id,
     _kind: kind,
     _owner: owner,
     _path: path,
-    _file_name: file.name,
+    _file_name: prep.file.name,
   });
   check(registerError);
   return path;
@@ -303,8 +303,12 @@ export async function uploadCaptureDocument(
  * anexa, grava a data e aprova na mesma transação (o banco confere quem pode, a etapa e a Clicksign de novo).
  */
 export async function anexarAssinadoPapel(id: string, file: File, signedOn: string) {
-  if (file.type !== "application/pdf" || file.size > 16 * 1024 * 1024 || file.size === 0)
-    throw new Error("Envie o contrato assinado em PDF de até 16 MB");
+  const prep = await prepararArquivoParaUpload(file, {
+    maxBytes: MAX_BYTES_PADRAO,
+    aceitaImagem: false,
+    mensagemFormato: "Envie o contrato assinado em PDF de até 16 MB",
+  });
+  file = prep.file;
   const path = await storageOrganizationPath(`${id}/${crypto.randomUUID()}.pdf`);
   const { error } = await bucket().upload(path, file, { upsert: false, contentType: file.type });
   check(error);
@@ -335,17 +339,13 @@ export async function uploadOutroDocumento(
 ) {
   const erro = descricaoOutroErro(descricao);
   if (erro) throw new Error(erro);
-  const extByMime: Record<string, string> = {
-    "application/pdf": "pdf",
-    "image/jpeg": "jpg",
-    "image/png": "png",
-    "image/webp": "webp",
-  };
-  const ext = extByMime[file.type];
-  if (!ext || file.size > 16 * 1024 * 1024 || file.size === 0)
-    throw new Error("Envie PDF/JPG/PNG/WEBP de até 16 MB");
-  const path = await storageOrganizationPath(`${id}/${crypto.randomUUID()}.${ext}`);
-  const { error } = await bucket().upload(path, file, { upsert: false, contentType: file.type });
+  const prep = await prepararArquivoParaUpload(file, { maxBytes: MAX_BYTES_PADRAO });
+  file = prep.file;
+  const path = await storageOrganizationPath(`${id}/${crypto.randomUUID()}.${prep.ext}`);
+  const { error } = await bucket().upload(path, file, {
+    upsert: false,
+    contentType: prep.contentType,
+  });
   check(error);
   // RPC nova (20270125120000) ainda fora dos tipos gerados: chamada sem tipagem.
   const rpc = db.rpc as unknown as (
