@@ -1,0 +1,4 @@
+supabase/migrations/20270519120000_mu_lista_unificada_e4a.sql
+supabase/rollback/20270519120000_mu_lista_unificada_e4a.rollback.sql
+supabase/tests/mu_lista_unificada_e4a*
+.fabrica/t_f3f0d643/escopo.txt

@@ -1,0 +1,22 @@
+# Catálogo E4a (t_f3f0d643) — 21 rótulos
+equivalência: quem tem 1 imobiliária vê o mesmo conjunto de antes
+catálogo: 4 restritivas, notif_* intactas, mesma chave da lista (sem 2ª chave)
+P desligada ctx A só PA
+P desligada ctx B só PB
+P ligada vê o próprio aviso em A
+P ligada vê o próprio aviso em B
+P ligada não vê aviso de Q (nem em A nem em B)
+P ligada não vê aviso de outra pessoa (a2, bcor)
+P ligada não vê aviso da imobiliária C
+Q ligada vê só os próprios avisos, em A e em B
+Q admin em A não vê aviso de P
+chave ligada com 1 só imobiliária: só a da sessão
+escrita: P ligada ctx A não atualiza PB
+escrita: P ligada ctx A não apaga PB
+escrita: P ligada ctx A não insere em B
+escrita: P ligada ainda marca como lido o aviso da sessão
+C admin não vê A/B; C corretor vê só o seu
+sem login não vê nada
+chave desligada: P volta a só PA (sininho junto com a lista)
+chave religada: P vê PA e PB de novo
+P após revoke B não vê PB
