@@ -53,3 +53,14 @@ autorizar: team leader recebe 42501
 autorizar: corretor recebe 42501
 autorizar: admin de outra imobiliária (B) recebe a própria imobiliária
 autorizar: sem login recebe 42501
+plataforma: super admin lê a chave da org para assinar
+plataforma: super admin grava em qualquer imobiliária (A, sem papel nela)
+plataforma: gravou na B sem ter papel na B (nem em lugar nenhum)
+plataforma: auditoria registra o ator real (gravada, link e assinatura)
+plataforma: super admin remove a chave
+plataforma: organização inexistente recebe 42501
+plataforma: admin comum de outra imobiliária segue com 42501
+plataforma: corretor segue com 42501 (remover)
+plataforma: corretor segue com 42501 (link)
+plataforma: validação do valor continua valendo (22023)
+plataforma: RPC segue fechada ao navegador (authenticated 42501)

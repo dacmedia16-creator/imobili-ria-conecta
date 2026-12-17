@@ -72,6 +72,11 @@ async function orgDoAdmin(d: DepsChave): Promise<string> {
 }
 
 const falhaBanco = () => new ErroChaveC2s("Não foi possível salvar agora. Tente de novo.", "erro");
+export const MSG_SEM_PERMISSAO_CHAVE =
+  "Apenas o administrador desta imobiliária pode mexer na chave do C2S.";
+/** 42501 do banco (ator não é admin da org nem da plataforma) → mensagem certa, em vez da genérica. */
+const falhaRpc = (e: { code?: string } | null) =>
+  e?.code === "42501" ? new ErroChaveC2s(MSG_SEM_PERMISSAO_CHAVE, "sem_permissao") : falhaBanco();
 
 export async function gravarChaveC2s(d: DepsChave, valor: string): Promise<{ ok: true }> {
   const t0 = (d.agora ?? Date.now)();
@@ -90,7 +95,7 @@ export async function gravarChaveC2s(d: DepsChave, valor: string): Promise<{ ok:
       _actor: d.userId,
       _valor: v,
     });
-    if (r.error) throw falhaBanco();
+    if (r.error) throw falhaRpc(r.error);
     log(d, "gravar", org, "ok", t0);
     return { ok: true };
   } catch (e) {
@@ -105,7 +110,7 @@ export async function removerChaveC2s(d: DepsChave): Promise<{ removida: boolean
   try {
     org = await orgDoAdmin(d);
     const r = await d.admin.rpc("lead_c2s_chave_remover", { _org: org, _actor: d.userId });
-    if (r.error) throw falhaBanco();
+    if (r.error) throw falhaRpc(r.error);
     log(d, "remover", org, "ok", t0);
     return { removida: r.data === true };
   } catch (e) {
@@ -156,7 +161,7 @@ export async function gerarLinkEAssinarC2s(
     if (!d.origem) throw new ErroChaveC2s("Endereço do sistema não configurado.", "sem_origem");
     const st = await d.admin.rpc("lead_c2s_chave_status", { _org: org });
     const status = (st.data ?? {}) as { configurada?: boolean; link_ativo?: boolean };
-    if (st.error) throw falhaBanco();
+    if (st.error) throw falhaRpc(st.error);
     if (!status.configurada)
       throw new ErroChaveC2s(
         "Cadastre primeiro a chave de API do C2S desta imobiliária.",
@@ -169,6 +174,7 @@ export async function gerarLinkEAssinarC2s(
       );
     }
     const k = await d.admin.rpc("lead_c2s_chave_da_org", { _org: org, _actor: d.userId });
+    if (k.error?.code === "42501") throw falhaRpc(k.error);
     if (k.error || typeof k.data !== "string" || !k.data)
       throw new ErroChaveC2s(
         "Cadastre primeiro a chave de API do C2S desta imobiliária.",
@@ -213,7 +219,7 @@ export async function gerarLinkEAssinarC2s(
       _actor: d.userId,
       _hash: hash,
     });
-    if (dt.error) throw falhaBanco();
+    if (dt.error) throw falhaRpc(dt.error);
     const faltaram = acoes.filter((a) => !feitas.includes(a));
     await d.admin.rpc("lead_c2s_assinatura_registrar", {
       _org: org,
