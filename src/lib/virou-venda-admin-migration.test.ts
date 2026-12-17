@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 // t_f780fa98 / t_b7d81156: só o botão "Virou venda" muda (captador + líder + admin; colega fora).
 // Proposta de compra e CRM seguem com exclusive_pode_virar_venda de hoje.
 const ler = (p: string) => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
-const NOME = "20270508120000_virou_venda_admin_sem_colegas";
+const NOME = "20270511120000_virou_venda_admin_sem_colegas";
 const sql = ler(`supabase/migrations/${NOME}.sql`).replace(/--.*$/gm, "");
 const rb = ler(`docs/sql/rollback/${NOME}.rollback.sql`).replace(/--.*$/gm, "");
 

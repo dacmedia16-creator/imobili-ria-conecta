@@ -1,4 +1,4 @@
--- Rollback de 20270508120000_virou_venda_admin_sem_colegas (t_b7d81156): volta ao estado anterior da produção.
+-- Rollback de 20270511120000_virou_venda_admin_sem_colegas (t_b7d81156): volta ao estado anterior da produção.
 BEGIN;
 
 CREATE OR REPLACE FUNCTION public.exclusive_virar_venda(_id uuid)
