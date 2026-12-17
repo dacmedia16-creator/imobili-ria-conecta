@@ -1,0 +1,26 @@
+# Catálogo E1b (t_311a2e3c) — 25 rótulos (5 + 2 + 1 + 2 + 10 + 1 + 1 + 1 + 2)
+P ligada vê A1
+P ligada vê B1 (jurídico em B)
+P ligada não vê A2
+P ligada não vê B2 (rascunho)
+P ligada não vê C1
+P desligada ctx A só A1
+P desligada ctx B só B1
+P após revoke B não vê B1
+Q admin em A vê A2
+Q não vê B1 (admin de A não vale em B)
+B admin vê B1
+B financeiro vê B1
+B gestor da equipe vê B1
+B gestor de outra equipe não vê B1
+B TL da equipe vê B1
+B TL fora da equipe não vê B1
+B corretor dono vê B1
+B corretor não dono não vê B1
+B juridico vê B1 (status jurídico)
+B juridico não vê B2 (rascunho)
+C admin não vê A1/B1
+sem login não vê nada
+equivalência: quem tem 1 imobiliária vê o mesmo conjunto de antes
+escrita: P ligada ctx A não atualiza B1
+escrita: P ligada ctx A não insere em B
