@@ -68,7 +68,14 @@ export const extractDocument = createServerFn({ method: "POST" })
     const buf = Buffer.from(await blob.arrayBuffer());
     const b64 = buf.toString("base64");
     const ext = (doc.file_name.split(".").pop() ?? "").toLowerCase();
-    const mime = ext === "pdf" ? "application/pdf" : ext === "png" ? "image/png" : "image/jpeg";
+    const mime =
+      ext === "pdf"
+        ? "application/pdf"
+        : ext === "png"
+          ? "image/png"
+          : ext === "webp"
+            ? "image/webp"
+            : "image/jpeg";
 
     const prompt = buildPromptForType(doc.tipo, doc.file_name, doc.parte);
 
