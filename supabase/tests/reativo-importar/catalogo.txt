@@ -1,0 +1,47 @@
+iniciar abre importacao em download
+base legal exata gravada na rodada
+base legal gravada uma vez e nunca sobrescrita
+apertar de novo retoma a mesma importacao
+pagina pulada e recusada
+pagina reenviada nao duplica
+registros que nao sao lista sao recusados
+contagem com chave invalida e recusada
+gravar antes do fim do download e recusado
+pagina com mais de 100 registros e recusada
+gravar limita a 300 na coorte
+300 leads criados com o prefixo da reativacao
+resumo conta descartes por motivo
+resumo traz quantos baixou e aptos
+prova relaxada: so arquivado, data e telefone
+backup das 4 tabelas antes de gravar
+gravar de novo nao duplica nem passa de 300
+copia de trabalho da C2S apagada ao gravar
+canal e modelo dos chips cadastrados pela importacao
+pendentes = 300
+coorte cheia nao abre nova importacao
+fichas aceita a prova relaxada sem evento documento whatsapp nem vigencia
+base legal diferente do texto exato barra
+sem arquivamento barra so o lead sem arquivo
+coorte de 300 nao e fonte
+coorte de 7 tambem passa (1 a 300)
+coorte vazia continua barrada
+segunda importacao grava 20
+desfazer remove 19 e mantem o lead ja usado
+lead usado segue na coorte e no banco
+desfazer de importacao inexistente e recusado
+executor_pronto fechado com a chave desligada
+todos os chips pausados: nao envia e nao grava validade
+executor_pronto continua fechado sem clique
+quantidade acima de 50 ou zero e recusada
+enviar sela 50 pelo caminho do lote
+validade de 2h gravada com quem clicou e quando
+executor_pronto abre so apos o clique com canal modelo e chip ativo
+segundo clique nao duplica o lote em andamento
+ao terminar o lote a chave volta a desligado sozinha
+anon nao executa nenhuma RPC nova (42501)
+service_role nao executa as RPCs do navegador
+usuario da mesma imobiliaria que nao e titular e negado
+outra imobiliaria e negada
+funcoes e tabelas internas sem acesso de cliente
+tabelas novas com RLS ligada
+titular le o estado e para o envio
