@@ -367,6 +367,10 @@ function ExclusiveDetail() {
   return <DetalheDaSessao key={scope} id={id} org={org} />;
 }
 
+// Só aparece quando o erro não traz mensagem legível (os erros do PDF já vêm em português).
+const PDF_FALHA_INESPERADA =
+  "falha inesperada ao montar o PDF; tente de novo e, se repetir, avise o suporte";
+
 function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
   const { user, hasAny } = useAuth();
   const [capture, setCapture] = useState<Capture | null>(null);
@@ -1006,7 +1010,7 @@ function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
       try {
         await gerarPdfAssinatura(false, { baixar: false });
       } catch (e: unknown) {
-        toast.error(PDF_AUTO_FALHA(errorMessage(e, "erro desconhecido")), { duration: 12000 });
+        toast.error(PDF_AUTO_FALHA(errorMessage(e, PDF_FALHA_INESPERADA)), { duration: 12000 });
       }
       // Mesmo com falha (ex.: Plano sem ação), fica na revisão com o botão manual.
       setStep("revisao");
@@ -1283,7 +1287,7 @@ function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
           setStep("revisao");
         } catch (e: unknown) {
           toast.error(
-            `Captação enviada, mas o PDF para assinatura não foi gerado: ${errorMessage(e, "erro desconhecido")}. Use "Gerar PDF para assinatura".`,
+            `Captação enviada, mas o PDF para assinatura não foi gerado: ${errorMessage(e, PDF_FALHA_INESPERADA)}. Use "Gerar PDF para assinatura".`,
           );
         }
       }

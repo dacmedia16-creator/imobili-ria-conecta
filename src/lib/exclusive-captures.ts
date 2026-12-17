@@ -822,6 +822,43 @@ export function contractYearSuffix(year: number): string {
 
 /** Recebe os bytes do modelo ORIGINAL, nunca dados de exemplo do protótipo. Com `unit`, o PDF é
  * o contrato-base e os dados da unidade são preenchidos aqui. */
+/**
+ * Texto que a fonte padrão do PDF (WinAnsi) consegue desenhar. Texto colado do WhatsApp/Word traz
+ * hífen "não quebrável" (U+2011), aspas/travessões especiais e marcas invisíveis (U+202C etc.) que
+ * derrubavam a geração do PDF para assinatura. Troca pelos equivalentes e tira o invisível; o que
+ * não tem equivalente vira erro em português dizendo o campo.
+ */
+export function textoSeguroParaPdf(
+  valor: string,
+  font: { encodeText(text: string): unknown },
+  campo: string,
+): string {
+  const limpo = (valor ?? "")
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF\u00AD]/g, "")
+    .replace(/[\u2010\u2011\u2012\u2212]/g, "-")
+    .replace(/[\u2015]/g, "\u2014")
+    .replace(/[\u00A0\u2007\u2009\u202F\u2002\u2003]/g, " ")
+    .replace(/\u2024/g, ".")
+    .trim();
+  // Preserva espaços de borda originais quando o texto já era codificável (comportamento anterior).
+  try {
+    font.encodeText(valor ?? "");
+    return valor ?? "";
+  } catch {
+    /* segue com o texto limpo */
+  }
+  for (const ch of limpo) {
+    try {
+      font.encodeText(ch);
+    } catch {
+      throw new Error(
+        `O campo "${campo}" tem um caractere que o PDF não aceita ("${ch}"). Apague e digite de novo esse campo.`,
+      );
+    }
+  }
+  return limpo;
+}
+
 export async function fillExclusiveTemplate(
   bytes: Uint8Array,
   capture: Capture,
@@ -835,10 +872,19 @@ export async function fillExclusiveTemplate(
   const form = pdf.getForm();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   const fields = new Map(form.getFields().map((field) => [field.getName(), field]));
+  // Nome legível de cada campo do modelo, para o aviso dizer ONDE está o caractere problemático.
+  const rotulos = new Map<string, string>();
+  for (const { key, label } of OWNER_FIELDS) {
+    rotulos.set(ownerFields[key][0], `Proprietário 1: ${label}`);
+    rotulos.set(ownerFields[key][1], `Proprietário 2: ${label}`);
+  }
+  for (const { key, label } of PROPERTY_FIELDS) rotulos.set(propertyFields[key], label);
+  for (const { key, label } of TERMS_FIELDS) rotulos.set(termsFields[key], label);
+  const rotuloCampo = (name: string) => rotulos.get(name) ?? "do contrato";
   const set = (name: string, value: string, appearanceFont = font) => {
     if (!fields.has(name)) throw new Error(`Campo não encontrado no modelo: ${name}`);
     const field = form.getTextField(name);
-    field.setText(value || "");
+    field.setText(textoSeguroParaPdf(value || "", appearanceFont, rotuloCampo(name)));
     field.updateAppearances(appearanceFont);
   };
   if (unit) {
