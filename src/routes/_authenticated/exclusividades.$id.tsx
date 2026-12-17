@@ -1006,7 +1006,15 @@ function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
       try {
         await gerarPdfAssinatura(false, { baixar: false });
       } catch (e: unknown) {
-        toast.error(PDF_AUTO_FALHA(errorMessage(e, "erro desconhecido")), { duration: 12000 });
+        toast.error(
+          PDF_AUTO_FALHA(
+            errorMessage(
+              e,
+              "falha inesperada ao montar o PDF; tente de novo e, se repetir, avise o suporte",
+            ),
+          ),
+          { duration: 12000 },
+        );
       }
       // Mesmo com falha (ex.: Plano sem ação), fica na revisão com o botão manual.
       setStep("revisao");
@@ -1283,7 +1291,7 @@ function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
           setStep("revisao");
         } catch (e: unknown) {
           toast.error(
-            `Captação enviada, mas o PDF para assinatura não foi gerado: ${errorMessage(e, "erro desconhecido")}. Use "Gerar PDF para assinatura".`,
+            `Captação enviada, mas o PDF para assinatura não foi gerado: ${errorMessage(e, "falha inesperada ao montar o PDF; tente de novo e, se repetir, avise o suporte")}. Use "Gerar PDF para assinatura".`,
           );
         }
       }
