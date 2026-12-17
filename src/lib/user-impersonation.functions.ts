@@ -69,8 +69,19 @@ async function requirePlatformSuperAdmin(admin: OrgAdminClient, userId: string) 
   if (!d.allowed) throw new Error(d.reason);
 }
 
-/** Linha de líder (F1: tem validade). Só os fluxos de líder (bind/prova de retorno) tocam nela. */
-const linhaDeLider = (row: { expires_at: string | null }) => row.expires_at !== null;
+/**
+ * Linha de líder = o ator NÃO é administrador da plataforma. Desde t_954c72ae toda linha tem validade
+ * (inclusive a da plataforma), então `expires_at` já não distingue uma da outra. Só os fluxos de líder
+ * (bind/prova de retorno) tocam na linha de líder. Erro de leitura = trata como líder (falha fechada).
+ */
+async function linhaDeLider(admin: ImpersonationClient, row: { actor_user_id: string }) {
+  const { data, error } = await admin
+    .from("platform_admins")
+    .select("user_id")
+    .eq("user_id", row.actor_user_id)
+    .maybeSingle();
+  return Boolean(error) || !data;
+}
 
 export const startOperationalImpersonation = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -136,7 +147,10 @@ export const startOperationalImpersonation = createServerFn({ method: "POST" })
       })
       .select("id")
       .single();
-    if (auditError || !audit) throw new Error(auditError?.message ?? "Falha ao iniciar auditoria.");
+    if (auditError || !audit)
+      throw new Error(
+        mensagemEntradaBanco(auditError) ?? auditError?.message ?? "Falha ao iniciar auditoria.",
+      );
 
     return {
       auditId: audit.id as string,
@@ -159,14 +173,14 @@ export const finalizeOperationalImpersonation = createServerFn({ method: "POST" 
     await expirarSeLigado(supabaseAdmin as unknown as OrgAdminClient);
     const { data: row } = await admin
       .from("operational_impersonation_sessions")
-      .select("id, target_user_id, status, expires_at")
+      .select("id, actor_user_id, target_user_id, status, expires_at")
       .eq("id", data.auditId)
       .maybeSingle();
     if (
       !row ||
       row.target_user_id !== targetUserId ||
       row.status !== "pending" ||
-      linhaDeLider(row)
+      (await linhaDeLider(admin, row))
     ) {
       throw new Error("Solicitação de acesso operacional inválida ou expirada.");
     }
@@ -178,8 +192,7 @@ export const finalizeOperationalImpersonation = createServerFn({ method: "POST" 
         started_at: new Date().toISOString(),
       })
       .eq("id", data.auditId)
-      .eq("status", "pending")
-      .is("expires_at", null);
+      .eq("status", "pending");
     if (error) throw new Error(error.message);
     return { ok: true };
   });
@@ -229,7 +242,7 @@ export const restoreOperationalImpersonation = createServerFn({ method: "POST" }
       .eq("id", data.auditId)
       .maybeSingle();
     if (rowError || !row) throw new Error("Sessão operacional não encontrada.");
-    if (linhaDeLider(row)) throw new Error("Sessão operacional inválida ou expirada.");
+    if (await linhaDeLider(admin, row)) throw new Error("Sessão operacional inválida ou expirada.");
 
     const currentTargetSession =
       row.target_user_id === targetUserId &&
@@ -266,7 +279,6 @@ export const restoreOperationalImpersonation = createServerFn({ method: "POST" }
         .eq("id", data.auditId)
         .eq("target_user_id", targetUserId)
         .in("status", ["pending", "active"])
-        .is("expires_at", null)
         .select("id")
         .maybeSingle();
       if (endError || !ended) throw new Error(endError?.message ?? "Falha ao encerrar auditoria.");
@@ -289,6 +301,28 @@ export const MSG_LIDER = {
   falha: "Não foi possível entrar agora. Tente de novo.",
   voltar: "Não foi possível voltar automaticamente. Entre de novo com a sua conta Google.",
 } as const;
+
+/**
+ * Texto em português para o erro técnico do banco na entrada da PLATAFORMA (t_954c72ae). Nada de "não foi
+ * possível" genérico: cada recusa da regra de entrada diz o que aconteceu e o que fazer. Mensagem que não é
+ * da regra segue pelo tradutor único (`errorMessage`).
+ */
+export const MSG_ENTRADA_BANCO: Record<string, string> = {
+  impersonacao_em_cadeia:
+    "Você ainda está com outra entrada aberta (ou essa pessoa está sendo usada para entrar em outra conta). Volte para a sua conta e tente de novo.",
+  impersonacao_alvo_ocupado:
+    "Essa pessoa já está sendo acessada agora. Tente de novo em alguns minutos.",
+  impersonacao_so_plataforma:
+    'Só o administrador da plataforma (ou o gestor/líder da equipe, quando liberado) pode usar "Entrar como" nesta pessoa.',
+  impersonacao_expirada: "Essa entrada venceu (limite de 30 minutos). Peça de novo em Entrar como.",
+};
+export function mensagemEntradaBanco(erro: unknown): string | null {
+  const m =
+    typeof erro === "string" ? erro : ((erro as { message?: unknown } | null)?.message ?? "");
+  if (typeof m !== "string") return null;
+  const achou = Object.keys(MSG_ENTRADA_BANCO).find((k) => m.includes(k));
+  return achou ? MSG_ENTRADA_BANCO[achou] : null;
+}
 
 /**
  * Cookie da prova de retorno: `__Host-` (Secure, Path=/, sem Domain), HttpOnly, SameSite=Strict.

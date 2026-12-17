@@ -28,6 +28,8 @@ export const ABAS_LOCACAO = [
   "financeiro",
   "esteira",
   "visao",
+  "arquivadas",
+  "encerradas",
   "regras",
   "modelos",
 ] as const;
@@ -60,6 +62,8 @@ export function veAbaLocacao(aba: AbaLocacao, v: VisaoAbasLocacao): boolean {
     case "esteira":
     case "minhas":
     case "visao":
+    case "arquivadas":
+    case "encerradas":
       return !v.soFinanceiro;
     case "gestora":
       return vePapel("gestora");

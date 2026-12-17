@@ -8,24 +8,17 @@ import {
 } from "@/components/documentos/VisualizadorDocumento";
 import { openDocumentPrintWindow, printDocumentUrls } from "@/lib/document-actions";
 import { errorMessage } from "@/lib/errors";
-import { linkArquivoLocacao } from "@/lib/locacao-db";
+import { bytesArquivoLocacao, linkArquivoLocacao } from "@/lib/locacao-db";
 
 /** Link assinado com `download=` (o Storage responde como anexo: baixa em vez de abrir). */
-function urlParaBaixar(url: string, nome: string) {
-  return `${url}${url.includes("?") ? "&" : "?"}download=${encodeURIComponent(nome)}`;
-}
-
-function clicarLink(href: string) {
+function baixar(url: string, nome: string) {
   const a = document.createElement("a");
-  a.href = href;
+  a.href = url;
+  a.download = nome;
   a.rel = "noopener";
   document.body.appendChild(a);
   a.click();
   a.remove();
-}
-
-function baixar(url: string, nome: string) {
-  clicarLink(urlParaBaixar(url, nome));
 }
 
 /** Word (.doc/.docx) o navegador não mostra nem imprime: para esse tipo fica só o "baixar". */
@@ -54,9 +47,9 @@ export function LocacaoArquivoAcoes({
   const word = ehWord(nome);
   // A minuta já vem do servidor como anexo, com o nome limpo; os outros ganham `download=` aqui.
   const baixarArquivo = async () => {
-    if (tipo === "minuta" || tipo === "final")
-      return clicarLink(await linkArquivoLocacao(tipo, id, true));
-    baixar(await linkArquivoLocacao(tipo, id), nome);
+    // F2: bytes pelo servidor viram URL local; o nome vem do servidor (minuta/final) ou da lista.
+    const r = await bytesArquivoLocacao(tipo, id, true);
+    baixar(r.url, r.nome || nome);
   };
 
   const ver = async () => {

@@ -107,7 +107,12 @@ export function mensagemErroPapel(
       texto: "Confira a data de assinatura: não pode ser futura nem antes de 2000.",
       saida: "Corrija a data e envie de novo.",
     };
-  if (/Arquivo ausente|formato inválido|PDF de até|precisa ser PDF/i.test(e))
+  if (/Arquivo grande demais|Arquivo vazio/i.test(e))
+    return {
+      texto: e.trim(),
+      saida: "Escolha o PDF do contrato assinado (até 16 MB) e envie de novo.",
+    };
+  if (/Arquivo ausente|formato inválido|PDF de até|precisa ser PDF|Formato não aceito/i.test(e))
     return {
       texto: "O arquivo não foi aceito.",
       saida: "Escolha de novo o PDF do contrato assinado (até 16 MB) e envie.",

@@ -27,6 +27,8 @@ export type ImovelConsultado = {
   etapa: EtapaLocacao | null;
   corretor: string | null;
   processosAtivos: number;
+  /** F1/F3 (t_d4831387): processos arquivados do imóvel; não contam como ativos nem viram "Livre". */
+  arquivadas: number;
   /** t_2e01a599: códigos LOC-0000 dos processos ativos (diferencia locações do mesmo imóvel). */
   codigos: string[];
 };
@@ -53,6 +55,10 @@ export function lerConsulta(raw: unknown): ImovelConsultado[] {
         processosAtivos: Number.isFinite(Number(o.processos_ativos))
           ? Number(o.processos_ativos)
           : 0,
+        arquivadas:
+          Number.isInteger(Number(o.arquivadas)) && Number(o.arquivadas) > 0
+            ? Number(o.arquivadas)
+            : 0,
         codigos: Array.isArray(o.codigos)
           ? o.codigos.filter((c): c is string => typeof c === "string" && /^LOC-\d{4,}$/.test(c))
           : [],

@@ -30,7 +30,7 @@ import {
   readOperationalImpersonation,
   writeOperationalImpersonation,
 } from "@/lib/user-impersonation";
-import { MSG_LIDER } from "@/lib/user-impersonation.functions";
+import { MSG_LIDER, mensagemEntradaBanco } from "@/lib/user-impersonation.functions";
 import {
   avisarSessaoAtual,
   desligarSessaoEmMemoria,
@@ -390,7 +390,9 @@ export async function entrarComoPlataformaNaTela(
     }
     return {
       ok: false,
-      mensagem: errorMessage(error, "Não foi possível entrar como esse usuário."),
+      mensagem:
+        mensagemEntradaBanco(error) ??
+        errorMessage(error, "Não foi possível entrar como esse usuário."),
     };
   }
 }
