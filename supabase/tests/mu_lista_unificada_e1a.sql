@@ -153,7 +153,12 @@ INSERT INTO public.mu_lista_unificada (user_id, ligada, ligado_por)
 SELECT pg_temp.ok(pg_temp.vis('vi') @> ARRAY[pg_temp.o('A'), pg_temp.o('C')] AND pg_temp.vis('vi') <@ ARRAY[pg_temp.o('A'), pg_temp.o('C')], 'orgs: vínculo inativo fora');
 SELECT pg_temp.ok(pg_temp.vis('vo') @> ARRAY[pg_temp.o('A'), pg_temp.o('B')] AND pg_temp.vis('vo') <@ ARRAY[pg_temp.o('A'), pg_temp.o('B')], 'orgs: imobiliária inativa fora');
 SELECT pg_temp.ok(pg_temp.vis('vp') = ARRAY[]::uuid[], 'orgs: perfil inativo = vazio');
-SELECT pg_temp.ok(pg_temp.vis('plat', pg_temp.o('SESS')) = ARRAY[pg_temp.o('B')], 'orgs: contexto de plataforma = só ctx');
+-- dono da plataforma com chave ligada e 2 vínculos ativos (A e B): sem a guarda de contexto o resultado seria {A,B}
+SET LOCAL session_replication_role = replica;
+INSERT INTO public.organization_members (organization_id, user_id, ativo, origem) VALUES (pg_temp.o('B'), pg_temp.u('plat'), true, 'segunda_unidade');
+SET LOCAL session_replication_role = origin;
+SELECT pg_temp.ok(pg_temp.vis('plat') @> ARRAY[pg_temp.o('A'), pg_temp.o('B')] AND pg_temp.vis('plat') <@ ARRAY[pg_temp.o('A'), pg_temp.o('B')]
+  AND pg_temp.vis('plat', pg_temp.o('SESS')) = ARRAY[pg_temp.o('B')], 'orgs: contexto de plataforma = só ctx');
 
 -- auditoria: desligar grava DESLIGAR (e repetir não duplica); UPDATE/DELETE/TRUNCATE recusados
 SELECT pg_temp.as_user(pg_temp.u('plat'));
