@@ -13,6 +13,8 @@ kit=/data/hermes-workspaces/max-tecnologia/fabrica/kit-testes
 t=supabase/tests/c2s-chave-org
 f1=supabase/migrations/20270430130000_leads_c2s_acompanhar.sql
 m=supabase/migrations/20270430140000_leads_c2s_chave_org.sql
+m2=supabase/migrations/20270516120000_c2s_chave_super_admin_plataforma.sql
+rb2=docs/sql/rollback/20270516120000_c2s_chave_super_admin_plataforma.rollback.sql
 rb=docs/sql/rollback/20270430140000_leads_c2s_chave_org.rollback.sql
 total=$(grep -c . "$t/catalogo.txt")
 c=$(docker run --pull never -d --name "c2schave-$HERMES_KANBAN_TASK-$$" --memory 1g --label "max.cartao=$HERMES_KANBAN_TASK" \
@@ -41,4 +43,4 @@ pg_restore -n public --schema-only --exit-on-error -f - "$DUMP" | "${sa[@]}" -1 
 grep -E '^CREATE (CONSTRAINT )?TRIGGER' "$prep" | "${sa[@]}"
 export PSQL="docker exec -i $c psql -U postgres -d postgres"
 if [[ -n ${LAB:-} ]]; then echo "LAB=$c"; fi
-bash "$kit/runner-sql.sh" "$t/suite.sql" "$total" "$t/catalogo.txt" "$t/antes.sql" "$f1" "$m" "$rb" "$t/volta.sql" "$m"
+bash "$kit/runner-sql.sh" "$t/suite.sql" "$total" "$t/catalogo.txt" "$t/antes.sql" "$f1" "$m" "$rb" "$t/volta.sql" "$m" "${M2:-$m2}"

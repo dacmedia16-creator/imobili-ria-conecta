@@ -224,6 +224,35 @@ SELECT pg_temp.ok((SELECT j->>'fonte' = 'servidor' FROM ob WHERE k = 'u')
   AND (SELECT c2s_busca_api AND c2s_chave_servidor AND c2s_api_secret_id IS NULL FROM public.lead_config WHERE organization_id = pg_temp.id('u')),
   'Única: segue com busca pela API e a chave do servidor, sem chave própria');
 
+-- ------------------------------------------------------------------ t_2666f43c: super admin da PLATAFORMA em qualquer imobiliária
+SET LOCAL session_replication_role = replica;
+INSERT INTO auth.users(id, email) VALUES (pg_temp.id('plataforma'), 'plataforma@exemplo.invalid');
+INSERT INTO public.profiles(id, organization_id, ativo, nome, email) VALUES (pg_temp.id('plataforma'), pg_temp.id('u'), true, 'Plataforma', 'plataforma@exemplo.invalid');
+INSERT INTO public.platform_admins(user_id) VALUES (pg_temp.id('plataforma'));
+SET LOCAL session_replication_role = origin;
+SELECT pg_temp.como_servico();
+SELECT public.lead_c2s_chave_gravar(pg_temp.id('b'), pg_temp.id('plataforma'), :'chave_b');
+SELECT public.lead_c2s_token_definir(pg_temp.id('b'), pg_temp.id('plataforma'), repeat('b', 64));
+SELECT public.lead_c2s_assinatura_registrar(pg_temp.id('b'), pg_temp.id('plataforma'), ARRAY['on_create_lead'], 'ok');
+SELECT pg_temp.ok((SELECT length(public.lead_c2s_chave_da_org(pg_temp.id('b'), pg_temp.id('plataforma'))) > 0), 'plataforma: super admin lê a chave da org para assinar');
+SELECT pg_temp.ok(pg_temp.err(format('SELECT public.lead_c2s_chave_gravar(%L, %L, %L)', pg_temp.id('a'), pg_temp.id('plataforma'), :'chave_a')) IS NULL, 'plataforma: super admin grava em qualquer imobiliária (A, sem papel nela)');
+SELECT pg_temp.sair();
+SELECT pg_temp.ok((SELECT c2s_api_secret_id IS NOT NULL AND c2s_api_set_por = pg_temp.id('plataforma') AND c2s_busca_api FROM public.lead_config WHERE organization_id = pg_temp.id('b'))
+  AND NOT EXISTS (SELECT 1 FROM public.user_roles WHERE user_id = pg_temp.id('plataforma')), 'plataforma: gravou na B sem ter papel na B (nem em lugar nenhum)');
+SELECT pg_temp.ok((SELECT count(*) FROM public.lead_c2s_chave_log WHERE user_id = pg_temp.id('plataforma') AND organization_id = pg_temp.id('b') AND acao IN ('gravada', 'link_gerado', 'assinatura_ok')) = 3,
+  'plataforma: auditoria registra o ator real (gravada, link e assinatura)');
+SELECT pg_temp.como_servico();
+SELECT pg_temp.ok(public.lead_c2s_chave_remover(pg_temp.id('b'), pg_temp.id('plataforma')), 'plataforma: super admin remove a chave');
+SELECT pg_temp.ok(pg_temp.err(format('SELECT public.lead_c2s_chave_gravar(%L, %L, %L)', md5('org-inexistente')::uuid, pg_temp.id('plataforma'), :'chave_a')) = '42501', 'plataforma: organização inexistente recebe 42501');
+SELECT pg_temp.ok(pg_temp.err(format('SELECT public.lead_c2s_chave_gravar(%L, %L, %L)', pg_temp.id('b'), pg_temp.id('admin_a'), :'chave_b')) = '42501', 'plataforma: admin comum de outra imobiliária segue com 42501');
+SELECT pg_temp.ok(pg_temp.err(format('SELECT public.lead_c2s_chave_remover(%L, %L)', pg_temp.id('b'), pg_temp.id('c1'))) = '42501', 'plataforma: corretor segue com 42501 (remover)');
+SELECT pg_temp.ok(pg_temp.err(format('SELECT public.lead_c2s_token_definir(%L, %L, %L)', pg_temp.id('b'), pg_temp.id('c1'), repeat('c', 64))) = '42501', 'plataforma: corretor segue com 42501 (link)');
+SELECT pg_temp.ok(pg_temp.err(format('SELECT public.lead_c2s_chave_gravar(%L, %L, %L)', pg_temp.id('b'), pg_temp.id('plataforma'), 'curta')) = '22023', 'plataforma: validação do valor continua valendo (22023)');
+SELECT pg_temp.sair();
+SELECT pg_temp.as_user('plataforma');
+SELECT pg_temp.ok(pg_temp.err(format('SELECT public.lead_c2s_chave_gravar(%L, %L, %L)', pg_temp.id('b'), pg_temp.id('plataforma'), :'chave_b')) = '42501', 'plataforma: RPC segue fechada ao navegador (authenticated 42501)');
+SELECT pg_temp.sair();
+
 -- Relatório (não mude).
 SELECT CASE WHEN ok THEN 'ok   ' ELSE 'FALHA' END || ' ' || msg FROM r;
 SELECT 'TOTAL=' || count(*) || ' ok=' || count(*) FILTER (WHERE ok) || ' falhas=' || count(*) FILTER (WHERE NOT ok) FROM r;
