@@ -58,7 +58,7 @@ BEGIN
      $a$WHEN (p.whatsapp AND x.fone ~$a$, $b$WHEN (x.fone ~$b$),
     ('reativo_lote.fichas(uuid,timestamptz,uuid[],uuid)','p.evento IS NOT NULL',
      $a$p.finalidade='reativacao' AND p.documento IS NOT NULL AND p.data_base<=t AND isfinite(p.data_base) AND NOT p.revogada)$a$,
-     $b$p.finalidade='reativacao' AND (SELECT r.base_legal=reativo_lote.base_legal_texto() FROM reativo_lote.rodada r WHERE r.org=o))$b$),
+     $b$p.finalidade='reativacao' AND (SELECT r.base_legal=reativo_lote.base_legal_texto() FROM reativo_lote.rodada r WHERE r.org=o) AND p.revogada IS NOT TRUE)$b$),
     ('reativo_lote.impedimento(uuid,timestamptz)','WHERE org=o)<>300',
      $a$WHERE org=o)<>300$a$, $b$WHERE org=o) NOT BETWEEN 1 AND 300$b$)
   ) v(assinatura,marca,ancora,novo) LOOP

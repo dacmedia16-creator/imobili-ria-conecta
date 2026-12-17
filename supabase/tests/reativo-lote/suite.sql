@@ -110,7 +110,7 @@ BEGIN
   x:=lead_reativo_lote_previa('{}');
   PERFORM pg_temp.ok(x#>>'{exclusoes,recusa}'='1' AND x#>>'{exclusoes,atendimento}'='1' AND x#>>'{exclusoes,historico}'='3','historico e recusas');
   DELETE FROM lead_conversas; DELETE FROM lead_ia_optouts; DELETE FROM lead_aquecer;
-  UPDATE reativo_lote.prova SET documento=null WHERE lead=b;
+  UPDATE reativo_lote.prova SET arquivado=false WHERE lead=b; -- F4: documento deixou de ser exigido; o arquivamento segue sendo a prova
   z:=conferir(array[b]) IS NULL AND conferir(array[a]) IS NOT NULL;
   UPDATE reativo_lote.canal SET tipo='comum'; z:=z AND lead_reativo_lote_previa(array[a])->>'impedimento'='canal';
   UPDATE reativo_lote.canal SET tipo='oficial'; UPDATE reativo_lote.modelo SET vigente_ate=now();

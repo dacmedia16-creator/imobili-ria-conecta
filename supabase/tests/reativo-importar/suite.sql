@@ -83,6 +83,9 @@ BEGIN
   UPDATE reativo_lote.rodada SET base_legal='outro texto';
   PERFORM pg_temp.ok((SELECT count(*) FROM reativo_lote.fichas(uid(-1),now()) WHERE motivo='base')>0,'base legal diferente do texto exato barra');
   UPDATE reativo_lote.rodada SET base_legal=reativo_lote.base_legal_texto();
+  UPDATE reativo_lote.prova SET revogada=true WHERE lead=(SELECT lead FROM reativo_lote.coorte ORDER BY lead LIMIT 1);
+  PERFORM pg_temp.ok((SELECT count(*) FROM reativo_lote.fichas(uid(-1),now()) WHERE motivo='base')=1,'prova revogada barra so o lead revogado (motivo base)');
+  UPDATE reativo_lote.prova SET revogada=NULL;
   UPDATE reativo_lote.prova SET arquivado=false WHERE lead=(SELECT lead FROM reativo_lote.coorte ORDER BY lead LIMIT 1);
   PERFORM pg_temp.ok((SELECT count(*) FROM reativo_lote.fichas(uid(-1),now()) WHERE motivo='arquivo')=1,'sem arquivamento barra so o lead sem arquivo');
   UPDATE reativo_lote.prova SET arquivado=true;
@@ -113,6 +116,21 @@ BEGIN
   DELETE FROM reativo_lote.importacao;
 END $$;
 
+-- Prova revogada ENTRE a reserva e a saida: o caminho lead_reativo_saida nao autoriza (sub-transacao desfeita; devolve ok|motivo).
+CREATE FUNCTION pg_temp.saida_com_prova_revogada() RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE e uuid; res text; barrou boolean:=false;
+BEGIN
+  BEGIN
+    SELECT envio_id INTO e FROM lead_aquecer_preparar_chips(array['11900000001'],'2026-12-14 12:00-03');
+    UPDATE reativo_lote.prova SET revogada=true WHERE lead IN (SELECT lead FROM reativo_lote.membro);
+    res:=(SELECT coalesce(x->>'ok','?') FROM lead_reativo_saida(e) x);
+    RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE=coalesce(res,'?');
+  EXCEPTION WHEN raise_exception THEN
+    barrou:=(SQLERRM='false' AND e IS NOT NULL);
+  END;
+  RETURN barrou;
+END $$;
+
 -- (5) Enviar: gate, saúde real, histórico real, limite, desligar ao fim
 DO $$ DECLARE imp uuid; e jsonb; e2 jsonb; n int;
 BEGIN
@@ -131,6 +149,7 @@ BEGIN
     AND historico_ate=saude_ate AND liberado_por=uid(1) AND liberado_em IS NOT NULL AND ativo FROM reativo_lote.rodada),'validade de 2h gravada com quem clicou e quando');
   PERFORM pg_temp.ok(reativo_lote.executor_pronto(),'executor_pronto abre so apos o clique com canal modelo e chip ativo');
   e2:=public.lead_reativo_enviar(50);
+  PERFORM pg_temp.ok(pg_temp.saida_com_prova_revogada(),'prova revogada depois da reserva barra a saida (lead_reativo_saida)');
   PERFORM pg_temp.ok((e2->>'renovado')::boolean AND (SELECT count(*) FROM reativo_lote.selo)=1 AND (SELECT count(*) FROM reativo_lote.membro)=50,'segundo clique nao duplica o lote em andamento');
   UPDATE reativo_lote.membro SET reserva=gen_random_uuid(),envio=gen_random_uuid(),saida=now(),provedor='p'||lead,aceite=now();
   PERFORM pg_temp.ok(NOT (SELECT ativo FROM reativo_lote.rodada),'ao terminar o lote a chave volta a desligado sozinha');

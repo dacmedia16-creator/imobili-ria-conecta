@@ -20,6 +20,7 @@ canal e modelo dos chips cadastrados pela importacao
 pendentes = 300
 coorte cheia nao abre nova importacao
 fichas aceita a prova relaxada sem evento documento whatsapp nem vigencia
+prova revogada barra so o lead revogado (motivo base)
 base legal diferente do texto exato barra
 sem arquivamento barra so o lead sem arquivo
 coorte de 300 nao e fonte
@@ -37,6 +38,7 @@ enviar sela 50 pelo caminho do lote
 validade de 2h gravada com quem clicou e quando
 executor_pronto abre so apos o clique com canal modelo e chip ativo
 segundo clique nao duplica o lote em andamento
+prova revogada depois da reserva barra a saida (lead_reativo_saida)
 ao terminar o lote a chave volta a desligado sozinha
 anon nao executa nenhuma RPC nova (42501)
 service_role nao executa as RPCs do navegador

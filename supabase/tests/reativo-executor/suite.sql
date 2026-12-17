@@ -10,7 +10,7 @@ CREATE FUNCTION pg_temp.limpar() RETURNS void LANGUAGE sql AS $$
   DELETE FROM reativo_lote.historico; DELETE FROM lead_aquecer_envios; DELETE FROM lead_aquecer;
   DELETE FROM lead_mensagens; DELETE FROM lead_conversas; DELETE FROM lead_ia_optouts;
   UPDATE lead_aquecer_chips SET proximo_em=null,pausado_em=null,rampa_desde=null;
-  UPDATE reativo_lote.rodada SET erro=null,conciliados=0;
+  UPDATE reativo_lote.rodada SET erro=null,conciliados=0,ativo=true; -- F4: a chave desliga sozinha ao fim do lote; religa a cada caso
 $$;
 CREATE FUNCTION pg_temp.selar(ids uuid[]) RETURNS uuid LANGUAGE plpgsql AS $$
 DECLARE rev uuid; BEGIN
@@ -119,9 +119,7 @@ BEGIN
   SELECT envio_id INTO e FROM lead_aquecer_preparar_chips(array['11900000001'],'2026-12-14 12:00-03');
   FOREACH mudanca IN ARRAY ARRAY[
     'update reativo_lote.prova set arquivado=false',
-    'update reativo_lote.prova set evento=gen_random_uuid()',
     $q$update reativo_lote.prova set data_arquivo=reativo_lote.inicio(now())-interval '1 microsecond'$q$,
-    'update reativo_lote.prova set vigente_ate=now()',
     $q$insert into reativo_lote.historico select org,c2s,fone,now()-interval '2 years',gen_random_uuid(),true from reativo_lote.membro$q$,
     'insert into lead_ia_optouts select uid(-2),fone from reativo_lote.membro',
     'update reativo_lote.prova set revogada=true',
@@ -135,7 +133,7 @@ BEGIN
       n:=n+1; z:=z AND SQLERRM ~ '^false\|[a-z_]+\|1\|1$' AND SQLERRM !~ '^false\|sem_lote';
     END;
   END LOOP;
-  PERFORM pg_temp.ok(z AND n=8 AND (SELECT saida IS NULL FROM reativo_lote.membro)
+  PERFORM pg_temp.ok(z AND n=6 AND (SELECT saida IS NULL FROM reativo_lote.membro)
     AND (lead_reativo_saida(e)->>'ok')='true','revalidacao antes da saida');
 END $$;
 
