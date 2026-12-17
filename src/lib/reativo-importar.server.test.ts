@@ -349,6 +349,66 @@ describe("importarPasso", () => {
         .every((c) => c.args._recomecar === false),
     ).toBe(true);
   });
+  it("t_804a2a35: fetch do Workers recusa `this` != global (Illegal invocation) — o passo tem de chamar a C2S e gravar a página (importação 'baixando' pág. 0 antiga, C2S em 75 s)", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(AbortSignal, "timeout").mockImplementation((ms: number) => {
+        const c = new AbortController();
+        setTimeout(() => c.abort(new DOMException("timeout", "TimeoutError")), ms);
+        return c.signal;
+      });
+      const m = montar({
+        paginas: [[lead("fim")]],
+        iniciar: {
+          importacao: { id: ID, estado: "baixando", pagina: 0, baixados: 0 },
+          pendentes: 0,
+        },
+      });
+      let chamouC2s = 0;
+      // Como o fetch real do Cloudflare Workers: só funciona chamado solto (this undefined/global).
+      m.deps.fetchFn = function (this: unknown) {
+        if (this !== undefined && this !== globalThis)
+          throw new TypeError(
+            "Illegal invocation: function called with incorrect `this` reference.",
+          );
+        chamouC2s++;
+        return new Promise<Response>((ok) =>
+          setTimeout(
+            () => ok(new Response(JSON.stringify({ data: [lead("fim")] }), { status: 200 })),
+            75_000,
+          ),
+        );
+      } as unknown as typeof fetch;
+      const p = importarPasso(m.deps).then(
+        (v) => v,
+        (e: unknown) => e,
+      );
+      await vi.advanceTimersByTimeAsync(75_000);
+      const r = await p;
+      expect(chamouC2s).toBe(1);
+      expect(r).toMatchObject({ concluido: true, importacao: ID, pagina: 1 });
+      const pags = m.chamadas.filter((c) => c.fn === "lead_reativo_importar_pagina");
+      expect(pags.map((c) => c.args._pagina)).toEqual([1]);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+    void info;
+  });
+  it("erro do fetch não é engolido: deixa linha de log só com o nome do erro (sem mensagem/URL)", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const m = montar({ paginas: [[lead("fim")]] });
+    m.deps.fetchFn = (async () => {
+      throw new TypeError("https://x/leads?telefone=5511999999999");
+    }) as unknown as typeof fetch;
+    await expect(importarPasso(m.deps)).rejects.toMatchObject({ codigo: "c2s_falhou" });
+    const linhas = info.mock.calls.map((c) => String(c[0]));
+    expect(
+      linhas.some((l) => l.includes('"operacao":"c2s_fetch"') && l.includes('"erro":"TypeError"')),
+    ).toBe(true);
+    expect(linhas.join("\n")).not.toMatch(/5511999999999|leads\?/);
+  });
   it("timeout de verdade (AbortSignal) na 2ª página: devolve o progresso salvo com lenta=true", async () => {
     vi.spyOn(console, "info").mockImplementation(() => {});
     const m = montar({

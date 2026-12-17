@@ -210,13 +210,21 @@ export function desdeISO(agora: number): string {
 // ----------------------------------------------------------------------------------- C2S + banco
 const dorme = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-async function paginaC2s(d: DepsImportar, pagina: number, desde: string): Promise<unknown[]> {
+async function paginaC2s(
+  d: DepsImportar,
+  pagina: number,
+  desde: string,
+  t0: number,
+): Promise<unknown[]> {
   if (!d.token)
     throw new ErroImportar("A chave da C2S não está configurada no servidor.", "sem_chave");
   const url = `${C2S_API_BASE}/leads?perpage=${POR_PAGINA}&page=${pagina}&sort=updated_at&updated_gte=${encodeURIComponent(desde)}`;
   for (let t = 1; t <= TENTATIVAS; t++) {
     try {
-      const r = await d.fetchFn(url, {
+      // Chamada SOLTA de propósito: `d.fetchFn(...)` passa `this` = d e o fetch do Workers recusa com
+      // "Illegal invocation" (t_804a2a35: foi isso que fazia o passo voltar em <2 s sem chamar a C2S).
+      const chamar = d.fetchFn;
+      const r = await chamar(url, {
         headers: { authorization: `Bearer ${d.token}`, "user-agent": "max-tecnologia" },
         signal: AbortSignal.timeout(TIMEOUT_PAGINA_MS),
       });
@@ -230,6 +238,11 @@ async function paginaC2s(d: DepsImportar, pagina: number, desde: string): Promis
         throw new ErroImportar("A C2S recusou a chave do servidor.", "sem_chave");
     } catch (e) {
       if (e instanceof ErroImportar) throw e;
+      // Nunca engolir em silêncio: só o nome do erro (sem mensagem/URL, que podem ter dado pessoal).
+      log(d, "c2s_fetch", "erro", t0, {
+        pagina,
+        erro: e instanceof Error ? e.name : "desconhecido",
+      });
     }
     if (t < TENTATIVAS) await (d.espera ?? dorme)(500 * t);
   }
@@ -339,7 +352,7 @@ export async function importarPasso(
       const proxima = pagina + 1;
       let leads: unknown[];
       try {
-        leads = await paginaC2s(d, proxima, desde);
+        leads = await paginaC2s(d, proxima, desde, t0);
       } catch (e) {
         // Já salvou páginas neste passo: devolve o progresso real (a tela espera e retoma) em vez de perdê-lo.
         if (e instanceof ErroImportar && e.codigo === "c2s_falhou" && pagina > paginaInicial) {

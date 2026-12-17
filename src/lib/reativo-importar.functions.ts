@@ -11,7 +11,8 @@ async function deps(context: { supabase: unknown }): Promise<DepsImportar> {
   const { randomUUID } = await import("node:crypto");
   return {
     usuario: context.supabase as DepsImportar["usuario"],
-    fetchFn: fetch,
+    // Embrulhado: guardar `fetch` num objeto e chamar d.fetchFn() dá "Illegal invocation" no Workers.
+    fetchFn: (input, init) => fetch(input, init),
     token: process.env.C2S_API_TOKEN?.trim() || undefined,
     requestId: randomUUID(),
   };
