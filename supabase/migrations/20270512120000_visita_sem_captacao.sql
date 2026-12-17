@@ -13,7 +13,7 @@
 --  4) Sync idempotente: ligação manual nunca é desfeita por nova versão da ficha. Se o Visita mandar OUTRA captação,
 --     vale a manual; se mandar a MESMA, segue como manual. Sem ligação manual, a captação do Visita prevalece (e tira do
 --     pendente/terceiro). Reabrir (desfazer) é uma ação do corretor/líder, nunca do sync.
--- Rollback: supabase/rollback/20270510120000_visita_sem_captacao.rollback.sql
+-- Rollback: supabase/rollback/20270512120000_visita_sem_captacao.rollback.sql
 BEGIN;
 
 ALTER TABLE public.visita_visitas
