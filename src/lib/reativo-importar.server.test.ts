@@ -143,7 +143,15 @@ describe("filtros do lote 6, no TS", () => {
     });
   });
   it("janela de busca: 6 meses atrás, no dia 1", () => {
-    expect(desdeISO(Date.parse("2026-12-17T15:00:00Z"))).toBe("2026-06-01T00:00:00.000Z");
+    expect(desdeISO(Date.parse("2026-12-17T15:00:00Z"))).toBe("2026-06-01T00:00:00Z");
+  });
+  it("formato exato da C2S (%FT%TZ), sem milissegundos, em qualquer horário", () => {
+    for (const t of [
+      "2026-12-17T15:00:00.123Z",
+      "2027-01-31T23:59:59.999Z",
+      "2026-07-01T00:00:00Z",
+    ])
+      expect(desdeISO(Date.parse(t))).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
   });
 });
 
@@ -165,6 +173,12 @@ function montar(opts: {
     const url = String(input);
     urls.push(url);
     headers.push(String(new Headers(init?.headers).get("authorization")));
+    const gte = new URL(url).searchParams.get("updated_gte") ?? "";
+    // Como a C2S real: data fora de %FT%TZ (ex.: com milissegundos) = 403.
+    if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(gte))
+      return new Response(JSON.stringify({ message: "invalid date or strptime format" }), {
+        status: 403,
+      });
     const n = Number(new URL(url).searchParams.get("page"));
     const e = opts.paginaErro?.(n);
     if (e) return e;
@@ -230,6 +244,9 @@ describe("importarPasso", () => {
     expect(pags[0].args._contagens).toEqual({ total: 50 });
     expect(m.headers.every((h) => h === "Bearer token-ficticio")).toBe(true);
     expect(m.urls[0]).toContain("perpage=50&page=1&sort=updated_at&updated_gte=");
+    expect(new URL(m.urls[0]).searchParams.get("updated_gte")).toMatch(
+      /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/,
+    );
   });
   it("progresso: sem tempo (limite do Worker) para na página salva e devolve concluido=false", async () => {
     vi.spyOn(console, "info").mockImplementation(() => {});

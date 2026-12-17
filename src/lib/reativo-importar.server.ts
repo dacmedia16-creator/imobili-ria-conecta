@@ -10,7 +10,9 @@ import { C2S_API_BASE } from "@/lib/leads-c2s.server";
 
 export const POR_PAGINA = 50;
 export const ORCAMENTO_PADRAO_MS = 20_000;
-export const TIMEOUT_PAGINA_MS = 15_000;
+// Medido em 17/12/2026: 50 leads em 3,7–6,6 s (típico); uma medição isolada levou 66 s. 25 por página não ganha tempo
+// (3,2 s: o custo é por chamada). 30 s cobre a oscilação sem segurar o Worker por mais de ~90 s no pior caso.
+export const TIMEOUT_PAGINA_MS = 30_000;
 export const TENTATIVAS = 3;
 
 type Rpc = (
@@ -193,7 +195,8 @@ export function desdeISO(agora: number): string {
   d.setUTCMonth(d.getUTCMonth() - 6);
   d.setUTCDate(1);
   d.setUTCHours(0, 0, 0, 0);
-  return d.toISOString();
+  // A C2S só aceita %FT%TZ: sem milissegundos (com ".000Z" responde 403).
+  return d.toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
 // ----------------------------------------------------------------------------------- C2S + banco
