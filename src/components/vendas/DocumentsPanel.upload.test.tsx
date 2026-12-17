@@ -10,7 +10,11 @@ const toastError = vi.fn();
 const toastSuccess = vi.fn();
 
 vi.mock("sonner", () => ({
-  toast: { error: (m: string) => toastError(m), success: (m: string) => toastSuccess(m), warning: vi.fn() },
+  toast: {
+    error: (m: string) => toastError(m),
+    success: (m: string) => toastSuccess(m),
+    warning: vi.fn(),
+  },
 }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
@@ -84,7 +88,9 @@ describe("DocumentsPanel › upload da esteira de vendas", () => {
     fireEvent.change(inputsArquivo(container)[0], {
       target: { files: [fake("IMG_0007.HEIC", "")] },
     });
-    await waitFor(() => expect(rpc).toHaveBeenCalledWith("insert_sale_document", expect.anything()));
+    await waitFor(() =>
+      expect(rpc).toHaveBeenCalledWith("insert_sale_document", expect.anything()),
+    );
     const [path, file, opts] = upload.mock.calls[0];
     expect(path).toMatch(/\.jpg$/);
     expect((file as File).type).toBe("image/jpeg");
@@ -123,7 +129,9 @@ describe("DocumentsPanel › upload da esteira de vendas", () => {
     const inputs = inputsArquivo(container);
     expect(inputs.length).toBeGreaterThan(0);
     fireEvent.change(inputs[inputs.length - 1], { target: { files: [fake("cert.heic", "")] } });
-    await waitFor(() => expect(rpc).toHaveBeenCalledWith("insert_sale_document", expect.anything()));
+    await waitFor(() =>
+      expect(rpc).toHaveBeenCalledWith("insert_sale_document", expect.anything()),
+    );
     expect(upload.mock.calls[0][0]).toMatch(/juridico\/certidao_juridico\/.+\.jpg$/);
     const args = rpc.mock.calls.find((c) => c[0] === "insert_sale_document")![1];
     expect(args._file_name).toBe("cert.jpg");

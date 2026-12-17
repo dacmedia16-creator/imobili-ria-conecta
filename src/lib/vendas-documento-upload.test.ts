@@ -3,7 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const upload = vi.fn();
 vi.mock("@/integrations/supabase/client", () => ({
-  supabase: { storage: { from: (b: string) => ({ upload: (...a: unknown[]) => upload(b, ...a) }) } },
+  supabase: {
+    storage: { from: (b: string) => ({ upload: (...a: unknown[]) => upload(b, ...a) }) },
+  },
 }));
 vi.mock("@/lib/storage-org", () => ({
   storageOrganizationPath: async (rel: string) => `org-ficticia/${rel}`,
