@@ -1,7 +1,7 @@
 -- ADM MAX — Lista de Vendas Multiunidade, fatia E1a — cartão t_8cfdb2e2 (tópico 6238) — aprovada por Denis em 17/12/2026.
 -- Spec: fabrica-specs/t_84eebb81/SPEC.md §4 D1–D9 e §6.1. SÓ BANCO, tudo DESLIGADO: nenhuma política, nenhuma tela e nenhuma
 -- chave ligada. Não altera has_role, has_any_role, mt_ctx_org, current_org_id, org_isolation nem política alguma.
--- Desfazer: supabase/rollback/20270515120000_mu_lista_unificada_e1a.rollback.sql
+-- Desfazer: supabase/rollback/20270517120000_mu_lista_unificada_e1a.rollback.sql
 
 BEGIN;
 

@@ -1,4 +1,4 @@
--- Rollback de 20270515120000_mu_lista_unificada_e1a.sql (t_8cfdb2e2). Remove só o que a E1a criou.
+-- Rollback de 20270517120000_mu_lista_unificada_e1a.sql (t_8cfdb2e2). Remove só o que a E1a criou.
 -- Perde: a chave por pessoa, a auditoria dela e as siglas (coluna nova, preenchida pelo sistema; refazem no reaplicar).
 BEGIN;
 DROP FUNCTION IF EXISTS public.mu_lista_unificada_estado();
