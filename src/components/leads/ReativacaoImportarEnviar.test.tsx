@@ -23,7 +23,8 @@ vi.mock("@/lib/leads-reativo-db", () => ({
   estadoImportar: st.estado,
 }));
 
-const { ReativacaoImportarEnviar } = await import("@/components/leads/ReativacaoImportarEnviar");
+const { ReativacaoImportarEnviar, esperaDaTentativa } =
+  await import("@/components/leads/ReativacaoImportarEnviar");
 
 const ID = "30000000-0000-4000-8000-000000000001";
 const est = (o: Record<string, unknown> = {}) => ({
@@ -41,6 +42,16 @@ beforeEach(() => {
   st.estado.mockResolvedValue(est());
 });
 afterEach(cleanup);
+
+describe("espera crescente", () => {
+  it("5 s, 15 s, 30 s, depois 30 s até somar no máximo 5 min", () => {
+    const e: number[] = [];
+    for (let n = 0; esperaDaTentativa(n) !== null; n++) e.push(esperaDaTentativa(n) as number);
+    expect(e.slice(0, 4)).toEqual([5_000, 15_000, 30_000, 30_000]);
+    expect(e.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(300_000);
+    expect(e.reduce((a, b) => a + b, 0)).toBeGreaterThan(270_000);
+  });
+});
 
 describe("botões Importar lote e Enviar", () => {
   it("mostra os dois botões; Enviar fica desligado sem fila", async () => {
@@ -84,14 +95,121 @@ describe("botões Importar lote e Enviar", () => {
     expect(r).toContain("3 pediram para não receber");
   });
 
-  it("Importar lote: erro do servidor aparece em português e não grava", async () => {
+  it("Importar lote: erro do banco aparece em português na hora e não grava", async () => {
+    st.passo.mockResolvedValue({
+      erro: "Não foi possível gravar agora. Tente de novo.",
+      codigo: "banco_falhou",
+    });
+    render(<ReativacaoImportarEnviar espera={async () => {}} />);
+    fireEvent.click(screen.getByTestId("reativo-importar"));
+    await waitFor(() =>
+      expect(screen.getByTestId("reativo-erro").textContent).toContain("Não foi possível gravar"),
+    );
+    expect(st.passo).toHaveBeenCalledTimes(1);
+    expect(st.gravar).not.toHaveBeenCalled();
+  });
+
+  it("C2S lenta: timeouts nas primeiras chamadas, espera crescente 5/15/30 s e depois conclui sem erro", async () => {
+    const esperas: number[] = [];
+    const espera = vi.fn(async (ms: number) => void esperas.push(ms));
+    st.passo
+      .mockResolvedValueOnce({ erro: "A C2S não respondeu agora.", codigo: "c2s_falhou" })
+      .mockRejectedValueOnce(new Error("Worker excedeu o tempo"))
+      .mockResolvedValueOnce({ erro: "A C2S não respondeu agora.", codigo: "c2s_falhou" })
+      .mockResolvedValueOnce({
+        ok: { concluido: false, completo: false, importacao: ID, baixados: 20, pagina: 1 },
+      })
+      .mockResolvedValueOnce({
+        ok: { concluido: true, completo: false, importacao: ID, baixados: 35, pagina: 2 },
+      });
+    st.gravar.mockResolvedValue({
+      ok: { baixou: 35, gravou: 3, pendentes: 3, elegiveis_agora: 3, descartes: {} },
+    });
+    render(<ReativacaoImportarEnviar espera={espera} />);
+    fireEvent.click(screen.getByTestId("reativo-importar"));
+    await waitFor(() => expect(screen.getByTestId("reativo-resumo")).toBeTruthy());
+    expect(esperas).toEqual([5_000, 15_000, 30_000]);
+    expect(st.passo).toHaveBeenCalledTimes(5);
+    expect(st.gravar).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("reativo-erro")).toBeNull();
+  });
+
+  it("C2S lenta: mostra 'C2S lenta, tentando de novo… N baixados até agora' enquanto espera", async () => {
+    let solta: () => void = () => {};
+    const espera = () => new Promise<void>((r) => (solta = r));
+    st.passo
+      .mockResolvedValueOnce({
+        ok: { concluido: false, completo: false, importacao: ID, baixados: 40, pagina: 2 },
+      })
+      .mockResolvedValueOnce({ erro: "x", codigo: "c2s_falhou" })
+      .mockResolvedValue({
+        ok: { concluido: true, completo: false, importacao: ID, baixados: 50, pagina: 3 },
+      });
+    st.gravar.mockResolvedValue({
+      ok: { baixou: 50, gravou: 1, pendentes: 1, elegiveis_agora: 1, descartes: {} },
+    });
+    render(<ReativacaoImportarEnviar espera={espera} />);
+    fireEvent.click(screen.getByTestId("reativo-importar"));
+    await waitFor(() =>
+      expect(screen.getByTestId("reativo-progresso").textContent).toBe(
+        "C2S lenta, tentando de novo… 40 baixados até agora",
+      ),
+    );
+    solta();
+    await waitFor(() => expect(screen.getByTestId("reativo-resumo")).toBeTruthy());
+  });
+
+  it("C2S lenta no meio do passo (lenta=true com progresso salvo): espera e continua", async () => {
+    const espera = vi.fn(async () => {});
+    st.passo
+      .mockResolvedValueOnce({
+        ok: {
+          concluido: false,
+          completo: false,
+          lenta: true,
+          importacao: ID,
+          baixados: 40,
+          pagina: 2,
+        },
+      })
+      .mockResolvedValueOnce({
+        ok: { concluido: true, completo: false, importacao: ID, baixados: 55, pagina: 3 },
+      });
+    st.gravar.mockResolvedValue({
+      ok: { baixou: 55, gravou: 2, pendentes: 2, elegiveis_agora: 2, descartes: {} },
+    });
+    render(<ReativacaoImportarEnviar espera={espera} />);
+    fireEvent.click(screen.getByTestId("reativo-importar"));
+    await waitFor(() => expect(screen.getByTestId("reativo-resumo")).toBeTruthy());
+    expect(espera).toHaveBeenCalledWith(5_000);
+  });
+
+  it("C2S lenta sem fim: só mostra o erro final depois de ~5 min de espera somados", async () => {
+    const esperas: number[] = [];
+    const espera = async (ms: number) => void esperas.push(ms);
     st.passo.mockResolvedValue({ erro: "A C2S não respondeu agora.", codigo: "c2s_falhou" });
-    render(<ReativacaoImportarEnviar />);
+    render(<ReativacaoImportarEnviar espera={espera} />);
     fireEvent.click(screen.getByTestId("reativo-importar"));
     await waitFor(() =>
       expect(screen.getByTestId("reativo-erro").textContent).toContain("A C2S não respondeu"),
     );
+    const total = esperas.reduce((a, b) => a + b, 0);
+    expect(esperas.slice(0, 3)).toEqual([5_000, 15_000, 30_000]);
+    expect(total).toBeGreaterThanOrEqual(270_000);
+    expect(total).toBeLessThanOrEqual(300_000);
     expect(st.gravar).not.toHaveBeenCalled();
+  });
+
+  it("401/403 (chave recusada) para na hora, sem esperar nem tentar de novo", async () => {
+    const espera = vi.fn(async () => {});
+    st.passo.mockResolvedValue({ erro: "A C2S recusou a chave do servidor.", codigo: "sem_chave" });
+    render(<ReativacaoImportarEnviar espera={espera} />);
+    fireEvent.click(screen.getByTestId("reativo-importar"));
+    await waitFor(() =>
+      expect(screen.getByTestId("reativo-erro").textContent).toContain("recusou a chave"),
+    );
+    expect(st.passo).toHaveBeenCalledTimes(1);
+    expect(espera).not.toHaveBeenCalled();
   });
 
   it("Importar lote com 300 já na fila não grava nada", async () => {

@@ -8,12 +8,18 @@
 // o progresso a cada passo (limite de tempo do Worker) e a tela chama de novo até terminar.
 import { C2S_API_BASE } from "@/lib/leads-c2s.server";
 
-export const POR_PAGINA = 50;
+// t_25f59705: a C2S ficou lenta e oscilante (timeouts de 60–120 s mesmo com 1 item; 200 em 17,8 s). Página menor
+// (20) = menos para a C2S montar por chamada; UMA tentativa por página aqui, e quem insiste (5 s, 15 s, 30 s…, até
+// ~5 min) é a tela, chamando o passo de novo: cada página salva continua salva e a mesma página reenviada não duplica.
+// Limite do Worker: requisição HTTP recebida NÃO tem limite de wall time enquanto o cliente (a tela) estiver
+// conectado; o limite é de CPU e esperar o fetch não conta (Cloudflare, developers.cloudflare.com/workers/platform/limits,
+// "Wall time limits by invocation type"). Por isso o timeout é dimensionado pela latência real da C2S (medida: 1 item
+// em 86,6 s; baixa_delta.py esperava 150 s e funcionava): 150 s por página. ORCAMENTO_PADRAO_MS segue limitando só
+// quando COMEÇAR outra página no mesmo passo (20 s).
+export const POR_PAGINA = 20;
 export const ORCAMENTO_PADRAO_MS = 20_000;
-// Medido em 17/12/2026: 50 leads em 3,7–6,6 s (típico); uma medição isolada levou 66 s. 25 por página não ganha tempo
-// (3,2 s: o custo é por chamada). 30 s cobre a oscilação sem segurar o Worker por mais de ~90 s no pior caso.
-export const TIMEOUT_PAGINA_MS = 30_000;
-export const TENTATIVAS = 3;
+export const TIMEOUT_PAGINA_MS = 150_000;
+export const TENTATIVAS = 1;
 
 type Rpc = (
   fn: string,
@@ -59,6 +65,8 @@ export type PassoImportar = {
   baixados: number;
   pendentes: number;
   descartes: Record<string, number>;
+  /** A C2S falhou (timeout/5xx) depois de salvar páginas neste passo: a tela espera um pouco e chama de novo. */
+  lenta?: boolean;
 };
 
 export type ResumoGravar = {
@@ -326,9 +334,29 @@ export async function importarPasso(
     }
     const desde = desdeISO(agora());
     let concluido = false;
+    const paginaInicial = pagina;
     do {
       const proxima = pagina + 1;
-      const leads = await paginaC2s(d, proxima, desde);
+      let leads: unknown[];
+      try {
+        leads = await paginaC2s(d, proxima, desde);
+      } catch (e) {
+        // Já salvou páginas neste passo: devolve o progresso real (a tela espera e retoma) em vez de perdê-lo.
+        if (e instanceof ErroImportar && e.codigo === "c2s_falhou" && pagina > paginaInicial) {
+          log(d, "passo", "c2s_lenta", t0, { pagina, baixados });
+          return {
+            concluido: false,
+            completo: false,
+            importacao: id,
+            pagina,
+            baixados,
+            pendentes,
+            descartes,
+            lenta: true,
+          };
+        }
+        throw e;
+      }
       const { registros, contagens } = prepararPagina(leads);
       const ultima = leads.length < POR_PAGINA;
       const r = await rpc(d, "lead_reativo_importar_pagina", {
