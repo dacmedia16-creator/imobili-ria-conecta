@@ -57,7 +57,7 @@ import { DocStatusBadge } from "./shared";
 import { VisualizadorDocumento } from "@/components/documentos/VisualizadorDocumento";
 import type { DocumentRow, PartyRow } from "@/lib/database.types";
 import { errorMessage, mensagemErro } from "@/lib/errors";
-import { storageOrganizationPath } from "@/lib/storage-org";
+import { ACCEPT_DOCUMENTO_VENDA, enviarArquivoVenda } from "@/lib/vendas-documento-upload";
 import { buscarResponsaveisDaVenda } from "@/lib/sale-participantes";
 
 export type DisplayDocument = Omit<
@@ -174,17 +174,10 @@ export function DocumentsPanel({
   const uploadCertidao = async (draftId: string, nome: string, file: File) => {
     setUploadingCertidao((m) => ({ ...m, [draftId]: true }));
     try {
-      const ext = file.name.split(".").pop();
-      const path = await storageOrganizationPath(
-        `${saleId}/juridico/certidao_juridico/${crypto.randomUUID()}.${ext}`,
+      const { path, fileName } = await enviarArquivoVenda(
+        `${saleId}/juridico/certidao_juridico`,
+        file,
       );
-      const { error } = await supabase.storage
-        .from("sale-documents")
-        .upload(path, file, { upsert: false });
-      if (error) {
-        toast.error(mensagemErro(error));
-        return;
-      }
       // RPC em vez de insert direto: mesmo bug de RLS inconsistente do PostgREST já corrigido
       // pra archive_sale_document (ver comentário em removeDoc) também acontecia aqui.
       const { error: insErr } = await supabase.rpc("insert_sale_document", {
@@ -192,7 +185,7 @@ export function DocumentsPanel({
         _tipo: "certidao_juridico",
         _parte: "juridico",
         _storage_path: path,
-        _file_name: file.name,
+        _file_name: fileName,
         _descricao: nome.trim() || undefined,
       });
       if (insErr) {
@@ -354,21 +347,12 @@ export function DocumentsPanel({
   );
 
   const upload = async (tipo: string, parte: DocParte, file: File) => {
-    const ext = file.name.split(".").pop();
     let path: string;
+    let fileName: string;
     try {
-      path = await storageOrganizationPath(
-        `${saleId}/${parte}/${tipo}/${crypto.randomUUID()}.${ext}`,
-      );
+      ({ path, fileName } = await enviarArquivoVenda(`${saleId}/${parte}/${tipo}`, file));
     } catch (err: unknown) {
-      toast.error(errorMessage(err, "Organização não disponível"));
-      return;
-    }
-    const { error } = await supabase.storage
-      .from("sale-documents")
-      .upload(path, file, { upsert: false });
-    if (error) {
-      toast.error(mensagemErro(error));
+      toast.error(errorMessage(err, "Falha ao enviar documento"));
       return;
     }
     // RPC em vez de insert direto: mesmo bug de RLS inconsistente do PostgREST já corrigido
@@ -378,7 +362,7 @@ export function DocumentsPanel({
       _tipo: tipo,
       _parte: parte,
       _storage_path: path,
-      _file_name: file.name,
+      _file_name: fileName,
     });
     if (insErr) {
       toast.error(mensagemErro(insErr));
@@ -973,7 +957,7 @@ export function DocumentsPanel({
                                 <span>{latest?.status === "recusado" ? "Reenviar" : "Enviar"}</span>
                                 <input
                                   type="file"
-                                  accept=".pdf,.jpg,.jpeg,.png"
+                                  accept={ACCEPT_DOCUMENTO_VENDA}
                                   className="hidden"
                                   onChange={(e) =>
                                     e.target.files?.[0] && upload(t.key, parte, e.target.files[0])
@@ -1146,7 +1130,7 @@ export function DocumentsPanel({
                               <span>{uploadingCertidao[draft.id] ? "Enviando…" : "Enviar"}</span>
                               <input
                                 type="file"
-                                accept=".pdf,.jpg,.jpeg,.png"
+                                accept={ACCEPT_DOCUMENTO_VENDA}
                                 className="hidden"
                                 disabled={!!uploadingCertidao[draft.id]}
                                 onChange={(e) =>
