@@ -403,8 +403,9 @@ function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
   // "Virou venda": permissão e venda ativa ligada à captação (o banco decide quem pode).
   const [vendaInfo, setVendaInfo] = useState<{
     pode_virar: boolean;
+    pode_abrir: boolean;
     venda: VendaDaCaptacao | null;
-  }>({ pode_virar: false, venda: null });
+  }>({ pode_virar: false, pode_abrir: false, venda: null });
   const [suggestions, setSuggestions] = useState<
     {
       scope: OwnerScope | "imovel";
@@ -637,7 +638,9 @@ function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
         .catch(() => current() && setConflicts([]));
       vendaDaCaptacao(id)
         .then((v) => current() && setVendaInfo(v))
-        .catch(() => current() && setVendaInfo({ pode_virar: false, venda: null }));
+        .catch(
+          () => current() && setVendaInfo({ pode_virar: false, pode_abrir: false, venda: null }),
+        );
       // Falha aqui = null: a tela mostra o aviso e o envio pela Clicksign fica bloqueado.
       testemunhasCaptacao(supabase as unknown as SupabaseClient, id).then(
         (v) => current() && setTestemunhas(v),
@@ -2162,7 +2165,7 @@ function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
               <Pencil className="mr-1 h-4 w-4" /> Corrigir dados
             </Button>
           )}
-          {vendaInfo.pode_virar &&
+          {vendaInfo.pode_abrir &&
             !vendaInfo.venda &&
             !archived &&
             capture.status === "aprovada" && (

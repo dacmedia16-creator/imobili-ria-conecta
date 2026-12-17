@@ -1,0 +1,16 @@
+sem os sinais do fluxo novo nao para sozinho (comportamento antigo)
+com 150 aptos continua baixando e conta os aptos
+menos de 300 aptos: pronta so na ultima pagina e sem parada antecipada
+300 lidos mas um barrado pelo aberto: 299 aptos, ainda baixando
+completou os 300 aptos: fica pronta, parada antecipada, na pagina que completou
+baixa tem so o que foi lido (2 abertos + 400 arquivados)
+sinais de controle nao viram descarte nem contagem
+gravar depois da parada antecipada grava exatamente 300
+o aberto do mesmo telefone barrou o apto no gravar (corretor cuidando)
+resumo do gravar sem chave de controle
+sinal com valor invalido e recusado
+sem login nao envia pagina (42501)
+usuario da mesma imobiliaria que nao e titular e negado
+outra imobiliaria e negada
+funcao nova de classificacao sem acesso de cliente
+titular envia a pagina
