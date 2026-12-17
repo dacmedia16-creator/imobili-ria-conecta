@@ -57,8 +57,8 @@ describe("visitas sem captação (t_ed5bc39b)", () => {
   });
 });
 
-describe("migration 20270509120000_visita_sem_captacao", () => {
-  const sql = readFileSync("supabase/migrations/20270509120000_visita_sem_captacao.sql", "utf8");
+describe("migration 20270510120000_visita_sem_captacao", () => {
+  const sql = readFileSync("supabase/migrations/20270510120000_visita_sem_captacao.sql", "utf8");
   it("guarda pendente em vez de descartar e não desfaz ligação manual", () => {
     expect(sql).toContain("sem_captacao_estado");
     expect(sql).toMatch(/v_old_lig = 'manual_corretor'/);
@@ -77,7 +77,7 @@ describe("migration 20270509120000_visita_sem_captacao", () => {
   });
   it("tem rollback", () => {
     const rb = readFileSync(
-      "supabase/rollback/20270509120000_visita_sem_captacao.rollback.sql",
+      "supabase/rollback/20270510120000_visita_sem_captacao.rollback.sql",
       "utf8",
     );
     expect(rb).toContain("DROP FUNCTION IF EXISTS public.visita_sem_captacao_decidir");

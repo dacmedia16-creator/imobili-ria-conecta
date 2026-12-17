@@ -1,4 +1,4 @@
--- Rollback de 20270509120000_visita_sem_captacao.sql (t_ed5bc39b).
+-- Rollback de 20270510120000_visita_sem_captacao.sql (t_ed5bc39b).
 -- Visitas pendentes/terceiro (criadas só por esta migration) são apagadas; ligações manuais ficam ligadas
 -- (ligacao volta para 'captacao_endereco', valor aceito pela regra anterior).
 BEGIN;

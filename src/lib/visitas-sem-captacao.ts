@@ -1,4 +1,4 @@
-// Visita do Visita MAX sem captação (t_ed5bc39b; migration 20270509120000).
+// Visita do Visita MAX sem captação (t_ed5bc39b; migration 20270510120000).
 // O banco guarda a visita como "pendente" e decide quem vê (corretor da visita e líder), imobiliária e módulo.
 // Aqui só se lê em lista fechada e se chamam as 3 RPCs com o login de quem está na tela.
 import type { SupabaseClient } from "@supabase/supabase-js";
