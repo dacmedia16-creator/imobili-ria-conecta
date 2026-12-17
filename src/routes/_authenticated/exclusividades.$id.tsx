@@ -169,6 +169,7 @@ import {
   printDocumentUrls,
 } from "@/lib/document-actions";
 import { errorMessage } from "@/lib/errors";
+import { precisaPreparar } from "@/lib/upload-documento";
 import { hojeSaoPaulo } from "@/lib/hoje-sao-paulo";
 import { useRecarregarAoFocar } from "@/lib/use-recarregar-ao-focar";
 import { diasEntre, haQuantosDias } from "@/lib/captacao-venda";
@@ -1050,6 +1051,7 @@ function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
         kind !== "assinado" && kind !== "gerado"
           ? docs.find((d) => d.kind === kind && d.owner_index === owner)?.storage_path
           : undefined;
+      if (precisaPreparar(file)) toast.info("Convertendo foto…");
       const storagePath = await uploadCaptureDocument(id, kind, owner, file);
       toast.success("Documento anexado");
       if (antigo && antigo !== storagePath)
@@ -1138,6 +1140,7 @@ function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
   const uploadSignedContract = (file: File) =>
     run(async () => {
       await autosave.flush();
+      if (precisaPreparar(file)) toast.info("Convertendo foto…");
       const storagePath = await uploadCaptureDocument(id, "assinado", 0, file, { manual: true });
       toast.success("Contrato assinado anexado");
       toast.info("Lendo o contrato…");
@@ -1609,7 +1612,7 @@ function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
                   <Upload className="h-4 w-4" /> {attached ? "Substituir" : "Enviar"}
                   <input
                     type="file"
-                    accept={acceptPdfOnly ? ".pdf" : ".pdf,.jpg,.jpeg,.png,.webp"}
+                    accept={acceptPdfOnly ? ".pdf" : ".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif"}
                     aria-label={`Enviar ${label}`}
                     className="sr-only"
                     onChange={(e) => {
@@ -1678,6 +1681,7 @@ function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
       return;
     }
     void run(async () => {
+      if (precisaPreparar(file)) toast.info("Convertendo foto…");
       await uploadOutroDocumento(id, file, outroDescricao, (path) =>
         limparArquivoSubstituido({ data: { captureId: id, path } }),
       );
@@ -1723,7 +1727,7 @@ function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
                   <Upload className="h-4 w-4" /> Enviar arquivo
                   <input
                     type="file"
-                    accept=".pdf,.jpg,.jpeg,.png,.webp"
+                    accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif"
                     aria-label="Enviar outro documento"
                     className="sr-only"
                     disabled={!outroDescricao.trim()}
