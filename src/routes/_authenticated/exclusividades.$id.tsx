@@ -566,98 +566,106 @@ function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
       generation.current++;
     };
   }, []);
-  const reload = useCallback(async () => {
-    if (!mounted.current) return;
-    const version = ++generation.current;
-    const current = () => version === generation.current;
-    setLoading(true);
-    setLoadFailed(false);
-    try {
-      const [result, unitList, scope] = await Promise.all([
-        loadCapture(id),
-        listUnits(),
-        (supabase as unknown as SupabaseClient).rpc("current_org_id"),
-      ]);
-      if (!current()) return;
-      if (scope.error) throw scope.error;
-      const storedOrg = (result.capture as Capture & { organization_id?: string }).organization_id;
-      if (
-        !storedOrg ||
-        storedOrg !== scope.data ||
-        (org && org !== storedOrg) ||
-        result.capture.id !== id
-      ) {
+  // silencioso = recarga ao voltar o foco: mantém a tela (e o <input type=file>) montada, sem skeleton.
+  const carregarCaptacao = useCallback(
+    async (silencioso: boolean) => {
+      if (!mounted.current) return;
+      const version = ++generation.current;
+      const current = () => version === generation.current;
+      if (!silencioso) setLoading(true);
+      setLoadFailed(false);
+      try {
+        const [result, unitList, scope] = await Promise.all([
+          loadCapture(id),
+          listUnits(),
+          (supabase as unknown as SupabaseClient).rpc("current_org_id"),
+        ]);
+        if (!current()) return;
+        if (scope.error) throw scope.error;
+        const storedOrg = (result.capture as Capture & { organization_id?: string })
+          .organization_id;
+        if (
+          !storedOrg ||
+          storedOrg !== scope.data ||
+          (org && org !== storedOrg) ||
+          result.capture.id !== id
+        ) {
+          setCapture(null);
+          return;
+        }
+        // Valores JSON antigos fora do contrato não podem derrubar nem os campos de consulta.
+        const formSalvo = normalizeForm(result.savedForm, captureUnit(result.capture, unitList));
+        for (const form of [result.capture.form_data, formSalvo]) {
+          const i = form.imovel;
+          if (i)
+            for (const field of ["tipo_imovel", "endereco", "bairro", "municipio"] as const)
+              if (typeof i[field] !== "string") i[field] = "";
+          const owner = form.proprietario_1;
+          if (owner && typeof owner.nome_completo !== "string") owner.nome_completo = "";
+        }
+        const auto = result.capture.manual ? await lerTelaAuto(id, storedOrg) : null;
+        if (!current()) return;
+        setTelaAuto(auto);
+        setUnits(unitList);
+        if (loadedId.current !== id) {
+          setSuggestions([]);
+          setPreview(null);
+          setReading(null);
+          // Contrato já assinado aguardando aprovação: abre direto no passo 5.
+          const aguardandoAprovacao =
+            !result.capture.manual &&
+            ["enviada", "em_assinatura"].includes(result.capture.status) &&
+            hasSignedStep(!!result.capture.manual, result.docs, result.capture.status);
+          setStep(
+            result.capture.manual ? "contrato" : aguardandoAprovacao ? "assinado" : "documentos",
+          );
+          loadedId.current = id;
+        }
+        setCapture(result.capture);
+        // Foro ainda não gravado = cidade/estado da unidade; foro já salvo (ou editado) é mantido.
+        setForm(formSalvo);
+        setCpf(result.capture.broker_cpf);
+        setCreci(result.capture.broker_creci);
+        setDocs(result.docs);
+        setHistory(result.history);
+        // Manual: o gestor parte da data escrita no contrato (lida e conferida no cadastro).
+        const contractDate = result.capture.manual
+          ? normalizeForm(result.savedForm).data_assinatura
+          : undefined;
+        // PDF assinado recém-lido: a data lida (ou vazio, sem data confiável) vale até ser salva.
+        const sug = sugestaoPdf.current;
+        setSignedOn(
+          sug !== undefined
+            ? (sug ?? "")
+            : (result.capture.signed_on ?? contractDate ?? hojeSaoPaulo()),
+        );
+        // Aviso de endereço repetido: falha aqui nunca bloqueia a tela.
+        addressConflicts(id)
+          .then((v) => current() && setConflicts(v))
+          .catch(() => current() && setConflicts([]));
+        vendaDaCaptacao(id)
+          .then((v) => current() && setVendaInfo(v))
+          .catch(
+            () => current() && setVendaInfo({ pode_virar: false, pode_abrir: false, venda: null }),
+          );
+        // Falha aqui = null: a tela mostra o aviso e o envio pela Clicksign fica bloqueado.
+        testemunhasCaptacao(supabase as unknown as SupabaseClient, id).then(
+          (v) => current() && setTestemunhas(v),
+        );
+        setDirty(false);
+      } catch (e) {
+        if (!current()) return;
+        // Recarga silenciosa que falha: mantém a tela atual (não derruba a captação por um 520 passageiro).
+        if (silencioso) return;
         setCapture(null);
-        return;
+        setLoadFailed(isTransientLoadError(e as { code?: unknown }));
+      } finally {
+        if (current()) setLoading(false);
       }
-      // Valores JSON antigos fora do contrato não podem derrubar nem os campos de consulta.
-      const formSalvo = normalizeForm(result.savedForm, captureUnit(result.capture, unitList));
-      for (const form of [result.capture.form_data, formSalvo]) {
-        const i = form.imovel;
-        if (i)
-          for (const field of ["tipo_imovel", "endereco", "bairro", "municipio"] as const)
-            if (typeof i[field] !== "string") i[field] = "";
-        const owner = form.proprietario_1;
-        if (owner && typeof owner.nome_completo !== "string") owner.nome_completo = "";
-      }
-      const auto = result.capture.manual ? await lerTelaAuto(id, storedOrg) : null;
-      if (!current()) return;
-      setTelaAuto(auto);
-      setUnits(unitList);
-      if (loadedId.current !== id) {
-        setSuggestions([]);
-        setPreview(null);
-        setReading(null);
-        // Contrato já assinado aguardando aprovação: abre direto no passo 5.
-        const aguardandoAprovacao =
-          !result.capture.manual &&
-          ["enviada", "em_assinatura"].includes(result.capture.status) &&
-          hasSignedStep(!!result.capture.manual, result.docs, result.capture.status);
-        setStep(
-          result.capture.manual ? "contrato" : aguardandoAprovacao ? "assinado" : "documentos",
-        );
-        loadedId.current = id;
-      }
-      setCapture(result.capture);
-      // Foro ainda não gravado = cidade/estado da unidade; foro já salvo (ou editado) é mantido.
-      setForm(formSalvo);
-      setCpf(result.capture.broker_cpf);
-      setCreci(result.capture.broker_creci);
-      setDocs(result.docs);
-      setHistory(result.history);
-      // Manual: o gestor parte da data escrita no contrato (lida e conferida no cadastro).
-      const contractDate = result.capture.manual
-        ? normalizeForm(result.savedForm).data_assinatura
-        : undefined;
-      // PDF assinado recém-lido: a data lida (ou vazio, sem data confiável) vale até ser salva.
-      const sug = sugestaoPdf.current;
-      setSignedOn(
-        sug !== undefined
-          ? (sug ?? "")
-          : (result.capture.signed_on ?? contractDate ?? hojeSaoPaulo()),
-      );
-      // Aviso de endereço repetido: falha aqui nunca bloqueia a tela.
-      addressConflicts(id)
-        .then((v) => current() && setConflicts(v))
-        .catch(() => current() && setConflicts([]));
-      vendaDaCaptacao(id)
-        .then((v) => current() && setVendaInfo(v))
-        .catch(
-          () => current() && setVendaInfo({ pode_virar: false, pode_abrir: false, venda: null }),
-        );
-      // Falha aqui = null: a tela mostra o aviso e o envio pela Clicksign fica bloqueado.
-      testemunhasCaptacao(supabase as unknown as SupabaseClient, id).then(
-        (v) => current() && setTestemunhas(v),
-      );
-      setDirty(false);
-    } catch (e) {
-      if (!current()) return;
-      setCapture(null);
-      setLoadFailed(isTransientLoadError(e as { code?: unknown }));
-    } finally {
-      if (current()) setLoading(false);
-    }
-  }, [id, org]);
+    },
+    [id, org],
+  );
+  const reload = useCallback(() => carregarCaptacao(false), [carregarCaptacao]);
   useEffect(() => {
     // ID malformado, inexistente ou de outra imobiliária caem no mesmo estado neutro abaixo, sem
     // toast com a mensagem crua do banco (que diferenciaria os casos).
@@ -696,7 +704,7 @@ function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
   // edição não salva ou de ação em andamento.
   useRecarregarAoFocar(() => {
     if (dirty || busy || autosave.saving || !isDetailRouteId(id)) return;
-    return reload().catch(() => undefined);
+    return carregarCaptacao(true).catch(() => undefined);
   });
   useEffect(() => {
     // Catálogo do Feedback (plano de marketing). Falha/módulo desligado = sem Plano de Marketing, sem travar.
