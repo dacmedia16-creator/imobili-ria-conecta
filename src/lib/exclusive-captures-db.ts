@@ -188,11 +188,20 @@ export type VendaDaCaptacao = {
 };
 export async function vendaDaCaptacao(
   id: string,
-): Promise<{ pode_virar: boolean; venda: VendaDaCaptacao | null }> {
+): Promise<{ pode_virar: boolean; pode_abrir: boolean; venda: VendaDaCaptacao | null }> {
   const { data, error } = await db.rpc("exclusive_venda_da_captacao", { _id: id });
-  if (error) return { pode_virar: false, venda: null }; // sem acesso ou migration ausente: sem botão
-  const out = (data ?? {}) as { pode_virar?: boolean; venda?: VendaDaCaptacao | null };
-  return { pode_virar: out.pode_virar === true, venda: out.venda ?? null };
+  if (error) return { pode_virar: false, pode_abrir: false, venda: null }; // sem acesso ou migration ausente: sem botão
+  const out = (data ?? {}) as {
+    pode_virar?: boolean;
+    pode_abrir?: boolean;
+    venda?: VendaDaCaptacao | null;
+  };
+  return {
+    pode_virar: out.pode_virar === true,
+    // Botão "Virou venda": regra própria; banco sem a migration nova cai na regra antiga.
+    pode_abrir: out.pode_abrir === undefined ? out.pode_virar === true : out.pode_abrir === true,
+    venda: out.venda ?? null,
+  };
 }
 export type SituacaoVendaLista = {
   capture_id: string;
