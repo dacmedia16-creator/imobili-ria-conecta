@@ -328,6 +328,11 @@ BEGIN
   IF _p.situacao <> 'aceita' THEN
     RAISE EXCEPTION 'Só proposta aceita (todas as partes assinaram) vira venda.' USING ERRCODE = '22023';
   END IF;
+  -- Mesma regra de hoje (proposta segue como era): a porta confere antes da interna.
+  IF NOT public.exclusive_pode_virar_venda(_p.capture_id, auth.uid()) THEN
+    RAISE EXCEPTION 'Só o captador, corretores e o gestor da mesma equipe podem transformar esta captação em venda.'
+      USING ERRCODE = '42501';
+  END IF;
   _r := public.exclusive_virar_venda_interna(_p.capture_id);
   IF NOT coalesce((_r->>'criada')::boolean, false) THEN
     RAISE EXCEPTION 'Já existe uma venda aberta para este imóvel (código %). Abra a venda existente.',

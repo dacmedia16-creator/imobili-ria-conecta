@@ -44,7 +44,8 @@ describe("migration Virou venda: função nova só para o botão", () => {
     expect(f).toContain("public.exclusive_pode_abrir_venda(_id, auth.uid())");
     expect(f).toContain("exclusive_virar_venda_interna(_id)");
     expect(f).not.toContain("exclusive_pode_virar_venda");
-    expect(sql).not.toContain("mesma equipe");
+    expect(f).not.toContain("mesma equipe");
+    expect(corpo(sql, "exclusive_pode_abrir_venda")).not.toContain("mesma equipe");
   });
   it("criação da venda existe uma vez só (interna), sem checagem de quem pode e fechada ao cliente", () => {
     const f = corpo(sql, "exclusive_virar_venda_interna");
@@ -64,9 +65,14 @@ describe("migration Virou venda: função nova só para o botão", () => {
     const crm = corpo(sql, "crm_converter_venda");
     expect(crm).toContain("public.exclusive_pode_virar_venda(_l.capture_id, _me)");
     expect(crm).toContain("exclusive_virar_venda_interna(_l.capture_id)");
-    expect(corpo(sql, "proposta_criar_venda")).toContain(
-      "exclusive_virar_venda_interna(_p.capture_id)",
-    );
+    const prop = corpo(sql, "proposta_criar_venda");
+    expect(prop).toContain("exclusive_virar_venda_interna(_p.capture_id)");
+    // a checagem de hoje (pode_virar_venda, 42501) vem ANTES da interna
+    const iChk = prop.indexOf("exclusive_pode_virar_venda(_p.capture_id, auth.uid())");
+    const iInt = prop.indexOf("exclusive_virar_venda_interna(_p.capture_id)");
+    expect(iChk).toBeGreaterThan(-1);
+    expect(iChk).toBeLessThan(iInt);
+    expect(prop).toContain("ERRCODE = '42501'");
   });
   it("tela e lista/mapa usam a regra do botão; tela mantém pode_virar da proposta", () => {
     const tela = corpo(sql, "exclusive_venda_da_captacao");
