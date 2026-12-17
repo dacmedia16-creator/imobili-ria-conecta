@@ -1,0 +1,38 @@
+# Catálogo E1a (t_8cfdb2e2) — 37 rótulos (1 + 9 + 2 + 3 + 8 + 3 + 8 + 2 + 1)
+ligar: dono da plataforma
+ligar nega: administrador principal A
+ligar nega: admin A
+ligar nega: admin do grupo nas duas (admins_liberam=true)
+ligar nega: gestor
+ligar nega: team_leader
+ligar nega: corretor
+ligar nega: juridico
+ligar nega: financeiro
+ligar nega: sem login (anon)
+ligar nega: plataforma em contexto de imobiliária
+ligar nega: pessoa com 1 vínculo
+auditoria: ligar grava LIGAR
+auditoria: desligar grava DESLIGAR
+auditoria: UPDATE/DELETE recusados
+orgs: desligada = só sessão
+orgs: ligada = A e B
+orgs: imobiliária C sem vínculo nunca
+orgs: revoke_unit B corta na hora
+orgs: vínculo inativo fora
+orgs: imobiliária inativa fora
+orgs: perfil inativo = vazio
+orgs: contexto de plataforma = só ctx
+papel: juridico em B vale em B
+papel: juridico em B não vale em A
+papel: após revoke B não vale
+sigla: gerada no INSERT sem informar
+sigla: colisão resolvida sozinha (3 "Única Escolha" → UE1/UE2/UE3 ou sufixo, todas distintas)
+sigla: backfill preenche as existentes sem colisão e sem NULL
+sigla: nome curto, com acento ou só símbolos gera 2–5 [A-Z0-9]
+sigla: dono edita
+sigla: edição duplicada no grupo
+sigla: formato inválido
+sigla nega: admin da imobiliária
+estado: vê só o próprio
+estado: sem login nega
+não-regressão: has_role/has_any_role/mt_ctx_org/org_isolation inalterados
