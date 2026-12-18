@@ -97,6 +97,10 @@ const MIG = readFileSync(
   new URL("../../supabase/migrations/20261112120000_locacao_documentos_ia.sql", import.meta.url),
   "utf8",
 );
+const MIG_PRAZO = readFileSync(
+  new URL("../../supabase/migrations/20270527120000_locacao_prazo_vencimento.sql", import.meta.url),
+  "utf8",
+);
 const MODELO_PADRAO = readFileSync(
   new URL("../../supabase/migrations/20261110120000_locacao_fase1.sql", import.meta.url),
   "utf8",
@@ -131,8 +135,10 @@ const completo = (): Record<string, string> => {
 describe("campos do contrato (marcadores do modelo residencial com fiador)", () => {
   it("lista do front = lista do banco (mesma ordem)", () => {
     const sql =
-      /locacao_contrato_chaves\(\)[\s\S]*?ARRAY\[([\s\S]*?)\]::text\[\]/.exec(MIG)?.[1] ?? "";
-    const doBanco = [...sql.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
+      /locacao_contrato_chaves\(\)[\s\S]*?ARRAY\[([\s\S]*?)\]::text\[\]/.exec(MIG_PRAZO)?.[1] ?? "";
+    const doBanco = [...sql.matchAll(/'([a-z_]+)'/g)]
+      .map((m) => m[1])
+      .filter((k) => !/^(seg|cau|cauc|loft)_/.test(k)); // chaves de garantia: preenchidas na montagem, não na tela
     expect(doBanco).toEqual(CHAVES_CONTRATO);
     expect(new Set(CHAVES_CONTRATO).size).toBe(CHAVES_CONTRATO.length);
   });
@@ -187,7 +193,7 @@ describe("campos do contrato (marcadores do modelo residencial com fiador)", () 
     expect(f).toContain("matrícula do imóvel do fiador");
     expect(f.at(-2)).toBe("dia de vencimento");
     expect(f.at(-1)).toBe("moradores");
-    expect(f).toHaveLength(7 * 3 + 9 + 1);
+    expect(f).toHaveLength(7 * 3 + 8 + 1); // t_0ee44044: sem "início do contrato"
   });
   it('vagas é obrigatório e aceita "não possui"; gás é opcional e também aceita "não possui"', () => {
     const semVagas = { ...completo(), imv_vagas: "" };

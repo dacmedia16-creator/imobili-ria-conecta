@@ -276,6 +276,10 @@ export function camposIniciais(base: LocacaoBase, m: Montagem): Record<string, s
   // foi digitado/salvo na montagem nunca é trocado e continua editável.
   const obs = (base.ficha.observacoes ?? "").trim();
   if (obs && !(r.clausulas_adicionais ?? "").trim()) r.clausulas_adicionais = obs;
+  // t_0ee44044: a isenção da multa informada na Documentação (mesmo dado) entra aqui só quando a montagem nunca
+  // salvou o campo (chave ausente). "" salvo na montagem = setor de contratos retirou a isenção: não volta da ficha.
+  if (!("isencao_multa_meses" in m.campos) && m.contrato.isencao_multa_meses)
+    r.isencao_multa_meses = m.contrato.isencao_multa_meses;
   return r;
 }
 export function dadosContrato(m: Montagem, c: Record<string, string>): Record<string, string> {
@@ -418,7 +422,7 @@ export function modeloDaMontagem(
 ): ModeloContrato | null {
   const chaveBase = chaveModeloLocacao(base, dadosContrato(m, c));
   if (!chaveBase || !modelosDaGarantia(base.garantia).includes(chaveBase)) return null;
-  const chave = base.semAdministracao ? `${chaveBase}_intermediacao` as ChaveModelo : chaveBase;
+  const chave = base.semAdministracao ? (`${chaveBase}_intermediacao` as ChaveModelo) : chaveBase;
   // Não confundir um padrão embarcado com a versão vigente da imobiliária: o banco decide qual vale.
   return lerModelo(m.modelos?.[chave]);
 }
@@ -549,7 +553,8 @@ export function textoContrato(base: LocacaoBase, m: Montagem, c: Record<string, 
     if (!modelo) throw new Error("Modelo de contrato não disponível para esta garantia.");
     return montarTextoModelo(base, m, c, modelo);
   }
-  if (base.semAdministracao) throw new Error("Modelo só intermediação não carregado; recarregue a montagem.");
+  if (base.semAdministracao)
+    throw new Error("Modelo só intermediação não carregado; recarregue a montagem.");
   if (base.tipo !== "residencial" || base.garantia !== "fiador" || faltas.length)
     throw new Error(`Contrato incompleto: ${faltas.join(", ")}`);
   const v = dadosContrato(m, c);
