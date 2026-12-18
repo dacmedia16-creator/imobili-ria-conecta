@@ -9,3 +9,4 @@ src/lib/locacao-ia.ts
 src/lib/locacao-ia.functions.ts
 src/lib/locacao-documentos-ia.test.ts
 .fabrica/t_d4dc2208/escopo.txt
+src/components/locacao/LocacaoDocumentacao.dadosbancarios.test.tsx
