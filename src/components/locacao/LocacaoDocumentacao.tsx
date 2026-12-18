@@ -5,6 +5,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { LocacaoLinks, type StatusLink } from "./LocacaoLinks";
 import { LocacaoArquivoAcoes } from "./LocacaoArquivoAcoes";
 import { LocacaoMoradores } from "./LocacaoMoradores";
+import { DiaVencimentoCampo, IsencaoMultaCampo } from "./LocacaoPrazoCampos";
 import { podeEnviarLinks } from "@/lib/locacao-links";
 import { toast } from "sonner";
 import {
@@ -186,6 +187,18 @@ export function DadosContrato({
                 const invalido = !valorOk(c.k, v.trim());
                 const largo =
                   c.tipo === "longo" || c.k.endsWith("_endereco") || c.k === "fia_cartorio";
+                // t_0ee44044: isenção (Sim/Não) e vencimento (botões) — campos próprios em componente separado.
+                if (c.tipo === "isencao" || c.tipo === "vencimento") {
+                  const Campo = c.tipo === "isencao" ? IsencaoMultaCampo : DiaVencimentoCampo;
+                  return (
+                    <Campo
+                      key={c.k}
+                      valor={v}
+                      editavel={editavel}
+                      onChange={(x) => onChange?.(c.k, x)}
+                    />
+                  );
+                }
                 return (
                   <div key={c.k} className={`space-y-1 ${largo ? "sm:col-span-2" : ""}`}>
                     <div className="flex flex-wrap items-center gap-1">
