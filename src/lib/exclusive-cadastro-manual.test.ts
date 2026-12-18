@@ -137,14 +137,17 @@ describe("cadastro manual — contrato, data de assinatura e documentos", () => 
     );
   });
 
-  it("Plano de Marketing é obrigatório no manual: vitais pré-marcadas, bloqueia envio e aprovação", () => {
+  it("Plano de Marketing é obrigatório no manual: começa desmarcado, bloqueia envio e aprovação", () => {
     const route = read("../routes/_authenticated/exclusividades.$id.tsx");
     const step = read("../components/CaptureDossieStep.tsx");
-    // Mesma regra da normal (sem exceção para o manual) e vitais já marcadas.
+    // Mesma regra da normal (sem exceção para o manual). Denis 18/12/2026: começa tudo desmarcado,
+    // o corretor marca o que quiser (ao menos 1).
     // Semana por ação é opcional (t_a5b65e79): só falta de ação marcada trava.
     expect(route).toContain("const dossieMissing = dossieMissingFor(dossieActions, dossieIds);");
     expect(route).not.toMatch(/dossieRequired = !manual/);
-    expect(route).toContain("initialDossieSelection(dossieActions, undefined, true)");
+    expect(route).not.toContain("initialDossieSelection(dossieActions, undefined, true)");
+    expect(route).not.toContain("prefillDossie");
+    expect(route).not.toContain("As essenciais já vêm marcadas");
     // Pendência obrigatória (desabilita "Enviar ao gestor") e mesma navegação até a etapa.
     expect(route).toContain(
       "if (manualCheck && dossieMissing) manualCheck.required.push(planoFaltaTexto);",

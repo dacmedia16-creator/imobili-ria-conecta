@@ -151,7 +151,6 @@ import {
   buildDossiePdf,
   dossieCatalog,
   dossieMissingFor,
-  initialDossieSelection,
   selectedDossie,
   ajustarSemanas,
   totalSemanasPlano,
@@ -750,21 +749,8 @@ function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
   const devolucao = ultimaDevolucao(history);
   // t_56fe674e: devolvida pelo "Cancelar envio e corrigir" (o mais recente entre devolver e cancelar).
   const cancelamentoCorrigir = ultimoCancelamentoCorrigir(history);
-  // Cadastro manual: vitais já marcadas (defaultDossieSelection) para o corretor conferir; entra no
-  // rascunho como alteração a salvar, para o gestor receber o que o corretor viu.
-  const prefillDossie = manual && editable && !dossieLoading && form?.dossie === undefined;
-  useEffect(() => {
-    if (!prefillDossie || !dossieCatalog(dossieActions).length) return;
-    const ids = initialDossieSelection(dossieActions, undefined, true);
-    const sem = ajustarSemanas(dossieActions, ids, undefined, semanasInfo.total);
-    setForm((current) =>
-      current && current.dossie === undefined
-        ? { ...current, dossie: ids, plano_semanas: sem }
-        : current,
-    );
-    setDirty(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- só no pré-preenchimento inicial
-  }, [prefillDossie, dossieActions]);
+  // Cadastro manual começa desmarcado como a captação normal: o corretor marca o que quiser
+  // (ao menos 1). Denis, 18/12/2026.
   // Plano novo ou editado passa a gravar as semanas (planos antigos só mudam se forem editados).
   const setDossie = (ids: string[], semanas: PlanoSemanas) => {
     setForm((current) => (current ? { ...current, dossie: ids, plano_semanas: semanas } : current));
@@ -2881,7 +2867,7 @@ function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
               totalSemanas={semanasInfo.total}
               semanasPadrao={semanasInfo.padrao}
               title="Plano de Marketing"
-              intro="Obrigatório: confira as ações de marketing combinadas com o proprietário (ao menos 1). As essenciais já vêm marcadas; ajuste o que for preciso. A semana de cada ação é opcional."
+              intro="Obrigatório: confira as ações de marketing combinadas com o proprietário (ao menos 1). Marque as que você vai fazer. A semana de cada ação é opcional."
               manual
             />
           ) : (
