@@ -339,7 +339,8 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
       ];
   // t_cf31351f: item dispensado (CNH anexada dispensa CPF/RG; RG + CPF dispensam a CNH). O banco calcula ao vivo.
   const dispensados = new Map<string, "cnh" | "rg_cpf">();
-  for (const p of d.partes) for (const i of p.itens) if (i.dispensado) dispensados.set(i.item, i.dispensado);
+  for (const p of d.partes)
+    for (const i of p.itens) if (i.dispensado) dispensados.set(i.item, i.dispensado);
   const obrigatorios = d.checklist.filter((x) => !itemOpcional(x));
   const total = obrigatorios.length;
   const feitos = total - d.faltando.length;
@@ -439,7 +440,7 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
                           ? "📄"
                           : dispensa
                             ? "✅"
-                          : "⬜"}
+                            : "⬜"}
                       </span>
                       <span className="flex-1">
                         {item}

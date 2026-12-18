@@ -406,7 +406,12 @@ export type ParteChecklist = {
   parte: string;
   grupo: string;
   rotulo: string;
-  itens: { item: string; obrigatorio: boolean; entregue: boolean; dispensado: MotivoDispensa | null }[];
+  itens: {
+    item: string;
+    obrigatorio: boolean;
+    entregue: boolean;
+    dispensado: MotivoDispensa | null;
+  }[];
 };
 /** Por que o item não é cobrado: CNH anexada (CPF/RG) ou RG e CPF anexados (CNH). */
 export type MotivoDispensa = "cnh" | "rg_cpf";

@@ -27,10 +27,25 @@ import { lerContexto, lerDetalhe } from "@/lib/locacao";
 const RC = "RG/CNH do locatário";
 const CP = "CPF do locatário";
 const CN = "CNH do locatário";
-const ctx = lerContexto({ usuario_id: "u1", papeis: [], admin: false, gerencia: false, config: {} });
+const ctx = lerContexto({
+  usuario_id: "u1",
+  papeis: [],
+  admin: false,
+  gerencia: false,
+  config: {},
+});
 
-type Doc = { id: string; item: string; nome_arquivo: string; e_cnh?: boolean; e_cnh_origem?: string };
-function montar(docs: Doc[], itens: { item: string; entregue: boolean; dispensado?: string | null }[]) {
+type Doc = {
+  id: string;
+  item: string;
+  nome_arquivo: string;
+  e_cnh?: boolean;
+  e_cnh_origem?: string;
+};
+function montar(
+  docs: Doc[],
+  itens: { item: string; entregue: boolean; dispensado?: string | null }[],
+) {
   const d = lerDetalhe({
     id: "loc-1",
     garantia: "seguro_fianca",
@@ -64,7 +79,9 @@ function montar(docs: Doc[], itens: { item: string; entregue: boolean; dispensad
   );
 }
 const linha = (item: string) =>
-  screen.getAllByTestId("locacao-doc-item").find((el) => el.textContent?.includes(item)) as HTMLElement;
+  screen
+    .getAllByTestId("locacao-doc-item")
+    .find((el) => el.textContent?.includes(item)) as HTMLElement;
 
 let feitos = 0;
 beforeEach(() => {
