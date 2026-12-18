@@ -70,6 +70,8 @@ type Props = {
   documentos: ReactNode;
   /** Ficha, imóvel, proprietários e condições com campos travados (consulta, sem gravar). */
   dados: ReactNode;
+  /** Anúncio nos portais: logo abaixo do contrato e documentos. */
+  anuncio: ReactNode;
   desempenho: ReactNode;
   reuniao: ReactNode;
   checklist: ReactNode;
@@ -83,6 +85,7 @@ export function VisaoGestaoAprovada({
   docs,
   documentos,
   dados,
+  anuncio,
   desempenho,
   reuniao,
   checklist,
@@ -112,6 +115,7 @@ export function VisaoGestaoAprovada({
           </div>
         )}
       </Card>
+      {anuncio && <div className="min-w-0 space-y-3 lg:col-start-1">{anuncio}</div>}
       <details
         aria-label="Dados do imóvel e proprietários"
         className="group min-w-0 rounded-xl border bg-card lg:col-start-1"

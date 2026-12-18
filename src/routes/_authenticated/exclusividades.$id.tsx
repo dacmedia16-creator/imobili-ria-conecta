@@ -2018,6 +2018,18 @@ function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
   const primeiro = primeiroNomeCompleto(capture.form_data.proprietario_1.nome_completo);
   const tituloImovel = [imovel.tipo, imovel.endereco].filter(Boolean).join(" · ");
   const local = [imovel.bairro, imovel.cidade].filter(Boolean).join(" · ");
+  // Anúncio nos portais fica logo abaixo do contrato assinado (corretor e gestor); renderiza uma vez por tela.
+  const anuncioPortais = capture.status === "aprovada" && (
+    <AnuncioPortais
+      captureId={capture.id}
+      imovel={imovel}
+      org={orgRef.current!}
+      revisao={capture.updated_at}
+      arquivada={archived}
+    />
+  );
+  // Corretor: com o resumo do contrato à vista (etapa assinado) o anúncio vem logo abaixo dele.
+  const anuncioAbaixoDoResumo = step === "assinado" && !!resumoAssinado;
   const desempenho = (
     <>
       {/* Nota do imóvel também na captação (t_4e14c8ed item 5, aprovado por Denis 13/12): mesmo card do
@@ -2026,13 +2038,6 @@ function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
       {!archived && !finalizada && <NotaImovelCard key={capture.id} captureId={capture.id} />}
       {capture.status === "aprovada" && (
         <>
-          <AnuncioPortais
-            captureId={capture.id}
-            imovel={imovel}
-            org={orgRef.current!}
-            revisao={capture.updated_at}
-            arquivada={archived}
-          />
           <PlanoChecklist
             captureId={capture.id}
             editable={!archived}
@@ -2465,6 +2470,7 @@ function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
           </Button>
         ))}
       </nav>
+      {!anuncioAbaixoDoResumo && anuncioPortais}
       {desempenho}
       {avisos}
       {step === "contrato" && manual && (
@@ -2892,6 +2898,7 @@ function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
         </>
       )}
       {step === "assinado" && resumoAssinado}
+      {anuncioAbaixoDoResumo && anuncioPortais}
       {step === "revisao" && signedStep && (
         <p
           role="status"
@@ -3342,6 +3349,7 @@ function DetalheDaSessao({ id, org }: { id: string; org?: string }) {
               </>
             }
             dados={dadosCadastro}
+            anuncio={anuncioPortais}
             desempenho={desempenho}
             reuniao={reuniao}
             checklist={checklist}
