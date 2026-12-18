@@ -14,6 +14,7 @@ import {
   extensaoDoc,
   faltaComprovanteRenda,
   faltasParte,
+  MAX_ARQUIVOS_DOC,
   MAX_ARQUIVOS_RENDA,
   msgComprovanteRenda,
   reaisParaBanco,
@@ -55,6 +56,9 @@ const CAMPOS: Record<"locatario" | "fiador", Campo[]> = {
     { k: "matricula", label: "Número da matrícula do imóvel" },
   ],
 };
+/** t_97233feb: aviso de arquivos que não couberam no limite (o texto vira nó React: nomes sempre escapados). */
+const textoNaoAceitos = (nomes: string[]) =>
+  `Atenção: ${nomes.length} ${nomes.length === 1 ? "arquivo não foi aceito" : "arquivos não foram aceitos"} porque o limite é de ${MAX_ARQUIVOS_DOC} arquivos: ${nomes.join(", ")}. O resto foi enviado. Fale com o corretor para ele incluir o que faltou.`;
 const dia = (iso: string) =>
   new Date(iso).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
 
@@ -77,6 +81,8 @@ function Page() {
   const [busy, setBusy] = useState(false);
   const [erro, setErro] = useState(false);
   const [carregando, setCarregando] = useState(true);
+  // t_97233feb: nomes que não couberam no limite, vindos da resposta do envio (ao reabrir, vêm do ler).
+  const [descartadosEnvio, setDescartadosEnvio] = useState<string[] | null>(null);
   const valido = TOKEN_LINK_RE.test(token);
 
   const aplicar = (r: PreLinkResult, comForm: boolean) => {
@@ -131,6 +137,8 @@ function Page() {
   // Mesmo assim cada seção recebe apenas a sua lista, e o limite/contador é por campo.
   const { renda: arquivosRenda, matricula: arquivosMat } = separarArquivosLink(dados);
   const nArquivos = arquivosRenda.length;
+  const jaAnexados = Math.max(0, dados?.ja_anexados ?? 0);
+  const naoAceitos = descartadosEnvio ?? dados?.nao_aceitos ?? [];
   const banco = (): Record<string, string> => ({
     ...Object.fromEntries(
       campos.map((c) => [
@@ -213,8 +221,13 @@ function Page() {
             ? `Falta preencher: ${r.faltando.join(", ")}.`
             : "Link indisponível. Peça um novo ao corretor.",
         );
+      const nao = Array.isArray(r.nao_aceitos)
+        ? r.nao_aceitos.filter((n) => typeof n === "string")
+        : [];
+      setDescartadosEnvio(nao);
       await atualizar();
       toast.success("Enviado ao corretor");
+      if (nao.length) toast.warning(textoNaoAceitos(nao));
     });
   };
   const nomeParte = parte === "fiador" ? "Fiador" : "Locatário";
@@ -256,6 +269,20 @@ function Page() {
                     Recebemos seus dados. O corretor vai conferir e enviar para a pré-aprovação.
                     Para correções, fale com ele ou peça um novo link.
                   </p>
+                  {naoAceitos.length > 0 && (
+                    <p
+                      role="alert"
+                      data-testid="pre-link-nao-aceitos"
+                      className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-left text-sm font-medium text-amber-900"
+                    >
+                      Atenção: {naoAceitos.length}{" "}
+                      {naoAceitos.length === 1
+                        ? "arquivo não foi aceito"
+                        : "arquivos não foram aceitos"}{" "}
+                      porque o limite é de {MAX_ARQUIVOS_DOC} arquivos: {naoAceitos.join(", ")}. O
+                      resto foi enviado. Fale com o corretor para ele incluir o que faltou.
+                    </p>
+                  )}
                 </section>
               ) : (
                 <>
@@ -337,6 +364,7 @@ function Page() {
                           <AnexoMultiplo
                             testid="link-renda"
                             total={arquivosRenda.length}
+                            jaAnexados={jaAnexados}
                             disabled={busy}
                             onArquivo={upload}
                             className="text-xs text-slate-500"
@@ -358,6 +386,7 @@ function Page() {
                           <AnexoMultiplo
                             testid="link-matricula"
                             total={arquivosMat.length}
+                            jaAnexados={jaAnexados}
                             disabled={busy}
                             onArquivo={upload}
                             className="text-xs text-slate-500"

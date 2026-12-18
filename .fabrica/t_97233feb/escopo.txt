@@ -1,0 +1,9 @@
+src/components/locacao/AnexoMultiplo.tsx
+src/routes/locacao-pre.$token.tsx
+src/routes/locacao-pre.$token.limite.test.tsx
+src/lib/locacao-pre-links.functions.ts
+supabase/migrations/20270523120000_locacao_link_avisa_nao_aceitos.sql
+supabase/rollback/20270523120000_locacao_link_avisa_nao_aceitos.rollback.sql
+supabase/tests/locacao-link-nao-aceitos.sql
+supabase/tests/locacao-link-nao-aceitos.catalogo.txt
+supabase/tests/run-locacao-link-nao-aceitos.py
