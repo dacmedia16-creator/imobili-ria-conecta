@@ -1,0 +1,6 @@
+src/routes/_authenticated/vendas.index.tsx
+src/routes/_authenticated/vendas-lista-multiunidade.route.test.ts
+src/components/vendas/ListaVendas.tsx
+src/components/vendas/FiltroImobiliaria.tsx
+src/components/vendas/FiltroImobiliaria.test.tsx
+src/lib/vendas-unificada.ts
