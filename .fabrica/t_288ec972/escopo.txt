@@ -1,0 +1,7 @@
+src/components/locacao/LocacaoDocumentacao.tsx
+src/components/locacao/LocacaoDocumentacao.regime.test.tsx
+src/lib/locacao-contrato.ts
+src/lib/locacao-links.ts
+src/lib/locacao-ia.ts
+src/lib/locacao-documentos-ia.test.ts
+.fabrica/t_288ec972/escopo.txt

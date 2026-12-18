@@ -350,9 +350,9 @@ describe("sugestões da IA → campos do contrato", () => {
       },
       { prop_cpf: "529.982.247-25" },
     );
+    expect(s).not.toHaveProperty("prop_regime");
     expect(s).toMatchObject({
       prop_estado_civil: "casado(a)",
-      prop_regime: "Comunhão parcial de bens",
       prop_profissao: "engenheiro",
       prop_conj_nome: "Dora Fictícia",
       prop_conj_cpf: "111.444.777-35",
