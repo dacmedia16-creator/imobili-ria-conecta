@@ -1,0 +1,79 @@
+# Rótulos de locacao-link-nao-aceitos.sql (t_97233feb), na ordem em que a suíte os grava
+M01: ler antes do envio devolve ja_anexados e nenhum nome em nao_aceitos
+M01: enviar devolve aceitos certo
+M01: enviar devolve em nao_aceitos só os nomes que ficaram de fora, na ordem
+M01: entram no item as mesmas linhas de antes (primeiras por ordem de registro) e a ficha não muda
+M01: ler depois do envio devolve os mesmos nao_aceitos
+M01: o evento leva só a contagem dos que não couberam, sem nomes
+M03: ler antes do envio devolve ja_anexados e nenhum nome em nao_aceitos
+M03: enviar devolve aceitos certo
+M03: enviar devolve em nao_aceitos só os nomes que ficaram de fora, na ordem
+M03: entram no item as mesmas linhas de antes (primeiras por ordem de registro) e a ficha não muda
+M03: ler depois do envio devolve os mesmos nao_aceitos
+M03: o evento leva só a contagem dos que não couberam, sem nomes
+M12: ler antes do envio devolve ja_anexados e nenhum nome em nao_aceitos
+M12: enviar devolve aceitos certo
+M12: enviar devolve em nao_aceitos só os nomes que ficaram de fora, na ordem
+M12: entram no item as mesmas linhas de antes (primeiras por ordem de registro) e a ficha não muda
+M12: ler depois do envio devolve os mesmos nao_aceitos
+M12: o evento leva só a contagem dos que não couberam, sem nomes
+M13: ler antes do envio devolve ja_anexados e nenhum nome em nao_aceitos
+M13: enviar devolve aceitos certo
+M13: enviar devolve em nao_aceitos só os nomes que ficaram de fora, na ordem
+M13: entram no item as mesmas linhas de antes (primeiras por ordem de registro) e a ficha não muda
+M13: ler depois do envio devolve os mesmos nao_aceitos
+M13: o evento leva só a contagem dos que não couberam, sem nomes
+M21: ler antes do envio devolve ja_anexados e nenhum nome em nao_aceitos
+M21: enviar devolve aceitos certo
+M21: enviar devolve em nao_aceitos só os nomes que ficaram de fora, na ordem
+M21: entram no item as mesmas linhas de antes (primeiras por ordem de registro) e a ficha não muda
+M21: ler depois do envio devolve os mesmos nao_aceitos
+M21: o evento leva só a contagem dos que não couberam, sem nomes
+M22: ler antes do envio devolve ja_anexados e nenhum nome em nao_aceitos
+M22: enviar devolve aceitos certo
+M22: enviar devolve em nao_aceitos só os nomes que ficaram de fora, na ordem
+M22: entram no item as mesmas linhas de antes (primeiras por ordem de registro) e a ficha não muda
+M22: ler depois do envio devolve os mesmos nao_aceitos
+M22: o evento leva só a contagem dos que não couberam, sem nomes
+M31: ler antes do envio devolve ja_anexados e nenhum nome em nao_aceitos
+M31: enviar devolve aceitos certo
+M31: enviar devolve em nao_aceitos só os nomes que ficaram de fora, na ordem
+M31: entram no item as mesmas linhas de antes (primeiras por ordem de registro) e a ficha não muda
+M31: ler depois do envio devolve os mesmos nao_aceitos
+M31: o evento leva só a contagem dos que não couberam, sem nomes
+M33: ler antes do envio devolve ja_anexados e nenhum nome em nao_aceitos
+M33: enviar devolve aceitos certo
+M33: enviar devolve em nao_aceitos só os nomes que ficaram de fora, na ordem
+M33: entram no item as mesmas linhas de antes (primeiras por ordem de registro) e a ficha não muda
+M33: ler depois do envio devolve os mesmos nao_aceitos
+M33: o evento leva só a contagem dos que não couberam, sem nomes
+R01: ler antes do envio devolve ja_anexados e nenhum nome em nao_aceitos
+R01: enviar devolve aceitos certo
+R01: enviar devolve em nao_aceitos só os nomes que ficaram de fora, na ordem
+R01: entram no item as mesmas linhas de antes (primeiras por ordem de registro) e a ficha não muda
+R01: ler depois do envio devolve os mesmos nao_aceitos
+R01: o evento leva só a contagem dos que não couberam, sem nomes
+R13: ler antes do envio devolve ja_anexados e nenhum nome em nao_aceitos
+R13: enviar devolve aceitos certo
+R13: enviar devolve em nao_aceitos só os nomes que ficaram de fora, na ordem
+R13: entram no item as mesmas linhas de antes (primeiras por ordem de registro) e a ficha não muda
+R13: ler depois do envio devolve os mesmos nao_aceitos
+R13: o evento leva só a contagem dos que não couberam, sem nomes
+R22: ler antes do envio devolve ja_anexados e nenhum nome em nao_aceitos
+R22: enviar devolve aceitos certo
+R22: enviar devolve em nao_aceitos só os nomes que ficaram de fora, na ordem
+R22: entram no item as mesmas linhas de antes (primeiras por ordem de registro) e a ficha não muda
+R22: ler depois do envio devolve os mesmos nao_aceitos
+R22: o evento leva só a contagem dos que não couberam, sem nomes
+R33: ler antes do envio devolve ja_anexados e nenhum nome em nao_aceitos
+R33: enviar devolve aceitos certo
+R33: enviar devolve em nao_aceitos só os nomes que ficaram de fora, na ordem
+R33: entram no item as mesmas linhas de antes (primeiras por ordem de registro) e a ficha não muda
+R33: ler depois do envio devolve os mesmos nao_aceitos
+R33: o evento leva só a contagem dos que não couberam, sem nomes
+não vê: token inexistente não lê nada
+não vê: o token de um link não mostra nomes de outro link
+ler não expõe caminho de arquivo
+link já enviado não envia de novo
+não vê: sem login (anon) não executa ler
+não vê: sem login (anon) não executa enviar

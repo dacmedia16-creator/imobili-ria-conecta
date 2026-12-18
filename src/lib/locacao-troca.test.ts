@@ -59,7 +59,8 @@ const DOCS: Record<string, string[]> = {
     "Matrícula do imóvel do fiador (quitado)",
     "Certidão de casamento do fiador (se casado)",
   ],
-  caucao: ["Comprovante do depósito da caução", "Termo de caução assinado pelo locatário"],
+  // t_1700b91e: caução não tem documento na Documentação (comprovante do depósito e termo vão ao Pós-assinatura).
+  caucao: [],
   proprietario: [
     "RG/CNH do proprietário",
     "Matrícula atualizada do imóvel",

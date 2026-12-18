@@ -1,0 +1,23 @@
+t_88c93a72 — Locação/Documentação: CNH anexada dispensa CPF (e RG separado) — Denis 18/12 — tópico 6238
+
+ACHADOS (leitura):
+- Faltando é calculado no banco: locacao_docs_faltando(_l) (última versão em 20270210120000_locacao_troca_garantia.sql ~l.709; antes locacao_checklist_l). Espelho no front: src/lib/locacao.ts (~l.1084, locacao_pre_parte_faltando) e tela LocacaoDocumentacao.tsx (d.faltando, trava ~l.572-611). locacao_partes_json (mesma migration) devolve itens com obrigatorio/entregue.
+- Lista padrão locatário: "RG/CNH do locatário" + "CPF do locatário". Fiador/proprietário/PJ hoje só têm "RG/CNH do ..." (sem CPF), mas a lista é editável por imobiliária, então a regra é GENÉRICA por nome do item: par "RG/CNH d[oa](s) X" <-> "CPF d[oa](s) X" (e "RG do X" separado, se existir).
+- O banco NÃO guarda hoje se o anexo é CNH: a leitura IA (src/lib/locacao-ia.ts, tipoDoItem => "identidade"; prompt promptDoDocumento) não devolve tipo do documento, e locacao_doc_leituras (20261112120000) só tem status/erro/sugestoes/preenchidos.
+
+REGRA:
+- Anexo ativo (removido_em NULL, arquivado_troca_id NULL) em "RG/CNH do <parte>" marcado como CNH => "CPF do <parte>" (e "RG do <parte>" separado) DISPENSADO: não entra em locacao_docs_faltando, não trava envio/montagem do contrato, não conta no progresso; aparece "dispensado: CNH já anexada" e ainda aceita anexo.
+- CNH removida ou trocada por RG (marca some) => CPF volta a ser cobrado (cálculo ao vivo, sem estado gravado).
+- Vale para todas as partes/PF/PJ/todas as imobiliárias (genérico por par de nomes).
+
+DECISÕES DE DESENHO:
+1) Coluna nova locacao_doc_leituras.e_cnh boolean NULL (+ origem 'ia'|'manual' em e_cnh_origem text) OU coluna em locacao_documentos.e_cnh (preferida: marcação manual precisa existir mesmo sem leitura IA). Usar locacao_documentos.e_cnh boolean NOT NULL DEFAULT false + e_cnh_origem text NULL ('ia'|'manual'). Manual sempre vence a IA.
+2) IA: prompt de identidade passa a pedir "tipo_documento": "rg"|"cnh"|"cpf"|"outro"|null; locacao_leitura_gravar (service_role) grava e_cnh=true só se origem não for manual. Nunca derruba a leitura se o campo faltar.
+3) RPC nova locacao_documento_marcar_cnh(_doc uuid, _e_cnh boolean) autenticada, mesmas checagens de acesso/etapa das RPCs de documento; grava e_cnh_origem='manual'; evento na linha do tempo.
+4) Função auxiliar locacao_item_dispensado_cnh(_l, _item) usada em locacao_docs_faltando, locacao_partes_json (campo 'dispensado': true + motivo), locacao_pre_parte_faltando/contador de progresso e trava de envio. Redefinir as funções copiando o texto da última versão (20270210120000...) e acrescentar só o filtro; rollback devolve o texto anterior. Migration com timestamp depois da última da main; atenção à fila: mesma área das migrations do t_97233feb / t_1700b91e (rebasear em cima delas, redefinir a versão mais nova de cada função).
+5) Front: espelho em src/lib/locacao.ts (mesma regra), LocacaoDocumentacao.tsx: item dispensado com selo "dispensado: CNH já anexada", botão anexar continua; no item RG/CNH um controle "é CNH" (marca manual) quando a IA não identificou; progresso/trava usam a lista sem o dispensado.
+6) Não mexer no fluxo de Vendas (status.ts já faz).
+
+TESTES: vitest falhando antes (locatário com CNH + CPF vazio aparece em faltando) e passando depois; CNH removida => CPF volta; RG (não CNH) => CPF continua cobrado; par fiador/PJ genérico por nome; marca manual vence IA; arquivado_troca não conta. Script supabase/tests/run-locacao-cnh-dispensa.sh: dado real em transação com ROLLBACK contando locações com anexo em RG/CNH (hoje e_cnh ainda vazio => estimar por nome de arquivo só como informação) e CPF vazio; mais teste sintético com ROLLBACK da regra. Backfill: NÃO inferir CNH de documentos antigos sem leitura; só os lidos após a mudança (e marcação manual) valem — informar contagem no relatório.
+src/components/locacao/LocacaoChecklist.tsx
+src/components/locacao/LocacaoChecklist.cnh.test.tsx

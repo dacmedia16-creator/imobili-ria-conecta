@@ -1,9 +1,9 @@
 // Checklist do que falta por parte (t_28e583e2): Locatário PF/PJ, garantia (Fiador PF/PJ, Caução, Seguro-fiança) e
 // Proprietário PF/PJ, com a data em que a documentação ficou completa. Só leitura: quem anexa é o corretor, na etapa
 // Documentação. Visível a todos que veem a locação (corretor, gestora, setor de contratos…). O banco calcula tudo.
-import { CheckCircle2, Circle, Lock } from "lucide-react";
+import { CheckCircle2, CircleCheck, Circle, Lock } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import type { LocacaoDetalhe as Detalhe } from "@/lib/locacao";
+import { TEXTO_DISPENSA, type LocacaoDetalhe as Detalhe } from "@/lib/locacao";
 
 function quando(iso: string | null): string {
   if (!iso) return "";
@@ -38,7 +38,7 @@ export function ChecklistPartes({ d }: { d: Detalhe }) {
       <CardContent className="grid grid-cols-1 gap-3 md:grid-cols-3">
         {d.partes.map((p) => {
           const obrig = p.itens.filter((i) => i.obrigatorio);
-          const faltam = obrig.filter((i) => !i.entregue).length;
+          const faltam = obrig.filter((i) => !i.entregue && !i.dispensado).length;
           return (
             <div key={p.parte} className="rounded-md border p-2 text-sm">
               <div className="mb-1 flex items-baseline justify-between gap-2">
@@ -57,14 +57,24 @@ export function ChecklistPartes({ d }: { d: Detalhe }) {
                         className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600"
                         aria-label="entregue"
                       />
+                    ) : i.dispensado ? (
+                      <CircleCheck
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600"
+                        aria-label="dispensado"
+                      />
                     ) : (
                       <Circle
                         className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${i.obrigatorio ? "text-amber-600" : "text-muted-foreground"}`}
                         aria-label={i.obrigatorio ? "falta" : "opcional"}
                       />
                     )}
-                    <span className={i.entregue ? "text-muted-foreground" : undefined}>
+                    <span
+                      className={i.entregue || i.dispensado ? "text-muted-foreground" : undefined}
+                    >
                       {i.item}
+                      {!i.entregue && i.dispensado && (
+                        <span className="ml-1 text-[10px]">{TEXTO_DISPENSA[i.dispensado]}</span>
+                      )}
                       {!i.obrigatorio && (
                         <span className="ml-1 text-[10px] text-muted-foreground">(não trava)</span>
                       )}

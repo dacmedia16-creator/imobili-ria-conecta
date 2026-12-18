@@ -1,0 +1,65 @@
+cnh no combinado: o CPF do locatário não é cobrado
+cnh no combinado: o RG/CNH conta como entregue
+cnh no combinado: a parte mostra o CPF dispensado por cnh
+cnh no combinado: o CPF segue obrigatório e não entregue na parte
+cnh no combinado: outro item não é dispensado (renda segue cobrada)
+cnh no combinado: a dispensa não vaza para o CPF do proprietário
+cnh no combinado: a dispensa não vaza para o RG do fiador
+rg no combinado: o CPF continua cobrado
+rg no combinado: o item RG/CNH fica completo
+rg no combinado: o CPF não aparece dispensado
+sem anexo nenhum: RG/CNH e CPF são cobrados
+sem anexo nenhum: nada dispensado
+remover a cnh: o CPF volta a ser cobrado
+trocar a cnh por rg (arquivo novo sem marca): o CPF continua cobrado
+cnh e cpf anexados: nada falta do par
+cnh e cpf anexados: removendo o CPF, segue dispensado pela cnh
+separados: sem nada, RG, CNH e CPF são cobrados
+separados: RG + CPF anexados dispensam a CNH (rg_cpf)
+separados: RG + CPF anexados, a CNH não é cobrada
+separados: RG + CPF anexados, a parte mostra a CNH dispensada por rg_cpf
+separados: só o RG anexado, a CNH segue cobrada
+separados: só o CPF anexado, a CNH segue cobrada
+separados: CNH anexada dispensa CPF e RG
+separados: CNH anexada, CPF e RG não são cobrados
+separados: CNH anexada, a CNH está entregue
+separados: removendo o RG, a CNH volta a ser cobrada
+separados: RG/CNH combinado sem marca + CPF dispensam a CNH separada
+separados: RG/CNH combinado marcado como CNH não dispensa a CNH por rg_cpf
+marcar: corretor da locação marca como CNH
+marcar: ficou e_cnh com origem manual
+marcar: com a marca, o CPF passa a ser dispensado
+marcar: desmarcar é aceito
+marcar: desmarcado, e_cnh falso
+marcar: desmarcado, o CPF volta a ser cobrado
+marcar: desmarcado, nada dispensado
+marcar: o evento do histórico tem só o nome do item
+marcar: administrador também marca
+marcar: marcado pelo administrador, e_cnh verdadeiro
+marcar: outro corretor (ator 8) não marca (42501)
+marcar: sem login não marca (42501)
+marcar: outra imobiliária (ator 17) não marca
+marcar: os negados não mudaram nada
+marcar: só o item RG/CNH pode ser marcado (22023)
+marcar: valor nulo é recusado (22023)
+marcar: etapa errada é recusada (22023)
+marcar: o navegador sem login não executa a função (ACL)
+regra: a função da regra não é executável pelo navegador
+ia: leitura com tipo cnh marca o anexo como CNH
+ia: com cnh lida, o CPF é dispensado
+ia: nova leitura com tipo rg desmarca (origem ia)
+ia: com rg lido, o CPF volta a ser cobrado
+ia: corretor marca à mão como CNH antes da leitura
+ia: manual vence a ia (marcado à mão, ia diz rg, segue CNH)
+ia: tipo inválido é ignorado
+ia: tipo cnh em item que não é RG/CNH não marca nada
+ia: a função de gravar leitura segue fechada ao navegador
+detalhe: o documento traz e_cnh e a origem
+detalhe: faltando do detalhe não traz o CPF dispensado
+trava: enviar com CNH e sem CPF não é barrado pelo CPF
+data: com CNH anexada e os demais itens, a documentação fica completa
+data: remover a CNH é aceito
+data: removida a CNH, a documentação volta a ficar incompleta
+nada some: o arquivo da CNH removida fica marcado, não apagado
+legado: anexo criado sem a marca nasce com e_cnh falso e sem origem (nada inferido)
+legado: a coluna e_cnh é obrigatória com padrão falso

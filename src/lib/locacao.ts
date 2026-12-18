@@ -352,6 +352,9 @@ export type DocumentoLocacao = {
   leitura: LeituraDoc;
   leituraErro: string | null;
   preenchidos: number;
+  /** O anexo é CNH (t_cf31351f): a IA lê ou o corretor marca; manual vence a IA. */
+  eCnh: boolean;
+  eCnhOrigem: "ia" | "manual" | null;
 };
 export type EventoLocacao = {
   em: string;
@@ -403,7 +406,18 @@ export type ParteChecklist = {
   parte: string;
   grupo: string;
   rotulo: string;
-  itens: { item: string; obrigatorio: boolean; entregue: boolean }[];
+  itens: {
+    item: string;
+    obrigatorio: boolean;
+    entregue: boolean;
+    dispensado: MotivoDispensa | null;
+  }[];
+};
+/** Por que o item não é cobrado: CNH anexada (CPF/RG) ou RG e CPF anexados (CNH). */
+export type MotivoDispensa = "cnh" | "rg_cpf";
+export const TEXTO_DISPENSA: Record<MotivoDispensa, string> = {
+  cnh: "dispensado: CNH já anexada",
+  rg_cpf: "dispensado: RG e CPF já anexados",
 };
 export type LocacaoDetalhe = Locacao & {
   checklist: string[];
@@ -537,7 +551,13 @@ export function lerPartes(raw: unknown): ParteChecklist[] {
       rotulo: s(x.rotulo),
       itens: arr(x.itens).map((i) => {
         const y = obj(i);
-        return { item: s(y.item), obrigatorio: y.obrigatorio !== false, entregue: b(y.entregue) };
+        const dp = s(y.dispensado);
+        return {
+          item: s(y.item),
+          obrigatorio: y.obrigatorio !== false,
+          entregue: b(y.entregue),
+          dispensado: dp === "cnh" || dp === "rg_cpf" ? (dp as MotivoDispensa) : null,
+        };
       }),
     };
   });
@@ -854,6 +874,8 @@ export function lerDetalhe(raw: unknown): LocacaoDetalhe {
         leitura: LEITURAS.has(s(x.leitura)) ? (s(x.leitura) as LeituraDoc) : null,
         leituraErro: sn(x.leitura_erro),
         preenchidos: n(x.preenchidos),
+        eCnh: b(x.e_cnh),
+        eCnhOrigem: x.e_cnh_origem === "ia" || x.e_cnh_origem === "manual" ? x.e_cnh_origem : null,
       };
     }),
     contrato: (() => {
@@ -1133,6 +1155,19 @@ export function reaisParaTela(v: string | number): string {
     : "";
 }
 
+/** t_1700b91e: itens da caução pedidos só no Pós-assinatura (iguais a locacao_caucao_pos_itens() no banco). */
+export const ITENS_CAUCAO_POS = [
+  "Comprovante do depósito da caução",
+  "Termo de caução assinado pelo locatário",
+] as const;
+/** Lista da garantia na Documentação (fallback sem "partes"): caução não cobra os 2 itens do Pós-assinatura. */
+export const itensDaGarantiaNaDocumentacao = (
+  g: string,
+  docs: Record<string, string[]>,
+): string[] =>
+  (docs[g] ?? []).filter(
+    (i) => !(g === "caucao" && (ITENS_CAUCAO_POS as readonly string[]).includes(i)),
+  );
 export const pedeRendaLocatario = (g: Garantia) => g === "caucao" || g === "fiador";
 
 /**

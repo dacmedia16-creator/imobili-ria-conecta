@@ -17,6 +17,7 @@ import { LocacaoTrocarGarantia } from "@/components/locacao/LocacaoTrocarGaranti
 import { MinutaAndamentos, MinutaArquivos } from "@/components/locacao/LocacaoMinutaArquivos";
 import { ChecklistPartes } from "@/components/locacao/LocacaoChecklist";
 import { FichaAbertura } from "@/components/locacao/LocacaoFicha";
+import { LocacaoCaucaoPos } from "@/components/locacao/LocacaoCaucaoPos";
 import { LocacaoLancamento, useLancamento } from "@/components/locacao/LocacaoLancamento";
 import { enviarAvisosLocacao } from "@/lib/locacao-avisos.functions";
 import { errorMessage } from "@/lib/errors";
@@ -314,6 +315,7 @@ export function LocacaoDetalhe({ id }: { id: string }) {
           vistoria={ver === atual && tenho("vistoria")}
           souCorretor={souCorretor && ver === atual}
         />
+        <LocacaoCaucaoPos d={d} busy={busy} rodar={rodar} editavel={ver === atual && souCorretor} />
         {!arquivada && (tenho("vistoria") || ctx.gerencia || ctx.veComissao) && (
           <LocacaoLancamento id={d.id} onSalvo={() => void carregar()} />
         )}

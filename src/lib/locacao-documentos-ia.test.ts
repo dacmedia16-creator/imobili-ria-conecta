@@ -294,8 +294,11 @@ describe("tipo de documento a partir do checklist padrão", () => {
     expect(tipoDoItem("Certidão de casamento do fiador (se casado)")).toBe("certidao");
     expect(tipoDoItem("Matrícula atualizada do imóvel")).toBe("matricula");
     expect(tipoDoItem("Último IPTU / conta de consumo")).toBe("contas");
+    // t_d4dc2208: dados bancários são digitados na tela; a IA não procura esse item (arquivo antigo segue válido).
     expect(tipoDoItem("Formulário do proprietário (dados bancários p/ repasse)")).toBe("outro");
+    expect(itemLidoPorIa("Formulário do proprietário (dados bancários p/ repasse)")).toBe(false);
     expect(itemLidoPorIa("Comprovante do depósito da caução")).toBe(false);
+    expect(itemLidoPorIa("Termo de caução assinado pelo locatário")).toBe(false);
   });
   it("prompt diz de quem é o documento e nunca leva dado pessoal", () => {
     const p = promptDoDocumento("identidade", "fiador", "RG/CNH do fiador");
@@ -545,5 +548,30 @@ describe("leitura no servidor (mesma IA da venda, sem rede)", () => {
       }),
     ).rejects.toThrow("Só o corretor");
     expect(st.gravados).toHaveLength(0);
+  });
+});
+
+describe("tipo_documento da IA → marca de CNH (t_cf31351f)", () => {
+  it("cnh e rg passam; acento e caixa são tolerados; outro valor é ignorado", () => {
+    const f = (v: unknown) =>
+      sugestoesDoDocumento("identidade", "locatario", {
+        nome: "Pessoa Fictícia",
+        tipo_documento: v,
+      });
+    expect(f("cnh").tipo_documento).toBe("cnh");
+    expect(f(" RG ").tipo_documento).toBe("rg");
+    expect(f("passaporte").tipo_documento).toBeUndefined();
+    expect(f(null).tipo_documento).toBeUndefined();
+  });
+  it("só a identidade devolve tipo_documento", () => {
+    expect(
+      sugestoesDoDocumento("renda", "locatario", { profissao: "x", tipo_documento: "cnh" })
+        .tipo_documento,
+    ).toBeUndefined();
+  });
+  it("o prompt de identidade pede o tipo_documento", () => {
+    expect(promptDoDocumento("identidade", "locatario", "RG/CNH do locatário")).toContain(
+      '"tipo_documento"',
+    );
   });
 });

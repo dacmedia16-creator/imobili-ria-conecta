@@ -1,0 +1,39 @@
+documentação: checklist da caução não lista o comprovante do depósito
+documentação: checklist da caução não lista o termo de caução
+documentação: faltando não cobra os 2 itens da caução
+documentação: partes do checklist não têm a parte da garantia caução
+documentação: locatário e proprietário continuam no checklist da caução
+documentação: comprovante de renda do locatário segue obrigatório na caução
+padrão: lista padrão da imobiliária não tem o grupo caucao
+padrão: demais grupos da lista padrão continuam (fiador, locatário, proprietário)
+controle: fiador continua pedindo os documentos do fiador
+função auxiliar: lista os 2 itens e o navegador não executa
+backup: tabela de backup sem acesso pelo navegador
+pós-assinatura: Administrador (ator 1) prepara o comprovante do depósito
+pós-assinatura: Administrador (ator 1) prepara o termo de caução
+pós-assinatura: Corretor da locação (ator 3) prepara o comprovante do depósito
+pós-assinatura: Corretor da locação (ator 3) prepara o termo de caução
+pós-assinatura: item fora dos 2 da caução é recusado (22023)
+pós-assinatura: registrar item fora dos 2 da caução é recusado (22023)
+pós-assinatura: Corretor de outra locação (ator 8) não prepara o comprovante (42501)
+pós-assinatura: sem login (ator 18) não prepara o comprovante (42501)
+pós-assinatura: outra imobiliária (ator 17) não prepara o comprovante
+garantia não é caução: pós-assinatura não aceita os 2 itens (22023)
+documentação: caução não aceita mais o comprovante nesta etapa (22023)
+pré-análise: item dos 2 não vale na pré-análise (22023)
+registrar: corretor anexa o comprovante no pós-assinatura
+registrar: o documento ficou gravado 1 vez, com o item certo
+registrar: o evento do histórico tem só o nome do item
+registrar: outro corretor (ator 8) não registra (42501)
+registrar: sem login não registra (42501)
+registrar: nada foi gravado pelos negados
+registrar: Administrador (ator 1) anexa o termo
+remover: outro corretor (ator 8) não remove (42501)
+remover: sem login não remove (42501)
+remover: o documento continua depois dos negados
+remover: corretor da locação remove o comprovante no pós-assinatura
+remover: o arquivo removido fica marcado, não apagado
+nada some: documento já anexado do item da caução segue em locacao_documentos
+nada some: esse item não é cobrado na Documentação
+completa: sem os 2 itens, a data da documentação completa é gravada
+completa: um evento de documentação completa

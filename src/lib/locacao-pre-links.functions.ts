@@ -43,6 +43,12 @@ export type PreLinkResult = {
   arquivos?: string[];
   faltando?: string[];
   path?: string;
+  /** t_97233feb: arquivos ativos que o corretor já anexou no item (renda/matrícula); contam no limite de 3. */
+  ja_anexados?: number;
+  /** t_97233feb: nomes dos arquivos do link que não couberam no limite (só nomes). Vem no envio e ao reabrir o link enviado. */
+  nao_aceitos?: string[];
+  /** t_97233feb: quantos arquivos do link foram aceitos no envio. */
+  aceitos?: number;
 };
 async function publico(
   nome: string,
