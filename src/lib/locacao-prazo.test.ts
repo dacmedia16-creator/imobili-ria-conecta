@@ -69,6 +69,27 @@ describe("isenção da multa", () => {
     };
     expect(camposIniciais(base, mm).isencao_multa_meses).toBe("6");
   });
+  it('"" salvo na montagem = sem isenção: não volta o 12 da ficha, e o texto sai sem a cláusula', () => {
+    const { base, m } = casoContrato("fiador");
+    const mm = {
+      ...m,
+      campos: { ...m.campos, isencao_multa_meses: "" },
+      contrato: { ...m.contrato, isencao_multa_meses: "12" },
+    };
+    const c: Record<string, string> = { ...camposIniciais(base, mm), data: "2027-01-01" };
+    expect(c.isencao_multa_meses).toBe("");
+    const ausente = {
+      ...mm,
+      campos: Object.fromEntries(
+        Object.entries(m.campos).filter(([k]) => k !== "isencao_multa_meses"),
+      ),
+    };
+    const c12: Record<string, string> = { ...camposIniciais(base, ausente), data: "2027-01-01" };
+    expect(c12.isencao_multa_meses).toBe("12"); // chave ausente: pega a ficha
+    const sem = textoContrato(base, mm, c).join("\n");
+    const com = textoContrato(base, ausente, c12).join("\n");
+    expect(com.length).toBeGreaterThan(sem.length);
+  });
   it("trava sem modelos continua igual (isenção preenchida = revisão jurídica)", () => {
     const { base, m, c } = casoContrato("fiador");
     const semModelos = { ...m, modelos: undefined };

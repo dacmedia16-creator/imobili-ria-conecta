@@ -276,8 +276,9 @@ export function camposIniciais(base: LocacaoBase, m: Montagem): Record<string, s
   // foi digitado/salvo na montagem nunca é trocado e continua editável.
   const obs = (base.ficha.observacoes ?? "").trim();
   if (obs && !(r.clausulas_adicionais ?? "").trim()) r.clausulas_adicionais = obs;
-  // t_0ee44044: a isenção da multa informada na Documentação (mesmo dado) entra aqui só quando o campo está vazio.
-  if (!(r.isencao_multa_meses ?? "").trim() && m.contrato.isencao_multa_meses)
+  // t_0ee44044: a isenção da multa informada na Documentação (mesmo dado) entra aqui só quando a montagem nunca
+  // salvou o campo (chave ausente). "" salvo na montagem = setor de contratos retirou a isenção: não volta da ficha.
+  if (!("isencao_multa_meses" in m.campos) && m.contrato.isencao_multa_meses)
     r.isencao_multa_meses = m.contrato.isencao_multa_meses;
   return r;
 }
