@@ -1133,6 +1133,19 @@ export function reaisParaTela(v: string | number): string {
     : "";
 }
 
+/** t_1700b91e: itens da caução pedidos só no Pós-assinatura (iguais a locacao_caucao_pos_itens() no banco). */
+export const ITENS_CAUCAO_POS = [
+  "Comprovante do depósito da caução",
+  "Termo de caução assinado pelo locatário",
+] as const;
+/** Lista da garantia na Documentação (fallback sem "partes"): caução não cobra os 2 itens do Pós-assinatura. */
+export const itensDaGarantiaNaDocumentacao = (
+  g: string,
+  docs: Record<string, string[]>,
+): string[] =>
+  (docs[g] ?? []).filter(
+    (i) => !(g === "caucao" && (ITENS_CAUCAO_POS as readonly string[]).includes(i)),
+  );
 export const pedeRendaLocatario = (g: Garantia) => g === "caucao" || g === "fiador";
 
 /**

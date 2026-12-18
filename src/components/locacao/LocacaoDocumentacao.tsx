@@ -26,6 +26,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { errorMessage } from "@/lib/errors";
 import {
   GARANTIA_LABEL,
+  itensDaGarantiaNaDocumentacao,
   itemOpcional,
   type ContextoLocacao,
   type DocumentoLocacao,
@@ -329,7 +330,10 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
     ? d.partes.map((p) => ({ titulo: p.rotulo, itens: p.itens.map((i) => i.item) }))
     : [
         { titulo: "Locatário", itens: docs.locatario ?? [] },
-        { titulo: `Garantia — ${GARANTIA_LABEL[d.garantia]}`, itens: docs[d.garantia] ?? [] },
+        {
+          titulo: `Garantia — ${GARANTIA_LABEL[d.garantia]}`,
+          itens: itensDaGarantiaNaDocumentacao(d.garantia, docs),
+        },
         { titulo: "Proprietário", itens: docs.proprietario ?? [] },
       ];
   const obrigatorios = d.checklist.filter((x) => !itemOpcional(x));
