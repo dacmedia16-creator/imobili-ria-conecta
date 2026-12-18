@@ -21,6 +21,7 @@ corretor: liquido do captador desconta o indicador (1957.50)
 corretor: saldo da imobiliária não deduz indicador
 corretor: total distribuído bate com o bruto
 corretor: indicador acima da comissão gera alerta de ultrapassa
+corretor: frase do alerta de saldo idêntica à original
 # marcador
 default da coluna é imobiliaria
 check recusa valor inválido

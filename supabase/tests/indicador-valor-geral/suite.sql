@@ -44,6 +44,8 @@ DO $$ BEGIN PERFORM pg_temp.venda('C1', 978.75, 0); END $$;
 UPDATE public.sales SET regra_indicador = 'corretor' WHERE imovel_id = 'QA-IND-C1';   -- sistema (sem login)
 DO $$ BEGIN PERFORM pg_temp.venda('C2', 5000, 0); END $$;
 UPDATE public.sales SET regra_indicador = 'corretor' WHERE imovel_id = 'QA-IND-C2';
+DO $$ BEGIN PERFORM pg_temp.venda('C3', 0, 0); END $$;
+UPDATE public.sales SET regra_indicador = 'corretor', valor_comissao_imobiliaria = -100 WHERE imovel_id = 'QA-IND-C3';   -- saldo negativo
 SET LOCAL session_replication_role = origin;
 
 CREATE TEMP TABLE d AS
@@ -60,7 +62,7 @@ SELECT pg_temp.ok(pg_temp.num(pg_temp.r('N2'), 'saldo_liquido_imobiliaria') = 91
 SELECT pg_temp.ok(pg_temp.num(pg_temp.r('N3'), 'liquido_captador') = 2936.25 AND pg_temp.num(pg_temp.r('N3'), 'saldo_liquido_imobiliaria') = 9127.50
                   AND pg_temp.num(pg_temp.r('N3'), 'diferenca_restante') = 0, 'nova sem indicador: igual à regra antiga');
 SELECT pg_temp.ok(NOT pg_temp.tem(pg_temp.r('N4'), 'ultrapassa a comissão do captador'), 'nova: indicador maior que a comissão do captador não gera alerta de ultrapassa');
-SELECT pg_temp.ok(pg_temp.tem(pg_temp.r('N5'), 'ultrapassam o saldo disponível') AND pg_temp.tem(pg_temp.r('N5'), 'indicadores'),
+SELECT pg_temp.ok(pg_temp.tem(pg_temp.r('N5'), 'ultrapassam o saldo disponível') AND pg_temp.tem(pg_temp.r('N5'), '(gestores, Team Leaders, extras e indicadores) ultrapassam o saldo disponível'),
                   'nova: saldo negativo por indicador gera alerta de saldo');
 SELECT pg_temp.ok(pg_temp.r('N1') ->> 'regra_indicador' = 'imobiliaria', 'nova: função devolve regra_indicador imobiliaria');
 
@@ -69,6 +71,7 @@ SELECT pg_temp.ok(pg_temp.num(pg_temp.r('C1'), 'liquido_captador') = 1957.50, 'c
 SELECT pg_temp.ok(pg_temp.num(pg_temp.r('C1'), 'saldo_liquido_imobiliaria') = 9127.50, 'corretor: saldo da imobiliária não deduz indicador');
 SELECT pg_temp.ok(pg_temp.num(pg_temp.r('C1'), 'diferenca_restante') = 0, 'corretor: total distribuído bate com o bruto');
 SELECT pg_temp.ok(pg_temp.tem(pg_temp.r('C2'), 'ultrapassa a comissão do captador'), 'corretor: indicador acima da comissão gera alerta de ultrapassa');
+SELECT pg_temp.ok(pg_temp.tem(pg_temp.r('C3'), '(gestores, Team Leaders e extras) ultrapassam o saldo disponível'), 'corretor: frase do alerta de saldo idêntica à original');
 
 -- (4) marcador
 SELECT pg_temp.ok((SELECT column_default FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'sales' AND column_name = 'regra_indicador') LIKE '%imobiliaria%',

@@ -66,7 +66,7 @@ begin
                             $n$  v_saldo_liquido := v_saldo_inicial - v_gestores_team_leaders - v_extra_imobiliaria - v_comissoes_manuais
     - (case when v_sale.regra_indicador = 'imobiliaria' then v_indicador_captador + v_indicador_vendedor else 0 end);$n$);
     v_new := replace(v_new, $o$(gestores, Team Leaders e extras) ultrapassam o saldo disponível$o$,
-                            $n$(gestores, Team Leaders, extras' || (case when v_sale.regra_indicador = 'imobiliaria' then ' e indicadores' else '' end) || ') ultrapassam o saldo disponível$n$);
+                            $n$(gestores, Team Leaders' || (case when v_sale.regra_indicador = 'imobiliaria' then ', extras e indicadores' else ' e extras' end) || ') ultrapassam o saldo disponível$n$);
     -- (d) devolve a regra usada
     v_new := replace(v_new, $o$    'indicador_captador', v_indicador_captador,$o$,
                             $n$    'regra_indicador', v_sale.regra_indicador,
