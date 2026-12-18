@@ -1,0 +1,12 @@
+src/components/locacao/LocacaoPrazoCampos.tsx
+src/components/locacao/LocacaoPrazoCampos.test.tsx
+src/components/locacao/LocacaoDocumentacao.tsx
+src/lib/locacao-prazo.ts
+src/lib/locacao-prazo.test.ts
+src/lib/locacao-contrato.ts
+src/lib/locacao-montagem.ts
+src/lib/locacao-documentos-ia.test.ts
+supabase/migrations/20270527120000_locacao_prazo_vencimento.sql
+supabase/rollback/20270527120000_locacao_prazo_vencimento.rollback.sql
+supabase/tests/locacao-prazo-vencimento.sql
+.fabrica/t_0ee44044/escopo.txt

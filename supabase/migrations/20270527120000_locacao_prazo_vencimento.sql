@@ -100,4 +100,8 @@ BEGIN
   RETURN _f;
 END $function$;
 
+REVOKE ALL ON FUNCTION public.locacao_contrato_chaves(), public.locacao_contrato_valor_ok(text, text),
+  public.locacao_contrato_faltando(public.locacoes) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.locacao_contrato_chaves(), public.locacao_contrato_valor_ok(text, text),
+  public.locacao_contrato_faltando(public.locacoes) TO authenticated, service_role;
 COMMIT;
