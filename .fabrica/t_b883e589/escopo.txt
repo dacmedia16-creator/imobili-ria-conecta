@@ -1,0 +1,6 @@
+src/lib/abrir-venda-outra-imobiliaria*
+src/lib/use-troca-do-link-direto*
+src/components/vendas/ListaVendas.tsx
+src/routes/_authenticated/vendas.index.tsx
+src/routes/_authenticated/vendas.$id.tsx
+.fabrica/t_b883e589/*
