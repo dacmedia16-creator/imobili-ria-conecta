@@ -3705,9 +3705,10 @@ function SaleDetail() {
                                   updResumo({ valor_comissao_indicador_captador: v })
                                 }
                               />
-                            {formSale.regra_indicador === "imobiliaria" && (
+                              {formSale.regra_indicador === "imobiliaria" && (
                                 <p className="mt-1 text-xs text-muted-foreground">
-                                  O indicador sai do valor geral (saldo da imobiliária), não do corretor.
+                                  O indicador sai do valor geral (saldo da imobiliária), não do
+                                  corretor.
                                 </p>
                               )}
                             </Field>
@@ -3790,9 +3791,10 @@ function SaleDetail() {
                                   updResumo({ valor_comissao_indicador_vendedor: v })
                                 }
                               />
-                            {formSale.regra_indicador === "imobiliaria" && (
+                              {formSale.regra_indicador === "imobiliaria" && (
                                 <p className="mt-1 text-xs text-muted-foreground">
-                                  O indicador sai do valor geral (saldo da imobiliária), não do corretor.
+                                  O indicador sai do valor geral (saldo da imobiliária), não do
+                                  corretor.
                                 </p>
                               )}
                             </Field>
