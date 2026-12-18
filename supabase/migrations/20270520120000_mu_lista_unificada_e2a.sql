@@ -76,8 +76,13 @@ REVOKE ALL ON FUNCTION public.mu_lider_do_corretor(uuid, uuid) FROM PUBLIC, anon
 -- ============ 4. A RPC ============
 -- _cursor: NULL (1ª página) ou {"updated_at": "...", "id": "..."} (campo proximo_cursor da página anterior).
 -- _filtros (jsonb, todos opcionais): status, statuses[], desde, ate (data da venda), q, corretor_ids[], lider_id, midia, pagamento,
---   so_minha_vez (bool), limite (1..50, padrão 50), contar (bool; o total vem sempre na 1ª página, nas demais só com contar=true).
+--   so_minha_vez (bool), limite (1..50, padrão 50),
+--   contar (bool; o total só é calculado quando pedido) e teto_contagem (1..1000, padrão 1000): a contagem para no teto
+--   e devolve total_limitado=true ("mais de 1000"); total_valor só vem quando o total não foi limitado.
 -- _org: filtro "Imobiliária" (só vale se estiver entre as visíveis; senão a lista vem vazia).
+-- Desempenho: papéis por imobiliária calculados UMA vez (sessão: mu_papel_na_org / mu_ativo_na_org, como a E1b; demais imobiliárias da chave:
+--   user_roles lido em bloco, equivalente a mu_tem_papel_na_org, pois mu_orgs_visiveis já garante vínculo, imobiliária e perfil ativos);
+--   a página é montada por imobiliária (LATERAL no índice novo, no máximo limite+1 linhas por imobiliária) e só então ordenada.
 CREATE OR REPLACE FUNCTION public.vendas_lista_unificada(_cursor jsonb DEFAULT NULL, _filtros jsonb DEFAULT NULL, _org uuid DEFAULT NULL)
  RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO ''
 AS $function$
@@ -85,6 +90,7 @@ DECLARE
   _uid uuid := auth.uid(); _ini timestamptz := clock_timestamp(); _req uuid := gen_random_uuid();
   _f jsonb := coalesce(_filtros, '{}'::jsonb);
   _limite int := least(greatest(coalesce(nullif(_f->>'limite', '')::int, 50), 1), 50);
+  _teto int := least(greatest(coalesce(nullif(_f->>'teto_contagem', '')::int, 1000), 1), 1000);
   _status text := nullif(_f->>'status', '');
   _statuses text[] := CASE WHEN jsonb_typeof(_f->'statuses') = 'array' THEN ARRAY(SELECT jsonb_array_elements_text(_f->'statuses')) END;
   _desde date := nullif(_f->>'desde', '')::date;
@@ -96,10 +102,13 @@ DECLARE
   _pag text := nullif(_f->>'pagamento', '');
   _vez boolean := coalesce((_f->>'so_minha_vez')::boolean, false);
   _c0 jsonb := nullif(_cursor, 'null'::jsonb);   -- cursor JSON null = 1ª página
-  _contar boolean := _c0 IS NULL OR coalesce((_f->>'contar')::boolean, false);
+  _contar boolean := coalesce((_f->>'contar')::boolean, false);
   _cu timestamptz := nullif(_c0->>'updated_at', '')::timestamptz;
   _ci uuid := nullif(_c0->>'id', '')::uuid;
-  _orgs uuid[]; _busca uuid[] := ARRAY[]::uuid[]; _rows jsonb; _total integer; _valor numeric; _mais boolean; _base text; _res jsonb;
+  _sess uuid := public.mt_ctx_org(true); _gate boolean := coalesce(public.mt_1b_gate(), false);
+  _orgs uuid[]; _busca uuid[] := ARRAY[]::uuid[]; _rows jsonb; _total integer; _valor numeric; _limitado boolean := false; _mais boolean; _res jsonb;
+  _ctx_org uuid[]; _ctx_ativo boolean[]; _ctx_amplo boolean[]; _ctx_lider boolean[]; _ctx_jur boolean[]; _ctx_fin boolean[];
+  _coleader boolean; _bloq boolean; _pred text; _lat text;
 BEGIN
   IF _uid IS NULL OR current_setting('role', true) IS DISTINCT FROM 'authenticated' THEN
     RAISE EXCEPTION 'Entre novamente' USING ERRCODE = '42501';
@@ -108,24 +117,99 @@ BEGIN
     RAISE EXCEPTION 'Cursor inválido' USING ERRCODE = '22023';
   END IF;
   _orgs := public.mu_orgs_visiveis('vendas');
+  _bloq := coalesce(public.eh_so_fotografo(_uid), false) OR coalesce(public.eh_so_locacao(_uid), false);   -- restritivas fotógrafo/locação
   IF _q IS NOT NULL AND length(_q) >= 2 THEN   -- busca por nome de corretor, nas imobiliárias visíveis
     SELECT coalesce(array_agg(p.id), ARRAY[]::uuid[]) INTO _busca FROM public.profiles p
      WHERE p.nome ILIKE '%' || _q || '%'
        AND EXISTS (SELECT 1 FROM public.organization_members m WHERE m.user_id = p.id AND m.ativo AND m.organization_id = ANY (_orgs));
   END IF;
 
-  -- Base (sem cursor, sem limite): usada pelo total e pela página. $1 uid, $2 orgs, $3 org, $4 status, $5 statuses, $6 desde, $7 ate,
-  -- $8 q, $9 corretores, $10 líder, $11 mídia, $12 pagamento, $13 só minha vez, $14 ids da busca por nome.
-  _base := $q$
-    WITH ctx AS (
-      SELECT x.org,
-        coalesce(public.mu_ativo_na_org(x.org), false) AS ativo,
-        coalesce(public.mu_papel_na_org(x.org, ARRAY['financeiro','admin','super_admin']::public.app_role[]), false) AS amplo,
-        coalesce(public.mu_papel_na_org(x.org, ARRAY['gestor','team_leader']::public.app_role[]), false) AS lider,
-        coalesce(public.mu_papel_na_org(x.org, ARRAY['juridico']::public.app_role[]), false) AS juridico,
-        coalesce(public.mu_papel_na_org(x.org, ARRAY['financeiro']::public.app_role[]), false) AS financeiro
-      FROM unnest($2) x(org) WHERE $3 IS NULL OR x.org = $3
-    ), liderados AS (   -- = is_lead_of($1, membro) em cada imobiliária (mesma conta da E1b)
+  -- Papéis por imobiliária, uma vez só.
+  SELECT array_agg(z.org ORDER BY z.org), array_agg(z.ativo ORDER BY z.org), array_agg(z.amplo ORDER BY z.org), array_agg(z.lider ORDER BY z.org),
+         array_agg(z.jur ORDER BY z.org), array_agg(z.fin ORDER BY z.org)
+    INTO _ctx_org, _ctx_ativo, _ctx_amplo, _ctx_lider, _ctx_jur, _ctx_fin
+  FROM (
+    SELECT x.org,
+      CASE WHEN x.org = _sess THEN coalesce(public.mu_ativo_na_org(x.org), false) ELSE _gate END AS ativo,
+      CASE WHEN x.org = _sess THEN coalesce(public.mu_papel_na_org(x.org, ARRAY['financeiro','admin','super_admin']::public.app_role[]), false)
+           ELSE _gate AND coalesce(r.papeis && ARRAY['financeiro','admin','super_admin']::public.app_role[], false) END AS amplo,
+      CASE WHEN x.org = _sess THEN coalesce(public.mu_papel_na_org(x.org, ARRAY['gestor','team_leader']::public.app_role[]), false)
+           ELSE _gate AND coalesce(r.papeis && ARRAY['gestor','team_leader']::public.app_role[], false) END AS lider,
+      CASE WHEN x.org = _sess THEN coalesce(public.mu_papel_na_org(x.org, ARRAY['juridico']::public.app_role[]), false)
+           ELSE _gate AND coalesce(r.papeis && ARRAY['juridico']::public.app_role[], false) END AS jur,
+      CASE WHEN x.org = _sess THEN coalesce(public.mu_papel_na_org(x.org, ARRAY['financeiro']::public.app_role[]), false)
+           ELSE _gate AND coalesce(r.papeis && ARRAY['financeiro']::public.app_role[], false) END AS fin
+    FROM unnest(_orgs) x(org)
+    LEFT JOIN (SELECT ur.organization_id, array_agg(ur.role) AS papeis FROM public.user_roles ur
+                WHERE ur.user_id = _uid AND ur.organization_id = ANY (_orgs) GROUP BY ur.organization_id) r ON r.organization_id = x.org
+    WHERE _org IS NULL OR x.org = _org
+  ) z;
+  _coleader := _gate AND EXISTS (SELECT 1 FROM public.team_co_leaders cl WHERE cl.user_id = _uid);
+
+  IF _bloq OR _ctx_org IS NULL THEN
+    _rows := '[]'::jsonb; _mais := false; _total := CASE WHEN _contar THEN 0 END; _valor := CASE WHEN _contar THEN 0 END;
+  ELSE
+  -- Predicado (sem cursor, sem limite). $1 uid, $2 só_minha_vez, $3 status, $4 statuses, $5 desde, $6 ate, $7 q, $8 corretores, $9 líder,
+  -- $10 mídia, $11 pagamento, $12 ids da busca por nome, $13 co-líder?; c.* = papéis da imobiliária da venda (ctx).
+  _pred := $q$
+      ( (c.ativo AND (c.amplo
+           OR $1 IN (s.corretor_id, s.corretor_captador_id, s.corretor_vendedor_id, s.lider_captador_id, s.lider_vendedor_id)
+           OR EXISTS (SELECT 1 FROM public.sale_commission_extras e WHERE e.sale_id = s.id AND e.user_id = $1)
+           OR (c.lider AND (
+                 s.corretor_id IN (SELECT l.membro_id FROM liderados l WHERE l.org = c.org)
+              OR EXISTS (SELECT 1 FROM public.sale_corretores(s.id) cc WHERE cc IN (SELECT l.membro_id FROM liderados l WHERE l.org = c.org))))
+           OR (c.jur AND s.status::text = ANY (ARRAY['aprovada_gestor','enviada_juridico','em_elaboracao_contrato',
+                 'contrato_conferencia_gestor','contrato_conferencia_corretor','contrato_ok_corretor','aguardando_assinatura',
+                 'contrato_assinado','ocorrencia_pendente','ocorrencia_analise_financeiro','ocorrencia_devolvida_gestor','ocorrencia_concluida']))
+           OR (c.jur AND s.modalidade = 'padrao' AND EXISTS (SELECT 1 FROM public.sale_juridico_reached jr WHERE jr.sale_id = s.id)
+               AND s.status::text IN ('enviada_revisao','devolvida_ajuste','aprovada_gestor','enviada_juridico','em_elaboracao_contrato',
+                 'contrato_conferencia_gestor','contrato_conferencia_corretor','contrato_ok_corretor','aguardando_assinatura','contrato_assinado',
+                 'ocorrencia_pendente','ocorrencia_analise_financeiro','ocorrencia_devolvida_gestor','ocorrencia_concluida'))))
+        OR ($13 AND c.lider AND EXISTS (SELECT 1 FROM public.teams t JOIN public.team_co_leaders cl ON cl.team_id = t.id
+              JOIN public.profiles p ON p.id = cl.user_id AND p.ativo IS TRUE
+             WHERE t.lider_id = s.corretor_id AND t.organization_id = c.org AND cl.user_id = $1)) )
+      AND ($3 IS NULL OR s.status::text = $3)
+      AND ($4 IS NULL OR s.status::text = ANY ($4))
+      AND ($8 IS NULL OR EXISTS (SELECT 1 FROM public.sale_corretores(s.id) cc WHERE cc = ANY ($8)))
+      AND ($9 IS NULL OR EXISTS (SELECT 1 FROM public.sale_corretores(s.id) cc WHERE public.mu_lider_do_corretor(s.organization_id, cc) = $9))
+      AND ($10 IS NULL OR ($10 = '__sem_midia__' AND s.midia IS NULL) OR s.midia = $10)
+      AND ($11 IS NULL
+        OR ($11 = '__nao_informado__' AND NOT EXISTS (SELECT 1 FROM public.sale_payment p WHERE p.sale_id = s.id))
+        OR EXISTS (SELECT 1 FROM public.sale_payment p WHERE p.sale_id = s.id
+                    AND (($11 = 'financiamento_obah' AND p.tipo_pagamento = 'financiamento' AND p.oba_credito) OR p.tipo_pagamento = $11)))
+      AND (CASE WHEN $5 IS NULL AND $6 IS NULL THEN true
+                ELSE (($5 IS NULL OR public.mu_data_venda(s.id) >= $5) AND ($6 IS NULL OR public.mu_data_venda(s.id) <= $6)) END)
+      AND ($7 IS NULL
+        OR s.imovel_id ILIKE '%' || $7 || '%' OR s.codigo_interno ILIKE '%' || $7 || '%'
+        OR s.corretor_captador ILIKE '%' || $7 || '%' OR s.corretor_vendedor ILIKE '%' || $7 || '%'
+        OR concat_ws(' ', s.imovel_endereco, s.imovel_logradouro, s.imovel_bairro, s.imovel_cidade, s.imovel_cep) ILIKE '%' || $7 || '%'
+        OR EXISTS (SELECT 1 FROM public.sale_parties sp WHERE sp.sale_id = s.id AND sp.nome ILIKE '%' || $7 || '%')
+        OR (cardinality($12) > 0 AND EXISTS (SELECT 1 FROM public.sale_corretores(s.id) cc WHERE cc = ANY ($12))))
+      -- "Sua vez": mesma regra da fila de hoje, com o papel conferido na imobiliária DA VENDA
+      AND (NOT $2 OR (
+        (s.status::text IN ('rascunho','devolvida_ajuste','contrato_conferencia_corretor')
+          AND (s.modalidade::text = 'lancamento' AND s.corretor_id = $1
+          OR s.modalidade::text IS DISTINCT FROM 'lancamento' AND (s.corretor_captador_id = $1 OR s.corretor_vendedor_id = $1
+             OR EXISTS (SELECT 1 FROM public.sale_commission_extras e WHERE e.sale_id = s.id AND e.user_id = $1 AND e.papel IN ('corretor_captador','corretor_vendedor'))
+             OR (s.corretor_id = $1 AND s.corretor_captador_id IS NULL AND s.corretor_vendedor_id IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM public.sale_commission_extras e WHERE e.sale_id = s.id AND e.user_id IS NOT NULL AND e.papel IN ('corretor_captador','corretor_vendedor'))))))
+        OR (s.status::text IN ('enviada_revisao','contrato_conferencia_gestor','contrato_ok_corretor','aguardando_assinatura',
+                               'contrato_assinado','ocorrencia_pendente','ocorrencia_devolvida_gestor')
+            AND c.lider
+            AND ((s.modalidade::text = 'lancamento' AND s.corretor_id = $1
+                 OR s.modalidade::text IS DISTINCT FROM 'lancamento' AND (s.corretor_captador_id = $1 OR s.corretor_vendedor_id = $1
+                    OR EXISTS (SELECT 1 FROM public.sale_commission_extras e WHERE e.sale_id = s.id AND e.user_id = $1 AND e.papel IN ('corretor_captador','corretor_vendedor'))
+                    OR (s.corretor_id = $1 AND s.corretor_captador_id IS NULL AND s.corretor_vendedor_id IS NULL
+                        AND NOT EXISTS (SELECT 1 FROM public.sale_commission_extras e WHERE e.sale_id = s.id AND e.user_id IS NOT NULL AND e.papel IN ('corretor_captador','corretor_vendedor')))))
+                 OR EXISTS (SELECT 1 FROM public.sale_responsaveis(s.id) rr WHERE rr IN (SELECT l.membro_id FROM liderados l WHERE l.org = c.org))))
+        OR (s.status::text IN ('aprovada_gestor','enviada_juridico','em_elaboracao_contrato') AND c.jur)
+        OR (s.status::text = 'ocorrencia_analise_financeiro' AND c.fin)))
+  $q$;
+  -- ctx (papéis por imobiliária) e liderados (= is_lead_of em cada imobiliária onde é gestor/líder; só calculado se alguma o for).
+  _lat := $q$
+    WITH ctx AS (SELECT * FROM unnest($14::uuid[], $15::boolean[], $16::boolean[], $17::boolean[], $18::boolean[], $19::boolean[])
+                   AS u(org, ativo, amplo, lider, jur, fin)),
+    liderados AS (
       SELECT DISTINCT c.org, tm.membro_id
       FROM ctx c
       JOIN public.teams t ON t.organization_id = c.org
@@ -137,62 +221,32 @@ BEGIN
           OR (pt.id IS NOT NULL AND EXISTS (SELECT 1 FROM public.team_co_leaders cl WHERE cl.team_id = pt.id AND cl.user_id = $1)))
         AND EXISTS (SELECT 1 FROM public.organization_members m WHERE m.user_id = tm.membro_id AND m.ativo AND m.organization_id = c.org)
     )
-    SELECT s.id, s.organization_id, s.updated_at, s.status, s.valor_negociado
-    FROM ctx c
-    JOIN public.sales s ON s.organization_id = c.org
-    WHERE
-      -- leitura: o mesmo predicado da E1b (políticas de sales) + restritivas fotógrafo/locação
-      (s.id IN (SELECT public.mu_vendas_visiveis_ids())
-        OR ($1 IN (s.corretor_id, s.corretor_captador_id, s.corretor_vendedor_id) AND c.ativo)
-        OR s.id IN (SELECT public.mu_vendas_juridico_certidao_ids())
-        OR s.id IN (SELECT public.mu_vendas_coleader_leitura_ids()))
-      AND NOT (SELECT public.eh_so_fotografo($1)) AND NOT (SELECT public.eh_so_locacao($1))
-      -- filtros (os mesmos da lista de hoje)
-      AND ($4 IS NULL OR s.status::text = $4)
-      AND ($5 IS NULL OR s.status::text = ANY ($5))
-      AND ($9 IS NULL OR EXISTS (SELECT 1 FROM public.sale_corretores(s.id) cc WHERE cc = ANY ($9)))
-      AND ($10 IS NULL OR EXISTS (SELECT 1 FROM public.sale_corretores(s.id) cc WHERE public.mu_lider_do_corretor(s.organization_id, cc) = $10))
-      AND ($11 IS NULL OR ($11 = '__sem_midia__' AND s.midia IS NULL) OR s.midia = $11)
-      AND ($12 IS NULL
-        OR ($12 = '__nao_informado__' AND NOT EXISTS (SELECT 1 FROM public.sale_payment p WHERE p.sale_id = s.id))
-        OR EXISTS (SELECT 1 FROM public.sale_payment p WHERE p.sale_id = s.id
-                    AND (($12 = 'financiamento_obah' AND p.tipo_pagamento = 'financiamento' AND p.oba_credito) OR p.tipo_pagamento = $12)))
-      AND (CASE WHEN $6 IS NULL AND $7 IS NULL THEN true
-                ELSE (($6 IS NULL OR public.mu_data_venda(s.id) >= $6) AND ($7 IS NULL OR public.mu_data_venda(s.id) <= $7)) END)
-      AND ($8 IS NULL
-        OR s.imovel_id ILIKE '%' || $8 || '%' OR s.codigo_interno ILIKE '%' || $8 || '%'
-        OR s.corretor_captador ILIKE '%' || $8 || '%' OR s.corretor_vendedor ILIKE '%' || $8 || '%'
-        OR concat_ws(' ', s.imovel_endereco, s.imovel_logradouro, s.imovel_bairro, s.imovel_cidade, s.imovel_cep) ILIKE '%' || $8 || '%'
-        OR EXISTS (SELECT 1 FROM public.sale_parties sp WHERE sp.sale_id = s.id AND sp.nome ILIKE '%' || $8 || '%')
-        OR (cardinality($14) > 0 AND EXISTS (SELECT 1 FROM public.sale_corretores(s.id) cc WHERE cc = ANY ($14))))
-      -- "Sua vez": mesma regra da fila de hoje, com o papel conferido na imobiliária DA VENDA
-      AND (NOT $13 OR (
-        (s.status::text IN ('rascunho','devolvida_ajuste','contrato_conferencia_corretor')
-          AND $1 IN (SELECT public.sale_responsaveis(s.id)))
-        OR (s.status::text IN ('enviada_revisao','contrato_conferencia_gestor','contrato_ok_corretor','aguardando_assinatura',
-                               'contrato_assinado','ocorrencia_pendente','ocorrencia_devolvida_gestor')
-            AND c.lider
-            AND ($1 IN (SELECT public.sale_responsaveis(s.id))
-                 OR EXISTS (SELECT 1 FROM liderados l WHERE l.org = s.organization_id
-                             AND l.membro_id IN (SELECT public.sale_responsaveis(s.id)))))
-        OR (s.status::text IN ('aprovada_gestor','enviada_juridico','em_elaboracao_contrato') AND c.juridico)
-        OR (s.status::text = 'ocorrencia_analise_financeiro' AND c.financeiro)))
   $q$;
 
-  -- Total (só na 1ª página ou com contar=true): somando as imobiliárias visíveis, ou só a filtrada.
+  -- Total (só quando pedido): para no teto; ainda assim soma as imobiliárias visíveis, ou só a filtrada.
   IF _contar THEN
-    EXECUTE 'SELECT count(*)::int, coalesce(sum(coalesce(f.valor_negociado, 0)) FILTER (WHERE f.status::text NOT IN (''cancelada'', ''arquivada'')), 0) FROM (' || _base || ') f'
-      INTO _total, _valor USING _uid, _orgs, _org, _status, _statuses, _desde, _ate, _q, _corr, _lider, _midia, _pag, _vez, _busca;
+    EXECUTE _lat || $q$
+      SELECT count(*)::int, coalesce(sum(coalesce(f.valor_negociado, 0)) FILTER (WHERE f.status::text NOT IN ('cancelada', 'arquivada')), 0)
+      FROM (SELECT s.valor_negociado, s.status FROM ctx c JOIN public.sales s ON s.organization_id = c.org
+             WHERE $q$ || _pred || $q$ LIMIT $20 + 1) f $q$
+      INTO _total, _valor USING _uid, _vez, _status, _statuses, _desde, _ate, _q, _corr, _lider, _midia, _pag, _busca, _coleader,
+        _ctx_org, _ctx_ativo, _ctx_amplo, _ctx_lider, _ctx_jur, _ctx_fin, _teto;
+    IF _total > _teto THEN _total := _teto; _valor := NULL; _limitado := true; END IF;
   END IF;
 
-  -- Página keyset (updated_at DESC, id ASC): pede 1 a mais para saber se há próxima.
-  EXECUTE $p$
-    WITH pg AS (
-      SELECT f.*, row_number() OVER (ORDER BY f.updated_at DESC, f.id) AS rn
-      FROM (SELECT * FROM ($p$ || _base || $p$) b
-             WHERE $15::timestamptz IS NULL OR b.updated_at < $15 OR (b.updated_at = $15 AND b.id > $16)
-             ORDER BY b.updated_at DESC, b.id LIMIT $17 + 1) f
-    )
+  -- Página keyset (updated_at DESC, id ASC): por imobiliária (LATERAL no índice novo), pede 1 a mais para saber se há próxima.
+  EXECUTE _lat || $q$
+    , cand AS (
+      SELECT x.id, x.updated_at
+      FROM ctx c
+      CROSS JOIN LATERAL (
+        SELECT s.id, s.updated_at FROM public.sales s
+         WHERE s.organization_id = c.org
+           AND ($20 IS NULL OR s.updated_at < $20 OR (s.updated_at = $20 AND s.id > $21))
+           AND $q$ || _pred || $q$
+         ORDER BY s.updated_at DESC, s.id LIMIT $22 + 1) x
+      ORDER BY x.updated_at DESC, x.id LIMIT $22 + 1
+    ), pg AS (SELECT cand.*, row_number() OVER (ORDER BY cand.updated_at DESC, cand.id) AS rn FROM cand)
     SELECT coalesce(jsonb_agg(jsonb_build_object(
         'id', s.id, 'organization_id', s.organization_id, 'org_sigla', o.sigla, 'org_nome', o.nome,
         'status', s.status, 'valor_negociado', s.valor_negociado, 'imovel_id', s.imovel_id, 'codigo_interno', s.codigo_interno,
@@ -205,26 +259,29 @@ BEGIN
         'data_venda', public.mu_data_venda(s.id),
         'desde_etapa', coalesce((SELECT max(h.created_at) FROM public.sale_status_history h WHERE h.sale_id = s.id), s.created_at),
         'assinada_historico', EXISTS (SELECT 1 FROM public.sale_status_history h WHERE h.sale_id = s.id AND h.para::text = 'contrato_assinado'),
-        'corretores_ids', (SELECT coalesce(jsonb_agg(c ORDER BY c), '[]'::jsonb) FROM public.sale_corretores(s.id) c),
-        'corretores', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', c, 'nome', pr.nome) ORDER BY pr.nome, c), '[]'::jsonb)
-                         FROM public.sale_corretores(s.id) c LEFT JOIN public.profiles pr ON pr.id = c),
+        'corretores_ids', (SELECT coalesce(jsonb_agg(c2 ORDER BY c2), '[]'::jsonb) FROM public.sale_corretores(s.id) c2),
+        'corretores', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', c2, 'nome', pr.nome) ORDER BY pr.nome, c2), '[]'::jsonb)
+                         FROM public.sale_corretores(s.id) c2 LEFT JOIN public.profiles pr ON pr.id = c2),
         'lideres', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', l.id, 'nome', pl.nome) ORDER BY pl.nome, l.id), '[]'::jsonb)
-                      FROM (SELECT DISTINCT public.mu_lider_do_corretor(s.organization_id, c) AS id FROM public.sale_corretores(s.id) c) l
+                      FROM (SELECT DISTINCT public.mu_lider_do_corretor(s.organization_id, c2) AS id FROM public.sale_corretores(s.id) c2) l
                       LEFT JOIN public.profiles pl ON pl.id = l.id WHERE l.id IS NOT NULL)
-      ) ORDER BY pg.updated_at DESC, pg.id) FILTER (WHERE pg.rn <= $17), '[]'::jsonb),
-      bool_or(pg.rn > $17)
+      ) ORDER BY pg.updated_at DESC, pg.id) FILTER (WHERE pg.rn <= $22), '[]'::jsonb),
+      bool_or(pg.rn > $22)
     FROM pg
     JOIN public.sales s ON s.id = pg.id
     JOIN public.organizations o ON o.id = s.organization_id
     LEFT JOIN public.sale_payment sp ON sp.sale_id = s.id
-  $p$ INTO _rows, _mais USING _uid, _orgs, _org, _status, _statuses, _desde, _ate, _q, _corr, _lider, _midia, _pag, _vez, _busca, _cu, _ci, _limite;
+  $q$ INTO _rows, _mais
+    USING _uid, _vez, _status, _statuses, _desde, _ate, _q, _corr, _lider, _midia, _pag, _busca, _coleader,
+          _ctx_org, _ctx_ativo, _ctx_amplo, _ctx_lider, _ctx_jur, _ctx_fin, _cu, _ci, _limite;
+  END IF;
 
   _res := jsonb_build_object(
     'rows', _rows,
     'tem_mais', coalesce(_mais, false),
     'proximo_cursor', CASE WHEN coalesce(_mais, false) AND jsonb_array_length(_rows) > 0
                            THEN jsonb_build_object('updated_at', _rows->-1->'updated_at', 'id', _rows->-1->'id') END,
-    'total_count', _total, 'total_valor', _valor);
+    'total_count', _total, 'total_valor', _valor, 'total_limitado', _limitado);
   -- log estruturado: sem dado pessoal (só contagens, ids de requisição e de imobiliária filtrada)
   RAISE LOG '%', jsonb_build_object('op', 'vendas_lista_unificada', 'req', _req, 'org_filtro', _org, 'orgs', cardinality(_orgs),
     'linhas', jsonb_array_length(_rows), 'total', _total, 'resultado', 'ok', 'ms', round(extract(epoch FROM clock_timestamp() - _ini) * 1000)::int)::text;

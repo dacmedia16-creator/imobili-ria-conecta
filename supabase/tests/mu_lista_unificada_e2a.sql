@@ -1,6 +1,6 @@
 -- Suíte da E2a (t_0df6c0bd): RPC vendas_lista_unificada + papel por imobiliária em mu_orgs_visiveis + índice. Só dados fictícios
 -- (@example.test), nunca imprime linha de tabela. Rodar SEMPRE pelo runner-sql.sh, arquivos NESTA ordem: mu_lista_unificada_e2a_montagem.sql,
--- migration E1a, E1b, E4a, E2a e esta suíte; total 31 (catálogo mu_lista_unificada_e2a.catalogo.txt).
+-- migration E1a, E1b, E4a, E2a e esta suíte; total 32 (catálogo mu_lista_unificada_e2a.catalogo.txt).
 -- Vendas: A1 (de P), A2/A3 (de a2), A4 (de sp), B1 (de P), B2/B3/B4 (de bcor; B2=B3 no updated_at), B5 (de Q), B6 (de sp), C1 (de ccor).
 CREATE TEMP TABLE r(ok bool, msg text);
 GRANT ALL ON r TO authenticated, anon;
@@ -78,7 +78,7 @@ SELECT pg_temp.ok(pg_temp.orgs('sp') = ARRAY[pg_temp.o('A')] AND pg_temp.orgs('P
   AND pg_temp.orgs('solo') = ARRAY[pg_temp.o('A')],
   'mu_orgs_visiveis: sem papel em B = só A (filtro "Imobiliária"); com papel = A e B; 1 imobiliária = só a da sessão');
 SELECT pg_temp.ok(NOT ('C1' = ANY (pg_temp.lab(pg_temp.lst('P')) || pg_temp.lab(pg_temp.lst('Q')) || pg_temp.lab(pg_temp.lst('sp'))))
-  AND pg_temp.lst('P', NULL, pg_temp.o('C'))->'rows' = '[]'::jsonb AND (pg_temp.lst('P', NULL, pg_temp.o('C'))->>'total_count')::int = 0,
+  AND pg_temp.lst('P', NULL, pg_temp.o('C'))->'rows' = '[]'::jsonb AND (pg_temp.lst('P', '{"contar":true}', pg_temp.o('C'))->>'total_count')::int = 0,
   'outra imobiliária C nunca, nem pedindo o filtro dela');
 SELECT pg_temp.ok(pg_temp.lab(pg_temp.lst('P')) = pg_temp.direto('P') AND pg_temp.lab(pg_temp.lst('Q')) = pg_temp.direto('Q')
   AND pg_temp.lab(pg_temp.lst('sp')) = pg_temp.direto('sp'),
@@ -93,10 +93,10 @@ SELECT pg_temp.ok(pg_temp.err('SELECT public.vendas_lista_unificada()') = '42501
 RESET ROLE;
 
 -- ---------- Contador ----------
-SELECT pg_temp.ok((pg_temp.lst('Q')->>'total_count')::int = 5 AND (pg_temp.lst('Q')->>'total_valor')::numeric = 2400,
+SELECT pg_temp.ok((pg_temp.lst('Q', '{"contar":true}')->>'total_count')::int = 5 AND (pg_temp.lst('Q', '{"contar":true}')->>'total_valor')::numeric = 2400,
   'contador somado das imobiliárias (Q: 5 vendas; valor 2400 sem cancelada/arquivada)');
-SELECT pg_temp.ok((pg_temp.lst('Q', NULL, pg_temp.o('B'))->>'total_count')::int = 1 AND pg_temp.lab(pg_temp.lst('Q', NULL, pg_temp.o('B'))) = ARRAY['B5']
-  AND (pg_temp.lst('Q', NULL, pg_temp.o('A'))->>'total_count')::int = 4,
+SELECT pg_temp.ok((pg_temp.lst('Q', '{"contar":true}', pg_temp.o('B'))->>'total_count')::int = 1 AND pg_temp.lab(pg_temp.lst('Q', NULL, pg_temp.o('B'))) = ARRAY['B5']
+  AND (pg_temp.lst('Q', '{"contar":true}', pg_temp.o('A'))->>'total_count')::int = 4,
   'contador filtrado pela imobiliária (Q: B = 1, A = 4)');
 
 -- ---------- Paginação keyset ----------
@@ -130,7 +130,12 @@ SELECT pg_temp.ok((SELECT count(*) FROM pag2) = 2
   'keyset: updated_at igual (B2 = B3) na fronteira da página não repete nem pula (desempate por id)');
 SELECT pg_temp.ok((pg_temp.lst('Q', '{"limite":2}', NULL, (SELECT cur FROM pag WHERE n = 1))->>'total_count') IS NULL
   AND (pg_temp.lst('Q', '{"limite":2,"contar":true}', NULL, (SELECT cur FROM pag WHERE n = 1))->>'total_count')::int = 5,
-  'total vem na 1ª página; nas seguintes só com contar=true');
+  'total só é calculado quando pedido (contar=true), em qualquer página');
+SELECT pg_temp.ok((pg_temp.lst('Q', '{"contar":true,"teto_contagem":2}')->>'total_count')::int = 2
+  AND (pg_temp.lst('Q', '{"contar":true,"teto_contagem":2}')->>'total_limitado')::boolean
+  AND pg_temp.lst('Q', '{"contar":true,"teto_contagem":2}')->'total_valor' = 'null'::jsonb
+  AND NOT (pg_temp.lst('Q', '{"contar":true}')->>'total_limitado')::boolean,
+  'contagem limitada: para no teto, marca total_limitado e não soma valor ("mais de N"); abaixo do teto é exata');
 SELECT pg_temp.ok(pg_temp.err($e$SELECT pg_temp.lst('Q', NULL, NULL, '{"id":"x"}')$e$) IS NOT NULL
   AND jsonb_array_length(pg_temp.lst('Q', '{"limite":0}')->'rows') = 1,
   'cursor inválido dá erro; limite fora da faixa é ajustado (mínimo 1)');
