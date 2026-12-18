@@ -19,3 +19,5 @@ DECISÕES DE DESENHO:
 6) Não mexer no fluxo de Vendas (status.ts já faz).
 
 TESTES: vitest falhando antes (locatário com CNH + CPF vazio aparece em faltando) e passando depois; CNH removida => CPF volta; RG (não CNH) => CPF continua cobrado; par fiador/PJ genérico por nome; marca manual vence IA; arquivado_troca não conta. Script supabase/tests/run-locacao-cnh-dispensa.sh: dado real em transação com ROLLBACK contando locações com anexo em RG/CNH (hoje e_cnh ainda vazio => estimar por nome de arquivo só como informação) e CPF vazio; mais teste sintético com ROLLBACK da regra. Backfill: NÃO inferir CNH de documentos antigos sem leitura; só os lidos após a mudança (e marcação manual) valem — informar contagem no relatório.
+src/components/locacao/LocacaoChecklist.tsx
+src/components/locacao/LocacaoChecklist.cnh.test.tsx

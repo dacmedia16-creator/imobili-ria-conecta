@@ -12,3 +12,5 @@ src/lib/locacao-ficha.test.ts
 src/lib/locacao-documentos-ia.test.ts
 .fabrica/t_88c93a72/escopo.txt
 .fabrica/t_cf31351f/escopo.txt
+src/components/locacao/LocacaoChecklist.tsx
+src/components/locacao/LocacaoChecklist.cnh.test.tsx
