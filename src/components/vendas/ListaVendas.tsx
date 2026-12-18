@@ -78,6 +78,9 @@ export function ListaVendas<T extends LinhaListaVendas>({
   ordenacao,
   acao,
   mostrarAvisoDistrato = false,
+  etiqueta,
+  nomesDaLinha,
+  avisoAbrir,
 }: {
   vendas: T[];
   profileName: Record<string, string>;
@@ -97,7 +100,21 @@ export function ListaVendas<T extends LinhaListaVendas>({
   mostrarAvisoDistrato?: boolean;
   /** Botão por linha (ex.: excluir). Sem ele, a coluna de ação não aparece. */
   acao?: (s: T, tela: "celular" | "computador") => ReactNode;
+  /** Lista multiunidade (E2b): etiqueta com a sigla da imobiliária junto do código. Sem ela, nada muda. */
+  etiqueta?: (s: T) => ReactNode;
+  /** Lista multiunidade: nomes já resolvidos pela RPC (imobiliária da venda), no lugar dos mapas da sessão. */
+  nomesDaLinha?: (s: T) => { corretores: string; lideres: string };
+  /** Lista multiunidade: texto curto quando a venda não pode ser aberta daqui (clique desabilitado). */
+  avisoAbrir?: (s: T) => string | null;
 }) {
+  const corretoresDe = (s: T) =>
+    nomesDaLinha ? nomesDaLinha(s).corretores : nomesCorretores(s, profileName);
+  const lideresDe = (s: T) =>
+    nomesDaLinha ? nomesDaLinha(s).lideres : nomesLideres(s, profileName, liderIdByCorretor);
+  const abrir = (s: T) => {
+    if (avisoAbrir?.(s)) return;
+    onAbrir(s.id);
+  };
   const datas = (s: T) => datasDaVendaNaLista(s, assinadaNoHistorico(s));
   const {
     tipos: tiposEncerramento,
@@ -137,18 +154,24 @@ export function ListaVendas<T extends LinhaListaVendas>({
           return (
             <div
               key={s.id}
-              className={`cursor-pointer rounded-md border p-3 ${minhaVez ? "border-primary/40 bg-primary/5" : ""}`}
-              onClick={() => onAbrir(s.id)}
+              className={`${avisoAbrir?.(s) ? "" : "cursor-pointer "}rounded-md border p-3 ${minhaVez ? "border-primary/40 bg-primary/5" : ""}`}
+              onClick={() => abrir(s)}
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <LinkVenda s={s} className="truncate" aoClicar={aoClicarLink} />
+                  <div className="flex min-w-0 items-center">
+                    {etiqueta?.(s)}
+                    <CodigoDaVenda
+                      s={s}
+                      className="truncate"
+                      aoClicar={aoClicarLink}
+                      aviso={avisoAbrir?.(s) ?? null}
+                    />
+                  </div>
                   <MidiaDaVenda s={s} />
                   <div className="truncate text-sm text-muted-foreground">
-                    {nomesCorretores(s, profileName)}
-                    {mostrarLider && nomesLideres(s, profileName, liderIdByCorretor) && (
-                      <> · {nomesLideres(s, profileName, liderIdByCorretor)}</>
-                    )}
+                    {corretoresDe(s)}
+                    {mostrarLider && lideresDe(s) && <> · {lideresDe(s)}</>}
                   </div>
                 </div>
                 {acao?.(s, "celular")}
@@ -236,20 +259,23 @@ export function ListaVendas<T extends LinhaListaVendas>({
               return (
                 <TableRow
                   key={s.id}
-                  className={`cursor-pointer ${minhaVez ? "bg-primary/5" : ""}`}
-                  onClick={() => onAbrir(s.id)}
+                  className={`${avisoAbrir?.(s) ? "" : "cursor-pointer "}${minhaVez ? "bg-primary/5" : ""}`}
+                  onClick={() => abrir(s)}
                 >
                   <TableCell>
-                    <LinkVenda s={s} aoClicar={aoClicarLink} />
+                    <div className="flex items-center">
+                      {etiqueta?.(s)}
+                      <CodigoDaVenda
+                        s={s}
+                        aoClicar={aoClicarLink}
+                        aviso={avisoAbrir?.(s) ?? null}
+                      />
+                    </div>
                     <MidiaDaVenda s={s} />
                   </TableCell>
-                  <TableCell className="text-muted-foreground">
-                    {nomesCorretores(s, profileName)}
-                  </TableCell>
+                  <TableCell className="text-muted-foreground">{corretoresDe(s)}</TableCell>
                   {mostrarLider && (
-                    <TableCell className="text-muted-foreground">
-                      {nomesLideres(s, profileName, liderIdByCorretor) || "—"}
-                    </TableCell>
+                    <TableCell className="text-muted-foreground">{lideresDe(s) || "—"}</TableCell>
                   )}
                   <TableCell className="whitespace-nowrap text-right tabular-nums">
                     {s.valor_negociado ? (
@@ -292,6 +318,27 @@ export function ListaVendas<T extends LinhaListaVendas>({
         </Table>
       </div>
     </>
+  );
+}
+
+/** Sem aviso = link de hoje. Com aviso (lista multiunidade, venda de outra imobiliária): só texto. */
+function CodigoDaVenda({
+  s,
+  className,
+  aoClicar,
+  aviso,
+}: {
+  s: LinhaListaVendas;
+  className?: string;
+  aoClicar?: () => void;
+  aviso: string | null;
+}) {
+  if (!aviso) return <LinkVenda s={s} className={className} aoClicar={aoClicar} />;
+  return (
+    <span className={`min-w-0 ${className ?? ""}`} title={aviso} data-testid="venda-sem-abrir">
+      <span className="font-medium">{codigoDaVenda(s)}</span>
+      <span className="block text-xs text-muted-foreground">{aviso}</span>
+    </span>
   );
 }
 
