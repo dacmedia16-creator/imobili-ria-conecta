@@ -1,0 +1,14 @@
+supabase/migrations/20270525120000_locacao_cnh_dispensa.sql
+supabase/rollback/20270525120000_locacao_cnh_dispensa.sql
+supabase/tests/locacao-cnh-dispensa/*
+supabase/tests/run-locacao-cnh-dispensa.sh
+src/lib/locacao.ts
+src/lib/locacao-ia.ts
+src/lib/locacao-db.ts
+src/components/locacao/LocacaoDocumentacao.tsx
+src/components/locacao/LocacaoDocumentacao.cnh.test.tsx
+src/lib/locacao.test.ts
+src/lib/locacao-ficha.test.ts
+src/lib/locacao-documentos-ia.test.ts
+.fabrica/t_88c93a72/escopo.txt
+.fabrica/t_cf31351f/escopo.txt
