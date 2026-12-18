@@ -1,0 +1,24 @@
+preparo: a lista do fiador tem item de matrícula
+ficha: 3 arquivos de matrícula aceitos
+ficha: o 4º arquivo de matrícula é recusado (preparar)
+ficha: o 4º arquivo de matrícula é recusado (registrar, mesmo com preparo burlado)
+ficha: depois da recusa continuam 3 arquivos (nada gravado)
+ficha: remover um arquivo de matrícula
+ficha: depois de remover, volta a aceitar matrícula
+ficha: item fora da lista continua recusado
+não vê: outro corretor da mesma imobiliária não anexa matrícula
+não vê: outra imobiliária não anexa matrícula
+não vê: sem login não anexa matrícula
+negativos da ficha não gravaram nada
+link: 3 arquivos de matrícula do fiador aceitos e listados
+link: o 4º arquivo de matrícula é recusado (preparar)
+link: o 4º arquivo de matrícula é recusado (registrar, mesmo com preparo burlado)
+link: continua com 3 arquivos listados
+link novo do fiador começa sem arquivos (contador por link)
+não vê: token inexistente não anexa matrícula pelo link
+não vê: sem token não anexa
+não vê: sem login (anon) não chama o RPC do link direto
+não vê: usuário logado não chama o RPC do link direto (só a server function)
+link do locatário não oferece matrícula (a seção de matrícula é só do fiador)
+link do fiador lê
+renda: continua aceitando o 1º arquivo

@@ -15,6 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   GARANTIA_LABEL,
   IMOVEL_TIPO_LABEL,
+  MAX_ARQUIVOS_DOC,
   MAX_ARQUIVOS_RENDA,
   MOBILIA_LABEL,
   faltasPreAprovacao,
@@ -47,6 +48,7 @@ import {
 } from "@/lib/locacao-db";
 import { errorMessage } from "@/lib/errors";
 import { LocacaoArquivoAcoes } from "./LocacaoArquivoAcoes";
+import { AnexoMultiplo } from "./AnexoMultiplo";
 import {
   LocacaoPreLinks,
   preLinksProntos,
@@ -526,7 +528,7 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
               ))}
             </div>
             <div className="space-y-1">
-              <Label htmlFor="pre-renda-arquivo">
+              <Label>
                 Arquivos ({anexosRenda.length} de {MAX_ARQUIVOS_RENDA}) · PDF ou imagem
               </Label>
               {anexosRenda.map((a) => (
@@ -560,29 +562,19 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
                   )}
                 </div>
               ))}
-              {anexosRenda.length < MAX_ARQUIVOS_RENDA ? (
-                <Input
-                  id="pre-renda-arquivo"
-                  type="file"
-                  accept=".pdf,.jpg,.jpeg,.png,.webp"
-                  disabled={!editavel || busy || !rendaTipoValido}
-                  title={
-                    !rendaTipoValido
-                      ? pj
-                        ? "Escolha antes: extratos ou balanço/DRE"
-                        : "Escolha antes: holerites ou extratos"
-                      : undefined
-                  }
-                  onChange={(e) => {
-                    anexarRenda(e.target.files?.[0]);
-                    e.target.value = "";
-                  }}
-                />
-              ) : (
-                <p className="text-xs text-muted-foreground">
-                  Limite de {MAX_ARQUIVOS_RENDA} arquivos atingido.
-                </p>
-              )}
+              <AnexoMultiplo
+                testid="ficha-renda"
+                total={anexosRenda.length}
+                disabled={!editavel || busy || !rendaTipoValido}
+                titulo={
+                  !rendaTipoValido
+                    ? pj
+                      ? "Escolha antes: extratos ou balanço/DRE"
+                      : "Escolha antes: holerites ou extratos"
+                    : undefined
+                }
+                onArquivo={anexarRenda}
+              />
               <p className="text-xs text-muted-foreground">
                 Escolha o tipo e anexe de 1 a 3 arquivos (podem vir num PDF só). Os arquivos já
                 valem para o item &quot;{rendaItem}&quot; da Documentação.
@@ -643,7 +635,7 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
               />
             </div>
             <div className="space-y-1 sm:col-span-2">
-              <Label htmlFor="fia-matricula-arquivo">Anexar matrícula (opcional)</Label>
+              <Label>Anexar matrícula (opcional) · até {MAX_ARQUIVOS_DOC} arquivos</Label>
               {anexosMat.map((a) => (
                 <div key={a.id} className="flex items-center gap-2 text-sm">
                   <Paperclip className="h-4 w-4 text-muted-foreground" />
@@ -676,15 +668,11 @@ export function FichaAbertura({ d, ctx, busy, rodar, editavel, aConfirmar, aviso
                 </div>
               ))}
               {matItem ? (
-                <Input
-                  id="fia-matricula-arquivo"
-                  type="file"
-                  accept=".pdf,.jpg,.jpeg,.png,.webp"
+                <AnexoMultiplo
+                  testid="ficha-matricula"
+                  total={anexosMat.length}
                   disabled={!editavel || busy}
-                  onChange={(e) => {
-                    anexarMatricula(e.target.files?.[0]);
-                    e.target.value = "";
-                  }}
+                  onArquivo={anexarMatricula}
                 />
               ) : (
                 <p className="text-xs text-muted-foreground">
