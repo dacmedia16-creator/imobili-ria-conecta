@@ -298,6 +298,7 @@ describe("tipo de documento a partir do checklist padrão", () => {
     expect(tipoDoItem("Formulário do proprietário (dados bancários p/ repasse)")).toBe("outro");
     expect(itemLidoPorIa("Formulário do proprietário (dados bancários p/ repasse)")).toBe(false);
     expect(itemLidoPorIa("Comprovante do depósito da caução")).toBe(false);
+    expect(itemLidoPorIa("Termo de caução assinado pelo locatário")).toBe(false);
   });
   it("prompt diz de quem é o documento e nunca leva dado pessoal", () => {
     const p = promptDoDocumento("identidade", "fiador", "RG/CNH do fiador");

@@ -1,0 +1,9 @@
+src/components/locacao/LocacaoDetalhe.tsx
+src/components/locacao/LocacaoDocumentacao.tsx
+src/lib/locacao.ts
+src/lib/locacao-troca.test.ts
+src/lib/locacao-documentos-ia.test.ts
+supabase/migrations/<timestamp novo, depois da última da main>_locacao_caucao_docs_pos_assinatura.sql
+supabase/rollback/<mesmo nome>.sql
+supabase/tests/run-locacao-caucao-pos-assinatura.sh
+.fabrica/t_a7be2231/escopo.txt
