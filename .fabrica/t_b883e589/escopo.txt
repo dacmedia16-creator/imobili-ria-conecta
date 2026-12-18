@@ -5,3 +5,4 @@ src/components/vendas/ListaVendas.tsx
 src/routes/_authenticated/vendas.index.tsx
 src/routes/_authenticated/vendas.$id.tsx
 .fabrica/t_b883e589/*
+src/routes/_authenticated/vendas-lista-multiunidade.route.test.ts
