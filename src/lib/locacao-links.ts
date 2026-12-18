@@ -39,9 +39,7 @@ export function camposDaParte(parte: ParteLink, valores: Record<string, string>)
     fiador: ["fiador", "fiador_conj", "fiador_imovel"],
   };
   return CAMPOS_CONTRATO.filter((c) => secoes[parte].includes(c.secao))
-    .filter(
-      (c) => !c.k.endsWith("_regime") || casado(valores[c.k.replace("_regime", "_estado_civil")]),
-    )
+    .filter((c) => !c.oculto)
     .filter(
       (c) =>
         !c.secao.endsWith("_conj") ||

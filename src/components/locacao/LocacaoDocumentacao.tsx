@@ -175,11 +175,7 @@ export function DadosContrato({
           </CardHeader>
           <CardContent className="grid gap-3 sm:grid-cols-2">
             {CAMPOS_CONTRATO.filter((c) => c.secao === sec.key)
-              .filter(
-                (c) =>
-                  !c.k.endsWith("_regime") ||
-                  casado(valores[c.k.replace("_regime", "_estado_civil")]),
-              )
+              .filter((c) => !c.oculto)
               .map((c) => {
                 const v = valores[c.k] ?? "";
                 const id = `ct-${c.k}`;
@@ -323,7 +319,9 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
   const faltasDados = faltasContrato(d.tipo, d.garantia, form, {
     fiadorPj: d.ficha.fiadorPessoa === "pj",
   });
-  const invalidos = CAMPOS_CONTRATO.filter((c) => !valorOk(c.k, (form[c.k] ?? "").trim()));
+  const invalidos = CAMPOS_CONTRATO.filter(
+    (c) => !c.oculto && !valorOk(c.k, (form[c.k] ?? "").trim()),
+  );
 
   // Checklist por parte vem do banco (PF/PJ conforme a ficha). Sem "partes" (banco antigo): lista por garantia.
   const docs = ctx.config.documentos;

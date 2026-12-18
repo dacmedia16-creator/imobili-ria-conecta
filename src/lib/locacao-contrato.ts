@@ -24,16 +24,19 @@ export type CampoContrato = {
   label: string;
   secao: SecaoContrato;
   tipo: TipoCampo;
+  /** Chave ainda aceita (dado antigo preservado), mas fora de todas as telas e links. */
+  oculto?: boolean;
 };
 
-const PESSOA: { k: string; label: string; tipo: TipoCampo }[] = [
+const PESSOA: { k: string; label: string; tipo: TipoCampo; oculto?: boolean }[] = [
   { k: "nome", label: "Nome completo", tipo: "texto" },
   { k: "cpf", label: "CPF", tipo: "texto" },
   { k: "rg", label: "RG", tipo: "texto" },
   { k: "nascimento", label: "Data de nascimento", tipo: "data" },
   { k: "nacionalidade", label: "Nacionalidade", tipo: "texto" },
   { k: "estado_civil", label: "Estado civil", tipo: "estado_civil" },
-  { k: "regime", label: "Regime de bens (se casado)", tipo: "texto" },
+  // t_288ec972: campo retirado das telas e dos links; a chave continua aceita para não perder dado já salvo.
+  { k: "regime", label: "Regime de bens (se casado)", tipo: "texto", oculto: true },
   { k: "profissao", label: "Profissão", tipo: "texto" },
   { k: "endereco", label: "Endereço atual", tipo: "texto" },
   { k: "email", label: "E-mail", tipo: "texto" },
@@ -50,7 +53,13 @@ const CONJUGE: { k: string; label: string; tipo: TipoCampo }[] = [
 ];
 
 const pessoa = (pre: string, secao: SecaoContrato, lista = PESSOA): CampoContrato[] =>
-  lista.map((c) => ({ k: `${pre}_${c.k}`, label: c.label, secao, tipo: c.tipo }));
+  lista.map((c) => ({
+    k: `${pre}_${c.k}`,
+    label: c.label,
+    secao,
+    tipo: c.tipo,
+    oculto: (c as { oculto?: boolean }).oculto,
+  }));
 
 export const CAMPOS_CONTRATO: CampoContrato[] = [
   ...pessoa("loc", "locatario"),
