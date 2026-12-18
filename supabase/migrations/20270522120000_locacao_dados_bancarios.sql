@@ -122,12 +122,12 @@ BEGIN
   RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('ok', true);
 END $$;
 
-REVOKE ALL ON FUNCTION public.locacao_item_dados_bancarios(), public.locacao_dados_bancarios_ok(public.locacoes)
-  FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.locacao_dados_bancarios_ver(uuid), public.locacao_dados_bancarios_salvar(uuid, jsonb)
-  FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.locacao_dados_bancarios_ver(uuid), public.locacao_dados_bancarios_salvar(uuid, jsonb)
-  TO authenticated;
+REVOKE ALL ON FUNCTION public.locacao_item_dados_bancarios() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.locacao_dados_bancarios_ok(public.locacoes) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.locacao_dados_bancarios_ver(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.locacao_dados_bancarios_ver(uuid) TO authenticated;
+REVOKE ALL ON FUNCTION public.locacao_dados_bancarios_salvar(uuid, jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.locacao_dados_bancarios_salvar(uuid, jsonb) TO authenticated;
 
 -- Checklist. locacao_docs_faltando: texto de 20270210120000_locacao_troca_garantia.sql + "ou dados bancários salvos".
 CREATE OR REPLACE FUNCTION public.locacao_docs_faltando(_l public.locacoes) RETURNS text[]
@@ -159,3 +159,10 @@ AS $function$
     ORDER BY p.ordem), '[]'::jsonb)
     FROM public.locacao_partes(_l) p
 $function$;
+
+-- ACL explícita das funções redefinidas acima: mantém o estado atual (só postgres/service_role; nada para
+-- anon/authenticated). Não amplia acesso; só quem é definer (RPCs e o link do cliente) as chama.
+REVOKE ALL ON FUNCTION public.locacao_docs_faltando(public.locacoes) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.locacao_docs_faltando(public.locacoes) TO service_role;
+REVOKE ALL ON FUNCTION public.locacao_partes_json(public.locacoes) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.locacao_partes_json(public.locacoes) TO service_role;

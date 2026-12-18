@@ -42,7 +42,7 @@ def sql(q, user='postgres'):
 
 
 def fp():
-    return sql("""select md5(string_agg(pg_get_functiondef(oid)||coalesce(proacl::text,''),'' order by oid)) from pg_proc
+    return sql("""select md5(string_agg(pg_get_functiondef(oid)||has_function_privilege('anon',oid,'execute')::text||has_function_privilege('authenticated',oid,'execute')::text,'' order by oid)) from pg_proc
       where pronamespace='public'::regnamespace and proname in ('locacao_docs_faltando','locacao_partes_json');""")
 
 
