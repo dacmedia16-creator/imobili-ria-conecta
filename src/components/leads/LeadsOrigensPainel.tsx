@@ -244,7 +244,7 @@ export function LeadsOrigensPainel({ open }: { open: boolean }) {
     o.ligado ? setConfirmar({ tipo: "gerar", origem: o.origem }) : void gerar(o.origem);
 
   return (
-    <section className="space-y-3 rounded-lg border p-3 text-sm" data-testid="origens-painel">
+    <section className="min-w-0 space-y-3 break-words rounded-lg border p-3 text-sm" data-testid="origens-painel">
       <div>
         <h3 className="font-medium">Origens dos leads</h3>
         <p className="text-xs text-muted-foreground">
@@ -254,7 +254,7 @@ export function LeadsOrigensPainel({ open }: { open: boolean }) {
       </div>
 
       <div className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
-        <div className="flex-1 space-y-1">
+        <div className="min-w-0 flex-1 space-y-1">
           <p className="font-medium">Avisar o corretor no WhatsApp (pelo número da Única)</p>
           <p className="text-xs text-muted-foreground" data-testid="origens-prontidao">
             {pr
@@ -288,18 +288,18 @@ export function LeadsOrigensPainel({ open }: { open: boolean }) {
         return (
           <div
             key={o.origem}
-            className="space-y-2 rounded-lg border p-3"
+            className="min-w-0 space-y-2 break-words rounded-lg border p-3"
             data-testid={`origem-${o.origem}`}
           >
             <div className="flex flex-wrap items-center gap-2">
-              <h4 className="flex-1 font-medium">{ORIGEM_PAINEL_TITULO[o.origem]}</h4>
-              <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${PILL[est]}`}>
+              <h4 className="min-w-0 flex-1 font-medium">{ORIGEM_PAINEL_TITULO[o.origem]}</h4>
+              <span className={`max-w-full rounded-full px-2 py-0.5 text-xs font-semibold ${PILL[est]}`}>
                 {ESTADO_CARTAO_TEXTO[est]}
               </span>
             </div>
             {est !== "aguardando" && (
               <>
-                <div className="grid grid-cols-3 gap-2 text-xs">
+                <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-3">
                   <div className="rounded-md bg-muted/50 p-2">
                     <b className="block text-base">{o.total}</b>
                     leads recebidos
@@ -321,8 +321,9 @@ export function LeadsOrigensPainel({ open }: { open: boolean }) {
                 {url?.origem === o.origem && (
                   <div className="grid gap-1">
                     <Label htmlFor={`url-${o.origem}`}>Link para colar no portal</Label>
-                    <div className="flex gap-2">
+                    <div className="flex min-w-0 gap-2">
                       <Input
+                        className="min-w-0"
                         id={`url-${o.origem}`}
                         readOnly
                         value={url.url}
@@ -427,6 +428,7 @@ export function LeadsOrigensPainel({ open }: { open: boolean }) {
                   )}
                   <div className="flex flex-col gap-2 sm:flex-row">
                     <Input
+                      className="min-w-0"
                       id="c2s-chave-valor"
                       type="password"
                       autoComplete="off"
