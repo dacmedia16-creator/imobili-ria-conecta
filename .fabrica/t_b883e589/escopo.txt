@@ -1,5 +1,6 @@
 src/lib/abrir-venda-outra-imobiliaria*
 src/lib/use-troca-do-link-direto*
+src/lib/ir-para-url*
 src/components/vendas/ListaVendas.tsx
 src/routes/_authenticated/vendas.index.tsx
 src/routes/_authenticated/vendas.$id.tsx

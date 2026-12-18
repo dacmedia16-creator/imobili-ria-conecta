@@ -4,7 +4,9 @@
  * O "banco" falso imita o que o servidor faz em trocar_unidade (migration m6): recusa sem vínculo ativo com
  * 42501, confirma a imobiliária pedida e registra a ação na auditoria. Dados fictícios.
  *
- * TOTAL = 14 (a, b1-b3, d1-d2, e1-e2, h1-h2, g, textos, trava de loop, total conferido).
+ * TOTAL = 13 (a, b1-b3, d1-d2, e1-e2, h1-h2, textos, trava de loop, total conferido).
+ * A equivalência (g, chave desligada / 1 imobiliária) é provada por comportamento na rota real:
+ * vendas-lista-multiunidade.route.test.ts (X7, X8).
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -44,7 +46,7 @@ function bancoFalso(vinculos: string[]) {
 }
 
 let executados = 0;
-const TOTAL_ESPERADO = 14;
+const TOTAL_ESPERADO = 13;
 afterAll(() => expect(executados).toBe(TOTAL_ESPERADO));
 beforeEach(() => {
   window.sessionStorage.clear();
@@ -178,14 +180,6 @@ describe("abrir venda de outra imobiliária", () => {
   it("h2) pessoa com 1 imobiliária: nada a trocar", async () => {
     executados++;
     expect(podeTrocarParaVenda(unidades([A, true]), B)).toBe(false);
-  });
-
-  it("g) equivalência: a lista só intercepta o clique com a chave ligada (sem 'aoAbrirOutraImobiliaria' o componente é o de hoje)", async () => {
-    executados++;
-    const { readFileSync } = await import("node:fs");
-    const lista = readFileSync("src/components/vendas/ListaVendas.tsx", "utf8");
-    expect(lista).toContain("aoAbrirOutraImobiliaria?.(s)");
-    expect(lista).toContain("interceptar?.()");
   });
 
   it("textos para a pessoa nunca dizem unidade/tenant/contexto", async () => {

@@ -7,6 +7,7 @@
  * Fora de escopo (decisão pendente do MAX Principal): voltar sozinho à imobiliária de origem (D3.a–c).
  * Texto para a pessoa: sempre "imobiliária", nunca "unidade/tenant/contexto".
  */
+import { irParaUrl } from "@/lib/ir-para-url";
 import {
   avisarOutrasAbas,
   pendenciaAntesDeTrocar,
@@ -121,7 +122,7 @@ export async function abrirVendaDeOutraImobiliaria(a: AbrirVendaArgs): Promise<R
       local,
       recarregar: (_dashboard: string) => {
         guardarSessao(sessao, AVISO_APOS_TROCA_KEY, textoVocePassouPara(a.nomeDestino));
-        const ir = a.deps?.recarregar ?? ((url: string) => window.location.assign(url));
+        const ir = a.deps?.recarregar ?? irParaUrl;
         ir(`/vendas/${a.vendaId}`);
       },
     });

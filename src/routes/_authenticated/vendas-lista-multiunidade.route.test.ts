@@ -8,10 +8,13 @@
  * (chave + só as imobiliárias onde ela tem papel; sem login = 401). A prova de que o banco REAL faz o recorte
  * está na suíte SQL da E2a (TOTAL=38). Aqui se prova o que a TELA faz com a resposta.
  *
- * TOTAL = 14 = 4 matriz §7 na tela (M1 A+B, M2 só A, M3 outra imobiliária C, M4 sem login)
+ * TOTAL = 22 = 4 matriz §7 na tela (M1 A+B, M2 só A, M3 outra imobiliária C, M4 sem login)
  *           + 3 equivalência (E1 chave desligada, E2 estado com falha, E3 1 imobiliária)
  *           + 5 tela (T1 contador, T2 paginação por cursor, T3 nomes da RPC, T4 erro da lista, T5 texto "imobiliária")
  *           + 1 trava do clique (K1: minhas_unidades com erro → venda de B não abre)
+ *           + 8 clique na venda (E3, 6238): X1 troca+abre (a), X2 falha na troca (d), X3 venda da atual (h),
+ *             X4 sem vínculo em B (b), X5 rascunho do Meu Plano (e), X6 linha de outra imobiliária C,
+ *             X7 chave desligada (g), X8 1 imobiliária (g)
  *           + 1 total conferido (último `it`) + afterAll.
  * Dados 100% fictícios.
  */
@@ -108,6 +111,10 @@ const estado = {
   estadoFalha: false,
   listaFalha: false,
   unidadesFalha: false,
+  /** minhas_unidades devolve só a imobiliária atual (sem vínculo ativo em B), mesmo com B na lista. */
+  unidadesSemB: false,
+  /** trocar_unidade responde 500 (falha do banco). */
+  trocaFalha: false,
   /** Linhas que o banco "vazaria" na lista unificada (prova que a tela só mostra o que veio e C não entra no filtro). */
   extrasNaLista: [] as ReturnType<typeof venda>[],
 };
@@ -184,13 +191,23 @@ function banco(
       if (estado.unidadesFalha) return erro(500, "XX000", "falha simulada");
       return {
         status: 200,
-        body: pessoa.imobs.map((o) => ({
-          organization_id: o.organization_id,
-          nome: o.nome,
-          atual: o.organization_id === pessoa.org,
-          origem: o.organization_id === pessoa.org,
-        })),
+        body: pessoa.imobs
+          .filter((o) => !estado.unidadesSemB || o.organization_id === pessoa.org)
+          .map((o) => ({
+            organization_id: o.organization_id,
+            nome: o.nome,
+            atual: o.organization_id === pessoa.org,
+            origem: o.organization_id === pessoa.org,
+          })),
       };
+    }
+    if (rpc === "trocar_unidade") {
+      // Banco real (m6): sem vínculo ativo na imobiliária pedida = 42501; com vínculo, confirma a pedida.
+      if (estado.trocaFalha) return erro(500, "XX000", "falha simulada");
+      const pedida = String(corpo?._org ?? "");
+      if (!pessoa.imobs.some((o) => o.organization_id === pedida))
+        return erro(403, "42501", "sem vinculo");
+      return { status: 200, body: { organization_id: pedida } };
     }
     if (rpc === "vendas_lista_unificada") {
       if (estado.listaFalha) return erro(500, "XX000", "falha simulada");
@@ -327,6 +344,17 @@ vi.mock("@/integrations/supabase/client", async () => {
   };
 });
 
+// O aviso (toast) é a única coisa da tela que não dá para ler do DOM sem o Toaster: captura só as mensagens.
+const toastMock = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
+vi.mock("sonner", async (orig) => ({
+  ...(await orig<typeof import("sonner")>()),
+  toast: toastMock,
+}));
+
+// A recarga da página inteira (window.location.assign) passa por irParaUrl: espiona só ela; o resto da rota é o real.
+const assignEspiao = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/ir-para-url", () => ({ irParaUrl: assignEspiao }));
+
 vi.mock("@tanstack/react-router", async () => {
   const React = await import("react");
   return {
@@ -375,7 +403,7 @@ const siglasNaTela = () =>
   screen.queryAllByTestId("etiqueta-imobiliaria").map((e) => e.textContent);
 const PALAVRAS_PROIBIDAS = /unidade|tenant|contexto/i;
 
-const TOTAL_ESPERADO = 14;
+const TOTAL_ESPERADO = 22;
 let executados = 0;
 beforeEach(() => {
   Object.assign(estado, {
@@ -384,8 +412,13 @@ beforeEach(() => {
     estadoFalha: false,
     listaFalha: false,
     unidadesFalha: false,
+    unidadesSemB: false,
+    trocaFalha: false,
     extrasNaLista: [],
   });
+  assignEspiao.mockReset();
+  toastMock.error.mockReset();
+  toastMock.success.mockReset();
   window.history.replaceState(null, "", "/vendas");
   window.sessionStorage.clear();
   window.localStorage.clear();
@@ -559,6 +592,125 @@ describe("Vendas multiunidade: rota real /vendas, supabase-js real", { timeout: 
     expect(screen.queryAllByRole("link", { name: /Abrir venda/ })).toHaveLength(0);
     expect(screen.queryAllByLabelText("Excluir venda")).toHaveLength(0);
     expect(texto()).toContain("troque para esta imobiliária");
+  });
+
+  // ================================================================ CLIQUE NA VENDA (8) — E3, 6238
+  const trocas = () => estado.chamadas.filter((c) => c.rpc === "trocar_unidade");
+  const linksDe = (sigla: string) =>
+    screen.queryAllByRole("link", { name: new RegExp(`Abrir venda COD-${sigla}-`) });
+
+  it("X1 (a) P.ab clica numa venda de B: 1 POST trocar_unidade {_org: B} com o token dele e recarrega em /vendas/<id>; aviso guardado", async () => {
+    executados++;
+    await abrirTela(P.ab);
+    await escolher("UE2");
+    const link = linksDe("UE2")[0];
+    expect(link).toBeTruthy();
+    const navegouSozinho = fireEvent.click(link); // false = o clique foi tomado pela troca (preventDefault)
+    for (let i = 0; i < 40 && assignEspiao.mock.calls.length === 0; i++) await esperar(100);
+    expect(navegouSozinho).toBe(false);
+    expect(trocas()).toHaveLength(1);
+    expect(trocas()[0].corpo).toEqual({ _org: ORG_B });
+    expect(trocas()[0].uid).toBe(P.ab.id);
+    expect(assignEspiao).toHaveBeenCalledTimes(1);
+    expect(assignEspiao.mock.calls[0][0]).toMatch(/^\/vendas\/s-UE2-\d$/);
+    expect(window.sessionStorage.getItem("adm-max:venda-troca-aviso:v1")).toBe(
+      "Você está na Imobiliária Exemplo Norte",
+    );
+    expect(toastMock.error).not.toHaveBeenCalled();
+  });
+
+  it("X2 (d) trocar_unidade com erro 500: toast de falha, sem recarregar, linhas intactas; o 2º clique tenta de novo", async () => {
+    executados++;
+    estado.trocaFalha = true;
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await abrirTela(P.ab);
+    await escolher("UE2");
+    const antes = linksDe("UE2").length;
+    fireEvent.click(linksDe("UE2")[0]);
+    for (let i = 0; i < 40 && toastMock.error.mock.calls.length === 0; i++) await esperar(100);
+    expect(toastMock.error).toHaveBeenCalledWith(
+      "Não foi possível abrir a venda da Imobiliária Exemplo Norte. Tente de novo.",
+    );
+    expect(assignEspiao).not.toHaveBeenCalled();
+    expect(trocas()).toHaveLength(1);
+    expect(linksDe("UE2")).toHaveLength(antes);
+    expect(window.sessionStorage.getItem("adm-max:venda-troca-tentativa:v1")).toBeNull();
+    fireEvent.click(linksDe("UE2")[0]);
+    for (let i = 0; i < 40 && trocas().length < 2; i++) await esperar(100);
+    expect(trocas()).toHaveLength(2);
+    expect(texto()).not.toMatch(PALAVRAS_PROIBIDAS);
+  });
+
+  it("X3 (h) venda da imobiliária atual (A): o link navega como hoje, sem trocar_unidade", async () => {
+    executados++;
+    await abrirTela(P.ab);
+    const navegouSozinho = fireEvent.click(linksDe("UE1")[0]);
+    await esperar(300);
+    expect(navegouSozinho).toBe(true);
+    expect(trocas()).toHaveLength(0);
+    expect(assignEspiao).not.toHaveBeenCalled();
+  });
+
+  it("X4 (b) minhas_unidades sem B (a lista traz B): continua venda-sem-abrir, sem link e sem trocar_unidade", async () => {
+    executados++;
+    estado.unidadesSemB = true;
+    await abrirTela(P.ab);
+    await escolher("UE2");
+    expect(screen.getAllByTestId("venda-sem-abrir").length).toBe(6);
+    expect(linksDe("UE2")).toHaveLength(0);
+    expect(texto()).toContain("troque para esta imobiliária");
+    expect(trocas()).toHaveLength(0);
+    expect(assignEspiao).not.toHaveBeenCalled();
+  });
+
+  it("X5 (e) fila do Meu Plano com alteração pendente protege: não sai trocar_unidade, avisa e não recarrega", async () => {
+    executados++;
+    await abrirTela(P.ab);
+    await escolher("UE2");
+    window.localStorage.setItem(`meu-plano-2026:fila:${P.ab.id}`, JSON.stringify({ meta: 3 }));
+    fireEvent.click(linksDe("UE2")[0]);
+    for (let i = 0; i < 40 && toastMock.error.mock.calls.length === 0; i++) await esperar(100);
+    expect(trocas()).toHaveLength(0);
+    expect(assignEspiao).not.toHaveBeenCalled();
+    expect(String(toastMock.error.mock.calls[0]?.[0])).toContain("ainda não salvas");
+  });
+
+  it("X6 linha de outra imobiliária C (fora do vínculo): sem link e sem trocar_unidade", async () => {
+    executados++;
+    estado.extrasNaLista = [VENDAS_C[0]];
+    await abrirTela(P.ab);
+    fireEvent.click(screen.getByText("Próxima →"));
+    for (let i = 0; i < 40; i++) {
+      await esperar(100);
+      if (texto().includes("COD-UE9-0")) break;
+    }
+    expect(texto()).toContain("COD-UE9-0");
+    expect(linksDe("UE9")).toHaveLength(0);
+    expect(trocas()).toHaveLength(0);
+    expect(assignEspiao).not.toHaveBeenCalled();
+  });
+
+  it("X7 (g) chave desligada: o link navega como hoje; nenhum trocar_unidade nem minhas_unidades de troca", async () => {
+    executados++;
+    await abrirTela(P.desligada);
+    const navegouSozinho = fireEvent.click(linksDe("UE1")[0]);
+    await esperar(300);
+    expect(navegouSozinho).toBe(true);
+    expect(trocas()).toHaveLength(0);
+    expect(assignEspiao).not.toHaveBeenCalled();
+    expect(screen.queryAllByTestId("venda-sem-abrir")).toHaveLength(0);
+    expect(toastMock.error).not.toHaveBeenCalled();
+  });
+
+  it("X8 (g) 1 imobiliária com a chave ligada: o link navega como hoje, sem trocar_unidade", async () => {
+    executados++;
+    await abrirTela(P.soA);
+    const navegouSozinho = fireEvent.click(linksDe("UE1")[0]);
+    await esperar(300);
+    expect(navegouSozinho).toBe(true);
+    expect(trocas()).toHaveLength(0);
+    expect(assignEspiao).not.toHaveBeenCalled();
+    expect(screen.queryAllByTestId("venda-sem-abrir")).toHaveLength(0);
   });
 
   it("total de casos conferido", () => {
