@@ -1,6 +1,6 @@
 -- Suíte da E2a (t_0df6c0bd): RPC vendas_lista_unificada + papel por imobiliária em mu_orgs_visiveis + índice. Só dados fictícios
 -- (@example.test), nunca imprime linha de tabela. Rodar SEMPRE pelo runner-sql.sh, arquivos NESTA ordem: mu_lista_unificada_e2a_montagem.sql,
--- migration E1a, E1b, E4a, E2a e esta suíte; total 32 (catálogo mu_lista_unificada_e2a.catalogo.txt).
+-- migration E1a, E1b, E4a, E2a e esta suíte; total 38 (catálogo mu_lista_unificada_e2a.catalogo.txt).
 -- Vendas: A1 (de P), A2/A3 (de a2), A4 (de sp), B1 (de P), B2/B3/B4 (de bcor; B2=B3 no updated_at), B5 (de Q), B6 (de sp), C1 (de ccor).
 CREATE TEMP TABLE r(ok bool, msg text);
 GRANT ALL ON r TO authenticated, anon;
@@ -64,7 +64,10 @@ SELECT pg_temp.ok(
 -- ---------- Liga a chave de P, Q, sp e solo (insert direto: a E2a não depende da função de ligar) ----------
 INSERT INTO public.mu_lista_unificada (user_id, ligada, ligado_por) VALUES
   (pg_temp.u('P'), true, pg_temp.u('P')), (pg_temp.u('Q'), true, pg_temp.u('P')),
-  (pg_temp.u('sp'), true, pg_temp.u('P')), (pg_temp.u('solo'), true, pg_temp.u('P')), (pg_temp.u('gj'), true, pg_temp.u('P'));
+  (pg_temp.u('sp'), true, pg_temp.u('P')), (pg_temp.u('solo'), true, pg_temp.u('P')), (pg_temp.u('gj'), true, pg_temp.u('P')),
+  (pg_temp.u('ad'), true, pg_temp.u('P')), (pg_temp.u('gm'), true, pg_temp.u('P')), (pg_temp.u('ju'), true, pg_temp.u('P')),
+  (pg_temp.u('co'), true, pg_temp.u('P')), (pg_temp.u('fi'), true, pg_temp.u('P')), (pg_temp.u('ft'), true, pg_temp.u('P')),
+  (pg_temp.u('lo'), true, pg_temp.u('P'));
 
 -- ---------- Papel por imobiliária ----------
 SELECT pg_temp.ok(pg_temp.lab(pg_temp.lst('P')) = ARRAY['A1','B1'], 'P ligada (corretor em A e em B) vê as próprias vendas de A e de B, e só elas');
@@ -83,6 +86,36 @@ SELECT pg_temp.ok(NOT ('C1' = ANY (pg_temp.lab(pg_temp.lst('P')) || pg_temp.lab(
 SELECT pg_temp.ok(pg_temp.lab(pg_temp.lst('P')) = pg_temp.direto('P') AND pg_temp.lab(pg_temp.lst('Q')) = pg_temp.direto('Q')
   AND pg_temp.lab(pg_temp.lst('sp')) = pg_temp.direto('sp'),
   'a RPC devolve o mesmo conjunto da leitura direta de sales pela RLS (P, Q e sp)');
+
+-- ---------- Papel ELEVADO só em B (sessão em A, chave ligada): cada um comparado com a leitura direta de sales pela RLS da E1b ----------
+-- ad = admin em B; fi = financeiro em B; gm = gestor em B (lidera lid); ju = jurídico em B; co = team_leader em B e co-líder da equipe de lc.
+SELECT pg_temp.ok(
+  pg_temp.lab(pg_temp.lst('ad')) = ARRAY['B1','B2','B3','B4','B5','B6','B7','BF','BFT','BL','BLC','BLO']
+  AND pg_temp.lab(pg_temp.lst('ad')) = pg_temp.direto('ad')
+  AND pg_temp.lab(pg_temp.lst('fi')) = pg_temp.lab(pg_temp.lst('ad')) AND pg_temp.lab(pg_temp.lst('fi')) = pg_temp.direto('fi'),
+  'admin (e financeiro) só em B, sessão em A: vê TODAS as vendas de B, inclusive alheias, e nenhuma de A; igual à leitura direta');
+SELECT pg_temp.ok(
+  pg_temp.lab(pg_temp.lst('gm')) = ARRAY['BL'] AND pg_temp.lab(pg_temp.lst('gm')) = pg_temp.direto('gm')
+  AND NOT ('B2' = ANY (pg_temp.lab(pg_temp.lst('gm')))),
+  'gestor só em B: vê a venda do liderado em B (BL) e NÃO a de quem não é liderado (B2); igual à leitura direta');
+SELECT pg_temp.ok(
+  pg_temp.lab(pg_temp.lst('ju')) = ARRAY['B7','BF'] AND pg_temp.lab(pg_temp.lst('ju')) = pg_temp.direto('ju')
+  AND NOT ('B2' = ANY (pg_temp.lab(pg_temp.lst('ju')))),
+  'jurídico só em B: vê venda de B em status jurídico (B7, BF) e NÃO rascunho alheio (B2); igual à leitura direta');
+SELECT pg_temp.ok(
+  pg_temp.lab(pg_temp.lst('co')) = ARRAY['BLC'] AND pg_temp.lab(pg_temp.lst('co')) = pg_temp.direto('co'),
+  'co-líder em B: vê a venda do líder principal (BLC, regra sales_co_leader_principal_read) e nada mais; igual à leitura direta');
+SELECT pg_temp.ok(
+  pg_temp.lab(pg_temp.lst('gm', '{"so_minha_vez":true}')) = ARRAY['BL']
+  AND pg_temp.lab(pg_temp.lst('fi', '{"so_minha_vez":true}')) = ARRAY['BF']
+  AND pg_temp.lab(pg_temp.lst('ju', '{"so_minha_vez":true}')) = ARRAY['B7']
+  AND pg_temp.lab(pg_temp.lst('ad', '{"so_minha_vez":true}')) = ARRAY[]::text[],
+  '"Sua vez" fora da sessão: gestor de B (BL em revisão), financeiro de B (BF em análise), jurídico de B (B7); admin sem vez');
+SELECT pg_temp.ok(
+  pg_temp.lst('ft')->'rows' = '[]'::jsonb AND pg_temp.direto('ft') = ARRAY[]::text[]
+  AND pg_temp.lst('lo')->'rows' = '[]'::jsonb AND pg_temp.direto('lo') = ARRAY[]::text[]
+  AND pg_temp.lst('ft', NULL, pg_temp.o('B'))->'rows' = '[]'::jsonb AND pg_temp.lst('lo', NULL, pg_temp.o('B'))->'rows' = '[]'::jsonb,
+  'só fotógrafo / só locação com venda própria em B: RPC vazia, igual à leitura direta (restritivas zz_fotografo_fora / zz_locacao_fora)');
 
 -- ---------- Sem login e anon ----------
 DO $$ BEGIN PERFORM pg_temp.as_anon(); END $$;
