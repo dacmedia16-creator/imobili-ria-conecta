@@ -56,6 +56,7 @@ export function LocacaoMoradores({
   documentos,
   textoAntigo,
   naoMora,
+  podeResponder = true,
   recarregar,
 }: {
   id: string;
@@ -65,6 +66,8 @@ export function LocacaoMoradores({
   documentos: { id: string; item: string; nomeArquivo?: string }[];
   /** "O locatário vai morar no imóvel?" = Não. Só então moradores é obrigatório. */
   naoMora: boolean;
+  /** Só corretor da locação e gerência respondem Sim/Não (o banco recusa os demais). */
+  podeResponder?: boolean;
   /** Texto livre de moradores de locação antiga (antes da ficha), só para referência. */
   textoAntigo: string;
   recarregar: () => Promise<void>;
@@ -221,7 +224,7 @@ export function LocacaoMoradores({
               className="min-h-10 min-w-20"
               variant={semMora ? "outline" : "default"}
               aria-pressed={!semMora}
-              disabled={!editavel || salvando}
+              disabled={!editavel || !podeResponder || salvando}
               onClick={() => void responder(true)}
             >
               Sim
@@ -232,7 +235,7 @@ export function LocacaoMoradores({
               className="min-h-10 min-w-20"
               variant={semMora ? "default" : "outline"}
               aria-pressed={semMora}
-              disabled={!editavel || salvando}
+              disabled={!editavel || !podeResponder || salvando}
               onClick={() => void responder(false)}
             >
               Não

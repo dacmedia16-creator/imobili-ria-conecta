@@ -600,6 +600,7 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
               documentos={d.documentos}
               textoAntigo={base.valores.moradores ?? ""}
               naoMora={d.locatarioNaoMora}
+              podeResponder={d.corretorId === ctx.usuarioId || ctx.gerencia}
               recarregar={recarregar}
             />
           </div>

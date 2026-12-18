@@ -127,6 +127,18 @@ describe("LocacaoMoradores — ficha única", () => {
     expect(screen.queryByTestId("moradores-falta")).toBeNull();
   });
 
+  it("Sim/Não ficam desabilitados para quem o banco recusa (gestora/contratos)", async () => {
+    h.lerMoradores.mockResolvedValue(lido([]));
+    montar({ podeResponder: false });
+    await screen.findByTestId("moradores-pergunta");
+    expect((screen.getByRole("button", { name: "Sim" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Não" }) as HTMLButtonElement).disabled).toBe(true);
+    cleanup();
+    montar({ podeResponder: true });
+    await screen.findByTestId("moradores-pergunta");
+    expect((screen.getByRole("button", { name: "Não" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("locação antiga com texto livre: o texto continua visível como referência", async () => {
     h.lerMoradores.mockResolvedValue(lido([], false));
     montar({ textoAntigo: "Fulano — CPF 123", documentos: [] });
