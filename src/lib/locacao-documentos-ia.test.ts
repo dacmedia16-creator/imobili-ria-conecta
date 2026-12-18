@@ -550,3 +550,28 @@ describe("leitura no servidor (mesma IA da venda, sem rede)", () => {
     expect(st.gravados).toHaveLength(0);
   });
 });
+
+describe("tipo_documento da IA → marca de CNH (t_cf31351f)", () => {
+  it("cnh e rg passam; acento e caixa são tolerados; outro valor é ignorado", () => {
+    const f = (v: unknown) =>
+      sugestoesDoDocumento("identidade", "locatario", {
+        nome: "Pessoa Fictícia",
+        tipo_documento: v,
+      });
+    expect(f("cnh").tipo_documento).toBe("cnh");
+    expect(f(" RG ").tipo_documento).toBe("rg");
+    expect(f("passaporte").tipo_documento).toBeUndefined();
+    expect(f(null).tipo_documento).toBeUndefined();
+  });
+  it("só a identidade devolve tipo_documento", () => {
+    expect(
+      sugestoesDoDocumento("renda", "locatario", { profissao: "x", tipo_documento: "cnh" })
+        .tipo_documento,
+    ).toBeUndefined();
+  });
+  it("o prompt de identidade pede o tipo_documento", () => {
+    expect(promptDoDocumento("identidade", "locatario", "RG/CNH do locatário")).toContain(
+      '"tipo_documento"',
+    );
+  });
+});

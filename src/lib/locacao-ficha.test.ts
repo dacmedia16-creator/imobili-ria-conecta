@@ -110,6 +110,7 @@ describe("ficha de abertura (corretor preenche)", () => {
       item: "B (opcional)",
       obrigatorio: false,
       entregue: false,
+      dispensado: null,
     });
   });
   it("detalhe de banco antigo (sem docs_completa) usa a lista de faltando", () => {
