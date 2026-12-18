@@ -683,3 +683,11 @@ export async function abrirDocumento(documentoId: string): Promise<void> {
   // Abre a aba ainda no clique (senão o navegador bloqueia como pop-up) e só depois põe a URL local.
   await abrirBytes(() => linkArquivoLocacao("documento", documentoId));
 }
+
+// t_d4dc2208 · dados bancários do proprietário (item do checklist que vira formulário).
+/** Dados salvos da locação (null = ainda não preenchidos). Quem não vê a ficha recebe erro, nunca dados. */
+export const lerDadosBancarios = (id: string) =>
+  rpc<Record<string, unknown> | null>("locacao_dados_bancarios_ver", { _loc: id });
+
+export const salvarDadosBancarios = (id: string, dados: Record<string, string>) =>
+  rpcFicha<{ ok: boolean }>(id, "locacao_dados_bancarios_salvar", { _loc: id, _dados: dados });

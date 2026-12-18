@@ -51,6 +51,8 @@ import {
   type OrigemCampo,
 } from "@/lib/locacao-contrato";
 import { ERRO_LEITURA_TEXTO, itemLidoPorIa, type ErroLeitura } from "@/lib/locacao-ia";
+import { ehItemDadosBancarios } from "@/lib/locacao-dados-bancarios";
+import { LocacaoDadosBancarios } from "@/components/locacao/LocacaoDadosBancarios";
 import {
   abrirDocumento,
   anexarDocumento,
@@ -294,6 +296,7 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
       : String(prazoPadraoMeses(d.tipo)),
   }));
   const [lendo, setLendo] = useState<Record<string, boolean>>({});
+  const [dadosBancSalvos, setDadosBancSalvos] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [convites, setConvites] = useState<StatusLink | null>(null);
   const aguardandoPartes =
@@ -422,7 +425,9 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
                     data-testid="locacao-doc-item"
                   >
                     <div className="flex items-start gap-2">
-                      <span aria-hidden>{anexos.length ? "📄" : "⬜"}</span>
+                      <span aria-hidden>
+                        {anexos.length || (ehItemDadosBancarios(item) && dadosBancSalvos) ? "📄" : "⬜"}
+                      </span>
                       <span className="flex-1">
                         {item}
                         {itemOpcional(item) && (
@@ -431,7 +436,7 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
                           </span>
                         )}
                       </span>
-                      {editavel && (
+                      {editavel && !ehItemDadosBancarios(item) && (
                         <label className="inline-flex cursor-pointer items-center gap-1 text-xs text-primary">
                           <FileUp className="h-3.5 w-3.5" /> anexar
                           <input
@@ -447,6 +452,16 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
                         </label>
                       )}
                     </div>
+                    {ehItemDadosBancarios(item) && (
+                      <LocacaoDadosBancarios
+                        locacaoId={d.id}
+                        editavel={editavel}
+                        temArquivo={anexos.length > 0}
+                        ocupado={ocupado}
+                        recarregar={recarregar}
+                        onEstado={setDadosBancSalvos}
+                      />
+                    )}
                     {anexos.map((a) => (
                       <div
                         key={a.id}
