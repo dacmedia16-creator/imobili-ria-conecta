@@ -101,6 +101,13 @@ const MIG_PRAZO = readFileSync(
   new URL("../../supabase/migrations/20270527120000_locacao_prazo_vencimento.sql", import.meta.url),
   "utf8",
 );
+const MIG_VAGAS = readFileSync(
+  new URL(
+    "../../supabase/migrations/20270529120000_locacao_imovel_locado_anexos.sql",
+    import.meta.url,
+  ),
+  "utf8",
+);
 const MODELO_PADRAO = readFileSync(
   new URL("../../supabase/migrations/20261110120000_locacao_fase1.sql", import.meta.url),
   "utf8",
@@ -124,6 +131,9 @@ const completo = (): Record<string, string> => {
     imv_energia: "4000123456",
     imv_agua: "98765",
     imv_vagas: "1 vaga coberta",
+    imv_vaga_cobertura: "coberta",
+    imv_vaga_uso: "fixa",
+    imv_vaga_numero: "12",
     prazo_meses: "30",
     inicio: "2026-12-01",
     dia_vencimento: "10",
@@ -139,6 +149,12 @@ describe("campos do contrato (marcadores do modelo residencial com fiador)", () 
     const doBanco = [...sql.matchAll(/'([a-z_]+)'/g)]
       .map((m) => m[1])
       .filter((k) => !/^(seg|cau|cauc|loft)_/.test(k)); // chaves de garantia: preenchidas na montagem, não na tela
+    // t_c88381bb: a migration nova acrescenta as 3 chaves da vaga logo depois de imv_vagas (troca de trecho, sem ARRAY próprio).
+    const i = doBanco.indexOf("imv_vagas") + 1;
+    doBanco.splice(i, 0, "imv_vaga_cobertura", "imv_vaga_uso", "imv_vaga_numero");
+    expect(MIG_VAGAS).toContain(
+      "'imv_vagas', 'imv_vaga_cobertura', 'imv_vaga_uso', 'imv_vaga_numero',",
+    );
     expect(doBanco).toEqual(CHAVES_CONTRATO);
     expect(new Set(CHAVES_CONTRATO).size).toBe(CHAVES_CONTRATO.length);
   });

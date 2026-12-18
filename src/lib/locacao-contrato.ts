@@ -6,6 +6,8 @@
 // proprietário e cônjuge, fiador e cônjuge (com matrícula e cartório do imóvel dele), moradores, inscrição
 // municipal e códigos de energia/água/gás, prazo, início e dia de vencimento.
 
+import { faltasVaga } from "@/lib/locacao-vagas";
+
 export type SecaoContrato =
   | "locatario"
   | "proprietario"
@@ -20,7 +22,7 @@ export type SecaoContrato =
   | "moradores";
 
 export type TipoCampo =
-  "texto" | "data" | "numero" | "estado_civil" | "longo" | "isencao" | "vencimento";
+  "texto" | "data" | "numero" | "estado_civil" | "longo" | "isencao" | "vencimento" | "vaga";
 
 export type CampoContrato = {
   k: string;
@@ -82,6 +84,10 @@ export const CAMPOS_CONTRATO: CampoContrato[] = [
   { k: "imv_agua", label: "Código de água", secao: "imovel", tipo: "texto" },
   { k: "imv_gas", label: "Código de gás", secao: "imovel", tipo: "texto" },
   { k: "imv_vagas", label: "Vagas de garagem", secao: "imovel", tipo: "texto" },
+  // t_c88381bb: detalhe da vaga (só quando há vaga). Telas próprias (botões); dado antigo só com imv_vagas segue valendo.
+  { k: "imv_vaga_cobertura", label: "Vaga coberta ou descoberta", secao: "imovel", tipo: "vaga" },
+  { k: "imv_vaga_uso", label: "Vaga fixa ou rotativa", secao: "imovel", tipo: "vaga" },
+  { k: "imv_vaga_numero", label: "Número da vaga", secao: "imovel", tipo: "vaga" },
   { k: "prazo_meses", label: "Prazo (meses)", secao: "prazo", tipo: "numero" },
   // t_0ee44044: o início não é mais pedido na Documentação (vai na montagem do contrato); o dado já salvo é mantido.
   { k: "inicio", label: "Início do contrato", secao: "montagem", tipo: "data" },
@@ -238,6 +244,8 @@ export function faltasContrato(
     ["dia_vencimento", "dia de vencimento"],
   ];
   for (const [k, nome] of soltos) if (vazio(v[k])) f.push(nome);
+  // t_c88381bb: vaga detalhada (mesma regra de public.locacao_contrato_faltando).
+  f.push(...faltasVaga(v));
   // t_8f09d406: moradores obrigatórios em todas as garantias.
   if (vazio(v.moradores)) f.push("moradores");
   return f;

@@ -19,7 +19,10 @@ describe("cliente preenche a locação", () => {
       const campos = camposDaParte(parte, {});
       expect(campos.length).toBeGreaterThan(0);
       expect(campos.every((c) => CAMPOS_CONTRATO.includes(c))).toBe(true);
-      expect(campos.some((c) => c.k.startsWith("imv_") || c.k === "prazo_meses")).toBe(false);
+      // t_c88381bb: só o proprietário recebe a seção do imóvel (vaga, contas); locatário e fiador nunca.
+      const imv = campos.some((c) => c.k.startsWith("imv_"));
+      expect(imv).toBe(parte === "proprietario");
+      expect(campos.some((c) => c.k === "prazo_meses")).toBe(false);
       expect(campos.map((c) => c.k).join(" ")).not.toMatch(/aluguel|iptu|taxa_adm/);
     }
     expect(camposDaParte("proprietario", {}).some((c) => c.k.startsWith("loc_"))).toBe(false);

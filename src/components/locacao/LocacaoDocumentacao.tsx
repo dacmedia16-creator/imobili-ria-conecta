@@ -6,6 +6,14 @@ import { LocacaoLinks, type StatusLink } from "./LocacaoLinks";
 import { LocacaoArquivoAcoes } from "./LocacaoArquivoAcoes";
 import { LocacaoMoradores } from "./LocacaoMoradores";
 import { DiaVencimentoCampo, IsencaoMultaCampo } from "./LocacaoPrazoCampos";
+import { FotoContaBotao, VagaDetalhe } from "./LocacaoImovelCampos";
+import {
+  ITEM_FOTO_CONTA,
+  chaveDaFoto,
+  contaPedeFoto,
+  rotuloDoItem,
+  temVaga,
+} from "@/lib/locacao-vagas";
 import { podeEnviarLinks } from "@/lib/locacao-links";
 import { toast } from "sonner";
 import {
@@ -152,12 +160,19 @@ export function DadosContrato({
   valores,
   origem,
   onChange,
+  anexos,
 }: {
   d: Detalhe;
   editavel: boolean;
   valores: Record<string, string>;
   origem: Record<string, OrigemCampo>;
   onChange?: (k: string, v: string) => void;
+  /** t_c88381bb: itens já anexados e ação de anexar a foto da conta; sem isso o botão não aparece. */
+  anexos?: {
+    itens: Set<string>;
+    ocupado?: boolean;
+    onAnexar: (item: string, f: File | undefined) => void;
+  };
 }) {
   const fiador = d.garantia === "fiador";
   // t_778e6bef: as opções "incluída no condomínio" só existem para imóvel de condomínio.
@@ -181,6 +196,7 @@ export function DadosContrato({
                 const v = valores[c.k] ?? "";
                 const id = `ct-${c.k}`;
                 const invalido = !valorOk(c.k, v.trim());
+                if (c.tipo === "vaga") return null; // desenhados por VagaDetalhe, abaixo do campo de vagas
                 const largo =
                   c.tipo === "longo" || c.k.endsWith("_endereco") || c.k === "fia_cartorio";
                 // t_0ee44044: isenção (Sim/Não) e vencimento (botões) — campos próprios em componente separado.
@@ -286,6 +302,23 @@ export function DadosContrato({
                         />
                         {ROTULO_INCLUIDO_CONDOMINIO[c.k as keyof typeof ROTULO_INCLUIDO_CONDOMINIO]}
                       </label>
+                    )}
+                    {/* t_c88381bb: foto da conta (só quando o campo tem código) e detalhe da vaga. */}
+                    {anexos &&
+                      chaveDaFoto(ITEM_FOTO_CONTA[c.k as keyof typeof ITEM_FOTO_CONTA]) &&
+                      contaPedeFoto(v) && (
+                        <FotoContaBotao
+                          item={ITEM_FOTO_CONTA[c.k as keyof typeof ITEM_FOTO_CONTA]}
+                          anexada={anexos.itens.has(
+                            ITEM_FOTO_CONTA[c.k as keyof typeof ITEM_FOTO_CONTA],
+                          )}
+                          editavel={editavel}
+                          ocupado={anexos.ocupado}
+                          onAnexar={anexos.onAnexar}
+                        />
+                      )}
+                    {c.k === "imv_vagas" && temVaga(valores) && (
+                      <VagaDetalhe valores={valores} editavel={editavel} onChange={onChange} />
                     )}
                   </div>
                 );
@@ -454,7 +487,7 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
                             : "⬜"}
                       </span>
                       <span className="flex-1">
-                        {item}
+                        {rotuloDoItem(item)}
                         {dispensa && (
                           <span
                             className="ml-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-800"
@@ -617,6 +650,11 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
           valores={form}
           origem={origem}
           onChange={(k, v) => setForm((f) => ({ ...f, [k]: v }))}
+          anexos={{
+            itens: new Set(d.documentos.map((x) => x.item)),
+            ocupado: busy,
+            onAnexar: anexar,
+          }}
         />
         {editavel && (
           <div className="mt-2 flex justify-end">
