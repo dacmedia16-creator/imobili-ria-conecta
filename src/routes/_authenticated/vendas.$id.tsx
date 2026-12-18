@@ -3,6 +3,7 @@ import { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
+import { useTrocaDoLinkDireto } from "@/lib/use-troca-do-link-direto";
 import { storageOrganizationPath } from "@/lib/storage-org";
 import {
   erroValorNegociado,
@@ -435,6 +436,8 @@ function SaleDetail() {
   const { id } = Route.useParams();
   const { user, hasAny, hasRole, roles } = useAuth();
   const [sale, setSale] = useState<SaleRow | null>(null);
+  // E3 (6238): link direto de venda de outra imobiliária da pessoa troca a sessão uma vez e recarrega na venda.
+  useTrocaDoLinkDireto(sale);
   // PR4a: "Distrato" no chip quando a venda cancelada já tinha sido assinada (fail-closed: "Cancelada").
   const tiposEncerramento = useTiposEncerramento(sale ? [sale] : null);
   const [parties, setParties] = useState<Record<string, PartyRow>>({});
