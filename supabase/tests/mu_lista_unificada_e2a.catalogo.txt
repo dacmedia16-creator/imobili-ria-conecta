@@ -1,0 +1,39 @@
+# Catálogo E2a (t_0df6c0bd) — 38 rótulos
+equivalência: chave desligada recebe o mesmo conjunto da lista de hoje (imobiliária da sessão)
+equivalência: "Sua vez" desligada = fila de hoje, por pessoa
+catálogo: SECURITY DEFINER, search_path vazio, só authenticated (anon/PUBLIC sem), índice (organization_id, updated_at DESC, id)
+has_role, has_any_role, mt_ctx_org e current_org_id seguem idênticas (md5 antes = depois)
+P ligada (corretor em A e em B) vê as próprias vendas de A e de B, e só elas
+Q ligada: admin em A vê tudo de A; corretor em B vê só a própria venda de B
+Q admin em A e corretor em B NÃO vê venda alheia de B (vazamento de papel)
+sp (vínculo em B, sem papel em B) não vê nada de B, nem a própria venda B6, nem filtrando B
+mu_orgs_visiveis: sem papel em B = só A (filtro "Imobiliária"); com papel = A e B; 1 imobiliária = só a da sessão
+outra imobiliária C nunca, nem pedindo o filtro dela
+a RPC devolve o mesmo conjunto da leitura direta de sales pela RLS (P, Q e sp)
+admin (e financeiro) só em B, sessão em A: vê TODAS as vendas de B, inclusive alheias, e nenhuma de A; igual à leitura direta
+gestor só em B: vê a venda do liderado em B (BL) e NÃO a de quem não é liderado (B2); igual à leitura direta
+jurídico só em B: vê venda de B em status jurídico (B7, BF) e NÃO rascunho alheio (B2); igual à leitura direta
+co-líder em B: vê a venda do líder principal (BLC, regra sales_co_leader_principal_read) e nada mais; igual à leitura direta
+"Sua vez" fora da sessão: gestor de B (BL em revisão), financeiro de B (BF em análise), jurídico de B (B7); admin sem vez
+só fotógrafo / só locação com venda própria em B: RPC vazia, igual à leitura direta (restritivas zz_fotografo_fora / zz_locacao_fora)
+anon: sem permissão (42501)
+sem login (sem usuário na sessão): 42501
+contador somado das imobiliárias (Q: 5 vendas; valor 2400 sem cancelada/arquivada)
+contador filtrado pela imobiliária (Q: B = 1, A = 4)
+keyset: 3 páginas de 2, sem repetir nem pular, na ordem updated_at DESC
+keyset: tem_mais e cursor na 1ª página; sem mais e sem cursor na última
+keyset: updated_at igual (B2 = B3) na fronteira da página não repete nem pula (desempate por id)
+total só é calculado quando pedido (contar=true), em qualquer página
+contagem limitada: para no teto, marca total_limitado e não soma valor ("mais de N"); abaixo do teto é exata
+cursor inválido dá erro; limite fora da faixa é ajustado (mínimo 1)
+filtro por status e por lista de status
+busca por código do imóvel e por nome de corretor
+filtro por corretor (só o que a pessoa já podia ver)
+filtro por gestor/líder: o líder de P é gA em A e gB em B (equipe da imobiliária da venda)
+"Sua vez" ligada: P só A1, Q só B5; gj (jurídico em A, corretor em B) tem A3 na vez e não B7 (papel da venda, não da sessão)
+filtros de período, mídia e pagamento
+linha traz organization_id, sigla e nome da imobiliária da venda
+linha traz o que a lista de hoje mostra (status, valor, datas, "Nesta etapa", assinada, corretores, líderes)
+nomes de corretor e líder resolvidos na imobiliária da venda (mesmo com a sessão em A)
+vínculo desativado em B: a chamada seguinte não traz mais nada de B
+vínculo reativado: B volta (a regra é lida a cada chamada)

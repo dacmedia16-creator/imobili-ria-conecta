@@ -10,7 +10,7 @@ P ligada não vê aviso de outra pessoa (a2, bcor)
 P ligada não vê aviso da imobiliária C
 Q ligada vê só os próprios avisos, em A e em B
 Q admin em A não vê aviso de P
-chave ligada com 1 só imobiliária: só a da sessão
+chave ligada com 1 só imobiliária: só a da sessão; vínculo em B sem papel em B = nada de B (spB não aparece)
 escrita: P ligada ctx A não atualiza PB
 escrita: P ligada ctx A não apaga PB
 escrita: P ligada ctx A não insere em B

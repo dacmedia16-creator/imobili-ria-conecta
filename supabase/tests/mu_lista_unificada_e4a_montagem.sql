@@ -22,7 +22,7 @@ INSERT INTO public.organizations (id, slug, nome, status, group_id) VALUES
 SET LOCAL session_replication_role = replica;
 -- P (corretor A + corretor B), Q (admin A + corretor B), a2 (só A), bcor (só B), solo (só A, chave ligada sem 2ª imobiliária), cadm/ccor (só C).
 DO $$ DECLARE v record; BEGIN
-  FOR v IN SELECT * FROM (VALUES ('P','A'),('Q','A'),('a2','A'),('bcor','B'),('solo','A'),('cadm','C'),('ccor','C')) x(k, org) LOOP
+  FOR v IN SELECT * FROM (VALUES ('P','A'),('Q','A'),('a2','A'),('bcor','B'),('solo','A'),('sp','A'),('cadm','C'),('ccor','C')) x(k, org) LOOP
     INSERT INTO auth.users (id, instance_id, aud, role, email, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
     VALUES (pg_temp.u(v.k), '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'mue4a-' || v.k || '@example.test',
             '{}', jsonb_build_object('nome', 'Teste ' || v.k), now(), now());
@@ -32,12 +32,13 @@ DO $$ DECLARE v record; BEGIN
   END LOOP;
 END $$;
 INSERT INTO public.organization_members (organization_id, user_id, ativo, origem) VALUES
-  (pg_temp.o('B'), pg_temp.u('P'), true, 'segunda_unidade'), (pg_temp.o('B'), pg_temp.u('Q'), true, 'segunda_unidade');
+  (pg_temp.o('B'), pg_temp.u('P'), true, 'segunda_unidade'), (pg_temp.o('B'), pg_temp.u('Q'), true, 'segunda_unidade'),
+  (pg_temp.o('B'), pg_temp.u('sp'), true, 'segunda_unidade');  -- sp: vínculo em B SEM papel em B (E2a)
 INSERT INTO public.user_roles (user_id, role, organization_id) VALUES
   (pg_temp.u('P'), 'corretor', pg_temp.o('A')), (pg_temp.u('P'), 'corretor', pg_temp.o('B')),
   (pg_temp.u('Q'), 'admin', pg_temp.o('A')), (pg_temp.u('Q'), 'corretor', pg_temp.o('B')),
   (pg_temp.u('a2'), 'corretor', pg_temp.o('A')), (pg_temp.u('bcor'), 'corretor', pg_temp.o('B')),
-  (pg_temp.u('solo'), 'corretor', pg_temp.o('A')),
+  (pg_temp.u('solo'), 'corretor', pg_temp.o('A')), (pg_temp.u('sp'), 'corretor', pg_temp.o('A')),
   (pg_temp.u('cadm'), 'admin', pg_temp.o('C')), (pg_temp.u('ccor'), 'corretor', pg_temp.o('C'));
 -- Avisos (rótulo = dono + imobiliária): PA, PB (de P), QA, QB (de Q), a2A, bcB, soloA, ccC.
 INSERT INTO public.notifications (id, user_id, tipo, titulo, organization_id) VALUES
@@ -48,11 +49,13 @@ INSERT INTO public.notifications (id, user_id, tipo, titulo, organization_id) VA
   (pg_temp.n('a2A'), pg_temp.u('a2'), 'teste', 'aviso a2A', pg_temp.o('A')),
   (pg_temp.n('bcB'), pg_temp.u('bcor'), 'teste', 'aviso bcB', pg_temp.o('B')),
   (pg_temp.n('soloA'), pg_temp.u('solo'), 'teste', 'aviso soloA', pg_temp.o('A')),
+  (pg_temp.n('spA'), pg_temp.u('sp'), 'teste', 'aviso spA', pg_temp.o('A')),
+  (pg_temp.n('spB'), pg_temp.u('sp'), 'teste', 'aviso spB', pg_temp.o('B')),
   (pg_temp.n('ccC'), pg_temp.u('ccor'), 'teste', 'aviso ccC', pg_temp.o('C'));
 SET LOCAL session_replication_role = origin;
 
 CREATE TEMP TABLE fx (l text PRIMARY KEY, id uuid);
-INSERT INTO fx SELECT k, pg_temp.n(k) FROM unnest(ARRAY['PA','PB','QA','QB','a2A','bcB','soloA','ccC']) k;
+INSERT INTO fx SELECT k, pg_temp.n(k) FROM unnest(ARRAY['PA','PB','QA','QB','a2A','bcB','soloA','spA','spB','ccC']) k;
 GRANT SELECT ON fx TO authenticated, anon;
 -- Avisos da fixture que a pessoa enxerga, em rótulos ordenados. Cada chamada é UMA consulta (contexto lido na hora).
 CREATE FUNCTION pg_temp.ids(_u text, _sid uuid DEFAULT NULL) RETURNS text[] LANGUAGE plpgsql AS $$
@@ -64,4 +67,4 @@ GRANT EXECUTE ON FUNCTION pg_temp.ids(text, uuid) TO authenticated;
 
 -- FOTO ANTES (política antiga de produção): ids por pessoa com a chave desligada.
 CREATE TEMP TABLE eq_antes AS
-SELECT k, pg_temp.ids(k) AS l FROM unnest(ARRAY['P','Q','a2','bcor','solo','cadm','ccor']) k;
+SELECT k, pg_temp.ids(k) AS l FROM unnest(ARRAY['P','Q','a2','bcor','solo','sp','cadm','ccor']) k;
