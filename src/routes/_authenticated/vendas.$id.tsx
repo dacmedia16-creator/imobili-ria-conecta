@@ -308,6 +308,8 @@ type StandardDistribution = {
   diferenca_restante?: number | null;
   liquido_captador?: number | null;
   liquido_vendedor?: number | null;
+  /** 'imobiliaria' = indicador sai do valor geral (venda nova); 'corretor' = sai do líquido do lado (venda antiga). */
+  regra_indicador?: "corretor" | "imobiliaria" | null;
   saldo_inicial_imobiliaria?: number | null;
   saldo_liquido_imobiliaria?: number | null;
 };
@@ -3703,6 +3705,11 @@ function SaleDetail() {
                                   updResumo({ valor_comissao_indicador_captador: v })
                                 }
                               />
+                            {formSale.regra_indicador === "imobiliaria" && (
+                                <p className="mt-1 text-xs text-muted-foreground">
+                                  O indicador sai do valor geral (saldo da imobiliária), não do corretor.
+                                </p>
+                              )}
                             </Field>
                           )}
                           {!formSale.parceria_externa_captacao && (
@@ -3783,6 +3790,11 @@ function SaleDetail() {
                                   updResumo({ valor_comissao_indicador_vendedor: v })
                                 }
                               />
+                            {formSale.regra_indicador === "imobiliaria" && (
+                                <p className="mt-1 text-xs text-muted-foreground">
+                                  O indicador sai do valor geral (saldo da imobiliária), não do corretor.
+                                </p>
+                              )}
                             </Field>
                           )}
                           {!formSale.parceria_externa_venda && (

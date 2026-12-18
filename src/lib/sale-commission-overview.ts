@@ -20,6 +20,8 @@ type Distribution = {
   liquido_vendedor?: number | null;
   indicador_captador?: number | null;
   indicador_vendedor?: number | null;
+  /** 'imobiliaria' = indicador sai do valor geral (saldo da imobiliária); 'corretor' = sai do líquido do lado. */
+  regra_indicador?: "corretor" | "imobiliaria" | null;
   saldo_liquido_imobiliaria?: number | null;
   total_distribuido?: number | null;
   diferenca_restante?: number | null;

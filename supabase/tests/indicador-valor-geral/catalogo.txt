@@ -1,0 +1,32 @@
+# prova: vendas existentes não mudam
+existentes: todas as vendas existentes ficaram 'corretor'
+existentes: contagem de vendas antes = depois
+existentes com indicador: contagem antes = depois (3)
+existentes: saída da função idêntica à de antes (sem recálculo)
+existentes: liquido_captador igual ao de antes
+existentes: saldo_liquido_imobiliaria igual ao de antes
+# regra nova
+nova captador+indicador: liquido do captador = comissão cheia (2936.25)
+nova captador+indicador: saldo da imobiliária cai o indicador (978.75)
+nova captador+indicador: total distribuído bate com o bruto (diferença 0)
+nova captador+indicador: sem inconsistência de diferença
+nova indicador do vendedor: liquido do vendedor = comissão cheia
+nova indicador do vendedor: saldo cai o indicador do vendedor
+nova sem indicador: igual à regra antiga
+nova: indicador maior que a comissão do captador não gera alerta de ultrapassa
+nova: saldo negativo por indicador gera alerta de saldo
+nova: função devolve regra_indicador imobiliaria
+# regra antiga numa venda nova do mesmo formato
+corretor: liquido do captador desconta o indicador (1957.50)
+corretor: saldo da imobiliária não deduz indicador
+corretor: total distribuído bate com o bruto
+corretor: indicador acima da comissão gera alerta de ultrapassa
+# marcador
+default da coluna é imobiliaria
+check recusa valor inválido
+usuário logado não altera a regra da venda
+sistema (sem usuário) consegue alterar a regra
+# sem login / outra imobiliária (função de leitura da distribuição)
+anon não executa calcular_distribuicao_venda
+# gravado
+venda_distribuicao_conferir vazia após a migration
