@@ -11,9 +11,15 @@ export type QuebraComissao = {
   imobiliaria: number;
   indicador: number;
   extras: number;
-  /** Parte do corretor = bruta − imobiliária − indicador − extras (nunca negativa). */
+  /** Parte do corretor = bruta − imobiliária − indicador − extras (nunca negativa). Na regra 'imobiliaria' o
+   * indicador já saiu do valor geral: não entra de novo na conta do corretor. */
   corretor: number;
+  /** Só aparece na regra nova ('imobiliaria'); ausente = regra antiga, formato idêntico ao de antes. */
+  regraIndicador?: RegraIndicador;
 };
+
+/** 'corretor' = vendas antigas (indicador sai do líquido do lado); 'imobiliaria' = vendas novas (sai do valor geral). */
+export type RegraIndicador = "corretor" | "imobiliaria";
 
 export type VisaoCorretorComissao = {
   suaParte: number;
@@ -28,7 +34,10 @@ export function quebrarComissao(v: {
   imobiliaria: number;
   indicador?: number;
   extras?: number;
+  regraIndicador?: RegraIndicador;
 }): QuebraComissao {
+  const regraIndicador: RegraIndicador =
+    v.regraIndicador === "imobiliaria" ? "imobiliaria" : "corretor";
   const bruta = n(v.bruta);
   const imobiliaria = n(v.imobiliaria);
   const indicador = n(v.indicador);
@@ -38,7 +47,10 @@ export function quebrarComissao(v: {
     imobiliaria: r2(imobiliaria),
     indicador: r2(indicador),
     extras: r2(extras),
-    corretor: r2(Math.max(0, bruta - imobiliaria - indicador - extras)),
+    ...(regraIndicador === "imobiliaria" ? { regraIndicador } : {}),
+    corretor: r2(
+      Math.max(0, bruta - imobiliaria - (regraIndicador === "corretor" ? indicador : 0) - extras),
+    ),
   };
 }
 
@@ -47,9 +59,10 @@ export function visaoCorretor(q: QuebraComissao): VisaoCorretorComissao {
   return {
     suaParte: q.corretor,
     descontadoDeVoce: {
-      indicador: q.indicador,
+      // Regra nova: o indicador sai do valor geral, então nada dele é descontado do corretor.
+      indicador: q.regraIndicador === "imobiliaria" ? 0 : q.indicador,
       extras: q.extras,
-      total: r2(q.indicador + q.extras),
+      total: r2((q.regraIndicador === "imobiliaria" ? 0 : q.indicador) + q.extras),
     },
   };
 }
