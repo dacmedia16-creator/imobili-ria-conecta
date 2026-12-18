@@ -63,9 +63,10 @@ export function promptDoDocumento(tipo: TipoDocLocacao, grupo: GrupoDoc, item: s
   "data_nascimento": string|null,
   "nacionalidade": string|null,
   "estado_civil": string|null,
-  "profissao": string|null
+  "profissao": string|null,
+  "tipo_documento": "cnh"|"rg"|"cpf"|"outro"|null
 }
-"rg" é o número do RG (ou do registro geral que aparece na CNH). "nacionalidade" só se estiver escrita (ex.: "brasileira").`,
+"tipo_documento" é o tipo do documento enviado: "cnh" se for Carteira Nacional de Habilitação, "rg" se for carteira de identidade, "cpf" se for só o cartão/comprovante de CPF. "rg" é o número do RG (ou do registro geral que aparece na CNH). "nacionalidade" só se estiver escrita (ex.: "brasileira").`,
     certidao: `{
   "tipo_certidao": "casamento"|"nascimento"|"outra"|null,
   "regime_casamento": string|null,
@@ -183,6 +184,9 @@ export function sugestoesDoDocumento(
     por(out, `${pre}_nacionalidade`, txt(raw.nacionalidade, 60));
     por(out, `${pre}_estado_civil`, estadoCivilLimpo(raw.estado_civil));
     por(out, `${pre}_profissao`, txt(raw.profissao, 100));
+    // Não é campo do contrato: o banco só usa para marcar o anexo como CNH (CNH dispensa CPF e RG).
+    const td = semAcento(txt(raw.tipo_documento, 20) ?? "");
+    if (td === "cnh" || td === "rg") out.tipo_documento = td;
   } else if (tipo === "renda" && pre) {
     por(out, `${pre}_profissao`, txt(raw.profissao, 100));
   } else if (tipo === "endereco" && pre) {

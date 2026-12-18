@@ -32,7 +32,7 @@ import {
   type DocumentoLocacao,
 } from "@/lib/locacao";
 import type { LocacaoDetalhe as Detalhe } from "@/lib/locacao";
-import { prazoPadraoMeses } from "@/lib/locacao";
+import { prazoPadraoMeses, TEXTO_DISPENSA } from "@/lib/locacao";
 import {
   CAMPOS_CONTRATO,
   CAMPOS_NAO_POSSUI,
@@ -60,6 +60,7 @@ import {
   enviarDocumentacao,
   lerDocumentoIa,
   removerDocumento,
+  marcarDocumentoCnh,
   salvarContrato,
 } from "@/lib/locacao-db";
 
@@ -336,6 +337,9 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
         },
         { titulo: "Proprietário", itens: docs.proprietario ?? [] },
       ];
+  // t_cf31351f: item dispensado (CNH anexada dispensa CPF/RG; RG + CPF dispensam a CNH). O banco calcula ao vivo.
+  const dispensados = new Map<string, "cnh" | "rg_cpf">();
+  for (const p of d.partes) for (const i of p.itens) if (i.dispensado) dispensados.set(i.item, i.dispensado);
   const obrigatorios = d.checklist.filter((x) => !itemOpcional(x));
   const total = obrigatorios.length;
   const feitos = total - d.faltando.length;
@@ -422,6 +426,7 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
             <CardContent className="space-y-2">
               {bl.itens.map((item) => {
                 const anexos = d.documentos.filter((x) => x.item === item);
+                const dispensa = anexos.length ? undefined : dispensados.get(item);
                 return (
                   <div
                     key={item}
@@ -432,10 +437,20 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
                       <span aria-hidden>
                         {anexos.length || (ehItemDadosBancarios(item) && dadosBancSalvos)
                           ? "📄"
+                          : dispensa
+                            ? "✅"
                           : "⬜"}
                       </span>
                       <span className="flex-1">
                         {item}
+                        {dispensa && (
+                          <span
+                            className="ml-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-800"
+                            data-testid="locacao-doc-dispensado"
+                          >
+                            {TEXTO_DISPENSA[dispensa]}
+                          </span>
+                        )}
                         {itemOpcional(item) && (
                           <span className="ml-1 text-[10px] text-muted-foreground">
                             (não trava)
@@ -507,6 +522,26 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
                               {a.leitura === "falhou" ? "tentar de novo" : a.leitura ? "" : "ler"}
                             </button>
                           )}
+                        {editavel && a.item.startsWith("RG/CNH ") && (
+                          <label className="inline-flex min-h-8 items-center gap-1 text-xs">
+                            <input
+                              type="checkbox"
+                              checked={a.eCnh}
+                              disabled={ocupado}
+                              aria-label={`É CNH: ${a.nomeArquivo}`}
+                              onChange={(ev) =>
+                                void rodar(
+                                  () => marcarDocumentoCnh(a.id, ev.target.checked, d.id),
+                                  ev.target.checked ? "Marcado como CNH" : "Marcado como RG",
+                                )
+                              }
+                            />
+                            é CNH
+                          </label>
+                        )}
+                        {!editavel && a.eCnh && a.item.startsWith("RG/CNH ") && (
+                          <span className="text-muted-foreground">CNH</span>
+                        )}
                         {editavel && (
                           <button
                             type="button"

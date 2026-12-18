@@ -255,6 +255,11 @@ export const removerDocumento = (docId: string, fichaId?: string) =>
   fichaId
     ? rpcFicha<boolean>(fichaId, "locacao_documento_remover", { _doc: docId })
     : rpc<boolean>("locacao_documento_remover", { _doc: docId });
+/** "É CNH" (t_cf31351f): marcação manual, vence a leitura da IA. CNH dispensa CPF e RG; RG + CPF dispensam a CNH. */
+export const marcarDocumentoCnh = (docId: string, eCnh: boolean, fichaId?: string) =>
+  fichaId
+    ? rpcFicha<unknown>(fichaId, "locacao_documento_marcar_cnh", { _doc: docId, _e_cnh: eCnh })
+    : rpc<unknown>("locacao_documento_marcar_cnh", { _doc: docId, _e_cnh: eCnh });
 export const contratosAcao = (id: string, acao: string, dados: Record<string, unknown> = {}) =>
   rpcFicha<unknown>(id, "locacao_contratos_acao", { _id: id, _acao: acao, _dados: dados });
 export const lerMontagem = (id: string) => rpc<unknown>("locacao_montagem_ler", { _id: id });
