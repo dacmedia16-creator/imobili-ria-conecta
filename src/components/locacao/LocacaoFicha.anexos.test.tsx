@@ -32,10 +32,16 @@ const ctx = lerContexto({
   papeis: [],
   admin: false,
   gerencia: false,
-  config: { documentos: { locatario: [ITEM_RENDA], fiador: ["Documento pessoal do fiador", ITEM_MAT] } },
+  config: {
+    documentos: { locatario: [ITEM_RENDA], fiador: ["Documento pessoal do fiador", ITEM_MAT] },
+  },
 });
 type Doc = { id: string; item: string; nome_arquivo: string };
-const doc = (item: string, n: number): Doc => ({ id: `doc-${item.slice(0, 3)}-${n}`, item, nome_arquivo: `arquivo-${n}.pdf` });
+const doc = (item: string, n: number): Doc => ({
+  id: `doc-${item.slice(0, 3)}-${n}`,
+  item,
+  nome_arquivo: `arquivo-${n}.pdf`,
+});
 
 function detalhe(garantia: "caucao" | "fiador", docs: Doc[]) {
   return lerDetalhe({
@@ -44,7 +50,12 @@ function detalhe(garantia: "caucao" | "fiador", docs: Doc[]) {
     etapa: "pre_analise",
     pre_renda_tipo: "holerites",
     pre_renda_dispensada: false,
-    ficha: { cep: "18035-120", locatario_pessoa: "pf", fiador_pessoa: "pf", fiador: { matricula: "123" } },
+    ficha: {
+      cep: "18035-120",
+      locatario_pessoa: "pf",
+      fiador_pessoa: "pf",
+      fiador: { matricula: "123" },
+    },
     candidato: {},
     documentos: docs,
   });
@@ -72,8 +83,20 @@ function Pagina({ garantia, iniciais }: { garantia: "caucao" | "fiador"; iniciai
 }
 const docsDe = (item: string, n: number) => Array.from({ length: n }, (_, i) => doc(item, i + 1));
 const CAMPOS = [
-  { nome: "renda", garantia: "caucao" as const, item: ITEM_RENDA, testid: "ficha-renda", remover: /Remover arquivo do comprovante de renda/ },
-  { nome: "matrícula", garantia: "fiador" as const, item: ITEM_MAT, testid: "ficha-matricula", remover: /Remover matrícula/ },
+  {
+    nome: "renda",
+    garantia: "caucao" as const,
+    item: ITEM_RENDA,
+    testid: "ficha-renda",
+    remover: /Remover arquivo do comprovante de renda/,
+  },
+  {
+    nome: "matrícula",
+    garantia: "fiador" as const,
+    item: ITEM_MAT,
+    testid: "ficha-matricula",
+    remover: /Remover matrícula/,
+  },
 ];
 
 beforeEach(() => vi.clearAllMocks());
@@ -97,7 +120,9 @@ describe.each(CAMPOS)("FichaAbertura real — $nome", ({ garantia, item, testid,
   it("3 arquivos: o botão some e aparece 'Limite de 3 arquivos atingido.'", () => {
     render(<Pagina garantia={garantia} iniciais={docsDe(item, 3)} />);
     expect(botao()).toBeNull();
-    expect(screen.getByTestId(`${testid}-limite`).textContent).toBe("Limite de 3 arquivos atingido.");
+    expect(screen.getByTestId(`${testid}-limite`).textContent).toBe(
+      "Limite de 3 arquivos atingido.",
+    );
   });
   it("remover pelo botão real chama removerDocumento e o botão volta", async () => {
     render(<Pagina garantia={garantia} iniciais={docsDe(item, 3)} />);

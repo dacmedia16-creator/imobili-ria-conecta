@@ -15,7 +15,10 @@ const fn = vi.hoisted(() => ({
   token: "a".repeat(64),
 }));
 vi.mock("@tanstack/react-router", () => ({
-  createFileRoute: () => (o: { component: unknown }) => ({ ...o, useParams: () => ({ token: fn.token }) }),
+  createFileRoute: () => (o: { component: unknown }) => ({
+    ...o,
+    useParams: () => ({ token: fn.token }),
+  }),
 }));
 vi.mock("@/lib/locacao-pre-links.functions", () => ({
   lerLinkPreLocacao: fn.ler,
@@ -36,8 +39,24 @@ const Pagina = (Route as unknown as { component: () => JSX.Element }).component;
 const base = { ok: true, status: "em_preenchimento", expira_em: "2027-01-10T12:00:00Z", dados: {} };
 const link = (parte: "locatario" | "fiador", arquivos: string[]) =>
   parte === "locatario"
-    ? { ...base, parte, garantia: "caucao", pede_renda: true, pede_comprovante_renda: true, anexo_matricula: false, arquivos }
-    : { ...base, parte, garantia: "fiador", pede_renda: true, pede_comprovante_renda: false, anexo_matricula: true, arquivos };
+    ? {
+        ...base,
+        parte,
+        garantia: "caucao",
+        pede_renda: true,
+        pede_comprovante_renda: true,
+        anexo_matricula: false,
+        arquivos,
+      }
+    : {
+        ...base,
+        parte,
+        garantia: "fiador",
+        pede_renda: true,
+        pede_comprovante_renda: false,
+        anexo_matricula: true,
+        arquivos,
+      };
 const nomes = (n: number) => Array.from({ length: n }, (_, i) => `arq-${i + 1}.pdf`);
 const CAMPOS = [
   { parte: "locatario" as const, testid: "link-renda", outro: "link-matricula" },
@@ -77,7 +96,9 @@ describe.each(CAMPOS)("rota locacao-pre real — link do $parte", ({ parte, test
   it("3 arquivos: botão some e aparece 'Limite de 3 arquivos atingido.'", async () => {
     await abrir(parte, 3);
     expect(screen.queryByTestId(`${testid}-botao`)).toBeNull();
-    expect(screen.getByTestId(`${testid}-limite`).textContent).toBe("Limite de 3 arquivos atingido.");
+    expect(screen.getByTestId(`${testid}-limite`).textContent).toBe(
+      "Limite de 3 arquivos atingido.",
+    );
     expect(screen.getAllByText(/^✓ arq-/)).toHaveLength(3);
   });
   it("upload real: preparar → subir → registrar → relê a lista (e o 3º trava o botão)", async () => {
@@ -90,7 +111,9 @@ describe.each(CAMPOS)("rota locacao-pre real — link do $parte", ({ parte, test
     await waitFor(() => expect(fn.registrar).toHaveBeenCalledTimes(1));
     expect(fn.preparar).toHaveBeenCalledWith({ data: { token: fn.token, ext: "pdf" } });
     expect(fn.subir).toHaveBeenCalledWith("p/x.pdf", "t", f, expect.anything());
-    expect(fn.registrar).toHaveBeenCalledWith({ data: { token: fn.token, path: "p/x.pdf", nome: "novo.pdf", selo: "s" } });
+    expect(fn.registrar).toHaveBeenCalledWith({
+      data: { token: fn.token, path: "p/x.pdf", nome: "novo.pdf", selo: "s" },
+    });
     await waitFor(() => expect(screen.getByTestId(`${testid}-limite`)).toBeTruthy());
     expect(screen.queryByTestId(`${testid}-botao`)).toBeNull();
   });
