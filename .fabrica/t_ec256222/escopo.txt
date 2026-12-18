@@ -4,3 +4,4 @@ src/components/vendas/ListaVendas.tsx
 src/components/vendas/FiltroImobiliaria.tsx
 src/components/vendas/FiltroImobiliaria.test.tsx
 src/lib/vendas-unificada.ts
+.fabrica/t_ec256222/escopo.txt
