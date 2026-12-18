@@ -6,7 +6,7 @@
 --  3) locacao_contrato_faltando: 'início do contrato' deixa de travar a Documentação (a data é informada na
 --     montagem, que continua barrando sem início). Resto do corpo idêntico ao de 20270209120000.
 -- Rollback: supabase/rollback/20270527120000_locacao_prazo_vencimento.rollback.sql (texto de produção; dados intactos).
--- Permissões: CREATE OR REPLACE mantém a ACL de produção (base 20261112120000: fechadas a PUBLIC, anon e authenticated); nenhum REVOKE/GRANT novo.
+-- Permissões: CREATE OR REPLACE mantém a ACL de produção (base 20261112120000: fechadas a PUBLIC, anon e authenticated); REVOKE final repete exatamente a ACL de produção; nenhum GRANT.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 CREATE OR REPLACE FUNCTION public.locacao_contrato_chaves() RETURNS text[]
@@ -101,4 +101,7 @@ BEGIN
   RETURN _f;
 END $function$;
 
+-- ACL de produção repetida (base 20261112120000): fechadas a PUBLIC, anon e authenticated. Sem GRANT.
+REVOKE ALL ON FUNCTION public.locacao_contrato_chaves(), public.locacao_contrato_valor_ok(text, text),
+  public.locacao_contrato_faltando(public.locacoes) FROM PUBLIC, anon, authenticated;
 COMMIT;

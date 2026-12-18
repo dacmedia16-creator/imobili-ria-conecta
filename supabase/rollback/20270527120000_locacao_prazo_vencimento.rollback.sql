@@ -95,4 +95,7 @@ BEGIN
   RETURN _f;
 END $function$;
 
+-- ACL de produção repetida (base 20261112120000): fechadas a PUBLIC, anon e authenticated. Sem GRANT.
+REVOKE ALL ON FUNCTION public.locacao_contrato_chaves(), public.locacao_contrato_valor_ok(text, text),
+  public.locacao_contrato_faltando(public.locacoes) FROM PUBLIC, anon, authenticated;
 COMMIT;

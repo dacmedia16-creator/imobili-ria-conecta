@@ -10,3 +10,10 @@ supabase/migrations/20270527120000_locacao_prazo_vencimento.sql
 supabase/rollback/20270527120000_locacao_prazo_vencimento.rollback.sql
 supabase/tests/locacao-prazo-vencimento.sql
 .fabrica/t_0ee44044/escopo.txt
+src/components/locacao/LocacaoDocumentacao.prazo.test.tsx
+supabase/tests/locacao-prazo-vencimento.catalogo.txt
+supabase/tests/locacao-prazo-vencimento.setup.sql
+supabase/tests/locacao-prazo-vencimento.acl-base.sql
+supabase/tests/locacao-prazo-vencimento.sonda-migration.sql
+supabase/tests/locacao-prazo-vencimento.sonda-rollback.sql
+supabase/tests/locacao-prazo-vencimento.sonda-reaplicada.sql
