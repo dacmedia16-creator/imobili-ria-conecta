@@ -96,6 +96,17 @@ import {
   pagamentoFilterValido,
 } from "@/lib/vendas-pagamento-filtro";
 import { LegendaVezDeAgir, ListaVendas } from "@/components/vendas/ListaVendas";
+import { EtiquetaImobiliaria, FiltroImobiliaria } from "@/components/vendas/FiltroImobiliaria";
+import {
+  carregarEstadoUnificada,
+  fetchVendasUnificada,
+  lerUsoImobiliarias,
+  registrarUsoImobiliaria,
+  textoContadorUnificada,
+  type CursorUnificada,
+  type EstadoUnificada,
+} from "@/lib/vendas-unificada";
+import { carregarMinhasUnidades, unidadeAtual } from "@/lib/unidade-ativa";
 import { chipsFiltrosVendas, rotuloMinhaVez, type ChaveChipVendas } from "@/lib/telas-lote3";
 import {
   PAPEIS_COLUNA_LIDER,
@@ -125,6 +136,14 @@ type SalesListRow = RawSale & {
   pagamento_banco?: string | null;
   pagamento_correspondente?: string | null;
   pagamento_oba?: boolean | null;
+  // Só vêm da RPC da lista multiunidade (E2b); na lista de hoje ficam ausentes.
+  organization_id?: string;
+  org_sigla?: string | null;
+  org_nome?: string | null;
+  desde_etapa?: string | null;
+  assinada_historico?: boolean;
+  corretores_nomes?: string[];
+  lideres_nomes?: string[];
 };
 
 const brl0 = (n: number) =>
@@ -268,6 +287,17 @@ function SalesList() {
     const salvo = savedListState?.pagamentoFilter;
     return pagamentoFilterValido(salvo) ? salvo : "todas";
   });
+  // Lista multiunidade (E2b): só liga quando a chave da pessoa está ligada E ela tem 2+ imobiliárias.
+  // Até a resposta chegar (ou se falhar), vale o caminho de hoje, sem nenhuma diferença.
+  const [estadoUnif, setEstadoUnif] = useState<EstadoUnificada | null>(null);
+  const unificada = estadoUnif?.ativa === true;
+  const [imobFilter, setImobFilter] = useState<string>("todas");
+  const orgFiltro = unificada && imobFilter !== "todas" ? imobFilter : null;
+  const [orgAtualId, setOrgAtualId] = useState<string | null>(null);
+  const [usoImob, setUsoImob] = useState<Record<string, number>>({});
+  const [unifTemMais, setUnifTemMais] = useState(false);
+  const [unifLimitado, setUnifLimitado] = useState(false);
+  const cursoresRef = useRef<CursorUnificada[]>([null]);
   // Esteira: todas as vendas abertas antes da assinatura, carregadas inteiras para ordenar por
   // dias parados e somar por etapa (são poucas dezenas; a paginação passa a ser local).
   const [esteiraRows, setEsteiraRows] = useState<SalesListRow[]>([]);
@@ -439,6 +469,25 @@ function SalesList() {
     })();
   }, []);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    void carregarEstadoUnificada(controller.signal).then(async (estado) => {
+      if (controller.signal.aborted) return;
+      if (estado.ativa) {
+        const unidades = await carregarMinhasUnidades();
+        if (controller.signal.aborted) return;
+        setOrgAtualId(unidadeAtual(unidades)?.id ?? null);
+        try {
+          setUsoImob(lerUsoImobiliarias(window.localStorage));
+        } catch {
+          // sem armazenamento: sem "mais usadas"
+        }
+      }
+      setEstadoUnif(estado);
+    });
+    return () => controller.abort();
+  }, []);
+
   // Só os membros da equipe escolhida entram na consulta: chegar a lista de equipes com o filtro
   // em "todas" não recria buildFilters/load (antes isso disparava uma 2ª consulta ao abrir a tela).
   const membrosEquipeFiltro = equipeFilter !== "todas" ? memberIdsByTeam[equipeFilter] : undefined;
@@ -504,6 +553,44 @@ function SalesList() {
   const fetchSales = useCallback(
     async (page: number, signal?: AbortSignal) => {
       const filters = buildFilters();
+      if (unificada) {
+        // Paginação por cursor: guarda o cursor de cada página para o "Anterior"/"Próxima".
+        const cur = cursoresRef.current;
+        if (page === 0) cursoresRef.current = [null];
+        while (cursoresRef.current.length <= page) {
+          const ant = cursoresRef.current.length - 1;
+          const r = await fetchVendasUnificada({
+            cursor: cursoresRef.current[ant],
+            limite: PAGE_SIZE,
+            filtros: { ...filters, soMinhaVez },
+            org: orgFiltro,
+            contar: false,
+            signal,
+          });
+          if (!r.proximoCursor) break;
+          cursoresRef.current.push(r.proximoCursor);
+        }
+        void cur;
+        if (cursoresRef.current.length <= page) {
+          return { rows: [], total_count: 0, total_valor: 0, temMais: false, limitado: false };
+        }
+        const r = await fetchVendasUnificada({
+          cursor: cursoresRef.current[page],
+          limite: PAGE_SIZE,
+          filtros: { ...filters, soMinhaVez },
+          org: orgFiltro,
+          contar: true,
+          signal,
+        });
+        if (r.proximoCursor) cursoresRef.current[page + 1] = r.proximoCursor;
+        return {
+          rows: r.rows,
+          total_count: r.total_count ?? page * PAGE_SIZE + r.rows.length,
+          total_valor: r.total_valor,
+          temMais: r.proximoCursor !== null,
+          limitado: r.total_limitado,
+        };
+      }
       return fetchVendasComerciaisPaginadas({
         page,
         pageSize: PAGE_SIZE,
@@ -512,7 +599,7 @@ function SalesList() {
         signal,
       });
     },
-    [buildFilters, soMinhaVez],
+    [buildFilters, soMinhaVez, unificada, orgFiltro],
   );
 
   // Pacote financeiro (13 consultas) e IDs por mídia não dependem de busca, status, vez, equipe
@@ -645,19 +732,40 @@ function SalesList() {
           const filters = buildFilters();
           const todas: SalesListRow[] = [];
           let primeiroLote: { total_count: number; total_valor: number } | null = null;
-          const resumoPromise = esteira ? Promise.resolve(null) : fetchSummary();
+          const resumoPromise = esteira || unificada ? Promise.resolve(null) : fetchSummary();
+          let cursorLote: CursorUnificada = null;
           for (let p = 0; p < 40; p++) {
-            const lote = await fetchVendasComerciaisPaginadas({
-              page: p,
-              pageSize: 50,
-              soMinhaVez,
-              ...filters,
-              signal,
-            });
+            let fimDosCursores = false;
+            let lote: { rows: unknown[]; total_count: number; total_valor: number };
+            if (unificada) {
+              const r = await fetchVendasUnificada({
+                cursor: cursorLote,
+                limite: 50,
+                filtros: { ...filters, soMinhaVez },
+                org: orgFiltro,
+                contar: p === 0,
+                signal,
+              });
+              cursorLote = r.proximoCursor;
+              fimDosCursores = r.proximoCursor === null;
+              lote = {
+                rows: r.rows,
+                total_count: r.total_count ?? primeiroLote?.total_count ?? 0,
+                total_valor: r.total_valor,
+              };
+            } else {
+              lote = await fetchVendasComerciaisPaginadas({
+                page: p,
+                pageSize: 50,
+                soMinhaVez,
+                ...filters,
+                signal,
+              });
+            }
             if (requestIdRef.current !== myRequestId) return;
             primeiroLote ??= lote;
             todas.push(...(lote.rows as unknown as SalesListRow[]));
-            if (lote.rows.length < 50 || todas.length >= lote.total_count) break;
+            if (fimDosCursores || lote.rows.length < 50 || todas.length >= lote.total_count) break;
           }
           const resumoFinanceiro = await resumoPromise;
           if (requestIdRef.current !== myRequestId) return;
@@ -675,31 +783,38 @@ function SalesList() {
           }
           aplicarResumoFinanceiro(resumoFinanceiro);
           setStageSince({});
-          await mergeStageSince(
-            todas.map((s) => s.id),
-            myRequestId,
-            signal,
-          );
+          if (!unificada)
+            await mergeStageSince(
+              todas.map((s) => s.id),
+              myRequestId,
+              signal,
+            );
           if (requestIdRef.current === myRequestId)
             esteiraLoadedKeyRef.current = esteiraPendingKeyRef.current;
           return;
         }
         const [pageResult, resumoFinanceiro] = await Promise.all([
           fetchSales(pageToLoad, signal),
-          fetchSummary(),
+          unificada ? Promise.resolve(null) : fetchSummary(),
         ]);
         if (requestIdRef.current !== myRequestId) return;
         const rows = pageResult.rows as unknown as SalesListRow[];
+        if (unificada) {
+          const extra = pageResult as { temMais?: boolean; limitado?: boolean };
+          setUnifTemMais(extra.temMais === true);
+          setUnifLimitado(extra.limitado === true);
+        }
         setSales(rows);
         setTotalCount(pageResult.total_count);
         setTotalValor(Number(pageResult.total_valor) || 0);
         aplicarResumoFinanceiro(resumoFinanceiro);
         setStageSince({});
-        await mergeStageSince(
-          rows.map((s) => s.id),
-          myRequestId,
-          signal,
-        );
+        if (!unificada)
+          await mergeStageSince(
+            rows.map((s) => s.id),
+            myRequestId,
+            signal,
+          );
       } catch {
         if (requestIdRef.current !== myRequestId) return;
         setSales([]);
@@ -718,6 +833,8 @@ function SalesList() {
       carregarTudo,
       buildFilters,
       soMinhaVez,
+      unificada,
+      orgFiltro,
     ],
   );
 
@@ -732,6 +849,7 @@ function SalesList() {
     equipeFilter,
     midiaFilter,
     pagamentoFilter,
+    imobFilter,
   ].join("|");
   const previousFilterKeyRef = useRef(filterKey);
   // Na esteira a paginação é local: trocar de página não recarrega do banco.
@@ -741,7 +859,8 @@ function SalesList() {
   const loadedFilterKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (waitingForSavedTeamFilter) return;
+    // Espera saber se a lista multiunidade vale (1 consulta curta) para não carregar 2 vezes.
+    if (waitingForSavedTeamFilter || estadoUnif === null) return;
     if (previousFilterKeyRef.current !== filterKey) {
       previousFilterKeyRef.current = filterKey;
       if (page !== 0) {
@@ -773,22 +892,31 @@ function SalesList() {
       requestIdRef.current += 1;
       controller.abort();
     };
-  }, [load, page, refreshKey, waitingForSavedTeamFilter, filterKey, carregarTudo]);
+  }, [load, page, refreshKey, waitingForSavedTeamFilter, filterKey, carregarTudo, estadoUnif]);
 
   // Contagem do atalho "★ Minha vez (N)": a mesma RPC da fila (list_vendas_comerciais_paginadas_fila,
   // SECURITY INVOKER/RLS) com os filtros da tela e 1 linha só — usa o total_count. Com o atalho
   // ligado, o total da lista já é esse número. Falha = atalho sem número, nunca um número inventado.
   useEffect(() => {
-    if (!podeTerFila || waitingForSavedTeamFilter || soMinhaVez) return;
+    if (!podeTerFila || waitingForSavedTeamFilter || soMinhaVez || estadoUnif === null) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      fetchVendasComerciaisPaginadas({
-        page: 0,
-        pageSize: 1,
-        soMinhaVez: true,
-        ...buildFilters(),
-        signal: controller.signal,
-      })
+      (unificada
+        ? fetchVendasUnificada({
+            cursor: null,
+            limite: 1,
+            filtros: { ...buildFilters(), soMinhaVez: true },
+            org: orgFiltro,
+            signal: controller.signal,
+          }).then((r) => ({ total_count: r.total_count ?? 0 }))
+        : fetchVendasComerciaisPaginadas({
+            page: 0,
+            pageSize: 1,
+            soMinhaVez: true,
+            ...buildFilters(),
+            signal: controller.signal,
+          })
+      )
         .then((r) => setMinhaVezTotal(r.total_count))
         .catch(() => {
           if (!controller.signal.aborted) setMinhaVezTotal(null);
@@ -798,13 +926,25 @@ function SalesList() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [podeTerFila, waitingForSavedTeamFilter, soMinhaVez, buildFilters, refreshKey]);
+  }, [
+    podeTerFila,
+    waitingForSavedTeamFilter,
+    soMinhaVez,
+    buildFilters,
+    refreshKey,
+    unificada,
+    orgFiltro,
+    estadoUnif,
+  ]);
   // Atalho ligado: o total da própria lista (mesma RPC da fila) já é o número, sem consulta extra.
   const minhaVezRotulo = soMinhaVez ? (loading ? null : totalCount) : minhaVezTotal;
 
   const goToPage = (nextPage: number) => {
     const total = carregarTudo ? esteiraTotalRef.current : totalCount;
-    if (loading || nextPage < 0 || (total !== null && nextPage * PAGE_SIZE >= total)) return;
+    if (loading || nextPage < 0) return;
+    if (unificada && !carregarTudo) {
+      if (nextPage > page && !unifTemMais) return;
+    } else if (total !== null && nextPage * PAGE_SIZE >= total) return;
     setPage(nextPage);
   };
 
@@ -832,8 +972,9 @@ function SalesList() {
   );
   // Quando "Minha vez" está ativo, a RPC já filtra antes da paginação. Não filtre a página
   // novamente no navegador: isso faria a fila voltar a depender apenas das 10 linhas carregadas.
-  const diasNaEtapa = (s: SalesListRow) =>
-    Date.now() - new Date(stageSince[s.id] ?? s.created_at).getTime();
+  const desdeEtapaDe = (s: SalesListRow) =>
+    unificada ? (s.desde_etapa ?? s.created_at) : (stageSince[s.id] ?? s.created_at);
+  const diasNaEtapa = (s: SalesListRow) => Date.now() - new Date(desdeEtapaDe(s)).getTime();
   const { porEtapa: esteiraPorEtapa, rascunho: esteiraRascunho } = resumoEsteira(esteiraRows);
   const comparar = (a: SalesListRow, b: SalesListRow) => {
     if (!ordem) return diasNaEtapa(b) - diasNaEtapa(a);
@@ -882,8 +1023,10 @@ function SalesList() {
     (vezFilter !== "todas" ? 1 : 0) +
     (!esteira && (dataDe !== periodoPadrao.de || dataAte !== periodoPadrao.ate) ? 1 : 0) +
     (soMinhaVez ? 1 : 0) +
+    (unificada && imobFilter !== "todas" ? 1 : 0) +
     maisFiltrosAtivos;
   const limparFiltros = () => {
+    setImobFilter("todas");
     setStatusFilter("todas");
     setVezFilter("todas");
     setDiasFilter(null);
@@ -939,9 +1082,30 @@ function SalesList() {
   const isMobile = useCelular();
   const totalPages = listTotal ? Math.ceil(listTotal / PAGE_SIZE) : 0;
   const hasPreviousPage = page > 0;
-  const hasNextPage = listTotal !== null && (page + 1) * PAGE_SIZE < listTotal;
+  const hasNextPage =
+    unificada && !carregarTudo
+      ? unifTemMais
+      : listTotal !== null && (page + 1) * PAGE_SIZE < listTotal;
   const agingLimites = esteira ? ESTEIRA_AGING_LIMITES : undefined;
   const registrarAction = registrarVendaAction(roles);
+  // Lista multiunidade sem a E3 (troca invisível): venda de OUTRA imobiliária não abre daqui.
+  const vendaDeOutraImobiliaria = (s: SalesListRow) =>
+    unificada && orgAtualId !== null && !!s.organization_id && s.organization_id !== orgAtualId;
+  const escolherImobiliaria = (id: string) => {
+    setImobFilter(id);
+    if (id !== "todas") {
+      try {
+        registrarUsoImobiliaria(window.localStorage, id);
+        setUsoImob(lerUsoImobiliarias(window.localStorage));
+      } catch {
+        // sem armazenamento
+      }
+    }
+  };
+  const siglaFiltrada =
+    orgFiltro !== null
+      ? (estadoUnif?.imobiliarias.find((i) => i.id === orgFiltro)?.sigla ?? null)
+      : null;
   const abrirVenda = (id: string) => {
     markSalesListForReturn();
     router.navigate({ to: "/vendas/$id", params: { id } });
@@ -1121,6 +1285,14 @@ function SalesList() {
                 ))}
               </SelectContent>
             </Select>
+            {unificada && estadoUnif && (
+              <FiltroImobiliaria
+                imobiliarias={estadoUnif.imobiliarias}
+                valor={imobFilter}
+                onChange={escolherImobiliaria}
+                uso={usoImob}
+              />
+            )}
             <div className="flex flex-wrap items-center gap-2">
               <Input
                 type="date"
@@ -1334,28 +1506,32 @@ function SalesList() {
           )}
           {!loading && !esteira && totalCount !== null && (
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <ResumoCartao
-                titulo="Efetivadas"
-                destaque
-                valor={efetivadasFalhou ? "—" : brl0(contratosAssinadosValor)}
-                linha={
-                  efetivadasFalhou
-                    ? "Não foi possível carregar as efetivadas."
-                    : `${contratosAssinadosCount} ${contratosAssinadosCount === 1 ? "venda" : "vendas"} · VGV REMAX`
-                }
-                aviso={
-                  efetivadasFalhou ? "Atualize a página ou tente de novo em instantes." : undefined
-                }
-                alerta={efetivadasFalhou}
-                explicacao={
-                  <>
-                    Vendas com contrato assinado no período (data da assinatura).{" "}
-                    <span>VGV REMAX, sem a parte de parceiros.</span>{" "}
-                    <span>O cartão de efetivadas não segue o filtro de status.</span>{" "}
-                    <span>Segue o período, a mídia e o pagamento.</span>
-                  </>
-                }
-              />
+              {!unificada && (
+                <ResumoCartao
+                  titulo="Efetivadas"
+                  destaque
+                  valor={efetivadasFalhou ? "—" : brl0(contratosAssinadosValor)}
+                  linha={
+                    efetivadasFalhou
+                      ? "Não foi possível carregar as efetivadas."
+                      : `${contratosAssinadosCount} ${contratosAssinadosCount === 1 ? "venda" : "vendas"} · VGV REMAX`
+                  }
+                  aviso={
+                    efetivadasFalhou
+                      ? "Atualize a página ou tente de novo em instantes."
+                      : undefined
+                  }
+                  alerta={efetivadasFalhou}
+                  explicacao={
+                    <>
+                      Vendas com contrato assinado no período (data da assinatura).{" "}
+                      <span>VGV REMAX, sem a parte de parceiros.</span>{" "}
+                      <span>O cartão de efetivadas não segue o filtro de status.</span>{" "}
+                      <span>Segue o período, a mídia e o pagamento.</span>
+                    </>
+                  }
+                />
+              )}
               <ResumoCartao
                 titulo="Lançadas"
                 valor={brl0(totalValor)}
@@ -1456,7 +1632,28 @@ function SalesList() {
               <div className="mb-3 flex flex-col gap-1.5 md:flex-row md:items-center md:justify-between">
                 {!esteira && listTotal !== null ? (
                   <p className="text-sm font-medium" role="status" data-testid="vendas-encontradas">
-                    {listTotal} {listTotal === 1 ? "venda encontrada" : "vendas encontradas"}
+                    {unificada && estadoUnif ? (
+                      (() => {
+                        const t = textoContadorUnificada({
+                          total: listTotal,
+                          limitado: unifLimitado,
+                          totalImobiliarias: estadoUnif.imobiliarias.length,
+                          siglaFiltrada,
+                        });
+                        return (
+                          <>
+                            {t.principal}{" "}
+                            <span className="font-normal text-muted-foreground">
+                              {t.complemento}
+                            </span>
+                          </>
+                        );
+                      })()
+                    ) : (
+                      <>
+                        {listTotal} {listTotal === 1 ? "venda encontrada" : "vendas encontradas"}
+                      </>
+                    )}
                   </p>
                 ) : (
                   <span />
@@ -1470,13 +1667,36 @@ function SalesList() {
                 liderIdByCorretor={liderIdByCorretor}
                 mostrarLider={hasAny(PAPEIS_COLUNA_LIDER)}
                 ehMinhaVez={saleIsMinhaVez}
-                desdeEtapa={(s) => stageSince[s.id] ?? s.created_at}
-                assinadaNoHistorico={(s) => Boolean(assinadasHist[s.id])}
+                desdeEtapa={desdeEtapaDe}
+                assinadaNoHistorico={(s) =>
+                  unificada ? s.assinada_historico === true : Boolean(assinadasHist[s.id])
+                }
+                {...(unificada
+                  ? {
+                      etiqueta: (s: SalesListRow) =>
+                        s.organization_id ? (
+                          <EtiquetaImobiliaria
+                            id={s.organization_id}
+                            sigla={s.org_sigla ?? null}
+                            nome={s.org_nome}
+                          />
+                        ) : null,
+                      nomesDaLinha: (s: SalesListRow) => ({
+                        corretores: (s.corretores_nomes ?? []).join(", "),
+                        lideres: (s.lideres_nomes ?? []).join(", "),
+                      }),
+                      avisoAbrir: (s: SalesListRow) =>
+                        vendaDeOutraImobiliaria(s)
+                          ? "Para abrir, troque para esta imobiliária."
+                          : null,
+                    }
+                  : {})}
                 agingLimites={agingLimites}
                 onAbrir={abrirVenda}
                 aoClicarLink={markSalesListForReturn}
                 ordenacao={{ ariaSort, alternar: alternarOrdem, icone: iconeOrdem }}
                 acao={(s, tela) =>
+                  !vendaDeOutraImobiliaria(s) &&
                   canDeleteSale(user?.id, hasAny, s, teamIds) && (
                     <Button
                       variant="ghost"
