@@ -308,7 +308,9 @@ export const MSG_COMPROVANTE_RENDA = "comprovante de renda (holerites ou extrato
 export const MSG_COMPROVANTE_RENDA_PJ = "comprovante de renda da empresa (extratos ou balanço/DRE)";
 export const msgComprovanteRenda = (pessoa: "pf" | "pj") =>
   pessoa === "pj" ? MSG_COMPROVANTE_RENDA_PJ : MSG_COMPROVANTE_RENDA;
-export const MAX_ARQUIVOS_RENDA = 3;
+/** Limite de arquivos por campo de documento (renda e matrícula), no navegador e no banco. */
+export const MAX_ARQUIVOS_DOC = 3;
+export const MAX_ARQUIVOS_RENDA = MAX_ARQUIVOS_DOC;
 const lerRendaTipo = (v: unknown): RendaTipo | null =>
   v === "holerites" || v === "extratos" || v === "balanco_dre" ? v : null;
 
@@ -1369,4 +1371,27 @@ export function extensaoDoc(nome: string): (typeof EXTENSOES_DOC)[number] | null
   return (EXTENSOES_DOC as readonly string[]).includes(ext)
     ? (ext as (typeof EXTENSOES_DOC)[number])
     : null;
+}
+
+/**
+ * Link do cliente: `link_validar` devolve UMA lista `arquivos` por link (cada link é de uma parte). Cada seção só
+ * recebe a sua: renda é do locatário (caução), matrícula é do fiador. O contador e o limite são por campo.
+ */
+export function separarArquivosLink(
+  dados:
+    | {
+        parte?: string | null;
+        pede_comprovante_renda?: boolean | null;
+        anexo_matricula?: boolean | null;
+        arquivos?: string[] | null;
+      }
+    | null
+    | undefined,
+): { renda: string[]; matricula: string[] } {
+  const lista = dados?.arquivos ?? [];
+  const fiador = dados?.parte === "fiador";
+  return {
+    renda: dados?.pede_comprovante_renda && !fiador ? lista : [],
+    matricula: dados?.anexo_matricula && fiador ? lista : [],
+  };
 }

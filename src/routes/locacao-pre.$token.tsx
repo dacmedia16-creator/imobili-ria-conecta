@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { AnexoMultiplo } from "@/components/locacao/AnexoMultiplo";
 import { TOKEN_LINK_RE } from "@/lib/locacao-links";
 import {
   extensaoDoc,
@@ -19,6 +20,7 @@ import {
   reaisParaTela,
   rendaTipoLabel,
   rendaTiposDe,
+  separarArquivosLink,
   TAMANHO_MAX_DOC,
   type Garantia,
   type RendaTipo,
@@ -125,7 +127,10 @@ function Page() {
   const rendaTipo: RendaTipo | null = tipos.includes(form.renda_tipo as RendaTipo)
     ? (form.renda_tipo as RendaTipo)
     : null;
-  const nArquivos = dados?.arquivos?.length ?? 0;
+  // Cada link é de UMA parte (locatário = comprovante de renda; fiador = matrícula) e `arquivos` lista só os dela.
+  // Mesmo assim cada seção recebe apenas a sua lista, e o limite/contador é por campo.
+  const { renda: arquivosRenda, matricula: arquivosMat } = separarArquivosLink(dados);
+  const nArquivos = arquivosRenda.length;
   const banco = (): Record<string, string> => ({
     ...Object.fromEntries(
       campos.map((c) => [
@@ -323,30 +328,20 @@ function Page() {
                         ))}
                       </div>
                       <div className="rounded-lg border border-blue-100 p-3 text-sm">
-                        {(dados.arquivos ?? []).map((n, i) => (
+                        {arquivosRenda.map((n, i) => (
                           <p key={`${n}-${i}`} className="font-semibold text-slate-800">
                             ✓ {n}
                           </p>
                         ))}
-                        {nArquivos < MAX_ARQUIVOS_RENDA ? (
-                          <label className="mt-1 inline-block cursor-pointer font-semibold text-[#003DA5]">
-                            {nArquivos ? "+ Anexar outro" : "+ Anexar PDF ou imagem"}
-                            <input
-                              className="sr-only"
-                              type="file"
-                              accept=".pdf,.jpg,.jpeg,.png,.webp"
-                              disabled={busy}
-                              onChange={(e) => {
-                                upload(e.target.files?.[0]);
-                                e.target.value = "";
-                              }}
-                            />
-                          </label>
-                        ) : (
-                          <p className="mt-1 text-xs text-slate-500">
-                            Limite de {MAX_ARQUIVOS_RENDA} arquivos atingido.
-                          </p>
-                        )}
+                        <div className={arquivosRenda.length ? "mt-2" : ""}>
+                          <AnexoMultiplo
+                            testid="link-renda"
+                            total={arquivosRenda.length}
+                            disabled={busy}
+                            onArquivo={upload}
+                            className="text-xs text-slate-500"
+                          />
+                        </div>
                       </div>
                     </section>
                   )}
@@ -354,24 +349,20 @@ function Page() {
                     <section className="space-y-2">
                       <h2 className="text-lg font-bold">Matrícula do imóvel (opcional)</h2>
                       <div className="rounded-lg border border-blue-100 p-3 text-sm">
-                        {(dados.arquivos ?? []).map((n) => (
-                          <p key={n} className="font-semibold text-slate-800">
+                        {arquivosMat.map((n, i) => (
+                          <p key={`${n}-${i}`} className="font-semibold text-slate-800">
                             ✓ {n}
                           </p>
                         ))}
-                        <label className="mt-1 inline-block cursor-pointer font-semibold text-[#003DA5]">
-                          {dados.arquivos?.length ? "+ Anexar outro" : "+ Anexar PDF ou imagem"}
-                          <input
-                            className="sr-only"
-                            type="file"
-                            accept=".pdf,.jpg,.jpeg,.png,.webp"
+                        <div className={arquivosMat.length ? "mt-2" : ""}>
+                          <AnexoMultiplo
+                            testid="link-matricula"
+                            total={arquivosMat.length}
                             disabled={busy}
-                            onChange={(e) => {
-                              upload(e.target.files?.[0]);
-                              e.target.value = "";
-                            }}
+                            onArquivo={upload}
+                            className="text-xs text-slate-500"
                           />
-                        </label>
+                        </div>
                       </div>
                     </section>
                   )}
