@@ -1,0 +1,9 @@
+src/integrations/supabase/types.ts
+src/lib/metas-2027/comissao.ts
+src/lib/sale-commission-overview.ts
+src/lib/indicacao-valor-geral.test.ts
+src/routes/_authenticated/vendas.$id.tsx
+supabase/migrations/20270526120000_indicacao_sai_do_valor_geral.sql
+supabase/rollback/20270526120000_indicacao_sai_do_valor_geral.sql
+supabase/tests/indicador-valor-geral/*
+.fabrica/t_a2289484/escopo.txt
