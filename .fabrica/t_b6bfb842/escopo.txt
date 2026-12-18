@@ -1,0 +1,14 @@
+src/components/locacao/LocacaoMoradores*
+src/components/locacao/LocacaoDocumentacao*
+src/lib/locacao-moradores*
+src/lib/locacao-contrato.ts
+src/lib/locacao-db.ts
+src/lib/locacao-pacote-pdf.ts
+src/lib/locacao.ts
+src/lib/locacao-documentos-ia.test.ts
+src/lib/locacao-fiador-estado-civil.test.ts
+src/lib/locacao-reuniao.test.ts
+supabase/migrations/20270528120000_locacao_moradores_ficha_unica.sql
+supabase/rollback/20270528120000_locacao_moradores_ficha_unica.sql
+supabase/tests/locacao-moradores-ficha-unica*
+.fabrica/t_b6bfb842/*
