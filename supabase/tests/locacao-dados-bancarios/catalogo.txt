@@ -71,3 +71,8 @@ partes_json: item entregue por arquivo
 faltando: arquivo removido não conta
 partes_json: arquivo removido não conta como entregue
 faltando: dados salvos em OUTRA locação não valem aqui
+completa: só falta o formulário e a data ainda é nula
+completa: salvar os dados como corretor da locação é aceito
+completa: docs_completos_em deixou de ser nulo
+completa: existe 1 evento de documentação completa
+completa: a data é a do formulário (último a ser entregue)

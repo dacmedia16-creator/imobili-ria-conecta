@@ -4,7 +4,7 @@
 --   * locacao_dados_bancarios_ver / _salvar: SECURITY DEFINER, search_path vazio, mesma permissão de quem vê a ficha
 --     (locacao_pode_ver) e a organização da sessão; validam com a mesma regra da tela (+ CPF/CNPJ obrigatório);
 --   * checklist: o item conta como entregue se há linha de dados bancários OU arquivo ativo (compatibilidade; nada é
---     apagado nem migrado). Redefine locacao_docs_faltando e locacao_partes_json (texto vigente de 20270210120000);
+--     apagado nem migrado). Redefine locacao_docs_faltando, locacao_partes_json e locacao_docs_completos_em (texto vigente de 20270210120000);
 --   * ciclo (20270430120000): a tabela entra no grafo da locação (trava de ficha arquivada, revisão da aba, exclusão).
 -- Nenhum valor é gravado em evento, log ou RAISE: o evento diz só "Dados bancários atualizados".
 -- Rollback: supabase/rollback/20270522120000_locacao_dados_bancarios.rollback.sql (APAGA os dados digitados).
@@ -119,6 +119,8 @@ BEGIN
     pix_tipo = EXCLUDED.pix_tipo, pix_chave = EXCLUDED.pix_chave, atualizado_por = EXCLUDED.atualizado_por,
     atualizado_em = EXCLUDED.atualizado_em;
   PERFORM public.locacao_evento(_l, 'corretor', 'Dados bancários atualizados');
+  -- Mesma regra das outras escritas do checklist: grava a data e o evento de "documentação completa".
+  PERFORM public.locacao_docs_situacao(_l.id);
   RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('ok', true);
 END $$;
 
@@ -160,9 +162,34 @@ AS $function$
     FROM public.locacao_partes(_l) p
 $function$;
 
+-- locacao_docs_completos_em: texto de 20270210120000_locacao_troca_garantia.sql + a data do formulário (atualizado_em)
+-- vale como data de entrega do item quando ele está no checklist e não há arquivo ativo dele.
+CREATE OR REPLACE FUNCTION public.locacao_docs_completos_em(_l public.locacoes) RETURNS timestamptz
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
+  SELECT CASE WHEN EXISTS (SELECT 1 FROM public.locacao_link_modos m WHERE m.locacao_id = _l.id AND m.modo = 'cliente')
+    THEN CASE WHEN _l.etapa <> 'documentacao' AND cardinality(public.locacao_docs_faltando(_l)) = 0
+      THEN coalesce(_l.docs_completos_em, now()) END
+    ELSE CASE WHEN cardinality(public.locacao_docs_faltando(_l)) = 0 THEN coalesce(
+    (SELECT max(primeiro) FROM (
+      SELECT min(d.enviado_em) AS primeiro FROM public.locacao_documentos d
+        WHERE d.locacao_id = _l.id AND d.removido_em IS NULL AND d.arquivado_troca_id IS NULL AND NOT public.locacao_doc_opcional(d.item)
+          AND d.item = ANY (public.locacao_checklist_l(_l)) GROUP BY d.item
+      UNION ALL
+      SELECT b.atualizado_em FROM public.locacao_dados_bancarios b
+        WHERE b.locacao_id = _l.id AND b.organization_id = _l.organization_id
+          AND public.locacao_item_dados_bancarios() = ANY (public.locacao_checklist_l(_l))
+          AND NOT public.locacao_doc_opcional(public.locacao_item_dados_bancarios())
+          AND NOT EXISTS (SELECT 1 FROM public.locacao_documentos d WHERE d.locacao_id = _l.id
+                            AND d.item = public.locacao_item_dados_bancarios() AND d.removido_em IS NULL AND d.arquivado_troca_id IS NULL)
+    ) s),
+    _l.docs_completos_em, _l.criado_em) END END
+$$;
+
 -- ACL explícita das funções redefinidas acima: mantém o estado atual (só postgres/service_role; nada para
 -- anon/authenticated). Não amplia acesso; só quem é definer (RPCs e o link do cliente) as chama.
 REVOKE ALL ON FUNCTION public.locacao_docs_faltando(public.locacoes) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.locacao_docs_faltando(public.locacoes) TO service_role;
+REVOKE ALL ON FUNCTION public.locacao_docs_completos_em(public.locacoes) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.locacao_docs_completos_em(public.locacoes) TO service_role;
 REVOKE ALL ON FUNCTION public.locacao_partes_json(public.locacoes) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.locacao_partes_json(public.locacoes) TO service_role;

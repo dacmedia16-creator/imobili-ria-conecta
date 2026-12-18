@@ -31,6 +31,20 @@ AS $function$
     FROM public.locacao_partes(_l) p
 $function$;
 
+CREATE OR REPLACE FUNCTION public.locacao_docs_completos_em(_l public.locacoes) RETURNS timestamptz
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
+  SELECT CASE WHEN EXISTS (SELECT 1 FROM public.locacao_link_modos m WHERE m.locacao_id = _l.id AND m.modo = 'cliente')
+    THEN CASE WHEN _l.etapa <> 'documentacao' AND cardinality(public.locacao_docs_faltando(_l)) = 0
+      THEN coalesce(_l.docs_completos_em, now()) END
+    ELSE CASE WHEN cardinality(public.locacao_docs_faltando(_l)) = 0 THEN coalesce(
+    (SELECT max(primeiro) FROM (SELECT min(d.enviado_em) AS primeiro FROM public.locacao_documentos d
+      WHERE d.locacao_id = _l.id AND d.removido_em IS NULL AND d.arquivado_troca_id IS NULL AND NOT public.locacao_doc_opcional(d.item)
+        AND d.item = ANY (public.locacao_checklist_l(_l)) GROUP BY d.item) s),
+    _l.docs_completos_em, _l.criado_em) END END
+$$;
+REVOKE ALL ON FUNCTION public.locacao_docs_completos_em(public.locacoes) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.locacao_docs_completos_em(public.locacoes) TO service_role;
+
 -- 2) RPCs, auxiliares, grafo do ciclo e tabela.
 DROP FUNCTION IF EXISTS public.locacao_dados_bancarios_salvar(uuid, jsonb);
 DROP FUNCTION IF EXISTS public.locacao_dados_bancarios_ver(uuid);

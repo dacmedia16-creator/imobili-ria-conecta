@@ -124,7 +124,7 @@ perform ensaio.login(3);
   perform pg_temp.ok((not has_function_privilege('authenticated','public.locacao_dados_bancarios_ok(public.locacoes)','execute') and not has_function_privilege('authenticated','public.locacao_item_dados_bancarios()','execute')), 'rpc: auxiliares internos sem EXECUTE para authenticated');
   perform pg_temp.ok((select count(*)=2 and bool_and(prosecdef) and bool_and(proconfig=array['search_path=""']) from pg_proc where oid in ('public.locacao_dados_bancarios_ver(uuid)'::regprocedure,'public.locacao_dados_bancarios_salvar(uuid,jsonb)'::regprocedure)), 'rpc: SECURITY DEFINER com search_path vazio');
   perform pg_temp.ok((select count(*)>=1 and bool_and(descricao='Dados bancários atualizados') from locacao_eventos where locacao_id=ensaio.id(301) and descricao ilike '%bancári%') and not exists(select 1 from locacao_eventos where descricao like '%12345678%' or descricao like '%Teste Fictício%'), 'evento: só o texto fixo, sem valores');
-  perform pg_temp.ok((select count(*)=0 from pg_proc where pronamespace='public'::regnamespace and prosrc ~* 'public[.]locacao_dados_bancarios([^_a-z]|$)' and proname not in ('locacao_dados_bancarios_ver','locacao_dados_bancarios_salvar','locacao_dados_bancarios_ok')), 'link do cliente: nenhuma outra função lê a tabela');
+  perform pg_temp.ok((select count(*)=0 from pg_proc where pronamespace='public'::regnamespace and prosrc ~* 'public[.]locacao_dados_bancarios([^_a-z]|$)' and proname not in ('locacao_dados_bancarios_ver','locacao_dados_bancarios_salvar','locacao_dados_bancarios_ok','locacao_docs_completos_em')), 'link do cliente: nenhuma outra função lê a tabela');
   perform pg_temp.ok((not has_function_privilege('anon','public.locacao_dados_bancarios_ver(uuid)','execute')), 'link do cliente: anon não executa leitura de dados bancários');
   perform pg_temp.ok((select not ('Formulário do proprietário (dados bancários p/ repasse)' = any(locacao_docs_faltando(l))) from locacoes l where l.id=ensaio.id(301)), 'faltando: com dados salvos o item não falta');
   perform pg_temp.ok((select bool_or((i->>'entregue')::boolean) from locacoes l, jsonb_array_elements(locacao_partes_json(l)) p, jsonb_array_elements(p->'itens') i where l.id=ensaio.id(301) and i->>'item'='Formulário do proprietário (dados bancários p/ repasse)'), 'partes_json: item entregue por dados');
@@ -137,6 +137,17 @@ perform ensaio.login(3);
   perform pg_temp.ok((select 'Formulário do proprietário (dados bancários p/ repasse)' = any(locacao_docs_faltando(l)) from locacoes l where l.id=ensaio.id(302)), 'faltando: arquivo removido não conta');
   perform pg_temp.ok((select not coalesce(bool_or((i->>'entregue')::boolean),false) from locacoes l, jsonb_array_elements(locacao_partes_json(l)) p, jsonb_array_elements(p->'itens') i where l.id=ensaio.id(302) and i->>'item'='Formulário do proprietário (dados bancários p/ repasse)'), 'partes_json: arquivo removido não conta como entregue');
   perform pg_temp.ok((select 'Formulário do proprietário (dados bancários p/ repasse)' = any(locacao_docs_faltando(l)) from locacoes l where l.id=ensaio.id(303)), 'faltando: dados salvos em OUTRA locação não valem aqui');
+  insert into locacao_documentos(organization_id,locacao_id,item,storage_path,nome_arquivo)
+    select ensaio.id(101),ensaio.id(307),t.i,ensaio.id(101)||'/'||ensaio.id(307)||'/'||t.n||'.pdf',t.n||'.pdf'
+      from locacoes l, unnest(locacao_checklist_l(l)) with ordinality t(i,n)
+     where l.id=ensaio.id(307) and not locacao_doc_opcional(t.i) and t.i<>'Formulário do proprietário (dados bancários p/ repasse)';
+  perform locacao_docs_situacao(ensaio.id(307));
+  perform pg_temp.ok((select locacao_docs_faltando(l)=array['Formulário do proprietário (dados bancários p/ repasse)'] and l.docs_completos_em is null from locacoes l where l.id=ensaio.id(307)), 'completa: só falta o formulário e a data ainda é nula');
+  perform pg_temp.ok((select pg_temp.err('select public.locacao_dados_bancarios_salvar(''' || ensaio.id(307) || ''',''{"titular":"Teste Fictício","documento":"123.456.789-09","pix_tipo":"cpf","pix_chave":"12345678909"}'')') is null from (select ensaio.login(3)) x), 'completa: salvar os dados como corretor da locação é aceito');
+  reset role;
+  perform pg_temp.ok((select docs_completos_em is not null from locacoes where id=ensaio.id(307)), 'completa: docs_completos_em deixou de ser nulo');
+  perform pg_temp.ok((select count(*)=1 from locacao_eventos where locacao_id=ensaio.id(307) and descricao like 'Documentação completa%'), 'completa: existe 1 evento de documentação completa');
+  perform pg_temp.ok((select l.docs_completos_em = b.atualizado_em from locacoes l join locacao_dados_bancarios b on b.locacao_id=l.id where l.id=ensaio.id(307)), 'completa: a data é a do formulário (último a ser entregue)');
 end$$;
 -- Relatório (não mude): só nome, ok/FALHA e contagem.
 SELECT CASE WHEN ok THEN 'ok   ' ELSE 'FALHA' END || ' ' || msg FROM r;

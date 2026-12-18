@@ -82,7 +82,7 @@ t('rpc: anon sem EXECUTE em ver/salvar', "(not has_function_privilege('anon','pu
 t('rpc: auxiliares internos sem EXECUTE para authenticated', "(not has_function_privilege('authenticated','public.locacao_dados_bancarios_ok(public.locacoes)','execute') and not has_function_privilege('authenticated','public.locacao_item_dados_bancarios()','execute'))")
 t('rpc: SECURITY DEFINER com search_path vazio', "(select count(*)=2 and bool_and(prosecdef) and bool_and(proconfig=array['search_path=\"\"']) from pg_proc where oid in ('public.locacao_dados_bancarios_ver(uuid)'::regprocedure,'public.locacao_dados_bancarios_salvar(uuid,jsonb)'::regprocedure))")
 t('evento: só o texto fixo, sem valores', f"(select count(*)>=1 and bool_and(descricao='Dados bancários atualizados') from locacao_eventos where locacao_id={LOC} and descricao ilike '%bancári%') and not exists(select 1 from locacao_eventos where descricao like '%12345678%' or descricao like '%Teste Fictício%')")
-t('link do cliente: nenhuma outra função lê a tabela', "(select count(*)=0 from pg_proc where pronamespace='public'::regnamespace and prosrc ~* 'public[.]locacao_dados_bancarios([^_a-z]|$)' and proname not in ('locacao_dados_bancarios_ver','locacao_dados_bancarios_salvar','locacao_dados_bancarios_ok'))")
+t('link do cliente: nenhuma outra função lê a tabela', "(select count(*)=0 from pg_proc where pronamespace='public'::regnamespace and prosrc ~* 'public[.]locacao_dados_bancarios([^_a-z]|$)' and proname not in ('locacao_dados_bancarios_ver','locacao_dados_bancarios_salvar','locacao_dados_bancarios_ok','locacao_docs_completos_em'))")
 t('link do cliente: anon não executa leitura de dados bancários', "(not has_function_privilege('anon','public.locacao_dados_bancarios_ver(uuid)','execute'))")
 
 # --- checklist: entregue por dados OU por arquivo
@@ -97,6 +97,19 @@ corpo.append("  update locacao_documentos set removido_em=now() where locacao_id
 t('faltando: arquivo removido não conta', f"(select {ITEM} = any(locacao_docs_faltando(l)) from locacoes l where l.id=ensaio.id(302))")
 t('partes_json: arquivo removido não conta como entregue', f"(select not coalesce(bool_or((i->>'entregue')::boolean),false) from locacoes l, jsonb_array_elements(locacao_partes_json(l)) p, jsonb_array_elements(p->'itens') i where l.id=ensaio.id(302) and i->>'item'={ITEM})")
 t('faltando: dados salvos em OUTRA locação não valem aqui', f"(select {ITEM} = any(locacao_docs_faltando(l)) from locacoes l where l.id=ensaio.id(303))")
+
+# --- "documentação completa": anexa tudo menos o formulário; salvar os dados grava a data e UM evento
+corpo.append(f"""  insert into locacao_documentos(organization_id,locacao_id,item,storage_path,nome_arquivo)
+    select ensaio.id(101),ensaio.id(307),t.i,ensaio.id(101)||'/'||ensaio.id(307)||'/'||t.n||'.pdf',t.n||'.pdf'
+      from locacoes l, unnest(locacao_checklist_l(l)) with ordinality t(i,n)
+     where l.id=ensaio.id(307) and not locacao_doc_opcional(t.i) and t.i<>{ITEM};
+  perform locacao_docs_situacao(ensaio.id(307));""")
+t('completa: só falta o formulário e a data ainda é nula', f"(select locacao_docs_faltando(l)=array[{ITEM}] and l.docs_completos_em is null from locacoes l where l.id=ensaio.id(307))")
+t('completa: salvar os dados como corretor da locação é aceito', f"""(select pg_temp.err('select public.locacao_dados_bancarios_salvar(''' || ensaio.id(307) || ''',''{VALIDO}'')') is null from (select ensaio.login(3)) x)""")
+corpo.append("  reset role;")
+t('completa: docs_completos_em deixou de ser nulo', "(select docs_completos_em is not null from locacoes where id=ensaio.id(307))")
+t('completa: existe 1 evento de documentação completa', "(select count(*)=1 from locacao_eventos where locacao_id=ensaio.id(307) and descricao like 'Documentação completa%')")
+t('completa: a data é a do formulário (último a ser entregue)', "(select l.docs_completos_em = b.atualizado_em from locacoes l join locacao_dados_bancarios b on b.locacao_id=l.id where l.id=ensaio.id(307))")
 
 suite = f"""-- Locação · dados bancários do proprietário (t_d4dc2208). Gerado por gerar.py; protocolo kit v3.
 CREATE TEMP TABLE r(ok bool, msg text);
