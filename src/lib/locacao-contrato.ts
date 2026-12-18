@@ -15,9 +15,12 @@ export type SecaoContrato =
   | "fiador_imovel"
   | "imovel"
   | "prazo"
+  // Só guarda campo que existe nos dados do contrato mas não é pedido na Documentação (ex.: início, informado na montagem).
+  | "montagem"
   | "moradores";
 
-export type TipoCampo = "texto" | "data" | "numero" | "estado_civil" | "longo";
+export type TipoCampo =
+  "texto" | "data" | "numero" | "estado_civil" | "longo" | "isencao" | "vencimento";
 
 export type CampoContrato = {
   k: string;
@@ -71,8 +74,16 @@ export const CAMPOS_CONTRATO: CampoContrato[] = [
   { k: "imv_gas", label: "Código de gás", secao: "imovel", tipo: "texto" },
   { k: "imv_vagas", label: "Vagas de garagem", secao: "imovel", tipo: "texto" },
   { k: "prazo_meses", label: "Prazo (meses)", secao: "prazo", tipo: "numero" },
-  { k: "inicio", label: "Início do contrato", secao: "prazo", tipo: "data" },
-  { k: "dia_vencimento", label: "Dia de vencimento (1 a 28)", secao: "prazo", tipo: "numero" },
+  // t_0ee44044: o início não é mais pedido na Documentação (vai na montagem do contrato); o dado já salvo é mantido.
+  { k: "inicio", label: "Início do contrato", secao: "montagem", tipo: "data" },
+  // Mesmo dado da montagem (passo 4): "12" gera a cláusula de isenção; vazio = sem cláusula. Ordem = a do banco.
+  {
+    k: "isencao_multa_meses",
+    label: "Isenção da multa rescisória (meses)",
+    secao: "prazo",
+    tipo: "isencao",
+  },
+  { k: "dia_vencimento", label: "Dia de vencimento", secao: "prazo", tipo: "vencimento" },
   {
     k: "moradores",
     label: "Moradores (nome e CPF, um por linha)",
@@ -215,7 +226,6 @@ export function faltasContrato(
     ["imv_agua", "código de água"],
     ["imv_vagas", 'vagas de garagem (ou "não possui")'],
     ["prazo_meses", "prazo (meses)"],
-    ["inicio", "início do contrato"],
     ["dia_vencimento", "dia de vencimento"],
   ];
   for (const [k, nome] of soltos) if (vazio(v[k])) f.push(nome);
@@ -240,6 +250,7 @@ export function valorOk(k: string, t: string): boolean {
   }
   if (k === "prazo_meses") return /^\d{1,3}$/.test(t) && +t >= 1 && +t <= 240;
   if (k === "dia_vencimento") return /^\d{1,2}$/.test(t) && +t >= 1 && +t <= 28;
+  if (k === "isencao_multa_meses") return /^\d{1,3}$/.test(t);
   return true;
 }
 

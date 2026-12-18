@@ -1,0 +1,26 @@
+# Catálogo t_0ee44044: 25 = 8 (ACL: anon e authenticated × antes, migration, rollback, reaplicada) + 2 (chamada direta: sem login e outra imobiliária) + 2 (rollback) + 13 (regras)
+acl antes: anon sem execução nas 3 funções
+acl antes: authenticated sem execução nas 3 funções
+acl migration: anon sem execução nas 3 funções
+acl migration: authenticated sem execução nas 3 funções
+acl rollback: anon sem execução nas 3 funções
+acl rollback: authenticated sem execução nas 3 funções
+acl reaplicada: anon sem execução nas 3 funções
+acl reaplicada: authenticated sem execução nas 3 funções
+sem login: chamada direta à função barrada (42501)
+outra imobiliária (logado): chamada direta à função barrada (42501)
+rollback: isenção deixa de ser chave
+rollback: faltando volta a cobrar início
+isencao é chave válida
+chaves: inicio continua válida (dado salvo preservado)
+isencao 12 vale
+isencao 6 vale
+isencao vazio vale (sem cláusula)
+isencao texto barrada
+isencao 4 dígitos barrada
+vencimento 28 vale; 29 e 0 barrados
+inicio data válida continua aceita
+faltando (exige contrato) NÃO cobra início
+faltando (exige contrato) ainda cobra prazo e vencimento
+faltando (caução) igual a antes: prazo, vencimento, moradores
+isencao nunca é falta (opcional)
