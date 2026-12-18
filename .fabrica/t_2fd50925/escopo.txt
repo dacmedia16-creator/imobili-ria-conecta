@@ -8,3 +8,5 @@ supabase/migrations/20270521120000_locacao_matricula_ate_3_arquivos.sql
 supabase/rollback/20270521120000_locacao_matricula_ate_3_arquivos.rollback.sql
 supabase/tests/locacao-matricula-3*
 .fabrica/t_2fd50925/escopo.txt
+src/components/locacao/LocacaoFicha.anexos.test.tsx
+src/routes/locacao-pre.$token.anexos.test.tsx
