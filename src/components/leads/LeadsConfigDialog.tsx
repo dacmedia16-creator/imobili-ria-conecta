@@ -93,14 +93,14 @@ export function LeadsConfigDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
+      <DialogContent className="max-h-[90vh] grid-cols-[minmax(0,1fr)] overflow-y-auto overflow-x-hidden break-words sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>Configuração dos leads</DialogTitle>
           <DialogDescription>
             Origens dos leads (portais e C2S) e prazos da distribuição automática.
           </DialogDescription>
         </DialogHeader>
-        <div className="grid gap-3">
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 [&>*]:min-w-0">
           {/* t_badc5082 (D3): Grupo ZAP, C2S e portais num painel só do administrador. */}
           {admin && <LeadsOrigensPainel open={open} />}
 

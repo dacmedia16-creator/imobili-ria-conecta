@@ -36,7 +36,7 @@ import {
 } from "@/lib/leads-distribuicao-db";
 
 const SELECT =
-  "h-9 rounded-md border border-input bg-background px-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
+  "h-9 w-full min-w-0 max-w-full rounded-md border border-input bg-background px-2 text-sm sm:w-auto sm:max-w-[60%] focus:outline-none focus:ring-2 focus:ring-ring";
 
 const SELO: Record<string, string> = {
   pausado: "bg-muted text-muted-foreground",
@@ -202,7 +202,7 @@ export function LeadsDistribuicaoPainel({
   const set = (p: Partial<ConfigDistribuicao>) => setC((x) => (x ? { ...x, ...p } : x));
 
   return (
-    <section className="space-y-3 rounded-lg border p-3 text-sm" data-testid="painel-distribuicao">
+    <section className="min-w-0 space-y-3 break-words rounded-lg border p-3 text-sm" data-testid="painel-distribuicao">
       <div>
         <h3 className="font-medium">Distribuição: como os leads chegam aos corretores</h3>
         <p className="text-xs text-muted-foreground">
@@ -232,7 +232,7 @@ export function LeadsDistribuicaoPainel({
             role="radio"
             aria-checked={modo === m}
             onClick={() => setModo(m)}
-            className={`rounded-lg border-2 p-3 text-left transition ${modo === m ? "border-primary ring-2 ring-primary/20" : "border-border"}`}
+            className={`min-w-0 break-words rounded-lg border-2 p-3 text-left transition ${modo === m ? "border-primary ring-2 ring-primary/20" : "border-border"}`}
             data-testid={`modo-${m}`}
           >
             <span className="block font-medium">{MODO_TITULO[m]}</span>
@@ -443,7 +443,7 @@ function Linha({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="flex min-w-0 flex-col items-stretch gap-1.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2">
       <Label htmlFor={id}>{rotulo}</Label>
       {children}
     </div>
