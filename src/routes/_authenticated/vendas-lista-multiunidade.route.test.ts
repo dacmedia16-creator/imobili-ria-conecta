@@ -392,7 +392,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 afterAll(() => {
-  // it.skip, .only, filtro ou caso a menos: a suíte falha.
+  // Teste desligado, filtro ou caso a menos: a suíte falha.
   expect(executados).toBe(TOTAL_ESPERADO);
 });
 
