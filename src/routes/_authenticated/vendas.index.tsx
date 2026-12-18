@@ -1089,8 +1089,10 @@ function SalesList() {
   const agingLimites = esteira ? ESTEIRA_AGING_LIMITES : undefined;
   const registrarAction = registrarVendaAction(roles);
   // Lista multiunidade sem a E3 (troca invisível): venda de OUTRA imobiliária não abre daqui.
+  // Falha fechada: sem a imobiliária atual confirmada (minhas_unidades falhou ou não trouxe a atual),
+  // só abre a venda cuja imobiliária é comprovadamente a atual.
   const vendaDeOutraImobiliaria = (s: SalesListRow) =>
-    unificada && orgAtualId !== null && !!s.organization_id && s.organization_id !== orgAtualId;
+    unificada && (orgAtualId === null || !s.organization_id || s.organization_id !== orgAtualId);
   const escolherImobiliaria = (id: string) => {
     setImobFilter(id);
     if (id !== "todas") {
