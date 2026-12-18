@@ -11,10 +11,13 @@ export function AnexoMultiplo({
   titulo,
   testid,
   max = MAX_ARQUIVOS_DOC,
+  jaAnexados = 0,
   rotuloPrimeiro = "Anexar PDF ou imagem",
   className = "text-xs text-muted-foreground",
 }: {
   total: number;
+  /** Arquivos ativos que o corretor já tem no item (só o link do cliente usa); entram no mesmo limite. */
+  jaAnexados?: number;
   onArquivo: (arquivo: File) => void;
   disabled?: boolean;
   titulo?: string;
@@ -24,7 +27,21 @@ export function AnexoMultiplo({
   className?: string;
 }) {
   const ref = useRef<HTMLInputElement>(null);
-  if (total >= max) {
+  // t_97233feb: no link do cliente, o que o corretor já anexou na ficha ocupa vagas do mesmo limite.
+  const ja = Math.max(0, Math.floor(jaAnexados));
+  const vagas = Math.max(0, max - ja - total);
+  if (ja >= max) {
+    return (
+      <p
+        role="status"
+        className="rounded-lg bg-slate-100 p-3 text-sm font-medium text-slate-700"
+        data-testid={`${testid}-corretor-completo`}
+      >
+        O corretor já anexou os {max} arquivos permitidos. Não é preciso enviar mais.
+      </p>
+    );
+  }
+  if (vagas <= 0) {
     return (
       <p className={className} data-testid={`${testid}-limite`}>
         Limite de {max} arquivos atingido.
@@ -33,6 +50,12 @@ export function AnexoMultiplo({
   }
   return (
     <div>
+      {ja > 0 && (
+        <p className="mb-2 text-sm text-slate-700" data-testid={`${testid}-ja-anexados`}>
+          O corretor já anexou {ja} {ja === 1 ? "arquivo" : "arquivos"}. Você ainda pode enviar{" "}
+          {vagas}.
+        </p>
+      )}
       <input
         ref={ref}
         type="file"
