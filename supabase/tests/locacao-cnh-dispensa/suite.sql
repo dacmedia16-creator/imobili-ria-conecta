@@ -71,6 +71,8 @@ do $$begin
   reset role;
   perform pg_temp.ok(not (select 'CPF do locatário' = any(locacao_docs_faltando(l)) from locacoes l where l.id=ensaio.id(313)), 'cnh e cpf anexados: removendo o CPF, segue dispensado pela cnh');
   reset role;
+  create temp table cfg_bak as select organization_id, documentos from locacao_config where organization_id = ensaio.id(101);
+  reset role;
   update locacao_config set documentos = jsonb_build_object('locatario', jsonb_build_array('RG do locatário','CNH do locatário','CPF do locatário')) where organization_id = ensaio.id(101);
   reset role;
   perform pg_temp.ok((select 'RG do locatário' = any(locacao_docs_faltando(l)) from locacoes l where l.id=ensaio.id(315)) and (select 'CNH do locatário' = any(locacao_docs_faltando(l)) from locacoes l where l.id=ensaio.id(315)) and (select 'CPF do locatário' = any(locacao_docs_faltando(l)) from locacoes l where l.id=ensaio.id(315)), 'separados: sem nada, RG, CNH e CPF são cobrados');
@@ -97,7 +99,7 @@ do $$begin
   reset role;
   perform pg_temp.ok((select locacao_item_dispensado(l, 'CNH do locatário') from locacoes l where l.id=ensaio.id(322)) is null, 'separados: RG/CNH combinado marcado como CNH não dispensa a CNH por rg_cpf');
   reset role;
-  update locacao_config set documentos = '{}'::jsonb where organization_id = ensaio.id(101);
+  update locacao_config c set documentos = b.documentos from cfg_bak b where c.organization_id = b.organization_id;
   reset role;
   perform pg_temp.ok((select pg_temp.err(format('select public.locacao_documento_marcar_cnh(%L,%L)', ensaio.docid(ensaio.id(311), 'RG/CNH do locatário'), 'true')) from (select ensaio.login(3)) x) is null, 'marcar: corretor da locação marca como CNH');
   reset role;

@@ -406,3 +406,32 @@ describe("menu", () => {
     expect(regras).toMatch(/\{label\} <AConfirmar \/>/);
   });
 });
+
+describe("lerDetalhe: dispensa por CNH e marca e_cnh (t_cf31351f)", () => {
+  const base = { id: "l", garantia: "seguro_fianca", etapa: "documentacao", ficha: {}, candidato: {}, checklist: [], faltando: [] };
+  it("lê dispensado (cnh | rg_cpf), ignora valor estranho e lê e_cnh/origem dos documentos", () => {
+    const d = lerDetalhe({
+      ...base,
+      partes: [
+        {
+          parte: "locatario",
+          grupo: "locatario",
+          rotulo: "L",
+          itens: [
+            { item: "CPF do locatário", entregue: false, dispensado: "cnh" },
+            { item: "CNH do locatário", entregue: false, dispensado: "rg_cpf" },
+            { item: "RG do locatário", entregue: false, dispensado: "x" },
+            { item: "Outro", entregue: false },
+          ],
+        },
+      ],
+      documentos: [
+        { id: "1", item: "RG/CNH do locatário", nome_arquivo: "a.pdf", e_cnh: true, e_cnh_origem: "manual" },
+        { id: "2", item: "CPF do locatário", nome_arquivo: "b.pdf" },
+      ],
+    });
+    expect(d.partes[0].itens.map((i) => i.dispensado)).toEqual(["cnh", "rg_cpf", null, null]);
+    expect(d.documentos[0]).toMatchObject({ eCnh: true, eCnhOrigem: "manual" });
+    expect(d.documentos[1]).toMatchObject({ eCnh: false, eCnhOrigem: null });
+  });
+});

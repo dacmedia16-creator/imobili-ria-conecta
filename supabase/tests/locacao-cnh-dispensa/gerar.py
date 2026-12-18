@@ -79,6 +79,7 @@ t('trocar a cnh por rg (arquivo novo sem marca): o CPF continua cobrado', f"{fal
 t('cnh e cpf anexados: nada falta do par', f"not {falta(313, RC)} and not {falta(313, CP)}")
 t('cnh e cpf anexados: removendo o CPF, segue dispensado pela cnh', f"not {falta(313, CP)}")
 # --- 4) Itens separados (config com RG, CNH e CPF)
+passo("create temp table cfg_bak as select organization_id, documentos from locacao_config where organization_id = ensaio.id(101);")
 passo("update locacao_config set documentos = jsonb_build_object('locatario', jsonb_build_array('RG do locatário','CNH do locatário','CPF do locatário')) where organization_id = ensaio.id(101);")
 t('separados: sem nada, RG, CNH e CPF são cobrados',
   f"{falta(315, RGS)} and {falta(315, CNS)} and {falta(315, CP)}")
@@ -93,7 +94,7 @@ t('separados: CNH anexada, a CNH está entregue', f"not {falta(319, CNS)}")
 t('separados: removendo o RG, a CNH volta a ser cobrada', f"{falta(320, CNS)}")
 t('separados: RG/CNH combinado sem marca + CPF dispensam a CNH separada', f"{disp(321, CNS)} = 'rg_cpf'")
 t('separados: RG/CNH combinado marcado como CNH não dispensa a CNH por rg_cpf', f"{disp(322, CNS)} is null")
-passo("update locacao_config set documentos = '{}'::jsonb where organization_id = ensaio.id(101);")
+passo("update locacao_config c set documentos = b.documentos from cfg_bak b where c.organization_id = b.organization_id;")
 # --- 5) Marcação manual
 t('marcar: corretor da locação marca como CNH', f"{marcar(3, doc(311, RC), 'true')} is null")
 t('marcar: ficou e_cnh com origem manual', f"{e_cnh(311)} and {origem(311)} = 'manual'")
