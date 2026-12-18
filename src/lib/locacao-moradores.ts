@@ -1,7 +1,9 @@
 // Ficha de moradores da locação (t_40cff7e4, migration 20261216120000). Regras puras, espelho do banco:
-// - maior de 18 (data civil de hoje em São Paulo) → item obrigatório "Cópia do RG — <nome>" no checklist do locatário;
+// Ficha única por morador (t_b6bfb842): nome, CPF, e-mail e telefone obrigatórios; nascimento opcional.
+// - TODO morador (menor ou adulto) tem o item obrigatório "Cópia do RG — <nome>" (documento com foto: RG, CNH ou certidão);
+//   é o mesmo item que o checklist, o pacote da administradora e a trava de envio já leem;
 // - o contrato continua recebendo "Nome — CPF xxx", um por linha (mesmo texto de antes, gerado da ficha);
-// - e-mail e telefone obrigatórios para maiores de 18 (a administradora do condomínio cadastra), opcionais para menores.
+// - moradores só são obrigatórios quando o locatário NÃO vai morar no imóvel (locatarioNaoMora).
 import { cpfValido } from "@/lib/locacao";
 
 export type Morador = {
@@ -16,7 +18,7 @@ export type Morador = {
 export const MAX_MORADORES = 20;
 
 export const AVISO_LGPD_MORADORES =
-  "Os dados dos moradores (nome, CPF, nascimento, e-mail, telefone e cópia do RG) serão repassados à administradora do condomínio para cadastro. O contrato recebe só nome e CPF.";
+  "Os dados dos moradores (nome, CPF, e-mail, telefone, nascimento se informado e o documento com foto) serão repassados à administradora do condomínio para cadastro. O contrato recebe só nome e CPF. O arquivo não aparece no link de outra parte.";
 
 export const moradorVazio = (id: string): Morador => ({
   id,
@@ -60,25 +62,49 @@ export function textoMoradores(pessoas: Morador[]): string {
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const digitos = (v: string) => v.replace(/\D/g, "");
 
-/** Problemas de um morador (vazio = ok). Mesmas regras de locacao_moradores_salvar. */
+/** Problemas de um morador (vazio = ok). Mesmas regras de locacao_moradores_salvar: nascimento é opcional. */
 export function errosMorador(p: Morador, hoje: string): string[] {
   const e: string[] = [];
   const nome = p.nome.trim();
   if (nome.length < 3 || nome.length > 120) e.push("nome completo");
   if (!cpfValido(p.cpf.trim())) e.push("CPF válido");
   if (
-    !/^\d{4}-\d{2}-\d{2}$/.test(p.nascimento) ||
-    p.nascimento < "1900-01-01" ||
-    p.nascimento > hoje
+    p.nascimento.trim() &&
+    (!/^\d{4}-\d{2}-\d{2}$/.test(p.nascimento) ||
+      p.nascimento < "1900-01-01" ||
+      p.nascimento > hoje)
   )
     e.push("data de nascimento");
-  const adulto = moradorAdulto(p.nascimento, hoje);
   const email = p.email.trim();
-  if ((adulto || email) && (email.length > 200 || !EMAIL.test(email))) e.push("e-mail");
+  if (email.length > 200 || !EMAIL.test(email)) e.push("e-mail");
   const tel = digitos(p.telefone);
-  if ((adulto || p.telefone.trim()) && (tel.length < 10 || tel.length > 13))
-    e.push("telefone com DDD");
+  if (tel.length < 10 || tel.length > 13) e.push("telefone com DDD");
   return e;
+}
+
+/** Quem falta documento: morador salvo sem o arquivo no item "Cópia do RG — <nome>". */
+export function moradoresSemDocumento(pessoas: Morador[], itensEntregues: string[]): Morador[] {
+  const tem = new Set(itensEntregues);
+  return pessoas.filter((p) => !tem.has(itemRgMorador(p.nome)));
+}
+
+/** Texto do "falta" da seção Moradores (um aviso simples por pendência). Vazio = nada falta. */
+export function faltasMoradores(
+  pessoas: Morador[],
+  itensEntregues: string[],
+  naoMora: boolean,
+  hoje: string,
+  textoLivre = "",
+): string[] {
+  const f: string[] = [];
+  if (naoMora && !pessoas.length && !textoLivre.trim()) f.push("informe quem vai morar no imóvel");
+  for (const p of pessoas) {
+    const quem = p.nome.trim() || "morador sem nome";
+    const e = errosMorador(p, hoje);
+    if (e.length) f.push(`falta ${e.join(", ")} de ${quem}`);
+    if (!itensEntregues.includes(itemRgMorador(p.nome))) f.push(`falta documento de ${quem}`);
+  }
+  return f;
 }
 
 /** Problemas da lista inteira (repetidos e limite). */

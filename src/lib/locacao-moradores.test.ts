@@ -5,6 +5,8 @@ import {
   ehItemRgMorador,
   errosLista,
   errosMorador,
+  faltasMoradores,
+  moradoresSemDocumento,
   itemRgMorador,
   lerMoradoresRpc,
   mascaraCpf,
@@ -109,14 +111,18 @@ describe("validação da ficha", () => {
     expect(errosMorador(m({ email: "" }), hoje)).toContain("e-mail");
     expect(errosMorador(m({ telefone: "" }), hoje)).toContain("telefone com DDD");
   });
-  it("menor pode ficar sem e-mail e telefone", () => {
-    expect(errosMorador(m({ nascimento: "2016-01-01", email: "", telefone: "" }), hoje)).toEqual(
-      [],
-    );
+  it("menor também precisa de e-mail e telefone (todos os 4 campos são obrigatórios)", () => {
+    const e = errosMorador(m({ nascimento: "2016-01-01", email: "", telefone: "" }), hoje);
+    expect(e).toEqual(["e-mail", "telefone com DDD"]);
+    expect(errosMorador(m({ nascimento: "2016-01-01" }), hoje)).toEqual([]);
   });
-  it("nascimento no futuro ou vazio é recusado", () => {
+  it("nascimento é opcional; no futuro ou inválido é recusado", () => {
     expect(errosMorador(m({ nascimento: "2027-01-01" }), hoje)).toContain("data de nascimento");
-    expect(errosMorador(m({ nascimento: "" }), hoje)).toContain("data de nascimento");
+    expect(errosMorador(m({ nascimento: "" }), hoje)).toEqual([]);
+  });
+  it("CPF inválido e nome curto são recusados", () => {
+    expect(errosMorador(m({ cpf: "111.111.111-11" }), hoje)).toContain("CPF válido");
+    expect(errosMorador(m({ nome: "Al" }), hoje)).toContain("nome completo");
   });
   it("morador repetido (nome ou CPF) é recusado", () => {
     expect(errosLista([m({}), m({ id: "b", nome: "Outra Pessoa" })])).toContain(
@@ -287,5 +293,61 @@ describe("PDF do pacote", () => {
     expect(tipoArquivo(new Uint8Array([0xff, 0xd8, 0xff, 0x00]))).toBe("jpg");
     expect(tipoArquivo(new Uint8Array([0x89, 0x50, 0x4e, 0x47]))).toBe("png");
     expect(tipoArquivo(new Uint8Array([1, 2, 3, 4]))).toBe("outro");
+  });
+});
+
+describe("ficha única + locatário mora no imóvel (t_b6bfb842)", () => {
+  const hoje = "2026-12-18";
+  const ana = m({});
+  const bia = m({
+    id: "6f1b7c1e-0000-4000-8000-000000000002",
+    nome: "Bia Fictícia",
+    cpf: "111.444.777-35",
+  });
+  it("Sim e sem moradores: nada falta", () => {
+    expect(faltasMoradores([], [], false, hoje)).toEqual([]);
+  });
+  it("Não e sem morador: falta em linguagem simples; com texto livre antigo, não", () => {
+    expect(faltasMoradores([], [], true, hoje)).toEqual(["informe quem vai morar no imóvel"]);
+    expect(faltasMoradores([], [], true, hoje, "Fulano — CPF 1")).toEqual([]);
+  });
+  it("Não com morador completo e documento libera", () => {
+    expect(faltasMoradores([ana], [itemRgMorador(ana.nome)], true, hoje)).toEqual([]);
+  });
+  it("documento é obrigatório para menor e adulto; falta nomeia a pessoa", () => {
+    const menor = m({ nascimento: "2016-01-01" });
+    expect(faltasMoradores([menor, bia], [itemRgMorador(bia.nome)], false, hoje)).toEqual([
+      "falta documento de Ana Fictícia",
+    ]);
+    expect(moradoresSemDocumento([ana, bia], [itemRgMorador(ana.nome)]).map((p) => p.nome)).toEqual(
+      ["Bia Fictícia"],
+    );
+  });
+  it("morador adicionado (mesmo com Sim) segue as regras dos 4 campos", () => {
+    expect(faltasMoradores([m({ email: "" })], [itemRgMorador(ana.nome)], false, hoje)).toEqual([
+      "falta e-mail de Ana Fictícia",
+    ]);
+  });
+  it("remover o anexo volta a contar falta", () => {
+    expect(faltasMoradores([ana], [itemRgMorador(ana.nome)], false, hoje)).toEqual([]);
+    expect(faltasMoradores([ana], [], false, hoje)).toEqual(["falta documento de Ana Fictícia"]);
+  });
+});
+
+describe("migration 20270528120000 (espelho do front)", () => {
+  const M = readFileSync(
+    "supabase/migrations/20270528120000_locacao_moradores_ficha_unica.sql",
+    "utf8",
+  );
+  const R = readFileSync(
+    "supabase/rollback/20270528120000_locacao_moradores_ficha_unica.sql",
+    "utf8",
+  );
+  it("moradores só falta quando locatario_nao_mora; documento de todos; sem GRANT na faltando", () => {
+    expect(M).toContain("IF _l.locatario_nao_mora AND btrim(coalesce(_v->>'moradores', '')) = ''");
+    expect(M).toContain("informe quem vai morar no imóvel");
+    expect(M).not.toContain("locacao_morador_adulto(p->>'nascimento'");
+    expect(M).not.toMatch(/GRANT EXECUTE ON FUNCTION public\.locacao_contrato_faltando/);
+    expect(R).toContain("DROP COLUMN IF EXISTS locatario_nao_mora");
   });
 });

@@ -155,15 +155,13 @@ describe("item 4 — prazo e trava", () => {
     expect(prazoPadraoMeses("residencial")).toBe(30);
     expect(prazoPadraoMeses("comercial")).toBe(36);
   });
-  it("prazo, vencimento e moradores em todas as garantias (front = banco)", () => {
+  it("prazo e vencimento em todas as garantias; moradores só se o locatário não mora (front = banco)", () => {
     for (const g of ["caucao", "seguro_fianca", "loft", "titulo_capitalizacao", "outras"]) {
-      expect(faltasContrato("residencial", g, {})).toEqual([
-        "prazo (meses)",
-        "dia de vencimento",
-        "moradores",
-      ]);
+      expect(faltasContrato("residencial", g, {})).toEqual(["prazo (meses)", "dia de vencimento"]);
+      expect(faltasContrato("residencial", g, {}, { naoMora: true })).toContain(
+        "informe quem vai morar no imóvel",
+      );
     }
-    expect(MIG).toContain("_f := array_append(_f, 'moradores')");
   });
 });
 

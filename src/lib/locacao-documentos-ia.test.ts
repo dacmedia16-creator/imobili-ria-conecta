@@ -166,12 +166,12 @@ describe("campos do contrato (marcadores do modelo residencial com fiador)", () 
       expect(CHAVES_CONTRATO).toContain(k);
     expect(CAMPOS_CONTRATO.every((c) => c.label.length >= 2)).toBe(true);
   });
-  it("dados completos só no residencial com fiador; prazo, vencimento e moradores em todas (t_8f09d406)", () => {
+  it("dados completos só no residencial com fiador; prazo e vencimento em todas; moradores só se o locatário não mora (t_b6bfb842)", () => {
     expect(exigeDadosContrato("residencial", "fiador")).toBe(true);
     expect(exigeDadosContrato("residencial", "caucao")).toBe(false);
     expect(exigeDadosContrato("residencial", "seguro_fianca")).toBe(false);
     expect(exigeDadosContrato("comercial", "fiador")).toBe(false);
-    const tres = ["prazo (meses)", "dia de vencimento", "moradores"];
+    const tres = ["prazo (meses)", "dia de vencimento"];
     expect(faltasContrato("residencial", "caucao", {})).toEqual(tres);
     expect(faltasContrato("residencial", "seguro_fianca", {})).toEqual(tres);
     // t_2e01a599: com fiador PF o estado civil dele também trava no comercial.
@@ -191,9 +191,9 @@ describe("campos do contrato (marcadores do modelo residencial com fiador)", () 
     expect(f[0]).toBe("nome do locatário");
     expect(f).toContain("CPF do fiador");
     expect(f).toContain("matrícula do imóvel do fiador");
-    expect(f.at(-2)).toBe("dia de vencimento");
-    expect(f.at(-1)).toBe("moradores");
-    expect(f).toHaveLength(7 * 3 + 8 + 1); // t_0ee44044: sem "início do contrato"
+    expect(f.at(-1)).toBe("dia de vencimento");
+    expect(f).not.toContain("moradores");
+    expect(f).toHaveLength(7 * 3 + 8); // t_0ee44044: sem "início do contrato"
   });
   it('vagas é obrigatório e aceita "não possui"; gás é opcional e também aceita "não possui"', () => {
     const semVagas = { ...completo(), imv_vagas: "" };
@@ -213,7 +213,6 @@ describe("campos do contrato (marcadores do modelo residencial com fiador)", () 
     expect(faltasContrato("residencial", "caucao", { imv_vagas: "" })).toEqual([
       "prazo (meses)",
       "dia de vencimento",
-      "moradores",
     ]);
   });
   it("banco tem a mesma trava de vagas (texto igual ao da tela)", () => {

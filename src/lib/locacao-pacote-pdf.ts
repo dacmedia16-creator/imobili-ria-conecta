@@ -3,7 +3,7 @@
 // privado); o corretor baixa e manda ele mesmo — o sistema não envia nada.
 import { pdfSafe } from "@/lib/owner-feedback-pdf";
 import { dataBr, enderecoCompleto } from "@/lib/locacao";
-import { mascaraCpf, moradorAdulto, type Morador } from "@/lib/locacao-moradores";
+import { mascaraCpf, type Morador } from "@/lib/locacao-moradores";
 
 export type PacoteDados = {
   codigo: string;
@@ -128,20 +128,15 @@ export async function montarPacotePdf(
   linha(`Moradores (${d.moradores.length})`, 12, bold);
   d.moradores.forEach((p, i) => {
     if (y < M + 100) nova();
-    const adulto = moradorAdulto(p.nascimento, ref);
     const item = `Cópia do RG — ${p.nome.trim()}`;
-    linha(`${i + 1}. ${p.nome}${adulto ? "" : " (menor de 18 anos)"}`, 10.5, bold);
+    linha(`${i + 1}. ${p.nome}`, 10.5, bold);
     campo("CPF", mascaraCpf(p.cpf), M + 12);
-    campo("Nascimento", dataBr(p.nascimento), M + 12);
+    campo("Nascimento", p.nascimento ? dataBr(p.nascimento) : "-", M + 12);
     campo("E-mail", p.email || "-", M + 12);
     campo("Telefone", p.telefone || "-", M + 12);
     campo(
-      "Cópia do RG",
-      !adulto
-        ? "não exigida (menor)"
-        : fora.has(item)
-          ? "NÃO ENTROU — veja o aviso no fim"
-          : "anexa neste arquivo",
+      "Documento com foto",
+      fora.has(item) ? "NÃO ENTROU — veja o aviso no fim" : "anexo neste arquivo",
       M + 12,
     );
     y -= 4;

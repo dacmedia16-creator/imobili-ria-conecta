@@ -23,7 +23,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { errorMessage } from "@/lib/errors";
 import {
   GARANTIA_LABEL,
@@ -226,23 +225,14 @@ export function DadosContrato({
                         ))}
                       </select>
                     ) : c.tipo === "longo" ? (
-                      <Textarea
+                      // t_b6bfb842: entrada única = Ficha dos moradores. O texto livre de locação antiga fica só como referência.
+                      <p
                         id={id}
-                        // t_40cff7e4: locação nova — o texto sai da "Ficha dos moradores" (acima), não se digita aqui.
-                        disabled={
-                          !editavel ||
-                          (c.k === "moradores" && (d.moradoresFicha || d.moradoresComFicha))
-                        }
-                        title={
-                          c.k === "moradores" && (d.moradoresFicha || d.moradoresComFicha)
-                            ? "Gerado da Ficha dos moradores"
-                            : undefined
-                        }
-                        value={v}
-                        rows={3}
-                        onChange={(e) => onChange?.(c.k, e.target.value)}
-                        placeholder="Ex.: Ana Exemplo — CPF 000.000.000-00"
-                      />
+                        className="whitespace-pre-line rounded-md border bg-muted/40 p-2 text-sm text-muted-foreground"
+                        data-testid="moradores-referencia"
+                      >
+                        {v.trim() || "Nenhum morador informado."}
+                      </p>
                     ) : (
                       <Input
                         id={id}
@@ -335,6 +325,7 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
   for (const k of Object.keys(mudou)) origem[k] = mudou[k] ? { o: "manual" } : { o: "vazio" };
   const faltasDados = faltasContrato(d.tipo, d.garantia, form, {
     fiadorPj: d.ficha.fiadorPessoa === "pj",
+    naoMora: d.locatarioNaoMora,
   });
   const invalidos = CAMPOS_CONTRATO.filter((c) => !valorOk(c.k, (form[c.k] ?? "").trim()));
 
@@ -591,9 +582,10 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
             "blue",
             <>
               Nesta locação ({d.tipo === "comercial" ? "comercial" : GARANTIA_LABEL[d.garantia]}){" "}
-              <b>prazo, dia de vencimento e moradores</b> são obrigatórios para enviar; os demais
-              dados ajudam o setor de contratos e não travam. O prazo já vem sugerido (
-              {prazoPadraoMeses(d.tipo)} meses) e pode ser alterado.
+              <b>prazo e dia de vencimento</b> são obrigatórios para enviar (moradores só se o
+              locatário não for morar no imóvel); os demais dados ajudam o setor de contratos e não
+              travam. O prazo já vem sugerido ({prazoPadraoMeses(d.tipo)} meses) e pode ser
+              alterado.
             </>,
           )}
         {/* Ficha completa só para o corretor da locação, gerência, gestora e setor de contratos (o banco confere de
@@ -609,9 +601,21 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
               condominio={d.imovelTipo === "condominio"}
               documentos={d.documentos}
               textoAntigo={base.valores.moradores ?? ""}
+              naoMora={d.locatarioNaoMora}
               recarregar={recarregar}
             />
           </div>
+        )}
+        {!(
+          d.corretorId === ctx.usuarioId ||
+          ctx.gerencia ||
+          ctx.papeis.includes("gestora") ||
+          ctx.papeis.includes("contratos")
+        ) && (
+          <p className="mb-3 text-sm text-muted-foreground" data-testid="moradores-sem-acesso">
+            Os moradores desta locação são preenchidos pelo corretor responsável, pela gerência ou
+            pela gestora.
+          </p>
         )}
         <DadosContrato
           d={d}
