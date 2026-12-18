@@ -81,6 +81,7 @@ export function ListaVendas<T extends LinhaListaVendas>({
   etiqueta,
   nomesDaLinha,
   avisoAbrir,
+  aoAbrirOutraImobiliaria,
 }: {
   vendas: T[];
   profileName: Record<string, string>;
@@ -106,6 +107,8 @@ export function ListaVendas<T extends LinhaListaVendas>({
   nomesDaLinha?: (s: T) => { corretores: string; lideres: string };
   /** Lista multiunidade: texto curto quando a venda não pode ser aberta daqui (clique desabilitado). */
   avisoAbrir?: (s: T) => string | null;
+  /** Lista multiunidade (E3): venda de outra imobiliária da pessoa. Devolve true se tratou o clique (troca e abre). */
+  aoAbrirOutraImobiliaria?: (s: T) => boolean;
 }) {
   const corretoresDe = (s: T) =>
     nomesDaLinha ? nomesDaLinha(s).corretores : nomesCorretores(s, profileName);
@@ -113,6 +116,7 @@ export function ListaVendas<T extends LinhaListaVendas>({
     nomesDaLinha ? nomesDaLinha(s).lideres : nomesLideres(s, profileName, liderIdByCorretor);
   const abrir = (s: T) => {
     if (avisoAbrir?.(s)) return;
+    if (aoAbrirOutraImobiliaria?.(s)) return;
     onAbrir(s.id);
   };
   const datas = (s: T) => datasDaVendaNaLista(s, assinadaNoHistorico(s));
@@ -166,6 +170,9 @@ export function ListaVendas<T extends LinhaListaVendas>({
                       className="truncate"
                       aoClicar={aoClicarLink}
                       aviso={avisoAbrir?.(s) ?? null}
+                      interceptar={
+                        aoAbrirOutraImobiliaria ? () => aoAbrirOutraImobiliaria(s) : undefined
+                      }
                     />
                   </div>
                   <MidiaDaVenda s={s} />
@@ -269,6 +276,9 @@ export function ListaVendas<T extends LinhaListaVendas>({
                         s={s}
                         aoClicar={aoClicarLink}
                         aviso={avisoAbrir?.(s) ?? null}
+                        interceptar={
+                          aoAbrirOutraImobiliaria ? () => aoAbrirOutraImobiliaria(s) : undefined
+                        }
                       />
                     </div>
                     <MidiaDaVenda s={s} />
@@ -327,13 +337,16 @@ function CodigoDaVenda({
   className,
   aoClicar,
   aviso,
+  interceptar,
 }: {
   s: LinhaListaVendas;
   className?: string;
   aoClicar?: () => void;
   aviso: string | null;
+  interceptar?: () => boolean;
 }) {
-  if (!aviso) return <LinkVenda s={s} className={className} aoClicar={aoClicar} />;
+  if (!aviso)
+    return <LinkVenda s={s} className={className} aoClicar={aoClicar} interceptar={interceptar} />;
   return (
     <span className={`min-w-0 ${className ?? ""}`} title={aviso} data-testid="venda-sem-abrir">
       <span className="font-medium">{codigoDaVenda(s)}</span>
@@ -350,10 +363,13 @@ function LinkVenda({
   s,
   className,
   aoClicar,
+  interceptar,
 }: {
   s: LinhaListaVendas;
   className?: string;
   aoClicar?: () => void;
+  /** Lista multiunidade (E3): true = a troca de imobiliária trata o clique; não navega daqui. */
+  interceptar?: () => boolean;
 }) {
   const codigo = codigoDaVenda(s);
   return (
@@ -362,6 +378,10 @@ function LinkVenda({
       params={{ id: s.id }}
       onClick={(e) => {
         e.stopPropagation();
+        if (interceptar?.()) {
+          e.preventDefault();
+          return;
+        }
         aoClicar?.();
       }}
       aria-label={`Abrir venda ${codigo}`}

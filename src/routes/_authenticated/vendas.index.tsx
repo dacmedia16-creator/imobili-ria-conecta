@@ -106,7 +106,11 @@ import {
   type CursorUnificada,
   type EstadoUnificada,
 } from "@/lib/vendas-unificada";
-import { carregarMinhasUnidades, unidadeAtual } from "@/lib/unidade-ativa";
+import { carregarMinhasUnidades, unidadeAtual, type Unidade } from "@/lib/unidade-ativa";
+import {
+  abrirVendaDeOutraImobiliaria,
+  podeTrocarParaVenda,
+} from "@/lib/abrir-venda-outra-imobiliaria";
 import { chipsFiltrosVendas, rotuloMinhaVez, type ChaveChipVendas } from "@/lib/telas-lote3";
 import {
   PAPEIS_COLUNA_LIDER,
@@ -294,6 +298,8 @@ function SalesList() {
   const [imobFilter, setImobFilter] = useState<string>("todas");
   const orgFiltro = unificada && imobFilter !== "todas" ? imobFilter : null;
   const [orgAtualId, setOrgAtualId] = useState<string | null>(null);
+  const [minhasUnidades, setMinhasUnidades] = useState<Unidade[]>([]);
+  const trocandoRef = useRef(false);
   const [usoImob, setUsoImob] = useState<Record<string, number>>({});
   const [unifTemMais, setUnifTemMais] = useState(false);
   const [unifLimitado, setUnifLimitado] = useState(false);
@@ -477,6 +483,7 @@ function SalesList() {
         const unidades = await carregarMinhasUnidades();
         if (controller.signal.aborted) return;
         setOrgAtualId(unidadeAtual(unidades)?.id ?? null);
+        setMinhasUnidades(unidades);
         try {
           setUsoImob(lerUsoImobiliarias(window.localStorage));
         } catch {
@@ -1093,6 +1100,32 @@ function SalesList() {
   // só abre a venda cuja imobiliária é comprovadamente a atual.
   const vendaDeOutraImobiliaria = (s: SalesListRow) =>
     unificada && (orgAtualId === null || !s.organization_id || s.organization_id !== orgAtualId);
+  // E3: com vínculo ativo confirmado na imobiliária da venda, o clique usa a troca auditada e abre a venda.
+  // Sem vínculo / sem a imobiliária atual confirmada: continua a trava (avisoAbrir).
+  const podeAbrirTrocando = (s: SalesListRow) =>
+    vendaDeOutraImobiliaria(s) && podeTrocarParaVenda(minhasUnidades, s.organization_id);
+  const abrirTrocandoImobiliaria = (s: SalesListRow): boolean => {
+    if (!podeAbrirTrocando(s) || !user?.id || !s.organization_id) return false;
+    if (trocandoRef.current) return true;
+    trocandoRef.current = true;
+    const org = s.organization_id;
+    const nome =
+      estadoUnif?.imobiliarias.find((i) => i.id === org)?.nome ?? s.org_nome ?? "imobiliária";
+    markSalesListForReturn();
+    void abrirVendaDeOutraImobiliaria({
+      uid: user.id,
+      vendaId: s.id,
+      orgDestino: org,
+      nomeDestino: nome,
+      unidades: minhasUnidades,
+    }).then((r) => {
+      if (!r.ok) {
+        trocandoRef.current = false;
+        toast.error(r.mensagem);
+      }
+    });
+    return true;
+  };
   const escolherImobiliaria = (id: string) => {
     setImobFilter(id);
     if (id !== "todas") {
@@ -1688,9 +1721,10 @@ function SalesList() {
                         lideres: (s.lideres_nomes ?? []).join(", "),
                       }),
                       avisoAbrir: (s: SalesListRow) =>
-                        vendaDeOutraImobiliaria(s)
+                        vendaDeOutraImobiliaria(s) && !podeAbrirTrocando(s)
                           ? "Para abrir, troque para esta imobiliária."
                           : null,
+                      aoAbrirOutraImobiliaria: abrirTrocandoImobiliaria,
                     }
                   : {})}
                 agingLimites={agingLimites}
