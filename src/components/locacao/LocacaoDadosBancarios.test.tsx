@@ -143,7 +143,13 @@ describe("LocacaoDadosBancarios (tela)", () => {
   });
 
   it("somente leitura: com dados mostra o resumo sem Editar; sem dados não abre campos", async () => {
-    db.ler.mockResolvedValue({ titular: "Titular Fictício", documento: "12345678909", banco: "341", agencia: "1", conta: "2" });
+    db.ler.mockResolvedValue({
+      titular: "Titular Fictício",
+      documento: "12345678909",
+      banco: "341",
+      agencia: "1",
+      conta: "2",
+    });
     render(<LocacaoDadosBancarios {...props({ editavel: false })} />);
     await screen.findByTestId("locacao-dados-bancarios-resumo");
     expect(screen.queryByRole("button", { name: "Editar" })).toBeNull();

@@ -426,7 +426,9 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
                   >
                     <div className="flex items-start gap-2">
                       <span aria-hidden>
-                        {anexos.length || (ehItemDadosBancarios(item) && dadosBancSalvos) ? "📄" : "⬜"}
+                        {anexos.length || (ehItemDadosBancarios(item) && dadosBancSalvos)
+                          ? "📄"
+                          : "⬜"}
                       </span>
                       <span className="flex-1">
                         {item}

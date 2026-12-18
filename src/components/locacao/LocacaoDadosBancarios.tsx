@@ -107,7 +107,11 @@ export function LocacaoDadosBancarios({
           idPrefix={`dbanc-${locacaoId}`}
         />
         {erro && (
-          <p role="alert" className="text-sm text-destructive" data-testid="locacao-dados-bancarios-erro">
+          <p
+            role="alert"
+            className="text-sm text-destructive"
+            data-testid="locacao-dados-bancarios-erro"
+          >
             {erro}
           </p>
         )}
@@ -146,7 +150,13 @@ export function LocacaoDadosBancarios({
           <b>{salvo.titular}</b> · {resumoConta(salvo)}
         </span>
         {editavel && (
-          <Button type="button" variant="outline" className="min-h-11" disabled={ocupado} onClick={abrir}>
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-11"
+            disabled={ocupado}
+            onClick={abrir}
+          >
             Editar
           </Button>
         )}
@@ -157,7 +167,13 @@ export function LocacaoDadosBancarios({
   // Sem dados e com arquivo antigo: o arquivo continua valendo; o formulário é opcional.
   return editavel ? (
     <div className="ml-0 mt-2 sm:ml-6">
-      <Button type="button" variant="outline" className="min-h-11" disabled={ocupado} onClick={abrir}>
+      <Button
+        type="button"
+        variant="outline"
+        className="min-h-11"
+        disabled={ocupado}
+        onClick={abrir}
+      >
         Preencher os dados
       </Button>
     </div>
