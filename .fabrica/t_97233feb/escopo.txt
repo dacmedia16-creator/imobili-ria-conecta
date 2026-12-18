@@ -7,3 +7,4 @@ supabase/rollback/20270523120000_locacao_link_avisa_nao_aceitos.rollback.sql
 supabase/tests/locacao-link-nao-aceitos.sql
 supabase/tests/locacao-link-nao-aceitos.catalogo.txt
 supabase/tests/run-locacao-link-nao-aceitos.py
+.fabrica/t_97233feb/escopo.txt
