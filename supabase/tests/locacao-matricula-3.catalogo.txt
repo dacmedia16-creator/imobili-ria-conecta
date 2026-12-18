@@ -22,3 +22,11 @@ não vê: usuário logado não chama o RPC do link direto (só a server function
 link do locatário não oferece matrícula (a seção de matrícula é só do fiador)
 link do fiador lê
 renda: continua aceitando o 1º arquivo
+soma: 2 pela ficha + 1 pelo link; o 2º do link é recusado (preparar)
+soma: o 2º do link é recusado (registrar, mesmo com preparo burlado)
+soma: o link continua com 1 arquivo registrado
+soma: 3 pela ficha; o 1º do link é recusado (preparar)
+soma: 3 pela ficha; o 1º do link é recusado (registrar, mesmo com preparo burlado)
+envio: 1 pela ficha + 2 pelo link cabem (1+2=3)
+envio: o link do fiador é enviado
+envio: o item de matrícula termina com no máximo 3 arquivos ativos (copia só o que cabe)

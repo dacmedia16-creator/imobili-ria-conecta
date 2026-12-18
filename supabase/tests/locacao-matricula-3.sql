@@ -151,5 +151,119 @@ SELECT pg_temp.ok(public.locacao_documento_preparar((SELECT id FROM alvo WHERE k
   'renda: continua aceitando o 1º arquivo');
 RESET ROLE;
 
+
+-- 5) Soma ficha + link: o item de matrícula nunca passa de 3 arquivos ativos (revisão 1) ----------------------------
+INSERT INTO alvo SELECT k, ensaio.id(n) FROM (VALUES ('S2', 305), ('S3', 306), ('SE', 307)) v(k, n);
+UPDATE public.locacoes SET etapa = 'pre_analise', situacao = 'ativa', devolvida = false, garantia = 'fiador',
+  ficha = '{"cep":"18035-120"}'::jsonb WHERE id IN (SELECT id FROM alvo WHERE k IN ('S2', 'S3', 'SE'));
+INSERT INTO public.locacao_pre_modos(locacao_id, organization_id, modo) SELECT id, ensaio.id(101), 'cliente' FROM alvo
+  WHERE k IN ('S2', 'S3', 'SE') ON CONFLICT (locacao_id) DO UPDATE SET modo = 'cliente';
+-- 5a) 2 pela ficha + link: o 1º do link entra, o 2º é recusado
+SELECT ensaio.login(3);
+INSERT INTO up SELECT 'sa' || n, public.locacao_documento_preparar((SELECT id FROM alvo WHERE k = 'S2'),
+  pg_temp.item((SELECT id FROM alvo WHERE k = 'S2')), 'pdf')->>'path' FROM generate_series(1, 2) n;
+RESET ROLE;
+SELECT pg_temp.objeto(path) FROM up WHERE k LIKE 'sa%';
+SELECT ensaio.login(3);
+SELECT pg_temp.e(public.locacao_documento_registrar((SELECT id FROM alvo WHERE k = 'S2'), pg_temp.item((SELECT id FROM alvo WHERE k = 'S2')),
+  path, k || '.pdf')) FROM up WHERE k LIKE 'sa%' ORDER BY k;
+RESET ROLE;
+SELECT ensaio.login(3);
+INSERT INTO toks SELECT 'S2', public.locacao_pre_links_emitir((SELECT id FROM alvo WHERE k = 'S2'), 'fiador')->>'token';
+RESET ROLE;
+SET LOCAL ROLE service_role;
+INSERT INTO up SELECT 'sl1', public.locacao_pre_link_preparar(pg_temp.t('S2'), pg_temp.ip(), 'pdf')->>'path';
+RESET ROLE;
+SELECT pg_temp.objeto(pg_temp.p('sl1'));
+SET LOCAL ROLE service_role;
+SELECT pg_temp.e(public.locacao_pre_link_registrar(pg_temp.t('S2'), pg_temp.ip(), pg_temp.p('sl1'), 'sl1.pdf'));
+RESET ROLE;
+SET LOCAL ROLE service_role;
+SELECT pg_temp.ok(NOT (public.locacao_pre_link_preparar(pg_temp.t('S2'), pg_temp.ip(), 'pdf')->>'ok')::boolean,
+  'soma: 2 pela ficha + 1 pelo link; o 2º do link é recusado (preparar)');
+RESET ROLE;
+INSERT INTO up VALUES ('sl2', ensaio.id(101)::text || '/' || (SELECT id FROM alvo WHERE k = 'S2')::text || '/pre-fiador/' || gen_random_uuid()::text || '.pdf');
+INSERT INTO public.locacao_pre_link_arquivos(link_id, organization_id, path)
+  SELECT k.id, k.organization_id, pg_temp.p('sl2') FROM public.locacao_pre_links k WHERE k.locacao_id = (SELECT id FROM alvo WHERE k = 'S2');
+SELECT pg_temp.objeto(pg_temp.p('sl2'));
+SET LOCAL ROLE service_role;
+SELECT pg_temp.ok(NOT (public.locacao_pre_link_registrar(pg_temp.t('S2'), pg_temp.ip(), pg_temp.p('sl2'), 'sl2.pdf')->>'ok')::boolean,
+  'soma: o 2º do link é recusado (registrar, mesmo com preparo burlado)');
+SELECT pg_temp.ok(jsonb_array_length(public.locacao_pre_link_ler(pg_temp.t('S2'), pg_temp.ip())->'arquivos') = 1,
+  'soma: o link continua com 1 arquivo registrado');
+RESET ROLE;
+-- 5b) 3 pela ficha: o link recusa já o 1º
+SELECT ensaio.login(3);
+INSERT INTO up SELECT 'sb' || n, public.locacao_documento_preparar((SELECT id FROM alvo WHERE k = 'S3'),
+  pg_temp.item((SELECT id FROM alvo WHERE k = 'S3')), 'pdf')->>'path' FROM generate_series(1, 3) n;
+RESET ROLE;
+SELECT pg_temp.objeto(path) FROM up WHERE k LIKE 'sb%';
+SELECT ensaio.login(3);
+SELECT pg_temp.e(public.locacao_documento_registrar((SELECT id FROM alvo WHERE k = 'S3'), pg_temp.item((SELECT id FROM alvo WHERE k = 'S3')),
+  path, k || '.pdf')) FROM up WHERE k LIKE 'sb%' ORDER BY k;
+RESET ROLE;
+SELECT ensaio.login(3);
+INSERT INTO toks SELECT 'S3', public.locacao_pre_links_emitir((SELECT id FROM alvo WHERE k = 'S3'), 'fiador')->>'token';
+RESET ROLE;
+SET LOCAL ROLE service_role;
+SELECT pg_temp.ok(NOT (public.locacao_pre_link_preparar(pg_temp.t('S3'), pg_temp.ip(), 'pdf')->>'ok')::boolean,
+  'soma: 3 pela ficha; o 1º do link é recusado (preparar)');
+RESET ROLE;
+INSERT INTO up VALUES ('sb4', ensaio.id(101)::text || '/' || (SELECT id FROM alvo WHERE k = 'S3')::text || '/pre-fiador/' || gen_random_uuid()::text || '.pdf');
+INSERT INTO public.locacao_pre_link_arquivos(link_id, organization_id, path)
+  SELECT k.id, k.organization_id, pg_temp.p('sb4') FROM public.locacao_pre_links k WHERE k.locacao_id = (SELECT id FROM alvo WHERE k = 'S3');
+SELECT pg_temp.objeto(pg_temp.p('sb4'));
+SET LOCAL ROLE service_role;
+SELECT pg_temp.ok(NOT (public.locacao_pre_link_registrar(pg_temp.t('S3'), pg_temp.ip(), pg_temp.p('sb4'), 'sb4.pdf')->>'ok')::boolean,
+  'soma: 3 pela ficha; o 1º do link é recusado (registrar, mesmo com preparo burlado)');
+RESET ROLE;
+-- 5c) Envio: 1 pela ficha + 2 pelo link (cabe); depois o corretor anexa mais 1 pela ficha (ativos 2) -> o envio copia só 1
+SELECT ensaio.login(3);
+INSERT INTO up SELECT 'sc' || n, public.locacao_documento_preparar((SELECT id FROM alvo WHERE k = 'SE'),
+  pg_temp.item((SELECT id FROM alvo WHERE k = 'SE')), 'pdf')->>'path' FROM generate_series(1, 1) n;
+RESET ROLE;
+SELECT pg_temp.objeto(path) FROM up WHERE k LIKE 'sc%';
+SELECT ensaio.login(3);
+SELECT pg_temp.e(public.locacao_documento_registrar((SELECT id FROM alvo WHERE k = 'SE'), pg_temp.item((SELECT id FROM alvo WHERE k = 'SE')),
+  path, k || '.pdf')) FROM up WHERE k LIKE 'sc%' ORDER BY k;
+RESET ROLE;
+SELECT ensaio.login(3);
+INSERT INTO toks SELECT 'SE', public.locacao_pre_links_emitir((SELECT id FROM alvo WHERE k = 'SE'), 'fiador')->>'token';
+RESET ROLE;
+SET LOCAL ROLE service_role;
+INSERT INTO up SELECT 'se1', public.locacao_pre_link_preparar(pg_temp.t('SE'), pg_temp.ip(), 'pdf')->>'path';
+RESET ROLE;
+SELECT pg_temp.objeto(pg_temp.p('se1'));
+SET LOCAL ROLE service_role;
+SELECT pg_temp.e(public.locacao_pre_link_registrar(pg_temp.t('SE'), pg_temp.ip(), pg_temp.p('se1'), 'se1.pdf'));
+RESET ROLE;
+SET LOCAL ROLE service_role;
+INSERT INTO up SELECT 'se2', public.locacao_pre_link_preparar(pg_temp.t('SE'), pg_temp.ip(), 'pdf')->>'path';
+RESET ROLE;
+SELECT pg_temp.objeto(pg_temp.p('se2'));
+SET LOCAL ROLE service_role;
+SELECT pg_temp.e(public.locacao_pre_link_registrar(pg_temp.t('SE'), pg_temp.ip(), pg_temp.p('se2'), 'se2.pdf'));
+RESET ROLE;
+SET LOCAL ROLE service_role;
+SELECT pg_temp.ok(jsonb_array_length(public.locacao_pre_link_ler(pg_temp.t('SE'), pg_temp.ip())->'arquivos') = 2,
+  'envio: 1 pela ficha + 2 pelo link cabem (1+2=3)');
+RESET ROLE;
+SELECT ensaio.login(3);
+INSERT INTO up SELECT 'sd' || n, public.locacao_documento_preparar((SELECT id FROM alvo WHERE k = 'SE'),
+  pg_temp.item((SELECT id FROM alvo WHERE k = 'SE')), 'pdf')->>'path' FROM generate_series(1, 1) n;
+RESET ROLE;
+SELECT pg_temp.objeto(path) FROM up WHERE k LIKE 'sd%';
+SELECT ensaio.login(3);
+SELECT pg_temp.e(public.locacao_documento_registrar((SELECT id FROM alvo WHERE k = 'SE'), pg_temp.item((SELECT id FROM alvo WHERE k = 'SE')),
+  path, k || '.pdf')) FROM up WHERE k LIKE 'sd%' ORDER BY k;
+RESET ROLE;
+SET LOCAL ROLE service_role;
+SELECT pg_temp.e(public.locacao_pre_link_salvar(pg_temp.t('SE'), pg_temp.ip(),
+  '{"nome":"Fiador Ficticio Teste","cpf":"529.982.247-25","renda":"5000","matricula":"12345"}'::jsonb));
+SELECT pg_temp.ok((public.locacao_pre_link_enviar(pg_temp.t('SE'), pg_temp.ip())->>'ok')::boolean, 'envio: o link do fiador é enviado');
+RESET ROLE;
+SELECT pg_temp.ok(pg_temp.ndocs((SELECT id FROM alvo WHERE k = 'SE'), pg_temp.item((SELECT id FROM alvo WHERE k = 'SE'))) = 3,
+  'envio: o item de matrícula termina com no máximo 3 arquivos ativos (copia só o que cabe)');
+
 SELECT CASE WHEN ok THEN 'ok    ' ELSE 'FALHA ' END || msg FROM r;
 SELECT 'TOTAL=' || count(*) || ' ok=' || count(*) FILTER (WHERE ok) || ' falhas=' || count(*) FILTER (WHERE NOT ok) FROM r;
