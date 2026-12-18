@@ -1,0 +1,10 @@
+src/components/locacao/AnexoMultiplo.tsx
+src/components/locacao/AnexoMultiplo.test.tsx
+src/components/locacao/LocacaoFicha.tsx
+src/routes/locacao-pre.$token.tsx
+src/lib/locacao.ts
+src/lib/locacao-link-arquivos.test.ts
+supabase/migrations/20270521120000_locacao_matricula_ate_3_arquivos.sql
+supabase/rollback/20270521120000_locacao_matricula_ate_3_arquivos.rollback.sql
+supabase/tests/locacao-matricula-3*
+.fabrica/t_2fd50925/escopo.txt
