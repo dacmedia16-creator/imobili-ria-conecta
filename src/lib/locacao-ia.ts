@@ -200,7 +200,6 @@ export function sugestoesDoDocumento(
       if (raw.averbacao_divorcio === true) por(out, `${pre}_estado_civil`, "divorciado(a)");
       else {
         por(out, `${pre}_estado_civil`, "casado(a)");
-        por(out, `${pre}_regime`, txt(raw.regime_casamento, 100));
       }
       const titular = { nome: atuais[`${pre}_nome`], cpf: atuais[`${pre}_cpf`] };
       const achadas = pessoas.filter((p) => mesmaPessoa(p, titular));
