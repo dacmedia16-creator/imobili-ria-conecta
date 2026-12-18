@@ -20,6 +20,8 @@ const semAcento = (t: string) =>
 export function tipoDoItem(item: string): TipoDocLocacao {
   // t_40cff7e4: RG dos moradores vai só para o pacote da administradora; a IA não lê (não é locatário/fiador/dono).
   if (item.startsWith("Cópia do RG — ")) return "outro";
+  // t_d4dc2208: dados bancários são digitados na tela (não há documento para a IA ler). Arquivos antigos do item seguem válidos.
+  if (item === "Formulário do proprietário (dados bancários p/ repasse)") return "outro";
   const t = semAcento(item);
   if (/certidao|casamento/.test(t)) return "certidao";
   if (/matricula/.test(t)) return "matricula";

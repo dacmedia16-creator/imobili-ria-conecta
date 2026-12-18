@@ -294,7 +294,9 @@ describe("tipo de documento a partir do checklist padrão", () => {
     expect(tipoDoItem("Certidão de casamento do fiador (se casado)")).toBe("certidao");
     expect(tipoDoItem("Matrícula atualizada do imóvel")).toBe("matricula");
     expect(tipoDoItem("Último IPTU / conta de consumo")).toBe("contas");
+    // t_d4dc2208: dados bancários são digitados na tela; a IA não procura esse item (arquivo antigo segue válido).
     expect(tipoDoItem("Formulário do proprietário (dados bancários p/ repasse)")).toBe("outro");
+    expect(itemLidoPorIa("Formulário do proprietário (dados bancários p/ repasse)")).toBe(false);
     expect(itemLidoPorIa("Comprovante do depósito da caução")).toBe(false);
   });
   it("prompt diz de quem é o documento e nunca leva dado pessoal", () => {

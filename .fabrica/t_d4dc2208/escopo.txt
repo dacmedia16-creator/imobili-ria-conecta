@@ -1,0 +1,12 @@
+supabase/migrations/20270522120000_locacao_dados_bancarios.sql
+supabase/rollback/20270522120000_locacao_dados_bancarios.rollback.sql
+supabase/tests/locacao-dados-bancarios*
+src/components/locacao/LocacaoDadosBancarios*
+src/components/locacao/LocacaoDocumentacao.tsx
+src/lib/locacao-dados-bancarios*
+src/lib/locacao-db.ts
+src/lib/locacao-ia.ts
+src/lib/locacao-ia.functions.ts
+src/lib/locacao-documentos-ia.test.ts
+.fabrica/t_d4dc2208/escopo.txt
+src/components/locacao/LocacaoDocumentacao.dadosbancarios.test.tsx

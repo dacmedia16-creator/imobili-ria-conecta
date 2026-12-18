@@ -1,0 +1,78 @@
+base: item aparece no checklist e falta
+base: sem linha de dados bancários
+ver: Administrador (ator 1) pode
+salvar: Administrador (ator 1) pode
+ver: Corretor da locação (ator 3) pode
+salvar: Corretor da locação (ator 3) pode
+ver: Gestora (ator 5) pode
+salvar: Gestora (ator 5) pode
+ver: Contratos (ator 6) pode
+salvar: Contratos (ator 6) pode
+ver: Vistoria (ator 7) pode
+salvar: Vistoria (ator 7) pode
+ver: Staff (locacao_pode_ver já libera) (ator 9) pode
+salvar: Staff (locacao_pode_ver já libera) (ator 9) pode
+ver: Financeiro global (ator 10) pode
+salvar: Financeiro global (ator 10) pode
+ver: Gestor líder (ator 12) pode
+salvar: Gestor líder (ator 12) pode
+ver: Team Leader líder (ator 13) pode
+salvar: Team Leader líder (ator 13) pode
+ver: Outro corretor da mesma org (ator 4) NÃO pode
+salvar: Outro corretor da mesma org (ator 4) NÃO pode
+ver: Corretor da equipe que não é o dono (ator 8) NÃO pode
+salvar: Corretor da equipe que não é o dono (ator 8) NÃO pode
+ver: Financeiro só Locação (ator 11) NÃO pode
+salvar: Financeiro só Locação (ator 11) NÃO pode
+ver: Gestor não líder (ator 14) NÃO pode
+salvar: Gestor não líder (ator 14) NÃO pode
+ver: TL não líder (ator 15) NÃO pode
+salvar: TL não líder (ator 15) NÃO pode
+ver: Jurídico (ator 16) NÃO pode
+salvar: Jurídico (ator 16) NÃO pode
+ver: Administrador de OUTRA organização (ator 17) NÃO pode
+salvar: Administrador de OUTRA organização (ator 17) NÃO pode
+ver: Sem login (anon) (ator 18) NÃO pode
+salvar: Sem login (anon) (ator 18) NÃO pode
+ver: Inativo (ator 19) NÃO pode
+salvar: Inativo (ator 19) NÃO pode
+ver: Módulo desligado (ator 20) NÃO pode
+salvar: Módulo desligado (ator 20) NÃO pode
+efeito: negado não alterou o registro salvo
+ver: dono recebe o que salvou
+ver: locação sem dados devolve nulo
+outra locação: corretor de outra locação (ator 4) não vê
+validação: sem titular é recusado (22023)
+validação: sem CPF/CNPJ é recusado (22023)
+validação: CPF/CNPJ com 12 dígitos é recusado (22023)
+validação: sem PIX nem conta é recusado (22023)
+validação: PIX sem tipo é recusado (22023)
+validação: banco sem conta é recusado (22023)
+validação: campo desconhecido é recusado (22023)
+validação: tipo de conta inválido é recusado (22023)
+validação: e-mail PIX inválido é recusado (22023)
+validação: recusa não alterou o registro
+validação: CNPJ de 14 dígitos com banco+agência+conta é aceito
+salvar de novo substitui (1 linha por locação)
+tabela: RLS ligado
+tabela: authenticated e anon sem acesso direto
+tabela: select direto negado (42501)
+rpc: anon sem EXECUTE em ver/salvar
+rpc: auxiliares internos sem EXECUTE para authenticated
+rpc: SECURITY DEFINER com search_path vazio
+evento: só o texto fixo, sem valores
+link do cliente: nenhuma outra função lê a tabela
+link do cliente: anon não executa leitura de dados bancários
+faltando: com dados salvos o item não falta
+partes_json: item entregue por dados
+faltando: outra locação sem dados continua faltando
+faltando: arquivo antigo (compatibilidade) conta como entregue
+partes_json: item entregue por arquivo
+faltando: arquivo removido não conta
+partes_json: arquivo removido não conta como entregue
+faltando: dados salvos em OUTRA locação não valem aqui
+completa: só falta o formulário e a data ainda é nula
+completa: salvar os dados como corretor da locação é aceito
+completa: docs_completos_em deixou de ser nulo
+completa: existe 1 evento de documentação completa
+completa: a data é a do formulário (último a ser entregue)
