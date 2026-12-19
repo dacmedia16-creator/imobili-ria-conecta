@@ -145,7 +145,13 @@ try {
     `!!document.querySelector('[data-testid="aba-preenchimento"]') && !!document.querySelector('[data-testid="acomp-nivel"]')`,
     120000,
   );
-  const medir = `(async () => {
+  // `esperada` = data-testid da aba que já deve estar marcada (aria-current) antes de medir: evita medir a tela anterior
+  // enquanto a rota nova ainda troca (a aba Preenchimento só aparece depois de ler o módulo).
+  const medirAba = (esperada) => `(async () => {
+    for (let i = 0; i < 400; i++) {
+      if (document.querySelector('[data-testid="abas-metas-2027"] [data-testid="' + ${JSON.stringify(esperada)} + '"][aria-current="page"]')) break;
+      await new Promise(r => setTimeout(r, 150));
+    }
     let antes = '';
     for (let i = 0; i < 40; i++) {
       await Promise.all(document.getAnimations().map(a => a.finished.catch(() => null)));
@@ -183,7 +189,7 @@ try {
     };
   })()`;
   const medidas = [];
-  medidas.push(await avaliar(medir)); // Acompanhar (padrão)
+  medidas.push(await avaliar(medirAba("aba-acompanhar"))); // Acompanhar (padrão)
   // TOCA em Ajustar metas.
   await tocarEm("a aba Ajustar metas", '[data-testid="aba-cxi"]');
   await ate(
@@ -191,7 +197,7 @@ try {
     `location.search.includes('v=corretor-x-imobiliaria') && !!document.querySelector('[data-testid="cxi-titulo"]') && document.querySelectorAll('[data-testid="abas-metas-2027"]').length === 1`,
     60000,
   );
-  medidas.push(await avaliar(medir));
+  medidas.push(await avaliar(medirAba("aba-cxi")));
   // TOCA em Preenchimento → /minha-carreira/plano?v=equipe (com a mesma barra).
   await tocarEm("a aba Preenchimento", '[data-testid="aba-preenchimento"]');
   await ate(
@@ -206,7 +212,7 @@ try {
     `(() => { const s = document.createElement('style'); s.textContent = '::-webkit-scrollbar{width:15px;height:15px;background:#ddd}'; document.head.appendChild(s); document.documentElement.style.overflowY = 'scroll'; return true; })()`,
   );
   await espera(400);
-  medidas.push(await avaliar(medir));
+  medidas.push(await avaliar(medirAba("aba-preenchimento")));
   saida = { medidas, errosPagina };
 } catch (e) {
   saida = { erro: e.message, errosPagina };
