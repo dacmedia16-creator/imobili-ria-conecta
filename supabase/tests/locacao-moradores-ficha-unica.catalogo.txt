@@ -1,0 +1,52 @@
+# Catálogo t_b6bfb842 + t_623eeb59: 51 = 28 (anteriores) + 23 novos (md5 das funções 4 + ciclo 4 estados x 3 = 12 + efeito ausente 1 + salvar sem login/outra imobiliária 2 + e-mail/telefone obrigatórios 2 + gravações positivas 2)
+acl antes: anon sem execução em faltando e itens
+acl antes: authenticated sem execução em faltando e itens
+acl migration: anon sem execução em faltando e itens
+acl migration: authenticated sem execução em faltando e itens
+acl rollback: anon sem execução em faltando e itens
+acl rollback: authenticated sem execução em faltando e itens
+acl reaplicada: anon sem execução em faltando e itens
+acl reaplicada: authenticated sem execução em faltando e itens
+acl migration: definir resposta só para authenticated (anon sem execução)
+acl reaplicada: definir resposta só para authenticated (anon sem execução)
+sem login: chamada direta a faltando e itens barrada (42501)
+outra imobiliária (logado): chamada direta a faltando e itens barrada (42501)
+sem login: definir resposta barrada (42501)
+outra imobiliária: definir resposta barrada (42501)
+outra imobiliária: a resposta não mudou (efeito ausente)
+mesma imobiliária: responder Não grava
+mesma imobiliária: responder Sim volta ao padrão
+locação antiga sem resposta salva = Sim (padrão)
+Sim sem moradores: não cobra moradores (só prazo e vencimento)
+Sim com tudo preenchido: nada falta
+Não sem morador: falta "informe quem vai morar no imóvel"
+Não com morador informado: libera
+documento com foto exigido de todos: adulto e menor
+sem moradores: nenhum documento exigido
+rollback: coluna removida
+rollback: faltando volta a cobrar moradores
+rollback: documento volta a ser só do adulto
+reaplicada: coluna volta
+md5 rollback = produção: locacao_moradores_salvar
+md5 rollback = produção: locacao_contrato_faltando
+md5 rollback = produção: locacao_morador_itens
+md5 reaplicada = migration nas 3 funções
+ciclo antes: ciclo encerrado sem cabeçalho barrado (42501)
+ciclo antes: cabeçalho vencido barrado (42501)
+ciclo antes: cabeçalho certo passa a trava (chega à validação 22023)
+ciclo migration: ciclo encerrado sem cabeçalho barrado (42501)
+ciclo migration: cabeçalho vencido barrado (42501)
+ciclo migration: cabeçalho certo passa a trava (chega à validação 22023)
+ciclo rollback: ciclo encerrado sem cabeçalho barrado (42501)
+ciclo rollback: cabeçalho vencido barrado (42501)
+ciclo rollback: cabeçalho certo passa a trava (chega à validação 22023)
+ciclo reaplicada: ciclo encerrado sem cabeçalho barrado (42501)
+ciclo reaplicada: cabeçalho vencido barrado (42501)
+ciclo reaplicada: cabeçalho certo passa a trava (chega à validação 22023)
+ciclo: nenhuma tentativa barrada gravou nada (efeito ausente)
+sem login: salvar moradores barrado (42501)
+outra imobiliária: salvar moradores barrado (42501) e nada gravado
+e-mail obrigatório para todos: sem e-mail é recusado (22023)
+telefone obrigatório para todos: sem telefone é recusado (22023)
+salvar sem ciclo e sem cabeçalho: grava (nascimento vazio vale) e não devolve revisao_ficha
+salvar em locação com ciclo e cabeçalho certo: grava e devolve revisao_ficha (sucessora)

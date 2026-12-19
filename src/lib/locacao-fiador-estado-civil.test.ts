@@ -51,7 +51,7 @@ describe("certidão de casamento só para casado ou união estável", () => {
 });
 
 describe("estado civil do fiador obrigatório", () => {
-  const tres = ["prazo (meses)", "dia de vencimento", "moradores"];
+  const tres = ["prazo (meses)", "dia de vencimento"];
   it("residencial com fiador: continua cobrando (já cobrava)", () => {
     expect(faltasContrato("residencial", "fiador", {})).toContain("estado civil do fiador");
   });
