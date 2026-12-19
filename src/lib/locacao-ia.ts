@@ -23,7 +23,8 @@ export function tipoDoItem(item: string): TipoDocLocacao {
   // t_d4dc2208: dados bancários são digitados na tela (não há documento para a IA ler). Arquivos antigos do item seguem válidos.
   if (item === "Formulário do proprietário (dados bancários p/ repasse)") return "outro";
   const t = semAcento(item);
-  if (/certidao|casamento/.test(t)) return "certidao";
+  // t_23222cf1: Comprovante de estado civil (nascimento OU casamento) é lido como certidão (nome/estado civil; nunca grava regime).
+  if (/certidao|casamento|comprovante de estado civil/.test(t)) return "certidao";
   if (/matricula/.test(t)) return "matricula";
   if (/\b(rg|cnh|cpf|identidade)\b/.test(t)) return "identidade";
   if (/renda|holerite|contracheque|pro.?labore/.test(t)) return "renda";

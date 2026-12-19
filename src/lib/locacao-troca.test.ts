@@ -52,12 +52,14 @@ const DOCS: Record<string, string[]> = {
     "CPF do locatário",
     "Comprovante de renda do locatário",
     "Comprovante de residência do locatário",
+    "Comprovante de estado civil do locatário",
   ],
   fiador: [
     "RG/CNH do fiador",
     "Comprovante de renda do fiador",
     "Matrícula do imóvel do fiador (quitado)",
-    "Certidão de casamento do fiador (se casado)",
+    // t_23222cf1: o comprovante (obrigatório, nascimento ou casamento) substituiu "(se casado)".
+    "Comprovante de estado civil do fiador",
   ],
   // t_1700b91e: caução não tem documento na Documentação (comprovante do depósito e termo vão ao Pós-assinatura).
   caucao: [],
@@ -66,6 +68,7 @@ const DOCS: Record<string, string[]> = {
     "Matrícula atualizada do imóvel",
     "Formulário do proprietário (dados bancários p/ repasse)",
     "Último IPTU / conta de consumo",
+    "Comprovante de estado civil do proprietário",
   ],
 };
 
@@ -157,11 +160,12 @@ describe("3) impacto seguro-fiança → fiador", () => {
   const i = impactoDaTroca(
     base({ minutas: [1], campos: { d_seg_seguradora: "porto", d_prop_nome: "X" } }),
   );
-  it("faltam os documentos obrigatórios do fiador (o '(se casado)' não trava)", () => {
+  it("faltam os documentos obrigatórios do fiador (inclui o comprovante de estado civil)", () => {
     expect(i.faltam).toEqual([
       "RG/CNH do fiador",
       "Comprovante de renda do fiador",
       "Matrícula do imóvel do fiador (quitado)",
+      "Comprovante de estado civil do fiador",
     ]);
   });
   it("links: nenhum a invalidar; oferece o do fiador (não envia sozinho)", () => {
@@ -173,7 +177,7 @@ describe("3) impacto seguro-fiança → fiador", () => {
     expect(i.devolvida).toBe(true);
     expect(i.quemAvisado).toMatch(/documentação devolvida/);
     expect(motivoDevolucaoTroca(i)).toBe(
-      "Garantia trocada de Seguro-fiança (Porto) para Fiador; faltam: RG/CNH do fiador; Comprovante de renda do fiador; Matrícula do imóvel do fiador (quitado)",
+      "Garantia trocada de Seguro-fiança (Porto) para Fiador; faltam: RG/CNH do fiador; Comprovante de renda do fiador; Matrícula do imóvel do fiador (quitado); Comprovante de estado civil do fiador",
     );
   });
   it("resumo cita minuta v1 no histórico e v2 a gerar", () => {

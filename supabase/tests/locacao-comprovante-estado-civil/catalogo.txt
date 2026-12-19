@@ -1,0 +1,63 @@
+pf: o locatário PF tem o comprovante no checklist
+pf: o proprietário PF tem o comprovante no checklist
+pf: o fiador PF tem o comprovante no checklist
+pf: o item antigo do fiador não está mais no checklist
+pf: o comprovante é obrigatório (não é opcional) nas 3 partes
+pf: sem anexo, falta nas 3 partes
+pf: a parte mostra o comprovante obrigatório e não entregue
+pj: o fiador PJ não tem o comprovante no checklist
+pj: o fiador PJ não tem falta do comprovante
+pj: locatário e proprietário PJ não têm o comprovante
+pj: o link do locatário PJ não mostra o comprovante
+pj: o link do proprietário PJ não mostra o comprovante
+pj: o link do fiador PJ não mostra o comprovante
+link: o locatário PF vê o próprio item
+link: o locatário PF não vê o item das outras partes
+link: o proprietário PF vê só o próprio item
+link: o fiador PF vê só o próprio item
+link: o fiador PF não vê mais o item antigo
+antigo: anexo no nome antigo conta como entregue (não falta)
+antigo: a parte mostra o comprovante entregue pelo anexo antigo
+antigo: o anexo antigo não é apagado nem arquivado
+antigo: o anexo antigo do fiador não vale para o locatário
+antigo: o link do fiador mostra o comprovante como enviado
+anexar: com o comprovante novo anexado, não falta
+anexar: a parte mostra entregue
+anexar: só o item anexado deixa de faltar (locatário e proprietário seguem cobrados)
+anexar: o número de itens faltando é o mesmo no checklist e na parte
+anexar: removendo o anexo do fiador volta a faltar
+antigo: removendo o anexo antigo volta a faltar
+equiv: o comprovante do locatário não tem equivalente antigo
+regra antiga: (se casado) deixou de existir (doc_conjugal falso)
+regra antiga: o comprovante nunca é conjugal
+config: a imobiliária da lista personalizada ganhou o comprovante do locatário
+config: o comprovante do fiador entrou no lugar do item antigo (mesma posição)
+config: o item antigo saiu da lista do fiador
+config: itens personalizados do locatário foram preservados
+config: a ordem dos itens que ela já tinha foi preservada
+config: a lista do proprietário ganhou o comprovante no fim
+config: o item do fiador não é duplicado
+config: chaves que a imobiliária tinha fora das 3 listas foram preservadas
+config: a lista _pj não ganhou o comprovante
+config: a imobiliária com lista personalizada vê o comprovante no link do locatário
+config: a imobiliária com lista personalizada mantém o item exclusivo no link
+config: a lista padrão da base nova traz os 3 comprovantes
+config: a imobiliária da lista padrão (101) migrou junto
+backup: existe linha de backup por imobiliária com lista
+backup: o backup guarda a lista original (com o item antigo)
+backup: o backup não está aberto ao navegador (sem acesso do authenticated)
+robustez: se a imobiliária tirar o comprovante da lista PF, o link e o checklist ainda o trazem
+acl: locacao_docs_faltando fechada ao navegador sem login e ao autenticado (sem GRANT novo)
+acl: locacao_partes_json fechada ao navegador sem login e ao autenticado (sem GRANT novo)
+acl: locacao_docs_grupo fechada ao navegador sem login e ao autenticado (sem GRANT novo)
+acl: locacao_docs_padrao fechada ao navegador sem login e ao autenticado (sem GRANT novo)
+acl: locacao_doc_conjugal fechada ao navegador sem login e ao autenticado (sem GRANT novo)
+acl: locacao_comprovante_item fechada ao navegador sem login e ao autenticado (sem GRANT novo)
+acl: locacao_comprovantes_ec fechada ao navegador sem login e ao autenticado (sem GRANT novo)
+acl: locacao_item_equiv fechada ao navegador sem login e ao autenticado (sem GRANT novo)
+acl: o link continua executável pelo navegador como antes (locacao_link_ler)
+acl: o navegador sem login não lê o detalhe da locação (42501)
+acl: outra imobiliária (ator 17) não lê o detalhe da locação 330
+acl: o corretor da locação lê o detalhe com o comprovante na lista
+acl: o detalhe do corretor mostra o mesmo faltando da função de falta
+acl: o detalhe de cada imobiliária traz só a lista dela (101 sem o item exclusivo da 102)
