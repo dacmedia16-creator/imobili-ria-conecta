@@ -25,6 +25,8 @@ import {
   registrarArquivoLinkLocacao,
   salvarLinkLocacao,
 } from "@/lib/locacao-links.functions";
+import { VagaDetalhe } from "@/components/locacao/LocacaoImovelCampos";
+import { temVaga, rotuloDoItem } from "@/lib/locacao-vagas";
 import { mensagemErro } from "@/lib/errors";
 import { enviarArquivoConvite } from "@/lib/locacao-convite-envio";
 
@@ -219,31 +221,40 @@ function Page() {
                         Somente sua parte é exibida aqui. O corretor confere antes de enviar.
                       </p>
                     </div>
-                    {camposDaParte(dados.parte, form).map((c) => (
-                      <div key={c.k} className="space-y-1">
-                        <Label htmlFor={c.k}>{c.label}</Label>
-                        {c.tipo === "estado_civil" ? (
-                          <select
-                            id={c.k}
-                            className="h-10 w-full rounded-md border px-2"
-                            value={form[c.k] ?? ""}
-                            onChange={(e) => setForm((f) => ({ ...f, [c.k]: e.target.value }))}
-                          >
-                            <option value="">Selecione</option>
-                            {ESTADOS_CIVIS.map((v) => (
-                              <option key={v}>{v}</option>
-                            ))}
-                          </select>
-                        ) : (
-                          <Input
-                            id={c.k}
-                            type={c.tipo === "data" ? "date" : "text"}
-                            value={form[c.k] ?? ""}
-                            onChange={(e) => setForm((f) => ({ ...f, [c.k]: e.target.value }))}
-                          />
-                        )}
-                      </div>
-                    ))}
+                    {camposDaParte(dados.parte, form).map((c) =>
+                      c.tipo === "vaga" ? null : (
+                        <div key={c.k} className="space-y-1">
+                          <Label htmlFor={c.k}>{c.label}</Label>
+                          {c.tipo === "estado_civil" ? (
+                            <select
+                              id={c.k}
+                              className="h-10 w-full rounded-md border px-2"
+                              value={form[c.k] ?? ""}
+                              onChange={(e) => setForm((f) => ({ ...f, [c.k]: e.target.value }))}
+                            >
+                              <option value="">Selecione</option>
+                              {ESTADOS_CIVIS.map((v) => (
+                                <option key={v}>{v}</option>
+                              ))}
+                            </select>
+                          ) : (
+                            <Input
+                              id={c.k}
+                              type={c.tipo === "data" ? "date" : "text"}
+                              value={form[c.k] ?? ""}
+                              onChange={(e) => setForm((f) => ({ ...f, [c.k]: e.target.value }))}
+                            />
+                          )}
+                          {c.k === "imv_vagas" && temVaga(form) && (
+                            <VagaDetalhe
+                              valores={form}
+                              editavel
+                              onChange={(k, v) => setForm((f) => ({ ...f, [k]: v }))}
+                            />
+                          )}
+                        </div>
+                      ),
+                    )}
                   </section>
                   <section className="space-y-3">
                     <h2 className="text-lg font-bold">Seus documentos</h2>
@@ -252,7 +263,7 @@ function Page() {
                       <div key={x.item} className="rounded-lg border border-blue-100 p-3 text-sm">
                         <p className="font-semibold text-slate-800">
                           {x.enviado ? "✓ " : ""}
-                          {x.item}
+                          {rotuloDoItem(x.item)}
                         </p>
                         {ehComprovanteEC(x.item) && (
                           <p

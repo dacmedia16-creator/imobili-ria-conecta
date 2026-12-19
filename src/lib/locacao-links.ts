@@ -1,4 +1,5 @@
 import { CAMPOS_CONTRATO, casado } from "@/lib/locacao-contrato";
+import { ITEM_BOLETO_CONDOMINIO, chaveDaFoto, contaPedeFoto } from "@/lib/locacao-vagas";
 
 export type ParteLink = "proprietario" | "locatario" | "fiador";
 export type EstadoLink = { parte: ParteLink; status: string };
@@ -32,7 +33,8 @@ export function itensDoLink<T extends ItemLink>(itens: T[]): T[] {
 /** Reutiliza os campos do contrato; nunca expõe imóvel, prazo ou outra parte. */
 export function camposDaParte(parte: ParteLink, valores: Record<string, string>) {
   const secoes: Record<ParteLink, string[]> = {
-    proprietario: ["proprietario", "proprietario_conj"],
+    // t_c88381bb: só o locador informa o imóvel (o banco repete a regra); locatário e fiador nunca recebem essa seção.
+    proprietario: ["proprietario", "proprietario_conj", "imovel"],
     locatario: ["locatario"],
     fiador: ["fiador", "fiador_conj", "fiador_imovel"],
   };
@@ -43,4 +45,21 @@ export function camposDaParte(parte: ParteLink, valores: Record<string, string>)
         !c.secao.endsWith("_conj") ||
         casado(valores[c.secao === "proprietario_conj" ? "prop_estado_civil" : "fia_estado_civil"]),
     );
+}
+
+/**
+ * Itens do link do proprietário (t_c88381bb): foto da conta só quando o código dela foi informado (vazio, "não possui"
+ * e "incluída no condomínio" dispensam) e boleto do condomínio só em imóvel de condomínio. Outros itens passam direto.
+ */
+export function itensImovelDoLink<T extends { item: string }>(
+  itens: T[],
+  valores: Record<string, string | undefined>,
+  imovelTipo?: string | null,
+): T[] {
+  return itens.filter((x) => {
+    const k = chaveDaFoto(x.item);
+    if (k) return contaPedeFoto(valores[k]);
+    if (x.item === ITEM_BOLETO_CONDOMINIO) return imovelTipo === "condominio";
+    return true;
+  });
 }

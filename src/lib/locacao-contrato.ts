@@ -6,6 +6,8 @@
 // proprietário e cônjuge, fiador e cônjuge (com matrícula e cartório do imóvel dele), moradores, inscrição
 // municipal e códigos de energia/água/gás, prazo, início e dia de vencimento.
 
+import { faltasVaga } from "@/lib/locacao-vagas";
+
 export type SecaoContrato =
   | "locatario"
   | "proprietario"
@@ -20,7 +22,7 @@ export type SecaoContrato =
   | "moradores";
 
 export type TipoCampo =
-  "texto" | "data" | "numero" | "estado_civil" | "longo" | "isencao" | "vencimento";
+  "texto" | "data" | "numero" | "estado_civil" | "longo" | "isencao" | "vencimento" | "vaga";
 
 export type CampoContrato = {
   k: string;
@@ -82,6 +84,10 @@ export const CAMPOS_CONTRATO: CampoContrato[] = [
   { k: "imv_agua", label: "Código de água", secao: "imovel", tipo: "texto" },
   { k: "imv_gas", label: "Código de gás", secao: "imovel", tipo: "texto" },
   { k: "imv_vagas", label: "Vagas de garagem", secao: "imovel", tipo: "texto" },
+  // t_c88381bb: detalhe da vaga (só quando há vaga). Telas próprias (botões); dado antigo só com imv_vagas segue valendo.
+  { k: "imv_vaga_cobertura", label: "Vaga coberta ou descoberta", secao: "imovel", tipo: "vaga" },
+  { k: "imv_vaga_uso", label: "Vaga fixa ou rotativa", secao: "imovel", tipo: "vaga" },
+  { k: "imv_vaga_numero", label: "Número da vaga", secao: "imovel", tipo: "vaga" },
   { k: "prazo_meses", label: "Prazo (meses)", secao: "prazo", tipo: "numero" },
   // t_0ee44044: o início não é mais pedido na Documentação (vai na montagem do contrato); o dado já salvo é mantido.
   { k: "inicio", label: "Início do contrato", secao: "montagem", tipo: "data" },
@@ -232,6 +238,8 @@ export function faltasContrato(
     ["dia_vencimento", "dia de vencimento"],
   ];
   for (const [k, nome] of soltos) if (vazio(v[k])) f.push(nome);
+  // t_c88381bb: vaga detalhada (mesma regra de public.locacao_contrato_faltando).
+  f.push(...faltasVaga(v));
   // t_b6bfb842: moradores só são obrigatórios quando o locatário não vai morar no imóvel (espelho do banco).
   if (opts.naoMora && vazio(v.moradores)) f.push(FALTA_MORADORES);
   return f;
@@ -254,6 +262,10 @@ export function valorOk(k: string, t: string): boolean {
   if (k === "prazo_meses") return /^\d{1,3}$/.test(t) && +t >= 1 && +t <= 240;
   if (k === "dia_vencimento") return /^\d{1,2}$/.test(t) && +t >= 1 && +t <= 28;
   if (k === "isencao_multa_meses") return /^\d{1,3}$/.test(t);
+  // t_c88381bb: mesmas regras de public.locacao_contrato_valor_ok para a vaga.
+  if (k === "imv_vaga_cobertura") return t === "coberta" || t === "descoberta";
+  if (k === "imv_vaga_uso") return t === "fixa" || t === "rotativa";
+  if (k === "imv_vaga_numero") return t.length <= 20;
   return true;
 }
 

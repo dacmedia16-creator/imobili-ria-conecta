@@ -1,0 +1,48 @@
+sem login: foto das contas barrada (42501)
+sem login: itens extras do link barrados (42501)
+sem login: leitura do link por chamada direta barrada (42501)
+outra imobiliária logada: foto das contas barrada (42501)
+outra imobiliária logada: itens extras barrados (42501)
+outra imobiliária logada: salvar do link por chamada direta barrado (42501)
+outra imobiliária logada: anexo do link por chamada direta barrado (42501)
+acl: funções novas sem execução para anon e authenticated
+acl: as 3 funções do link seguem liberadas só ao serviço
+chaves: vaga detalhada aceita e dado antigo preservado
+valor: cobertura só coberta ou descoberta
+valor: uso só fixa ou rotativa
+valor: número da vaga até 20 caracteres
+faltando: vaga sem detalhe pede cobertura e uso
+faltando: sem vaga não pede detalhe
+faltando: fixa sem número pede o número
+faltando: rotativa sem número está completa
+dado antigo: vaga em texto livre continua salva e legível
+fotos: só energia (água incluída no condomínio e gás "não possui" dispensam)
+fotos: código de água pede a foto; energia vazia não pede
+falta: foto da conta de energia entra no que falta da seção
+falta: conta incluída no condomínio não pede foto
+falta: foto anexada tira a falta
+nada já salvo é apagado pela regra nova
+link proprietário: vê a foto da conta de energia
+link proprietário: vê o boleto do condomínio (imóvel de condomínio)
+link proprietário: casa não vê o boleto do condomínio
+link locatário: não vê a foto das contas
+link locatário: não vê o boleto do condomínio
+link fiador: não vê a foto das contas
+link fiador: não vê o boleto do condomínio
+link: tipo do imóvel só vai para o proprietário
+sem login e sem convite válido: link não lê nada
+outra imobiliária: o link dela só enxerga a locação dela
+salvar proprietário: aceita a vaga detalhada
+salvar proprietário: valor inválido barrado
+salvar locatário: campo do imóvel barrado no servidor
+salvar fiador: campo do imóvel barrado no servidor
+salvar proprietário: campo do locatário continua barrado
+salvar sem convite válido: barrado
+anexo proprietário: foto da conta de energia aceita
+anexo proprietário: boleto do condomínio aceito em condomínio
+anexo proprietário: boleto barrado em casa
+anexo proprietário: foto de conta incluída no condomínio barrada
+anexo locatário: foto das contas barrada no servidor
+anexo fiador: boleto do condomínio barrado no servidor
+anexo proprietário: extensão inválida barrada
+anexo proprietário: itens de antes seguem aceitos

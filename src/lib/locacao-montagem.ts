@@ -1,3 +1,4 @@
+import { textoVagas } from "@/lib/locacao-vagas";
 import clausulas from "./locacao-clausulas.json";
 import {
   SEGURADORAS,
@@ -75,6 +76,9 @@ export const CAMPOS_DOCUMENTO = {
   dia_vencimento: 3,
   moradores: 3,
   imv_vagas: 0,
+  imv_vaga_cobertura: 0,
+  imv_vaga_uso: 0,
+  imv_vaga_numero: 0,
   imv_inscricao: 0,
   imv_energia: 0,
   imv_agua: 0,
@@ -477,7 +481,7 @@ export function faltasMontagem(
       : []),
     ...(chave === "loft" ? [["número da garantia Loft", v.loft_numero]] : []),
     ["endereço do imóvel", c.imovel_endereco],
-    ["vagas", v.imv_vagas],
+    ["vagas", textoVagas(v)],
     ["inscrição municipal", v.imv_inscricao],
     ["energia", v.imv_energia],
     ["água", v.imv_agua],
@@ -590,7 +594,7 @@ export function textoContrato(base: LocacaoBase, m: Montagem, c: Record<string, 
     `ADMINISTRADORA: ${m.administradora.nome} - ${docLabel("CNPJ", m.administradora.cnpj)}${m.administradora.creci ? ` - ${docLabel("CRECI", m.administradora.creci)}` : ""}.`,
     `GARANTIA LOCATÍCIA - ${tFiador}: ${nome(v, "fia", femFia)}${conj(v, "fia")}.`,
     ...clausulas.slice(0, 8).map(replace),
-    `OBJETO DA LOCAÇÃO: ${c.imovel_endereco} — Vagas:\u00a0${(v.imv_vagas || "").replace(/ /g, "\u00a0")}.`,
+    `OBJETO DA LOCAÇÃO: ${c.imovel_endereco} — Vagas:\u00a0${textoVagas(v).replace(/ /g, "\u00a0")}.`,
     `Inscrição Cadastral Municipal: ${v.imv_inscricao}`,
     `Código de fornecimento de energia: ${v.imv_energia}`,
     `Código de Fornecimento de água: ${v.imv_agua}`,
@@ -723,7 +727,7 @@ export function montarTextoModelo(
     ],
     FIADOR: [`GARANTIA LOCATÍCIA - ${tFiador}: ${nome(v, "fia", fFia)}${conj(v, "fia")}.`],
     OBJETO: [
-      `OBJETO DA LOCAÇÃO: ${c.imovel_endereco} — Vagas: ${v.imv_vagas}.`,
+      `OBJETO DA LOCAÇÃO: ${c.imovel_endereco} — Vagas: ${textoVagas(v)}.`,
       `Inscrição Cadastral Municipal: ${v.imv_inscricao}`,
       `Código de fornecimento de energia: ${v.imv_energia}`,
       `Código de Fornecimento de água: ${v.imv_agua}`,
