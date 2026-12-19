@@ -21,6 +21,10 @@ antigo: a parte mostra o comprovante entregue pelo anexo antigo
 antigo: o anexo antigo não é apagado nem arquivado
 antigo: o anexo antigo do fiador não vale para o locatário
 antigo: o link do fiador mostra o comprovante como enviado
+antigo: o link do fiador (locacao_link_ler) volta o comprovante com enviado=true pelo anexo antigo
+antigo: o link do locatário da mesma locação volta o comprovante do locatário com enviado=false
+antigo: o link do locatário não traz o item do fiador
+antigo: o link do fiador não traz mais o nome antigo
 anexar: com o comprovante novo anexado, não falta
 anexar: a parte mostra entregue
 anexar: só o item anexado deixa de faltar (locatário e proprietário seguem cobrados)

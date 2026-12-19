@@ -66,6 +66,16 @@ do $$begin
   reset role;
   perform pg_temp.ok((select count(*)=1 from locacoes l where l.id=ensaio.id(333) and public.locacao_item_equiv('Comprovante de estado civil do fiador') @> ARRAY['Certidão de casamento do fiador (se casado)']), 'antigo: o link do fiador mostra o comprovante como enviado');
   reset role;
+  insert into public.locacao_link_modos(locacao_id, organization_id, modo) values (ensaio.id(333), ensaio.id(101), 'cliente'); insert into public.locacao_links(locacao_id, organization_id, parte, token_hash, expira_em) select ensaio.id(333), ensaio.id(101), p.parte, encode(extensions.digest(repeat(p.c, 64), 'sha256'), 'hex'), now() + interval '1 day' from (values ('fiador','a'),('locatario','b')) p(parte, c);
+  reset role;
+  perform pg_temp.ok((select i->>'enviado' from jsonb_array_elements(public.locacao_link_ler(repeat('a', 64), repeat('1', 64))->'itens') i where i->>'item'='Comprovante de estado civil do fiador') = 'true', 'antigo: o link do fiador (locacao_link_ler) volta o comprovante com enviado=true pelo anexo antigo');
+  reset role;
+  perform pg_temp.ok((select i->>'enviado' from jsonb_array_elements(public.locacao_link_ler(repeat('b', 64), repeat('1', 64))->'itens') i where i->>'item'='Comprovante de estado civil do locatário') = 'false', 'antigo: o link do locatário da mesma locação volta o comprovante do locatário com enviado=false');
+  reset role;
+  perform pg_temp.ok((select i->>'enviado' from jsonb_array_elements(public.locacao_link_ler(repeat('b', 64), repeat('1', 64))->'itens') i where i->>'item'='Comprovante de estado civil do fiador') is null, 'antigo: o link do locatário não traz o item do fiador');
+  reset role;
+  perform pg_temp.ok((select i->>'enviado' from jsonb_array_elements(public.locacao_link_ler(repeat('a', 64), repeat('1', 64))->'itens') i where i->>'item'='Certidão de casamento do fiador (se casado)') is null, 'antigo: o link do fiador não traz mais o nome antigo');
+  reset role;
   perform pg_temp.ok(not (select 'Comprovante de estado civil do fiador' = any(locacao_docs_faltando(l)) from locacoes l where l.id=ensaio.id(334)), 'anexar: com o comprovante novo anexado, não falta');
   reset role;
   perform pg_temp.ok((select i->>'entregue' from locacoes l, jsonb_array_elements(locacao_partes_json(l)) p, jsonb_array_elements(p->'itens') i where l.id=ensaio.id(334) and i->>'item'='Comprovante de estado civil do fiador') = 'true', 'anexar: a parte mostra entregue');

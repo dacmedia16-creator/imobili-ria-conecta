@@ -82,6 +82,21 @@ t('antigo: o anexo antigo não é apagado nem arquivado',
 t('antigo: o anexo antigo do fiador não vale para o locatário', f"{falta(333, LOC)} and {falta(333, PROP)}")
 t('antigo: o link do fiador mostra o comprovante como enviado',
   f"(select count(*)=1 from locacoes l where l.id=ensaio.id(333) and public.locacao_item_equiv('{FIA}') @> ARRAY['{OLD}'])")
+# link REAL (locacao_link_ler) na locação 333: anexo antigo do fiador, nenhum do locatário
+passo("insert into public.locacao_link_modos(locacao_id, organization_id, modo) values (ensaio.id(333), ensaio.id(101), 'cliente');"
+      " insert into public.locacao_links(locacao_id, organization_id, parte, token_hash, expira_em) select ensaio.id(333), ensaio.id(101), p.parte,"
+      " encode(extensions.digest(repeat(p.c, 64), 'sha256'), 'hex'), now() + interval '1 day' from (values ('fiador','a'),('locatario','b')) p(parte, c);")
+
+
+def lido(c, item):
+    return (f"(select i->>'enviado' from jsonb_array_elements(public.locacao_link_ler(repeat('{c}', 64), repeat('1', 64))->'itens') i "
+            f"where i->>'item'='{item}')")
+
+
+t('antigo: o link do fiador (locacao_link_ler) volta o comprovante com enviado=true pelo anexo antigo', f"{lido('a', FIA)} = 'true'")
+t('antigo: o link do locatário da mesma locação volta o comprovante do locatário com enviado=false', f"{lido('b', LOC)} = 'false'")
+t('antigo: o link do locatário não traz o item do fiador', f"{lido('b', FIA)} is null")
+t('antigo: o link do fiador não traz mais o nome antigo', f"{lido('a', OLD)} is null")
 # falta some ao anexar
 t('anexar: com o comprovante novo anexado, não falta', f"not {falta(334, FIA)}")
 t('anexar: a parte mostra entregue', f"{parte(334, FIA, 'entregue')} = 'true'")
