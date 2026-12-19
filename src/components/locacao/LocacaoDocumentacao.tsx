@@ -61,6 +61,11 @@ import {
 } from "@/lib/locacao-contrato";
 import { ERRO_LEITURA_TEXTO, itemLidoPorIa, type ErroLeitura } from "@/lib/locacao-ia";
 import { ehItemDadosBancarios } from "@/lib/locacao-dados-bancarios";
+import {
+  AJUDA_COMPROVANTE_EC,
+  ehComprovanteEC,
+  itensEquivalentes,
+} from "@/lib/locacao-comprovante-ec";
 import { LocacaoDadosBancarios } from "@/components/locacao/LocacaoDadosBancarios";
 import {
   abrirDocumento,
@@ -461,7 +466,7 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
             </CardHeader>
             <CardContent className="space-y-2">
               {bl.itens.map((item) => {
-                const anexos = d.documentos.filter((x) => x.item === item);
+                const anexos = d.documentos.filter((x) => itensEquivalentes(item).includes(x.item));
                 const dispensa = anexos.length ? undefined : dispensados.get(item);
                 return (
                   <div
@@ -485,6 +490,14 @@ export function LocacaoDocumentacao({ d, ctx, busy, rodar, recarregar, editavel,
                             data-testid="locacao-doc-dispensado"
                           >
                             {TEXTO_DISPENSA[dispensa]}
+                          </span>
+                        )}
+                        {ehComprovanteEC(item) && (
+                          <span
+                            className="mt-0.5 block text-[11px] text-muted-foreground"
+                            data-testid="locacao-doc-ajuda-comprovante-ec"
+                          >
+                            {AJUDA_COMPROVANTE_EC}
                           </span>
                         )}
                         {itemOpcional(item) && (

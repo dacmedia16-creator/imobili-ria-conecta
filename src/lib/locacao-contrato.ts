@@ -182,14 +182,6 @@ export function casado(estadoCivil: string | null | undefined): boolean {
 const digitos = (v: string | undefined) => (v ?? "").replace(/\D/g, "");
 const vazio = (v: string | undefined) => (v ?? "").trim() === "";
 
-/**
- * Item da lista de documentos que só vale para quem é casado ou vive em união estável ("(se casado)" no nome).
- * Espelho de public.locacao_doc_conjugal (t_2e01a599).
- */
-export function docConjugal(item: string): boolean {
-  return /\(\s*se\s+casad/i.test(item);
-}
-
 export const FALTA_MORADORES = "informe quem vai morar no imóvel";
 
 /** O que falta para enviar à Conferência. Espelho de public.locacao_contrato_faltando (mesma ordem e texto). */

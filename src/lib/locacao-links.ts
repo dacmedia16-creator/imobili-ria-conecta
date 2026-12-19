@@ -1,4 +1,4 @@
-import { CAMPOS_CONTRATO, casado, docConjugal } from "@/lib/locacao-contrato";
+import { CAMPOS_CONTRATO, casado } from "@/lib/locacao-contrato";
 import { ITEM_BOLETO_CONDOMINIO, chaveDaFoto, contaPedeFoto } from "@/lib/locacao-vagas";
 
 export type ParteLink = "proprietario" | "locatario" | "fiador";
@@ -20,16 +20,14 @@ export function podeEnviarLinks(modo: string, garantia: string, links: EstadoLin
   );
 }
 
-export type ItemLink = { item: string; enviado: boolean; conjugal?: boolean };
+export type ItemLink = { item: string; enviado: boolean };
 
 /**
- * Documentos do link conforme o estado civil escolhido (t_2e01a599): item "(se casado)" só aparece para casado(a)
- * ou união estável. Item com arquivo já enviado continua visível. Mesma regra de public.locacao_docs_parte.
+ * Documentos do link: a lista vem pronta do banco (public.locacao_docs_grupo), só com os itens da própria parte.
+ * t_23222cf1: a regra "(se casado)" deixou de existir; o Comprovante de estado civil é obrigatório para PF em todo estado civil.
  */
-export function itensDoLink<T extends ItemLink>(itens: T[], estadoCivil: string | undefined): T[] {
-  return itens.filter(
-    (x) => x.enviado || !(x.conjugal ?? docConjugal(x.item)) || casado(estadoCivil),
-  );
+export function itensDoLink<T extends ItemLink>(itens: T[]): T[] {
+  return itens;
 }
 
 /** Reutiliza os campos do contrato; nunca expõe imóvel, prazo ou outra parte. */

@@ -14,6 +14,7 @@ import {
   type ParteLink,
 } from "@/lib/locacao-links";
 import { ESTADOS_CIVIS, valorOk } from "@/lib/locacao-contrato";
+import { AJUDA_COMPROVANTE_EC, ehComprovanteEC } from "@/lib/locacao-comprovante-ec";
 import { extensaoDoc, TAMANHO_MAX_DOC } from "@/lib/locacao";
 import { supabase } from "@/integrations/supabase/client";
 import {
@@ -257,30 +258,36 @@ function Page() {
                   </section>
                   <section className="space-y-3">
                     <h2 className="text-lg font-bold">Seus documentos</h2>
-                    {/* t_2e01a599: certidão de casamento só com casado(a)/união estável escolhido acima. */}
-                    {itensDoLink(dados.itens, form[`${PREFIXO[dados.parte]}_estado_civil`]).map(
-                      (x) => (
-                        <div key={x.item} className="rounded-lg border border-blue-100 p-3 text-sm">
-                          <p className="font-semibold text-slate-800">
-                            {x.enviado ? "✓ " : ""}
-                            {rotuloDoItem(x.item)}
+                    {/* t_23222cf1: o item do comprovante de estado civil vale para todo estado civil (PF). */}
+                    {itensDoLink(dados.itens).map((x) => (
+                      <div key={x.item} className="rounded-lg border border-blue-100 p-3 text-sm">
+                        <p className="font-semibold text-slate-800">
+                          {x.enviado ? "✓ " : ""}
+                          {rotuloDoItem(x.item)}
+                        </p>
+                        {ehComprovanteEC(x.item) && (
+                          <p
+                            className="mt-0.5 text-xs text-slate-500"
+                            data-testid="link-ajuda-comprovante-ec"
+                          >
+                            {AJUDA_COMPROVANTE_EC}
                           </p>
-                          <label className="mt-1 inline-block cursor-pointer font-semibold text-[#003DA5]">
-                            {x.enviado ? "+ Anexar outro" : "+ Anexar PDF ou imagem"}
-                            <input
-                              className="sr-only"
-                              type="file"
-                              accept=".pdf,.jpg,.jpeg,.png,.webp"
-                              disabled={busy}
-                              onChange={(e) => {
-                                upload(x.item, e.target.files?.[0]);
-                                e.target.value = "";
-                              }}
-                            />
-                          </label>
-                        </div>
-                      ),
-                    )}
+                        )}
+                        <label className="mt-1 inline-block cursor-pointer font-semibold text-[#003DA5]">
+                          {x.enviado ? "+ Anexar outro" : "+ Anexar PDF ou imagem"}
+                          <input
+                            className="sr-only"
+                            type="file"
+                            accept="image/*,.pdf,.jpg,.jpeg,.png,.webp"
+                            disabled={busy}
+                            onChange={(e) => {
+                              upload(x.item, e.target.files?.[0]);
+                              e.target.value = "";
+                            }}
+                          />
+                        </label>
+                      </div>
+                    ))}
                   </section>
                   <div className="grid grid-cols-2 gap-2">
                     <Button variant="outline" disabled={busy} onClick={() => void agir(salvar)}>

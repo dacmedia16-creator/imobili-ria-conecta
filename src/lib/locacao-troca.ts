@@ -1,6 +1,7 @@
 // Troca de garantia/modelo com o contrato já montado + pedido de troca do corretor (t_4110c949; spec aprovada por Denis
 // em 04/12/2026, tópico 6238, parte (a)). Regras puras (sem banco). O banco (migration 20270210120000) repete toda
 // checagem de papel, etapa e trava e é quem grava; a tela mostra a prévia que vem de locacao_trocar_garantia_previa.
+import { listaComComprovante, temAnexoEquivalente } from "./locacao-comprovante-ec";
 import type { EtapaLocacao, Garantia } from "@/lib/locacao";
 import { GARANTIA_LABEL } from "@/lib/locacao";
 import { CAMPOS_GARANTIA } from "@/lib/locacao-montagem";
@@ -234,7 +235,10 @@ export function checklistDaGarantia(
   pessoas: { locatario?: "pf" | "pj"; proprietario?: "pf" | "pj"; fiador?: "pf" | "pj" } = {},
 ): string[] {
   const grupo = (g: string, pj: boolean) =>
-    pj && documentos[`${g}_pj`]?.length ? documentos[`${g}_pj`] : (documentos[g] ?? []);
+    listaComComprovante(
+      pj ? `${g}_pj` : g,
+      pj && documentos[`${g}_pj`]?.length ? documentos[`${g}_pj`] : pj ? [] : (documentos[g] ?? []),
+    );
   const loc = grupo("locatario", pessoas.locatario === "pj");
   const gar =
     garantia === "seguro_fianca"
@@ -244,7 +248,7 @@ export function checklistDaGarantia(
   return [...new Set([...loc, ...gar, ...prop])];
 }
 
-const opcional = (item: string) => /\(opcional\)\s*$/i.test(item) || /\(se casad/i.test(item);
+const opcional = (item: string) => /\(opcional\)\s*$/i.test(item);
 
 export type Impacto = {
   de: Combinacao;
@@ -317,7 +321,7 @@ export function impactoDaTroca(e: EntradaImpacto): Impacto {
   const ckA = checklistDaGarantia(e.documentos, e.de.garantia, e.pessoas);
   const ckN = checklistDaGarantia(e.documentos, e.para.garantia, e.pessoas);
   const temArquivo = new Set(e.entregues.map((x) => x.item));
-  const faltam = ckN.filter((i) => !opcional(i) && !temArquivo.has(i));
+  const faltam = ckN.filter((i) => !opcional(i) && !temAnexoEquivalente(i, temArquivo));
   const docsArquivar = [
     ...new Set(
       e.entregues
