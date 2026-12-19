@@ -64,7 +64,7 @@ SELECT pg_temp.troca('public.locacao_contrato_valor_ok(text,text)'::regprocedure
 
 -- 2) faltando --------------------------------------------------------------------------------------------------------
 SELECT pg_temp.troca('public.locacao_contrato_faltando(public.locacoes)'::regprocedure,
-  $a$  -- t_8f09d406: moradores obrigatórios em todas as garantias.$a$,
+  $a$  RETURN _f;$a$,
   $b$  -- t_c88381bb: vaga detalhada (só com vaga, e quando os dados do contrato são exigidos).
   IF public.locacao_exige_contrato(_l) AND btrim(coalesce(_v->>'imv_vagas', '')) <> ''
      AND lower(btrim(_v->>'imv_vagas')) <> 'não possui' THEN
@@ -77,7 +77,7 @@ SELECT pg_temp.troca('public.locacao_contrato_faltando(public.locacoes)'::regpro
       _f := array_append(_f, 'informe o número da vaga');
     END IF;
   END IF;
-  -- t_8f09d406: moradores obrigatórios em todas as garantias.$b$);
+  RETURN _f;$b$);
 
 -- 3) checklist: parte "Imóvel (contas)" ------------------------------------------------------------------------------
 SELECT pg_temp.troca('public.locacao_docs_parte(public.locacoes,text,text)'::regprocedure,

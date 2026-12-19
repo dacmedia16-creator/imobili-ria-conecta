@@ -17,7 +17,7 @@ MIG_CICLO = (ROOT / 'migrations/20270430120000_locacao_ciclo.sql').read_text()
 PILHA = [(ROOT / 'migrations' / f).read_text() for f in (
     '20270521120000_locacao_matricula_ate_3_arquivos.sql', '20270522120000_locacao_dados_bancarios.sql',
     '20270523120000_locacao_link_avisa_nao_aceitos.sql', '20270524120000_locacao_caucao_docs_pos_assinatura.sql',
-    '20270525120000_locacao_cnh_dispensa.sql', '20270527120000_locacao_prazo_vencimento.sql')]
+    '20270525120000_locacao_cnh_dispensa.sql', '20270527120000_locacao_prazo_vencimento.sql', '20270528120000_locacao_moradores_ficha_unica.sql')]
 MIG = (ROOT / 'migrations/20270529120000_locacao_imovel_locado_anexos.sql').read_text()
 RB = (ROOT / 'rollback/20270529120000_locacao_imovel_locado_anexos.rollback.sql').read_text()
 KIT = '/data/hermes-workspaces/max-tecnologia/fabrica/kit-testes/runner-sql.sh'

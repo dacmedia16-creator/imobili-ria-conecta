@@ -44,8 +44,8 @@ SELECT pg_temp.troca('public.locacao_contrato_faltando(public.locacoes)'::regpro
       _f := array_append(_f, 'informe o número da vaga');
     END IF;
   END IF;
-  -- t_8f09d406: moradores obrigatórios em todas as garantias.$b$,
-  $a$  -- t_8f09d406: moradores obrigatórios em todas as garantias.$a$);
+  RETURN _f;$b$,
+  $a$  RETURN _f;$a$);
 SELECT pg_temp.troca('public.locacao_contrato_valor_ok(text,text)'::regprocedure,
   $b$  IF _k = 'imv_vaga_cobertura' THEN RETURN _v IN ('coberta', 'descoberta'); END IF;
   IF _k = 'imv_vaga_uso' THEN RETURN _v IN ('fixa', 'rotativa'); END IF;
