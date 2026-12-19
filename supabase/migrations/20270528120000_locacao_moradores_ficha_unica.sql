@@ -13,6 +13,8 @@
 --  4) public.locacao_morador_itens: o documento com foto ("Cópia do RG — <nome>", o MESMO item de antes) passa a ser
 --     exigido de TODOS os moradores da ficha (menor e adulto). Checklist, pacote e trava de envio leem esta função.
 --  5) public.locacao_moradores_salvar: nome, CPF, e-mail e telefone obrigatórios para todos; nascimento opcional.
+--    Corpo = definição REAL de produção (pg_get_functiondef), incluindo os ganchos do ciclo (loc_ciclo.atual em 2 pontos e
+--    loc_ciclo.sucessora no retorno, da 20270430120000). Só mudam: _adulto removido, nascimento opcional, e-mail/telefone obrigatórios.
 -- Funções redefinidas: locacao_contrato_faltando, locacao_morador_itens, locacao_moradores_salvar. Nenhum dado é alterado.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -99,11 +101,15 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
 $$;
 REVOKE ALL ON FUNCTION public.locacao_morador_itens(public.locacoes) FROM PUBLIC, anon, authenticated;
 
-CREATE OR REPLACE FUNCTION public.locacao_moradores_salvar(_id uuid, _pessoas jsonb) RETURNS jsonb
-LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
+CREATE OR REPLACE FUNCTION public.locacao_moradores_salvar(_id uuid, _pessoas jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
 DECLARE _l public.locacoes := public.locacao_pega(_id); _p jsonb; _ant jsonb; _d date; _txt text;
   _hoje date := public.locacao_hoje_sp();
-BEGIN
+BEGIN perform loc_ciclo.atual(_l);
   PERFORM public.locacao_exige(_l, ARRAY['documentacao'], 'corretor');
   IF _pessoas IS NULL OR jsonb_typeof(_pessoas) <> 'array' OR jsonb_array_length(_pessoas) > 20 THEN
     RAISE EXCEPTION 'Lista de moradores inválida (até 20).' USING ERRCODE = '22023';
@@ -124,7 +130,7 @@ BEGIN
     IF NOT public.locacao_cpf_ok(btrim(_p->>'cpf')) THEN
       RAISE EXCEPTION 'CPF inválido: %', btrim(_p->>'nome') USING ERRCODE = '22023';
     END IF;
-    BEGIN
+    BEGIN perform loc_ciclo.atual(_l);
       _d := CASE WHEN _p->>'nascimento' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN (_p->>'nascimento')::date END;
     EXCEPTION WHEN others THEN _d := NULL;
     END;
@@ -176,9 +182,9 @@ BEGIN
    WHERE locacao_id = _l.id;
   PERFORM public.locacao_evento(_l, 'corretor', 'Ficha de moradores salva (' || jsonb_array_length(_pessoas) || ' morador(es))');
   PERFORM public.locacao_docs_situacao(_l.id);
-  RETURN jsonb_build_object('ok', true, 'rgs', to_jsonb(public.locacao_morador_itens(
+  RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('ok', true, 'rgs', to_jsonb(public.locacao_morador_itens(
     (SELECT x FROM public.locacoes x WHERE x.id = _l.id))));
-END $$;
+END $function$;
 REVOKE ALL ON FUNCTION public.locacao_moradores_salvar(uuid, jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.locacao_moradores_salvar(uuid, jsonb) TO authenticated;
 COMMIT;

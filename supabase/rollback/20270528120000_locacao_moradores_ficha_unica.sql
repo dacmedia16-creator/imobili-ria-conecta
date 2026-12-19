@@ -1,5 +1,5 @@
 -- Desfaz 20270528120000_locacao_moradores_ficha_unica (t_b6bfb842). Volta ao texto de PRODUÇÃO das 3 funções
--- (faltando de 20270527120000; itens e salvar de 20261216120000) e remove a coluna e a função nova.
+-- (faltando de 20270527120000; itens de 20261216120000; salvar = definição atual de produção, com os ganchos loc_ciclo) e remove a coluna e a função nova.
 -- Perde apenas a resposta "locatário não mora" (coluna). Fichas de moradores e documentos ficam intactos.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -64,11 +64,15 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
      AND public.locacao_morador_adulto(p->>'nascimento', coalesce(m.referencia, public.locacao_hoje_sp()))
 $$;
 REVOKE ALL ON FUNCTION public.locacao_morador_itens(public.locacoes) FROM PUBLIC, anon, authenticated;
-CREATE OR REPLACE FUNCTION public.locacao_moradores_salvar(_id uuid, _pessoas jsonb) RETURNS jsonb
-LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
+CREATE OR REPLACE FUNCTION public.locacao_moradores_salvar(_id uuid, _pessoas jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
 DECLARE _l public.locacoes := public.locacao_pega(_id); _p jsonb; _ant jsonb; _d date; _adulto boolean; _txt text;
   _hoje date := public.locacao_hoje_sp();
-BEGIN
+BEGIN perform loc_ciclo.atual(_l);
   PERFORM public.locacao_exige(_l, ARRAY['documentacao'], 'corretor');
   IF _pessoas IS NULL OR jsonb_typeof(_pessoas) <> 'array' OR jsonb_array_length(_pessoas) > 20 THEN
     RAISE EXCEPTION 'Lista de moradores inválida (até 20).' USING ERRCODE = '22023';
@@ -89,7 +93,7 @@ BEGIN
     IF NOT public.locacao_cpf_ok(btrim(_p->>'cpf')) THEN
       RAISE EXCEPTION 'CPF inválido: %', btrim(_p->>'nome') USING ERRCODE = '22023';
     END IF;
-    BEGIN
+    BEGIN perform loc_ciclo.atual(_l);
       _d := CASE WHEN _p->>'nascimento' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN (_p->>'nascimento')::date END;
     EXCEPTION WHEN others THEN _d := NULL;
     END;
@@ -141,9 +145,9 @@ BEGIN
    WHERE locacao_id = _l.id;
   PERFORM public.locacao_evento(_l, 'corretor', 'Ficha de moradores salva (' || jsonb_array_length(_pessoas) || ' morador(es))');
   PERFORM public.locacao_docs_situacao(_l.id);
-  RETURN jsonb_build_object('ok', true, 'rgs', to_jsonb(public.locacao_morador_itens(
+  RETURN loc_ciclo.sucessora(_l) || jsonb_build_object('ok', true, 'rgs', to_jsonb(public.locacao_morador_itens(
     (SELECT x FROM public.locacoes x WHERE x.id = _l.id))));
-END $$;
+END $function$;
 REVOKE ALL ON FUNCTION public.locacao_moradores_salvar(uuid, jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.locacao_moradores_salvar(uuid, jsonb) TO authenticated;
 DROP FUNCTION IF EXISTS public.locacao_locatario_mora_definir(uuid, boolean);
