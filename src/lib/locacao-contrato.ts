@@ -268,6 +268,10 @@ export function valorOk(k: string, t: string): boolean {
   if (k === "prazo_meses") return /^\d{1,3}$/.test(t) && +t >= 1 && +t <= 240;
   if (k === "dia_vencimento") return /^\d{1,2}$/.test(t) && +t >= 1 && +t <= 28;
   if (k === "isencao_multa_meses") return /^\d{1,3}$/.test(t);
+  // t_c88381bb: mesmas regras de public.locacao_contrato_valor_ok para a vaga.
+  if (k === "imv_vaga_cobertura") return t === "coberta" || t === "descoberta";
+  if (k === "imv_vaga_uso") return t === "fixa" || t === "rotativa";
+  if (k === "imv_vaga_numero") return t.length <= 20;
   return true;
 }
 

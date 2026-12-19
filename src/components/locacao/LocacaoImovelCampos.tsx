@@ -113,7 +113,7 @@ export function FotoContaBotao({
       {anexada ? (
         <span className="text-emerald-700">✓ foto anexada</span>
       ) : (
-        <span className="text-amber-700">falta {item.toLowerCase().replace("foto", "foto")}</span>
+        <span className="text-amber-700">falta {item.toLowerCase()}</span>
       )}
       {editavel && (
         <label className="inline-flex min-h-11 cursor-pointer items-center gap-1 font-semibold text-primary">
