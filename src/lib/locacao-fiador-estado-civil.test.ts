@@ -1,10 +1,9 @@
-// Fiador: estado civil obrigatório e certidão de casamento só se casado/união estável; LOC visível na lista, na
+// Fiador: estado civil obrigatório (a regra da certidão "(se casado)" foi substituída em t_23222cf1: locacao-comprovante-ec.test.ts); LOC visível na lista, na
 // Esteira e no Consultar imóvel. Decisão de Denis em 03/12/2026 (t_2e01a599, diagnóstico t_c10aeab9). A suíte do
 // banco é supabase/tests/locacao-fiador-estado-civil.sql (run-locacao-fiador-estado-civil.sh).
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { docConjugal, faltasContrato } from "./locacao-contrato";
-import { itensDoLink } from "./locacao-links";
+import { faltasContrato } from "./locacao-contrato";
 import { lerConsulta } from "./locacao-consulta";
 import { lerLocacao, subcodigoLocacao } from "./locacao";
 
@@ -16,39 +15,6 @@ const RB = readFileSync(
   "supabase/rollback/20270209120000_locacao_fiador_estado_civil.rollback.sql",
   "utf8",
 );
-const CERT = "Certidão de casamento do fiador (se casado)";
-
-describe("certidão de casamento só para casado ou união estável", () => {
-  it('reconhece o item "(se casado)" e variações; os demais não', () => {
-    expect(docConjugal(CERT)).toBe(true);
-    expect(docConjugal("Certidão de casamento (se casada)")).toBe(true);
-    expect(docConjugal("Certidão (Se Casado(a))")).toBe(true);
-    expect(docConjugal("RG/CNH do fiador")).toBe(false);
-    expect(docConjugal("Certidão de estado civil do representante da proprietária")).toBe(false);
-    expect(docConjugal("Boleto do condomínio (opcional)")).toBe(false);
-  });
-
-  it("link do fiador: certidão só aparece com casado(a) ou união estável", () => {
-    const itens = [
-      { item: "RG/CNH do fiador", enviado: false, conjugal: false },
-      { item: CERT, enviado: false, conjugal: true },
-    ];
-    const nomes = (ec: string) => itensDoLink(itens, ec).map((x) => x.item);
-    for (const ec of ["", "solteiro(a)", "divorciado(a)", "viúvo(a)", "separado(a)"])
-      expect(nomes(ec)).toEqual(["RG/CNH do fiador"]);
-    expect(nomes("casado(a)")).toEqual(["RG/CNH do fiador", CERT]);
-    expect(nomes("união estável")).toEqual(["RG/CNH do fiador", CERT]);
-  });
-
-  it("link: arquivo já anexado na certidão continua visível (não some da tela)", () => {
-    const itens = [{ item: CERT, enviado: true, conjugal: true }];
-    expect(itensDoLink(itens, "solteiro(a)").map((x) => x.item)).toEqual([CERT]);
-  });
-
-  it("link: resposta antiga sem a marca conjugal usa o nome do item", () => {
-    expect(itensDoLink([{ item: CERT, enviado: false }], "solteiro(a)")).toEqual([]);
-  });
-});
 
 describe("estado civil do fiador obrigatório", () => {
   const tres = ["prazo (meses)", "dia de vencimento"];

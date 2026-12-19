@@ -21,6 +21,7 @@ import { LocacaoCaucaoPos } from "@/components/locacao/LocacaoCaucaoPos";
 import { LocacaoLancamento, useLancamento } from "@/components/locacao/LocacaoLancamento";
 import { enviarAvisosLocacao } from "@/lib/locacao-avisos.functions";
 import { errorMessage } from "@/lib/errors";
+import { itensEquivalentes } from "@/lib/locacao-comprovante-ec";
 import { hojeSaoPaulo } from "@/lib/hoje-sao-paulo";
 import {
   ENVELOPE_LABEL,
@@ -484,7 +485,7 @@ type P = {
 };
 
 // Etapas 2 (gestora) e 4 (setor de contratos, t_fbd19cab) ---------------------------------------------------------
-function DecisaoGestora({ d, ctx, busy, rodar }: P) {
+export function DecisaoGestora({ d, ctx, busy, rodar }: P) {
   const [motivo, setMotivo] = useState("");
   const pre = d.etapa === "aprovacao";
   // t_e5abad95: caução — comprovante de renda anexado na pré-análise (a gestora abre aqui mesmo).
@@ -580,7 +581,7 @@ function DecisaoGestora({ d, ctx, busy, rodar }: P) {
       {!pre && (
         <div className="space-y-1 text-sm">
           {d.checklist.map((item) => {
-            const a = d.documentos.filter((x) => x.item === item);
+            const a = d.documentos.filter((x) => itensEquivalentes(item).includes(x.item));
             return (
               <div key={item} className="flex flex-wrap items-center gap-2">
                 <span aria-hidden>{a.length ? "📄" : "❌"}</span> {item}
