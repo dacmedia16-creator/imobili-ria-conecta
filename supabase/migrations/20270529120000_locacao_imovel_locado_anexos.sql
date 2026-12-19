@@ -107,6 +107,6 @@ SELECT pg_temp.troca('public.locacao_link_ler(text,text)'::regprocedure,
   $b$jsonb_build_object('ok', true, 'parte', _k.parte, 'imovel_tipo', CASE WHEN _k.parte = 'proprietario' THEN _l.imovel_tipo END,$b$);
 
 -- ACL: as 2 funções novas ficam fechadas; as redefinidas mantêm a ACL de produção (CREATE OR REPLACE não a muda).
-REVOKE ALL ON FUNCTION public.locacao_imovel_fotos(public.locacoes), public.locacao_link_itens_extra(public.locacoes, text)
-  FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.locacao_imovel_fotos(public.locacoes) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.locacao_link_itens_extra(public.locacoes, text) FROM PUBLIC, anon, authenticated;
 COMMIT;

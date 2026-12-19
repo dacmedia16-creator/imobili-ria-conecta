@@ -1,0 +1,16 @@
+src/components/locacao/LocacaoDocumentacao.tsx
+src/components/locacao/LocacaoImovelCampos.tsx
+src/lib/locacao-contrato.ts
+src/lib/locacao-documentos-ia.test.ts
+src/lib/locacao-links.test.ts
+src/lib/locacao-links.ts
+src/lib/locacao-montagem.ts
+src/lib/locacao-vagas.test.ts
+src/lib/locacao-vagas.ts
+supabase/migrations/20270529120000_locacao_imovel_locado_anexos.sql
+supabase/rollback/20270529120000_locacao_imovel_locado_anexos.rollback.sql
+supabase/tests/locacao-imovel-locado/catalogo.txt
+supabase/tests/locacao-imovel-locado/gerar_catalogo.py
+supabase/tests/locacao-imovel-locado/suite.sql
+supabase/tests/locacao-imovel-locado/testar.py
+.fabrica/t_c88381bb/escopo.txt
