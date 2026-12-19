@@ -95,7 +95,7 @@ export const CAMPOS_CONTRATO: CampoContrato[] = [
   { k: "dia_vencimento", label: "Dia de vencimento", secao: "prazo", tipo: "vencimento" },
   {
     k: "moradores",
-    label: "Moradores (nome e CPF, um por linha)",
+    label: "Moradores (gerado da ficha)",
     secao: "moradores",
     tipo: "longo",
   },
@@ -184,14 +184,16 @@ export function docConjugal(item: string): boolean {
   return /\(\s*se\s+casad/i.test(item);
 }
 
+export const FALTA_MORADORES = "informe quem vai morar no imóvel";
+
 /** O que falta para enviar à Conferência. Espelho de public.locacao_contrato_faltando (mesma ordem e texto). */
 export function faltasContrato(
   tipo: string,
   garantia: string,
   v: Record<string, string | undefined>,
-  opts: { fiadorPj?: boolean } = {},
+  opts: { fiadorPj?: boolean; naoMora?: boolean } = {},
 ): string[] {
-  // t_8f09d406: nas demais garantias (e no comercial) só prazo, vencimento e moradores travam.
+  // t_8f09d406: nas demais garantias (e no comercial) só prazo e vencimento travam; moradores só se o locatário não mora (t_b6bfb842).
   if (!exigeDadosContrato(tipo, garantia)) {
     const f: string[] = [];
     // t_2e01a599: com fiador PF o estado civil dele é obrigatório em qualquer tipo (decide se pede a certidão).
@@ -199,7 +201,7 @@ export function faltasContrato(
       f.push("estado civil do fiador");
     if (vazio(v.prazo_meses)) f.push("prazo (meses)");
     if (vazio(v.dia_vencimento)) f.push("dia de vencimento");
-    if (vazio(v.moradores)) f.push("moradores");
+    if (opts.naoMora && vazio(v.moradores)) f.push(FALTA_MORADORES);
     return f;
   }
   const f: string[] = [];
@@ -238,8 +240,8 @@ export function faltasContrato(
     ["dia_vencimento", "dia de vencimento"],
   ];
   for (const [k, nome] of soltos) if (vazio(v[k])) f.push(nome);
-  // t_8f09d406: moradores obrigatórios em todas as garantias.
-  if (vazio(v.moradores)) f.push("moradores");
+  // t_b6bfb842: moradores só são obrigatórios quando o locatário não vai morar no imóvel (espelho do banco).
+  if (opts.naoMora && vazio(v.moradores)) f.push(FALTA_MORADORES);
   return f;
 }
 

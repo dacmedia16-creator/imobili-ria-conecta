@@ -217,6 +217,8 @@ export type Locacao = {
   parceria: boolean;
   /** t_40cff7e4: locação nova = moradores só pela ficha individual; antiga (false) segue com o texto livre. */
   moradoresFicha: boolean;
+  /** t_b6bfb842: "O locatário vai morar no imóvel?" = Não. Padrão false (Sim); só então moradores é obrigatório. */
+  locatarioNaoMora: boolean;
   /** Valores lançados pela Fernanda (só vem na lista; t_8f09d406 item 6). */
   lancamento: LancamentoResumo | null;
   minuta: {
@@ -648,6 +650,7 @@ export function lerLocacao(raw: unknown): Locacao {
     semAdministracao: b(o.sem_administracao),
     parceria: b(o.parceria),
     moradoresFicha: b(o.moradores_ficha),
+    locatarioNaoMora: b(o.locatario_nao_mora),
     minuta: {
       estado: s(m.estado),
       externa: b(m.externa),

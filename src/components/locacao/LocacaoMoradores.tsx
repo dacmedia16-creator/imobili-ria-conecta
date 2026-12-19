@@ -3,21 +3,29 @@
 // Imóvel de condomínio: botão "Pacote para a administradora" (PDF único; o corretor baixa e manda ele mesmo).
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Download, Plus, Trash2, Users } from "lucide-react";
+import { Download, FileUp, Plus, Trash2, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { errorMessage } from "@/lib/errors";
 import { hojeSaoPaulo } from "@/lib/hoje-sao-paulo";
-import { baixarPacote, lerMoradores, salvarMoradores } from "@/lib/locacao-db";
+import {
+  anexarDocumento,
+  baixarPacote,
+  definirLocatarioMora,
+  lerMoradores,
+  removerDocumento,
+  salvarMoradores,
+} from "@/lib/locacao-db";
 import {
   AVISO_LGPD_MORADORES,
   MAX_MORADORES,
   errosLista,
   errosMorador,
+  faltasMoradores,
   itemRgMorador,
-  moradorAdulto,
+  moradoresSemDocumento,
   moradorVazio,
   type Morador,
 } from "@/lib/locacao-moradores";
@@ -25,7 +33,7 @@ import {
 const CAMPOS = [
   ["nome", "Nome completo", "text"],
   ["cpf", "CPF", "text"],
-  ["nascimento", "Data de nascimento", "date"],
+  ["nascimento", "Nascimento (opcional)", "date"],
   ["email", "E-mail", "email"],
   ["telefone", "Telefone (com DDD)", "tel"],
 ] as const;
@@ -47,13 +55,19 @@ export function LocacaoMoradores({
   condominio,
   documentos,
   textoAntigo,
+  naoMora,
+  podeResponder = true,
   recarregar,
 }: {
   id: string;
   editavel: boolean;
   condominio: boolean;
   /** Documentos anexados (item) — para mostrar RG anexado/pendente. */
-  documentos: { item: string }[];
+  documentos: { id: string; item: string; nomeArquivo?: string }[];
+  /** "O locatário vai morar no imóvel?" = Não. Só então moradores é obrigatório. */
+  naoMora: boolean;
+  /** Só corretor da locação e gerência respondem Sim/Não (o banco recusa os demais). */
+  podeResponder?: boolean;
   /** Texto livre de moradores de locação antiga (antes da ficha), só para referência. */
   textoAntigo: string;
   recarregar: () => Promise<void>;
@@ -64,11 +78,13 @@ export function LocacaoMoradores({
   const [ficha, setFicha] = useState(false);
   const [obrigatoria, setObrigatoria] = useState(true);
   // Data para contar os 18 anos: hoje na Documentação; congelada pelo banco quando a locação sai dela.
-  const [referencia, setReferencia] = useState("");
+  const [, setReferencia] = useState("");
   const [downloads, setDownloads] = useState<{ em: string; por: string | null }[]>([]);
   const [erro, setErro] = useState("");
   const [salvando, setSalvando] = useState(false);
   const [baixando, setBaixando] = useState(false);
+  const [semMora, setSemMora] = useState(naoMora);
+  const [enviando, setEnviando] = useState(false);
 
   const carregar = async () => {
     const r = await lerMoradores(id);
@@ -141,11 +157,49 @@ export function LocacaoMoradores({
     }
   };
 
-  const ref = referencia || hoje;
-  const rgsPendentes = salvas.filter(
-    (p) =>
-      moradorAdulto(p.nascimento, ref) && !documentos.some((d) => d.item === itemRgMorador(p.nome)),
-  );
+  // Um só registro: o documento com foto é o item "Cópia do RG — <nome>" da locação (checklist, pacote e trava leem o mesmo).
+  const itensEntregues = documentos.map((d) => d.item);
+  const rgsPendentes = moradoresSemDocumento(salvas, itensEntregues);
+  const faltas = faltasMoradores(salvas, itensEntregues, semMora, hoje, textoAntigo);
+
+  const responder = async (mora: boolean) => {
+    if (mora === !semMora) return;
+    setSalvando(true);
+    try {
+      await definirLocatarioMora(id, mora);
+      setSemMora(!mora);
+      await recarregar();
+    } catch (e) {
+      toast.error(errorMessage(e, "Não foi possível salvar a resposta."));
+    } finally {
+      setSalvando(false);
+    }
+  };
+  const anexar = async (p: Morador, arquivo: File | undefined) => {
+    if (!arquivo) return;
+    setEnviando(true);
+    try {
+      await anexarDocumento(id, itemRgMorador(p.nome), arquivo);
+      toast.success(`Documento de ${p.nome.trim()} anexado.`);
+      await recarregar();
+    } catch (e) {
+      toast.error(errorMessage(e, "Não foi possível anexar o documento."));
+    } finally {
+      setEnviando(false);
+    }
+  };
+  const remover = async (docId: string) => {
+    setEnviando(true);
+    try {
+      await removerDocumento(docId, id);
+      toast.success("Documento removido.");
+      await recarregar();
+    } catch (e) {
+      toast.error(errorMessage(e, "Não foi possível remover o documento."));
+    } finally {
+      setEnviando(false);
+    }
+  };
 
   return (
     <Card className="lg:col-span-2" data-testid="locacao-moradores">
@@ -161,6 +215,43 @@ export function LocacaoMoradores({
         >
           {AVISO_LGPD_MORADORES}
         </p>
+        <div className="space-y-1" data-testid="moradores-pergunta">
+          <p className="text-sm font-medium">O locatário vai morar no imóvel?</p>
+          <div className="flex gap-2" role="group" aria-label="O locatário vai morar no imóvel?">
+            <Button
+              type="button"
+              size="sm"
+              className="min-h-10 min-w-20"
+              variant={semMora ? "outline" : "default"}
+              aria-pressed={!semMora}
+              disabled={!editavel || !podeResponder || salvando}
+              onClick={() => void responder(true)}
+            >
+              Sim
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="min-h-10 min-w-20"
+              variant={semMora ? "default" : "outline"}
+              aria-pressed={semMora}
+              disabled={!editavel || !podeResponder || salvando}
+              onClick={() => void responder(false)}
+            >
+              Não
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {semMora
+              ? "Informe pelo menos um morador (todos os dados e o documento com foto)."
+              : "Moradores são opcionais. Se quiser, adicione quem mora junto: cada um precisa de todos os dados e do documento com foto."}
+          </p>
+        </div>
+        {faltas.length > 0 && (
+          <p className="text-xs text-amber-700" data-testid="moradores-falta">
+            Falta: {faltas.join("; ")}.
+          </p>
+        )}
         {erro && (
           <p role="alert" className="text-sm text-destructive">
             {erro}
@@ -169,7 +260,7 @@ export function LocacaoMoradores({
         {!pessoas && !erro && (
           <p className="text-sm text-muted-foreground">Carregando moradores…</p>
         )}
-        {pessoas && !ficha && !obrigatoria && textoAntigo.trim() && (
+        {pessoas && !ficha && textoAntigo.trim() && (
           <p className="text-xs text-muted-foreground" data-testid="moradores-texto-antigo">
             Locação aberta antes da ficha: o contrato usa o texto já digitado (
             {textoAntigo.split("\n").length} linha(s)). Preencher a ficha passa a valer para o
@@ -177,8 +268,8 @@ export function LocacaoMoradores({
           </p>
         )}
         {lista.map((p, i) => {
-          const adulto = moradorAdulto(p.nascimento, ref);
-          const anexado = documentos.some((d) => d.item === itemRgMorador(p.nome));
+          const salvo = salvas.some((s) => s.id === p.id && s.nome === p.nome);
+          const doc = salvo ? documentos.find((d) => d.item === itemRgMorador(p.nome)) : undefined;
           return (
             <div key={p.id} className="space-y-2 rounded-md border p-3" data-testid="morador-bloco">
               <div className="flex items-center justify-between gap-2">
@@ -214,26 +305,52 @@ export function LocacaoMoradores({
                   </div>
                 ))}
               </div>
-              {p.nascimento && (
-                <p className="text-xs" data-testid="morador-rg">
-                  {adulto ? (
-                    <span className={anexado ? "text-emerald-700" : "text-amber-700"}>
-                      Maior de 18: cópia do RG obrigatória —{" "}
-                      {anexado ? "anexada" : "anexe no checklist do locatário"}
-                    </span>
-                  ) : (
-                    <span className="text-muted-foreground">Menor de 18: RG não exigido.</span>
-                  )}
-                </p>
-              )}
+              <div className="space-y-1" data-testid="morador-rg">
+                {doc ? (
+                  <p className="flex flex-wrap items-center gap-2 text-xs text-emerald-700">
+                    Documento com foto anexado{doc.nomeArquivo ? `: ${doc.nomeArquivo}` : ""}
+                    {editavel && (
+                      <button
+                        type="button"
+                        className="inline-flex min-h-8 items-center gap-1 text-destructive"
+                        aria-label={`Remover documento de ${p.nome.trim()}`}
+                        disabled={enviando}
+                        onClick={() => void remover(doc.id)}
+                      >
+                        <Trash2 className="h-3 w-3" /> remover
+                      </button>
+                    )}
+                  </p>
+                ) : salvo ? (
+                  <>
+                    <p className="text-xs text-amber-700">Falta o documento com foto.</p>
+                    {editavel && (
+                      <label className="inline-flex min-h-10 cursor-pointer items-center gap-1 rounded-md border px-3 text-sm text-primary">
+                        <FileUp className="h-4 w-4" /> Anexar documento com foto (RG, CNH ou
+                        certidão)
+                        <input
+                          type="file"
+                          className="sr-only"
+                          accept="image/*,.pdf"
+                          data-testid="morador-anexar"
+                          disabled={enviando}
+                          onChange={(ev) => {
+                            void anexar(p, ev.target.files?.[0]);
+                            ev.target.value = "";
+                          }}
+                        />
+                      </label>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    Salve o morador para anexar o documento com foto.
+                  </p>
+                )}
+              </div>
             </div>
           );
         })}
-        {pessoas && !lista.length && (
-          <p className="text-xs text-amber-700">
-            Cadastre pelo menos um morador (o locatário também, se for morar).
-          </p>
-        )}
         {editavel && pessoas && (
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -278,8 +395,8 @@ export function LocacaoMoradores({
             </div>
             {rgsPendentes.length > 0 && (
               <p className="text-xs text-amber-700">
-                Para liberar o pacote, anexe:{" "}
-                {rgsPendentes.map((p) => itemRgMorador(p.nome)).join("; ")}.
+                Para liberar o pacote, anexe o{" "}
+                {rgsPendentes.map((p) => `documento de ${p.nome.trim()}`).join("; ")}.
               </p>
             )}
             {downloads.length > 0 && (

@@ -663,6 +663,12 @@ export async function lerMoradores(id: string) {
   const { lerMoradoresRpc } = await import("@/lib/locacao-moradores");
   return lerMoradoresRpc(await rpc<unknown>("locacao_moradores_ler", { _id: id }));
 }
+/** t_b6bfb842: "O locatário vai morar no imóvel?" (Sim = true). O banco confere o acesso. */
+export const definirLocatarioMora = (id: string, mora: boolean) =>
+  rpcFicha<{ ok: boolean; mora: boolean }>(id, "locacao_locatario_mora_definir", {
+    _id: id,
+    _mora: mora,
+  });
 export const salvarMoradores = (id: string, pessoas: unknown[]) =>
   rpcFicha<{ ok: boolean; rgs: string[] }>(id, "locacao_moradores_salvar", {
     _id: id,
