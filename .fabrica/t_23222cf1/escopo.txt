@@ -1,6 +1,0 @@
-src/lib/locacao-*
-src/components/locacao/LocacaoDocumentacao.tsx
-src/routes/locacao-link.$token.tsx
-supabase/migrations/20270530120000_*
-supabase/rollback/20270530120000_*
-supabase/tests/locacao-comprovante-estado-civil/**
